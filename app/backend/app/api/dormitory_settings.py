@@ -38,6 +38,7 @@ from app.section_state import (
     section_parents,
     section_status,
 )
+from app.standard_period_filters import PeriodFilterInput, period_filter_views, save_period_filters
 from app.tab_catalog import normalized_name
 from app.tab_tree import all_tabs, delete_tabs, descendants
 from app.table_data import (
@@ -174,6 +175,7 @@ class SaveSettings(BaseModel):
     deleted: list[str] = Field(default_factory=list)
     exchange_options: dict[str, ExchangeOptions] = Field(default_factory=dict)
     standard_clear_list: dict[str, bool] = Field(default_factory=dict)
+    standard_period_filters: dict[str, PeriodFilterInput] = Field(default_factory=dict)
 
 
 def settings_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
@@ -211,6 +213,7 @@ def settings_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
     configuration = {
         "exchange_options": dorm.exchange_options or {},
         "standard_clear_list": dorm.standard_clear_list or {},
+        "standard_period_filters": dorm.standard_period_filters or {},
         "tables": tables,
         "tabs": [
             {
@@ -236,6 +239,10 @@ def settings_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
     return {
         "exchange_options": dorm.exchange_options or {},
         "standard_clear_list": dorm.standard_clear_list or {},
+        "standard_period_filters": {
+            key: value.model_dump()
+            for key, value in period_filter_views(db, [dorm])[dorm.id].items()
+        },
         "revision": revision,
         "tables": tables,
         "tabs": tab_data,
@@ -453,6 +460,7 @@ def write_settings(
                 raise HTTPException(422, "Временные идентификаторы столбцов повторяются")
             pending_fills.extend(fills)
             column_mapping.update(mapping)
+        save_period_filters(db, dorm, payload.standard_period_filters, column_mapping)
         changed_fills = [
             column for column, fill in pending_fills if assign_fill(column, fill, column_mapping)
         ]

@@ -25,6 +25,7 @@ from app.report_templates import own_template as own_report_template
 from app.report_templates import restore_report_colors
 from app.schemas.dormitory import CreateDormitoryRequest, DormitoryResponse, UpdateDormitoryRequest
 from app.schemas.user import ErrorResponse
+from app.standard_period_filters import period_filter_views
 from app.table_data import restore_link
 from app.table_views import TableColors
 
@@ -46,6 +47,12 @@ class DormitoryLookup(BaseModel):
     is_archived: bool
 
 
+def dormitory_response(db: Session, dormitory: Dormitory) -> DormitoryResponse:
+    return DormitoryResponse.model_validate(dormitory).model_copy(
+        update={"period_filters": period_filter_views(db, [dormitory])[dormitory.id]}
+    )
+
+
 @router.get("/lookup", response_model=list[DormitoryLookup])
 def lookup_dormitories(
     _user: SubscribedUser, membership: Membership, db: DbSession
@@ -63,7 +70,13 @@ def list_dormitories(
     organization = scoped_dormitories(db, membership.organization_id)
     # Порядок витрины задаёт ручка: свежие и большие id сверху.
     ordered = sorted(organization, key=lambda item: (item.created_at, item.id), reverse=True)
-    return [DormitoryResponse.model_validate(dormitory) for dormitory in ordered]
+    filters = period_filter_views(db, ordered)
+    return [
+        DormitoryResponse.model_validate(dormitory).model_copy(
+            update={"period_filters": filters[dormitory.id]}
+        )
+        for dormitory in ordered
+    ]
 
 
 @router.post(
@@ -115,7 +128,7 @@ def create_dormitory(
             raise
         db.commit()
         db.refresh(dormitory)
-        return DormitoryResponse.model_validate(dormitory)
+        return dormitory_response(db, dormitory)
     if payload.tabs is not None:
         try:
             initialize_structure(
@@ -131,7 +144,7 @@ def create_dormitory(
             raise
         db.commit()
         db.refresh(dormitory)
-        return DormitoryResponse.model_validate(dormitory)
+        return dormitory_response(db, dormitory)
     next_position = 0
     mapped_columns: dict[int, int] = {}
     mapped_sources: dict[str, int] = {}
@@ -166,7 +179,7 @@ def create_dormitory(
     restore_report_colors(db, dormitory, template_colors, copied_rows)
     db.commit()
     db.refresh(dormitory)
-    return DormitoryResponse.model_validate(dormitory)
+    return dormitory_response(db, dormitory)
 
 
 @router.patch(
@@ -188,7 +201,7 @@ def update_dormitory(
         setattr(dormitory, field, value)
     db.commit()
     db.refresh(dormitory)
-    return DormitoryResponse.model_validate(dormitory)
+    return dormitory_response(db, dormitory)
 
 
 @router.get(
@@ -197,5 +210,7 @@ def update_dormitory(
     summary="Открыть общежитие",
     responses={404: {"model": ErrorResponse, "description": "Общежитие не найдено"}},
 )
-def read_dormitory(dormitory: OwnDormitory, _user: SubscribedUser) -> DormitoryResponse:
-    return DormitoryResponse.model_validate(dormitory)
+def read_dormitory(
+    dormitory: OwnDormitory, _user: SubscribedUser, db: DbSession
+) -> DormitoryResponse:
+    return dormitory_response(db, dormitory)

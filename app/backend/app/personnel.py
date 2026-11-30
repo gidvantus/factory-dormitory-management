@@ -9,6 +9,7 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from difflib import SequenceMatcher
+from itertools import batched
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
@@ -55,6 +56,7 @@ SOURCE_MODELS: tuple[type[Row], ...] = (
     ArchiveEntry,
 )
 IDENTITY_FIELDS = ("full_name", "personnel_number", "phone")
+CANCELLED_SETTLEMENT_EVENT = "settlement_cancelled"
 SOURCE_NAMES = {
     "residents": "Проживающие",
     "inflow": "Приток",
@@ -473,6 +475,60 @@ def record_changed(
         happened_on=happened_on,
     )
     db.flush()
+
+
+def clear_source_rows(
+    db: Session,
+    dormitory: Dormitory,
+    key: str,
+    rows: Sequence[Resident | PersonnelInflow | PersonnelOutflow],
+    actor_id: int,
+) -> None:
+    if not rows:
+        return
+    identity_lock(db)
+    binding = db.scalar(
+        select(PersonnelBinding).where(
+            PersonnelBinding.dormitory_id == dormitory.id, PersonnelBinding.table_key == key
+        )
+    )
+    lookup = {
+        "dormitories": {dormitory.id: dormitory},
+        "hostels": {
+            item.id: item
+            for item in db.scalars(select(Hostel).where(Hostel.dormitory_id == dormitory.id))
+        }
+        if key == "residents"
+        else {},
+        "bindings": {(dormitory.id, key): binding},
+    }
+    source_name = SOURCE_NAMES[key]
+    title = f"Очищен список «{source_name}»"
+    happened_on = today()
+    # Для связанных строк достаточно сохранить снимок в истории существующей карточки.
+    # Пакеты ограничивают размер flush, всю очистку фиксирует одна транзакция.
+    for batch in batched(rows, 1000):
+        for row in batch:
+            if not row.employee_id:
+                record_changed(
+                    db, row, actor_id, kind="deleted", title=title, happened_on=happened_on
+                )
+                continue
+            event(
+                db,
+                row.employee_id,
+                "deleted",
+                title,
+                actor_id,
+                dormitory_id=dormitory.id,
+                source_table=key,
+                source_id=row.id,
+                snapshot={**row_values(db, row, lookup), "source_name": source_name},
+                happened_on=happened_on,
+            )
+        for row in batch:
+            db.delete(row)
+        db.flush()
 
 
 def fulfill_arrival(db: Session, resident: Resident, actor_id: int) -> None:

@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -14,6 +15,107 @@ def input_columns(columns):
     return [
         {key: col[key] for key in ("id", "name", "kind", "options", "archived")} for col in columns
     ]
+
+
+@pytest.mark.parametrize(
+    ("key", "endpoint"),
+    [
+        ("residents", "residents"),
+        ("inflow", "inflow"),
+        ("outflow", "outflow"),
+        ("advance", "payments/advance"),
+        ("settlement", "payments/settlement"),
+        ("archive", "tables/archive/rows"),
+    ],
+)
+def test_standard_period_filter_uses_the_selected_date_before_pagination(
+    client: TestClient, db_session: Session, key: str, endpoint: str
+) -> None:
+    sign_in(client, db_session)
+    base = f"/api/dormitories/{create_dormitory(client)}"
+    snapshot = client.get(base + "/settings").json()
+    columns = input_columns(snapshot["tables"][key])
+    columns.extend(
+        [
+            {"name": "Дата события", "kind": "date", "client_id": -1},
+            {"name": "Другая дата", "kind": "date"},
+        ]
+    )
+    selection = {"source": "column", "column_id": -1}
+    response = client.put(
+        base + "/settings",
+        json={
+            "revision": snapshot["revision"],
+            "tables": [{"key": key, "columns": columns}],
+            "standard_period_filters": {key: selection},
+        },
+    )
+    assert response.status_code == 200, response.text
+    changed = response.json()
+    field = changed["standard_period_filters"][key]
+    assert field["column_name"] == "Дата события"
+    assert field["column_id"] > 0
+    assert client.get(base).json()["period_filters"][key] == field
+    another_table = "inflow" if key != "inflow" else "outflow"
+    assert (
+        changed["standard_period_filters"][another_table]
+        == snapshot["standard_period_filters"][another_table]
+    )
+
+    url = f"{base}/{endpoint}"
+    row_ids = [client.post(url).json()["id"] for _ in range(3)]
+    other_date = next(col for col in changed["tables"][key] if col["name"] == "Другая дата")
+    for row_id, column_id, value in (
+        (row_ids[0], field["column_id"], "2026-10-08"),
+        (row_ids[1], field["column_id"], "2026-11-08"),
+        (row_ids[1], other_date["id"], "2026-10-10"),
+    ):
+        cell = f"{base}/tables/{key}/rows/{row_id}/cells/{column_id}"
+        assert client.put(cell, json={"value": value}).status_code == 200
+
+    params = {"from": "2026-10-01", "to": "2026-10-31", "page": 1}
+    if key == "residents":
+        params["month"] = "2026-10-01"
+    response = client.get(url, params=params)
+    assert response.status_code == 200, response.text
+    page = response.json()
+    rows_key = "residents" if key == "residents" else "rows"
+    assert page["total"] == 1
+    assert [row["id"] for row in page[rows_key]] == [row_ids[0]]
+
+    response = client.put(
+        base + "/settings",
+        json={
+            "revision": client.get(base + "/settings").json()["revision"],
+            "standard_period_filters": {
+                key: {**selection, "column_id": field["column_id"], "include_undated": True}
+            },
+        },
+    )
+    assert response.status_code == 200, response.text
+    page = client.get(url, params=params).json()
+    assert page["total"] == 2
+    assert {row["id"] for row in page[rows_key]} == {row_ids[0], row_ids[2]}
+
+    response = client.put(
+        base + "/settings",
+        json={
+            "revision": response.json()["revision"],
+            "standard_period_filters": {
+                another_table: {**selection, "column_id": field["column_id"]}
+            },
+        },
+    )
+    assert response.status_code == 422
+    response = client.put(
+        base + "/settings",
+        json={
+            "revision": client.get(base + "/settings").json()["revision"],
+            "standard_period_filters": {key: {"source": "none"}},
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert client.get(url, params=params).json()["total"] == 3
 
 
 def test_batch_preserves_values_rejects_stale_revision_and_rolls_back(
@@ -125,6 +227,20 @@ def test_structure_template_is_frozen_and_remaps_links_without_records(
     }
     response = client.post(base + "/report/rows", json={"name": "Готовые", "link": rule})
     assert response.status_code == 201, response.text
+    settings = client.get(base + "/settings").json()
+    start_date = next(
+        col for col in settings["tables"]["residents"] if col["builtin_key"] == "shift_start"
+    )
+    response = client.put(
+        base + "/settings",
+        json={
+            "revision": settings["revision"],
+            "standard_period_filters": {
+                "residents": {"source": "column", "column_id": start_date["id"]}
+            },
+        },
+    )
+    assert response.status_code == 200, response.text
     client.post(base + "/residents")
     client.post(base + f"/tabs/{tab['id']}/rows")
     saved = client.post(
@@ -155,6 +271,14 @@ def test_structure_template_is_frozen_and_remaps_links_without_records(
     assert copied_rule["table_key"] == copied["table_key"] != tab["table_key"]
     assert copied_rule["column_id"] == copied_status["id"] != status["id"]
     assert copied_rule["value"] == copied_status["options"][0]["id"] != rule["value"]
+    copied_date = next(
+        col for col in target["tables"]["residents"] if col["builtin_key"] == "shift_start"
+    )
+    assert (
+        target["standard_period_filters"]["residents"]["column_id"]
+        == copied_date["id"]
+        != start_date["id"]
+    )
     assert client.get(target_base + "/residents?month=2026-10-01").json()["residents"] == []
     assert client.get(target_base + f"/tabs/{copied['id']}/rows").json() == []
     assert client.delete(f"/api/dormitory-templates/{template_id}").status_code == 204

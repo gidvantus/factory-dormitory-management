@@ -112,13 +112,7 @@ describe('Выплаты', () => {
       return { status: 404, body: {} };
     });
     const user = userEvent.setup();
-    render(
-      <PaymentsTable
-        dormitoryId="7"
-        kind="advance"
-        range={{ from: '2026-10-01', to: '2026-10-31' }}
-      />,
-    );
+    render(<PaymentsTable dormitoryId="7" kind="advance" />);
     await user.click(await screen.findByRole('button', { name: /Добавить строку/ }));
     const tableRow = await screen.findByTestId('advance-row-6');
     expect(within(screen.getByRole('table')).getAllByRole('columnheader')).toHaveLength(4);

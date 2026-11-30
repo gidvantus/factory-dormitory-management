@@ -4,6 +4,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.standard_period_filters import PeriodFilterView
 from app.tab_catalog import TabChoice
 
 
@@ -69,4 +70,5 @@ class DormitoryResponse(BaseModel):
     section_parents: dict[str, str | None] = Field(default_factory=dict)
     exchange_options: dict[str, dict[str, bool]] = Field(default_factory=dict)
     standard_clear_list: dict[str, bool] = Field(default_factory=dict)
+    period_filters: dict[str, PeriodFilterView] = Field(default_factory=dict)
     created_at: datetime

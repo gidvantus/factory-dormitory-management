@@ -694,7 +694,7 @@ export function ConfiguredTable({
   className: string;
   children: ReactNode;
   trailingColumns?: number;
-  trailing?: { id: string; label: string }[];
+  trailing?: { id: string; label: string; sortable?: boolean }[];
   pagedRows?: PagedTableRows;
 }): JSX.Element {
   const { columns, dormitoryId, table } = useColumns();
@@ -829,11 +829,30 @@ export function ConfiguredCells({
   const columns = useWorkingColumns(context.columns);
   const settings = useSettingsNavigation();
   const cells = Children.toArray(children);
+  const actionColumns = columns.filter((column) => !column.archived && isRowAction(column));
+  const actionsReadOnly = readOnly || !!settings?.readOnly;
+  const menuItems =
+    settings && !actionResult
+      ? actionColumns.flatMap((column) =>
+          Children.toArray(
+            actionParts(
+              cells[fields.indexOf(column.builtin_key ?? '')],
+              column,
+              actionsReadOnly,
+              true,
+            ),
+          ).map((item, position) => <Fragment key={`${column.id}:${position}`}>{item}</Fragment>),
+        )
+      : [];
+  const actions = menuItems.length ? (
+    <RowActionsMenu label={`Действия, строка ${row.id}`}>{menuItems}</RowActionsMenu>
+  ) : (
+    actionResult && <span className={styles.rowActionResult}>{actionResult}</span>
+  );
   const ids = columns
     .filter((column) => !column.archived && (!settings || !isRowAction(column)))
     .map((column) => String(column.id));
-  if (settings && columns.some((column) => !column.archived && isRowAction(column)))
-    ids.push('actions');
+  if (settings && actionColumns.length) ids.push('actions');
   return (
     <OrderedTableCells ids={ids} extras={extra}>
       <>
@@ -842,9 +861,7 @@ export function ConfiguredCells({
           .map((column) =>
             actionResult && isRowAction(column) ? (
               <td key={column.id} className={styles.rowActions}>
-                {column.id === columns.find((item) => !item.archived && isRowAction(item))?.id && (
-                  <span className={styles.rowActionResult}>{actionResult}</span>
-                )}
+                {column.id === actionColumns[0]?.id && actions}
               </td>
             ) : column.fill ? (
               <td key={column.id} className={styles.customCell}>
@@ -867,38 +884,19 @@ export function ConfiguredCells({
               </td>
             ),
           )}
-        {settings && columns.some((column) => !column.archived && isRowAction(column)) && (
+        {settings && actionColumns.length > 0 && (
           <td className={styles.rowActions}>
-            {actionResult ? (
-              <span className={styles.rowActionResult}>{actionResult}</span>
-            ) : (
-              <RowActionsMenu label={`Действия, строка ${row.id}`}>
-                {columns
-                  .filter((column) => !column.archived && isRowAction(column))
-                  .map((column) => (
-                    <Fragment key={column.id}>
-                      {actionParts(
-                        cells[fields.indexOf(column.builtin_key ?? '')],
-                        column,
-                        readOnly || settings.readOnly,
-                        true,
-                      )}
-                    </Fragment>
-                  ))}
-              </RowActionsMenu>
-            )}
-            {columns
-              .filter((column) => !column.archived && isRowAction(column))
-              .map((column) => (
-                <Fragment key={column.id}>
-                  {actionParts(
-                    cells[fields.indexOf(column.builtin_key ?? '')],
-                    column,
-                    readOnly || settings.readOnly,
-                    false,
-                  )}
-                </Fragment>
-              ))}
+            {actions}
+            {actionColumns.map((column) => (
+              <Fragment key={column.id}>
+                {actionParts(
+                  cells[fields.indexOf(column.builtin_key ?? '')],
+                  column,
+                  actionsReadOnly,
+                  false,
+                )}
+              </Fragment>
+            ))}
           </td>
         )}
       </>

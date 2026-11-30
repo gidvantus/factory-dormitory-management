@@ -30,6 +30,7 @@ interface ViewColumn {
   kind?: string;
   compact?: boolean;
   minWidth?: number;
+  sortable?: boolean;
 }
 
 export interface PagedTableRows {
@@ -334,12 +335,14 @@ export function WorkingTable({
     if (head)
       Array.from(head.cells).forEach((cell, index) => {
         const key = order[index];
+        const column = columns.find((item) => item.id === key);
         if (
           sortable &&
           key &&
           cell.colSpan === 1 &&
-          columns.find((column) => column.id === key)?.label &&
-          (!pagedRows || columns.find((column) => column.id === key)?.kind !== 'action') &&
+          column?.label &&
+          column.sortable !== false &&
+          (!pagedRows || column.kind !== 'action') &&
           key !== 'actions'
         ) {
           cell.dataset.tableColumn = key;
@@ -355,12 +358,7 @@ export function WorkingTable({
             cell.title = title;
           });
         }
-        addHost(
-          cell,
-          'columns',
-          key,
-          columns.find((column) => column.id === key)?.label ?? 'Столбец',
-        );
+        addHost(cell, 'columns', key, column?.label ?? 'Столбец');
       });
     const rows = Array.from(table.tBodies).flatMap((section) => Array.from(section.rows));
     rows.forEach((row, index) => {

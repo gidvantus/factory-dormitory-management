@@ -40,6 +40,9 @@ TABLE_MODELS: dict[str, type[Record]] = {
     "settlement": PaymentEntry,
     "archive": ArchiveEntry,
 }
+INFLOW_REQUIRED_ACTIONS = frozenset(
+    {"action_check_in", "action_outflow", "action_cancel_settlement"}
+)
 # Последовательность совпадает с существующими таблицами. Служебные кнопки также скрываемы.
 DEFAULT_COLUMNS: dict[str, list[tuple[str, str, str]]] = {
     "residents": [
@@ -69,6 +72,7 @@ DEFAULT_COLUMNS: dict[str, list[tuple[str, str, str]]] = {
         ("shift_count", "Кол-во смен", "number"),
         ("action_check_in", "Заселить", "action"),
         ("action_outflow", "В отток", "action"),
+        ("action_cancel_settlement", "Отменить заселение", "action"),
         ("action_delete", "Удалить", "action"),
     ],
     "outflow": [
@@ -175,8 +179,9 @@ def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[Table
         if table_key == "inflow":
             missing = [
                 (key, name)
-                for key, name in (("action_check_in", "Заселить"), ("action_outflow", "В отток"))
-                if not any(col.builtin_key == key for col in columns)
+                for key, name, _kind in DEFAULT_COLUMNS["inflow"]
+                if key in INFLOW_REQUIRED_ACTIONS
+                and not any(col.builtin_key == key for col in columns)
             ]
             if missing:
                 delete = next((col for col in columns if col.builtin_key == "action_delete"), None)
@@ -193,6 +198,10 @@ def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[Table
                             name=name,
                             kind="action",
                             position=position + offset,
+                            archived=any(
+                                not col.archived and col.name.casefold() == name.casefold()
+                                for col in columns
+                            ),
                             options=[],
                         )
                     )
@@ -265,7 +274,7 @@ def read_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableCo
     require_section(db, dormitory_id, table_key)
     columns = columns_for(db, dormitory_id, table_key)
     required = {
-        "inflow": {"action_check_in", "action_outflow"},
+        "inflow": INFLOW_REQUIRED_ACTIONS,
         "residents": {"action_settlement"},
     }.get(table_key, set())
     if columns and required <= {column.builtin_key for column in columns}:
@@ -529,7 +538,13 @@ def column_dependencies(
         for row in rows
         if not row.get("archived")
         and (rule := row.get("link"))
-        and column.id in (rule.get("column_id"), rule.get("date_column_id"))
+        and column.id
+        in (
+            rule.get("column_id"),
+            rule.get("date_column_id"),
+            (rule.get("stay_start") or {}).get("column_id"),
+            (rule.get("stay_end") or {}).get("column_id"),
+        )
     }
 
     return (

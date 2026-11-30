@@ -2,13 +2,17 @@
 
 from datetime import UTC, datetime
 
+import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import personnel
+from app.models.dormitory import Dormitory
+from app.models.dormitory_history import DormitoryDataEvent
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
-from app.models.personnel import EmployeeEvent
+from app.models.personnel import Employee, EmployeeEvent
 from app.models.resident import Resident
 from tests.conftest import sign_in
 from tests.test_reports import create_dormitory
@@ -97,3 +101,57 @@ def test_clear_movement_preserves_processed_rows_and_respects_hidden_parent(
     assert client.post(base + "/sections/outflow/clear").status_code == 204
     assert list(db_session.scalars(select(PersonnelInflow.id))) == [processed.id]
     assert list(db_session.scalars(select(PersonnelOutflow.id))) == [evicted.id]
+
+
+def test_clear_linked_inflow_records_history_without_reloading_employee_cards(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = sign_in(client, db_session)
+    dormitory_id = create_dormitory(client)
+    dormitory = db_session.get(Dormitory, dormitory_id)
+    assert dormitory is not None
+    dormitory.standard_clear_list = {"inflow": True}
+    employee = Employee(full_name="Иванов Иван")
+    db_session.add(employee)
+    db_session.flush()
+    size = 1001
+    rows = [
+        PersonnelInflow(dormitory_id=dormitory_id, employee_id=employee.id, full_name="Иванов Иван")
+        for _ in range(size)
+    ]
+    processed = PersonnelInflow(
+        dormitory_id=dormitory_id, employee_id=employee.id, processed_as="residents"
+    )
+    db_session.add_all([*rows, processed])
+    db_session.commit()
+    deleted_ids = {row.id for row in rows}
+
+    def unexpected_employee_scan(_db: Session) -> None:
+        pytest.fail("Очистка связанного притока загрузила весь реестр сотрудников")
+
+    monkeypatch.setattr(personnel, "root_map", unexpected_employee_scan)
+    path = f"/api/dormitories/{dormitory_id}/sections/inflow/clear"
+    assert client.post(path).status_code == 204
+    assert list(db_session.scalars(select(PersonnelInflow.id))) == [processed.id]
+    assert client.post(path).status_code == 204
+    history = list(
+        db_session.scalars(
+            select(EmployeeEvent).where(
+                EmployeeEvent.dormitory_id == dormitory_id, EmployeeEvent.kind == "deleted"
+            )
+        )
+    )
+    assert {event.source_id for event in history} == deleted_ids
+    assert len(history) == size
+    assert {event.actor_id for event in history} == {user.id}
+    assert {event.employee_id for event in history} == {employee.id}
+    assert history[0].snapshot["full_name"] == "Иванов Иван"
+    assert history[0].snapshot["source_name"] == "Приток"
+    assert (
+        db_session.scalar(
+            select(func.count())
+            .select_from(DormitoryDataEvent)
+            .where(DormitoryDataEvent.dormitory_id == dormitory_id)
+        )
+        == size
+    )

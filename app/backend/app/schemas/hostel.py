@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.schemas.table_column import ArrivalPlanReportLink, ReportLink
+from app.schemas.table_column import ArrivalPlanReportLink, ReportLink, TableKey
 
 PlaceField = Literal["residents_m", "residents_f", "paid_m", "paid_f"]
 RowKey = str
@@ -17,18 +17,31 @@ class ResidentsOccupancyLink(BaseModel):
     gender: Literal["М", "Ж", "all"]
 
 
+class StayDateSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    table_key: TableKey
+    column_id: int = Field(ge=1)
+
+
 class HostelTableLink(ReportLink):
-    count_mode: Literal["daily", "snapshot"] = "daily"
+    count_mode: Literal["daily", "snapshot", "stay"] = "daily"
     scope: Literal["dormitory", "hostel"] = "dormitory"
+    stay_start: StayDateSource | None = None
+    stay_end: StayDateSource | None = None
 
     @model_validator(mode="after")
     def check_count_mode(self) -> "HostelTableLink":
         if self.scope == "hostel" and self.table_key != "residents":
             raise ValueError("Подсчёт по хостелу доступен для таблицы «Проживающие»")
-        if self.count_mode == "snapshot" and (
+        if self.count_mode in ("snapshot", "stay") and (
             self.scope != "hostel" or self.date_column_id is not None
         ):
             raise ValueError("Для состава на дату выберите текущий хостел")
+        if self.count_mode == "stay":
+            if self.stay_start is None or self.stay_end is None:
+                raise ValueError("Выберите столбцы для даты начала и даты окончания проживания")
+        elif self.stay_start is not None or self.stay_end is not None:
+            raise ValueError("Даты начала и окончания используются для периода проживания")
         return self
 
 
