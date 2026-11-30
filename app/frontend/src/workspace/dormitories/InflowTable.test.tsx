@@ -63,7 +63,15 @@ describe('Приток', () => {
     );
     const settled = await screen.findByTestId('inflow-row-5');
     const actions = within(settled).getByRole('button', { name: 'Действия, строка 5' });
-    expect(within(actions).getByText('Заселён')).toBeInTheDocument();
+    const statusHeader = screen.getByRole<HTMLTableCellElement>('columnheader', { name: 'Статус' });
+    const actionHeader = screen.getByRole<HTMLTableCellElement>('columnheader', {
+      name: 'Действия',
+    });
+    const status = within(settled).getByRole<HTMLTableCellElement>('cell', { name: 'Заселён' });
+    expect(status.cellIndex).toBe(statusHeader.cellIndex);
+    expect(actions.closest('td')?.cellIndex).toBe(actionHeader.cellIndex);
+    expect(actionHeader.cellIndex).not.toBe(statusHeader.cellIndex);
+    expect(statusHeader).not.toHaveAttribute('data-table-sortable');
     expect(screen.queryByRole('button', { name: 'Отменить заселение' })).not.toBeInTheDocument();
     await user.click(actions);
     const menu = await screen.findByRole('group', { name: 'Действия, строка 5' });
@@ -74,7 +82,7 @@ describe('Приток', () => {
     await waitFor(() => expect(cancellation).toHaveBeenCalledWith({ preview_token: token }));
     const pending = await screen.findByTestId('inflow-row-5');
     const pendingActions = within(pending).getByRole('button', { name: 'Действия, строка 5' });
-    expect(within(pendingActions).queryByText('Заселён')).not.toBeInTheDocument();
+    expect(within(pending).getByRole('cell', { name: 'Ожидает' })).toBeInTheDocument();
     await user.click(pendingActions);
     const pendingMenu = await screen.findByRole('group', { name: 'Действия, строка 5' });
     await user.click(within(pendingMenu).getByRole('button', { name: 'Удалить' }));
@@ -156,7 +164,7 @@ describe('Приток', () => {
         personnel_number: null,
       }),
     ]);
-    expect(within(screen.getByRole('table')).getAllByRole('columnheader')).toHaveLength(9);
+    expect(within(screen.getByRole('table')).getAllByRole('columnheader')).toHaveLength(11);
     fireEvent.change(within(tableRow).getByLabelText('Дата заселения, строка 5'), {
       target: { value: '2026-10-07' },
     });

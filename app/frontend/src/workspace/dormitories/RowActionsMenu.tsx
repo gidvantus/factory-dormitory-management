@@ -6,11 +6,9 @@ import styles from './ConfigurableColumns.module.css';
 
 export function RowActionsMenu({
   label,
-  status,
   children,
 }: {
   label: string;
-  status?: string;
   children: ReactNode;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
@@ -18,7 +16,6 @@ export function RowActionsMenu({
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const id = useId();
-  const statusId = `${id}-status`;
   const visible = open && position !== undefined;
 
   function closeAndFocus(): void {
@@ -100,7 +97,6 @@ export function RowActionsMenu({
         type="button"
         className={styles.rowActionTrigger}
         aria-label={label}
-        aria-describedby={status ? statusId : undefined}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => {
@@ -115,15 +111,7 @@ export function RowActionsMenu({
           }
         }}
       >
-        <span className={styles.rowActionLabel}>
-          Действия
-          {status && (
-            <span className={styles.rowActionStatus} id={statusId}>
-              {status}
-            </span>
-          )}
-        </span>
-        <span aria-hidden="true">⌄</span>
+        Действия <span aria-hidden="true">⌄</span>
       </button>
       {open &&
         createPortal(

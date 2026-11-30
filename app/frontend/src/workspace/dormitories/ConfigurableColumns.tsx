@@ -694,7 +694,7 @@ export function ConfiguredTable({
   className: string;
   children: ReactNode;
   trailingColumns?: number;
-  trailing?: { id: string; label: string }[];
+  trailing?: { id: string; label: string; sortable?: boolean }[];
   pagedRows?: PagedTableRows;
 }): JSX.Element {
   const { columns, dormitoryId, table } = useColumns();
@@ -815,7 +815,6 @@ export function ConfiguredCells({
   readOnly = false,
   onPersonnelLinked,
   actionResult,
-  processedActions,
   extra = [],
 }: {
   fields: string[];
@@ -824,7 +823,6 @@ export function ConfiguredCells({
   readOnly?: boolean;
   onPersonnelLinked?: (id: string) => void;
   actionResult?: string | undefined;
-  processedActions?: ReactNode;
   extra?: ExtraCell[];
 }): JSX.Element {
   const context = useColumns();
@@ -833,25 +831,21 @@ export function ConfiguredCells({
   const cells = Children.toArray(children);
   const actionColumns = columns.filter((column) => !column.archived && isRowAction(column));
   const actionsReadOnly = readOnly || !!settings?.readOnly;
-  const menuItems = actionResult
-    ? actionsReadOnly
-      ? null
-      : processedActions
-    : settings &&
-      actionColumns.map((column) => (
-        <Fragment key={column.id}>
-          {actionParts(
-            cells[fields.indexOf(column.builtin_key ?? '')],
-            column,
-            actionsReadOnly,
-            true,
-          )}
-        </Fragment>
-      ));
-  const actions = menuItems ? (
-    <RowActionsMenu label={`Действия, строка ${row.id}`} status={actionResult}>
-      {menuItems}
-    </RowActionsMenu>
+  const menuItems =
+    settings && !actionResult
+      ? actionColumns.flatMap((column) =>
+          Children.toArray(
+            actionParts(
+              cells[fields.indexOf(column.builtin_key ?? '')],
+              column,
+              actionsReadOnly,
+              true,
+            ),
+          ).map((item, position) => <Fragment key={`${column.id}:${position}`}>{item}</Fragment>),
+        )
+      : [];
+  const actions = menuItems.length ? (
+    <RowActionsMenu label={`Действия, строка ${row.id}`}>{menuItems}</RowActionsMenu>
   ) : (
     actionResult && <span className={styles.rowActionResult}>{actionResult}</span>
   );

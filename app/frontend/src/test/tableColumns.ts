@@ -52,6 +52,7 @@ const fields: Record<TableKey, string[]> = {
     'shift_count',
     'action_check_in',
     'action_outflow',
+    'action_cancel_settlement',
     'action_delete',
   ],
   outflow: [
@@ -78,7 +79,9 @@ export function defaultColumns(table: TableKey): TableColumn[] {
         ? 'Запись на аванс'
         : field === 'action_settlement'
           ? 'Запись на расчёт'
-          : field,
+          : field === 'action_cancel_settlement'
+            ? 'Отменить заселение'
+            : field,
     builtin_key: field,
     table_key: table,
     kind:

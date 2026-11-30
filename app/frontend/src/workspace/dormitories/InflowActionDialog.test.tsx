@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../../api/client';
 import type { InflowActionPreview, InflowRow } from '../../api/client';
-import { mockTableFetch } from '../../test/tableColumns';
+import { defaultColumns, mockTableFetch } from '../../test/tableColumns';
 import { InflowActionDialog } from './InflowActionDialog';
 import { InflowTable } from './InflowTable';
 import { SettingsContext } from './settingsContext';
@@ -67,10 +67,16 @@ it('после заселения оставляет статус и дейст�
       processed_at: '2026-10-14T10:00:00Z',
     },
   });
-  render(<InflowTable dormitoryId="7" range={{ from: '2026-10-01', to: '2026-10-31' }} />);
+  render(
+    <SettingsContext.Provider value={{ open: vi.fn(), revision: 0, readOnly: false }}>
+      <InflowTable dormitoryId="7" range={{ from: '2026-10-01', to: '2026-10-31' }} />
+    </SettingsContext.Provider>,
+  );
   const user = userEvent.setup();
   const source = await screen.findByTestId('inflow-row-5');
-  await user.click(within(source).getByRole('button', { name: 'Заселить' }));
+  await user.click(within(source).getByRole('button', { name: 'Действия, строка 5' }));
+  const menu = await screen.findByRole('group', { name: 'Действия, строка 5' });
+  await user.click(within(menu).getByRole('button', { name: 'Заселить' }));
   const dialog = await screen.findByRole('dialog', { name: 'Заселить из притока' });
   expect(dialog).toHaveTextContent('Заселить сотрудника «Иванов Иван»?');
   expect(await within(dialog).findByText('14.10.2026')).toBeInTheDocument();
@@ -140,16 +146,26 @@ it('запрашивает причину и дату, сохраняет чер
 });
 
 it.each([
-  ['residents', 'Заселён'],
-  ['outflow', 'Выселен'],
+  ['residents', 'Заселён', false],
+  ['residents', 'Заселён', true],
+  ['outflow', 'В оттоке', false],
 ] as const)(
-  'при загрузке обработанного притока %s показывает доступные действия',
-  async (processed_as, label) => {
+  'при статусе %s (%s) учитывает архивирование действия отмены (%s)',
+  async (processed_as, label, archived) => {
     mockTableFetch((url) =>
       url.includes('/inflow?')
         ? { status: 200, body: { rows: [{ ...row, processed_as }], total: 1, page: 1 } }
         : { status: 404 },
     );
+    if (archived) {
+      vi.spyOn(api, 'tableColumns').mockResolvedValue(
+        defaultColumns('inflow').map((column) =>
+          column.builtin_key === 'action_cancel_settlement'
+            ? { ...column, archived: true }
+            : column,
+        ),
+      );
+    }
     render(
       <SettingsContext.Provider value={{ open: vi.fn(), revision: 0, readOnly: false }}>
         <InflowTable dormitoryId="7" range={{ from: '2026-10-01', to: '2026-10-31' }} />
@@ -161,7 +177,7 @@ it.each([
       within(source).queryByRole('button', { name: /Заселить|В отток|Удалить/ }),
     ).not.toBeInTheDocument();
     const actions = within(source).queryByRole('button', { name: 'Действия, строка 5' });
-    if (processed_as === 'residents') {
+    if (processed_as === 'residents' && !archived) {
       expect(actions).toBeInTheDocument();
       await userEvent.click(actions!);
       expect(screen.getByRole('button', { name: 'Отменить заселение' })).toBeInTheDocument();
