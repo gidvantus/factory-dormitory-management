@@ -15,10 +15,11 @@ from pydantic import TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import read_cache
+from app import hostel_occupancy, read_cache
 from app.arrival_plans import report_arrivals
 from app.hostel_occupancy import occupancy_by_day
 from app.hostel_resident_fields import field_key, filtered_occupancy, fingerprint
+from app.hostel_stays import StayData, validate_stay_sources
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel, HostelCell
 from app.models.report import ReportRow
@@ -134,6 +135,8 @@ def validate_rows(db: Session, dormitory_id: int, rows: list[HostelRow]) -> list
             validated = validate_link(db, dormitory_id, link)
             assert isinstance(validated, HostelTableLink)
             link = validated
+            if link.count_mode == "stay":
+                validate_stay_sources(db, dormitory_id, link)
         elif not row.archived and isinstance(link, HostelReportLink):
             validate_report_target(db, dormitory_id, link)
         normalized.append(row.model_copy(update={"link": link}))
@@ -203,6 +206,23 @@ def read_place_days(
                 filter_errors[key] = str(exc.detail)
     occupancy = occupancy_by_day(db, (selected[key] for key in tracked), days)
     filtered = filtered_occupancy(db, selected.values(), days, fields)
+    today = hostel_occupancy.occupancy_today()
+    past_days = [day for day in days if day <= today]
+
+    @lru_cache
+    def stay_data(dormitory_id: int) -> StayData:
+        return StayData(db, dormitory_id, today)
+
+    @lru_cache
+    def stay_values(
+        dormitory_id: int, config: str
+    ) -> tuple[dict[tuple[int, date], int], str | None]:
+        try:
+            link = validate_link(db, dormitory_id, HostelTableLink.model_validate_json(config))
+            assert isinstance(link, HostelTableLink)
+            return stay_data(dormitory_id).counts(link, past_days), None
+        except HTTPException as exc:
+            return {}, str(exc.detail)
 
     @lru_cache
     def records(dormitory_id: int, table: str) -> list[Record]:
@@ -306,6 +326,18 @@ def read_place_days(
                             if day < hostel.resident_fields_since and row.key in stored
                             else None
                         )
+                elif isinstance(link, HostelTableLink) and link.count_mode == "stay":
+                    if day > today:
+                        inputs[row.key] = None
+                    else:
+                        stay_counts, error = stay_values(
+                            hostel.dormitory_id, link.model_dump_json()
+                        )
+                        if error:
+                            entry.errors[row.key] = error
+                            inputs[row.key] = None
+                        else:
+                            inputs[row.key] = Decimal(stay_counts.get((hostel.id, day), 0))
                 elif link:
                     values, errors, error = source_values(
                         hostel.dormitory_id,

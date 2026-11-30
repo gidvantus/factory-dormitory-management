@@ -11,6 +11,7 @@ import type {
   ReportRow,
   SettingsColumn,
   SettingsInput,
+  StandardPeriodFilterView,
   StructureTemplate,
 } from '../../api/client';
 import { CustomTabOptionsEditor } from './CustomTabOptionsEditor';
@@ -45,10 +46,31 @@ interface Node {
   options?: CustomTabOptions;
   exchange?: ExchangeOptions;
   clearList?: boolean;
+  periodFilter?: StandardPeriodFilterView;
   dateColumnName?: string | null;
 }
 const errorText = (error: unknown): string =>
   error instanceof ApiError ? error.message : 'Не удалось выполнить действие. Попробуйте ещё раз.';
+const noPeriodFilter: StandardPeriodFilterView = {
+  source: 'none',
+  column_id: null,
+  include_undated: false,
+};
+
+function selectableDates(columns: DraftColumn[]): DraftColumn[] {
+  return columns.filter((column) => column.kind === 'date' && !column.archived);
+}
+
+function availablePeriodFilter(
+  filter: StandardPeriodFilterView,
+  columns: DraftColumn[],
+): StandardPeriodFilterView {
+  return filter.source === 'column' &&
+    filter.column_id !== null &&
+    !selectableDates(columns).some((column) => (column.id ?? -column.local) === filter.column_id)
+    ? noPeriodFilter
+    : filter;
+}
 
 export function DormitorySettingsDialog({
   dormitoryId,
@@ -112,6 +134,7 @@ export function DormitorySettingsDialog({
         custom: false,
         exchange: data.exchange_options?.[item.key] ?? {},
         clearList: data.standard_clear_list?.[item.key] ?? standardClearListDefaults[item.key],
+        periodFilter: data.standard_period_filters?.[item.key],
         reason: item.delete_block_reason,
       })),
       ...data.tabs.map((item) => ({
@@ -177,6 +200,9 @@ export function DormitorySettingsDialog({
     return chain;
   }
   const blocked = !!node && ancestors(node).some((item) => item.status !== 'active');
+  const periodColumns = tables[selected] ?? [];
+  const periodFilter =
+    node?.periodFilter && availablePeriodFilter(node.periodFilter, periodColumns);
   const columns = (tables[selected] ?? []).map((column) => {
     const id = column.id ?? -column.local;
     const linked = Object.entries(tables).flatMap(([key, list]) =>
@@ -300,6 +326,16 @@ export function DormitorySettingsDialog({
         )
         .map((item) => item.key);
       const input: SettingsInput = {
+        standard_period_filters: Object.fromEntries(
+          nodes.flatMap((item) => {
+            if (!item.periodFilter || ancestors(item).some((entry) => entry.status === 'deleted'))
+              return [];
+            const filter = availablePeriodFilter(item.periodFilter, tables[item.key] ?? []);
+            if (filter === snapshot.standard_period_filters?.[item.key]) return [];
+            const { source, column_id, include_undated } = filter;
+            return [[item.key, { source, column_id, include_undated }]];
+          }),
+        ),
         standard_clear_list: Object.fromEntries(
           nodes.flatMap((item) =>
             item.clearList !== undefined &&
@@ -339,7 +375,8 @@ export function DormitorySettingsDialog({
                 options: column.options,
                 archived: column.archived,
                 ...(!column.id &&
-                Object.values(tables).some((list) => list.some((item) => item.fill))
+                (Object.values(tables).some((list) => list.some((item) => item.fill)) ||
+                  nodes.some((item) => item.periodFilter?.column_id === -column.local))
                   ? { client_id: -column.local }
                   : {}),
                 ...(column.fill ||
@@ -687,6 +724,72 @@ export function DormitorySettingsDialog({
                         onDateColumnName={(dateColumnName) => updateNode({ dateColumnName })}
                         disabled={blocked || busy}
                       />
+                    )}
+                    {periodFilter && (
+                      <EditorSection title="Фильтр по периоду">
+                        <div className={optionStyles.selects}>
+                          <label>
+                            Столбец для фильтра по периоду
+                            <select
+                              value={
+                                periodFilter.source === 'column'
+                                  ? (periodFilter.column_id ?? 'default')
+                                  : periodFilter.source
+                              }
+                              disabled={blocked || busy}
+                              onChange={(event) => {
+                                const value = event.target.value;
+                                updateNode({
+                                  periodFilter:
+                                    value === 'none'
+                                      ? noPeriodFilter
+                                      : value === 'created'
+                                        ? { ...noPeriodFilter, source: 'created' }
+                                        : {
+                                            ...periodFilter,
+                                            source: 'column',
+                                            column_id: Number(value),
+                                          },
+                                });
+                              }}
+                            >
+                              <option value="none">Без фильтра</option>
+                              {node.key === 'archive' && (
+                                <option value="created">Дата создания записи</option>
+                              )}
+                              {periodFilter.source === 'column' &&
+                                periodFilter.column_id === null && (
+                                  <option value="default">{periodFilter.column_name}</option>
+                                )}
+                              {selectableDates(periodColumns).map((column) => (
+                                <option key={column.local} value={column.id ?? -column.local}>
+                                  {column.name.trim() || 'Новый столбец'}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                        {periodFilter.source === 'column' && periodFilter.column_id !== null && (
+                          <div className={optionStyles.checks}>
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={periodFilter.include_undated}
+                                disabled={blocked || busy}
+                                onChange={(event) =>
+                                  updateNode({
+                                    periodFilter: {
+                                      ...periodFilter,
+                                      include_undated: event.target.checked,
+                                    },
+                                  })
+                                }
+                              />
+                              Показывать записи без даты
+                            </label>
+                          </div>
+                        )}
+                      </EditorSection>
                     )}
                     {node.clearList !== undefined && (
                       <EditorSection

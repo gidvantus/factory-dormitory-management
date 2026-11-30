@@ -4,7 +4,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app import notification_rules
@@ -13,6 +13,7 @@ from app.db import get_db
 from app.models.payment import PaymentEntry
 from app.schemas.payment import PaymentKind, PaymentResponse, UpdatePaymentRequest
 from app.section_state import require_clear_list, require_section_writable
+from app.standard_period_filters import filter_period
 from app.table_data import lock_dormitory
 from app.table_pagination import Paging, TablePage, record_page
 
@@ -51,22 +52,9 @@ def list_payments(
     query = select(PaymentEntry).where(
         PaymentEntry.dormitory_id == dormitory_id, PaymentEntry.kind == kind
     )
-    if kind == "settlement":
-        if (
-            from_date is None
-            or to_date is None
-            or from_date > to_date
-            or (to_date - from_date).days > 365
-        ):
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, "Выберите период не длиннее года"
-            )
-        query = query.where(
-            or_(
-                PaymentEntry.settlement_date.is_(None),
-                PaymentEntry.settlement_date.between(from_date, to_date),
-            )
-        )
+    query = filter_period(
+        db, dormitory, kind, query, PaymentEntry, from_date, to_date, required=kind == "settlement"
+    )
     query = query.order_by(PaymentEntry.id)
     if paging.page is None:
         return list(db.scalars(query))

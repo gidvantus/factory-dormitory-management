@@ -8,6 +8,7 @@ import type { DateRange } from '../dashboard/dates';
 import { InflowEntryDialog } from './InflowEntryDialog';
 import { EmployeeNameCell } from './EmployeeNameCell';
 import { InflowActionDialog } from './InflowActionDialog';
+import { CancelSettlementDialog } from './CancelSettlementDialog';
 import { useTableSaves } from './tableColumnsContext';
 import styles from './InflowTable.module.css';
 import { DormitoryTableFrame } from './DormitoryTableFrame';
@@ -22,6 +23,7 @@ import {
 } from './ConfigurableColumns';
 
 type FieldValue = string | number | null;
+type RowAction = InflowAction | 'cancel';
 
 function InflowEntry({
   row,
@@ -32,7 +34,7 @@ function InflowEntry({
   row: InflowRow;
   dormitoryId: string;
   onDelete: (row: InflowRow) => void;
-  onAction: (row: InflowRow, action: InflowAction) => void;
+  onAction: (row: InflowRow, action: RowAction) => void;
 }): JSX.Element {
   const [draft, setDraft] = useState(row);
   const [shiftCountText, setShiftCountText] = useState(row.shift_count?.toString() ?? '');
@@ -44,8 +46,12 @@ function InflowEntry({
   const [preparing, setPreparing] = useState(false);
   const preparingRef = useRef(false);
 
-  async function prepare(action: InflowAction): Promise<void> {
-    if (preparingRef.current || row.processed_as) return;
+  async function prepare(action: RowAction): Promise<void> {
+    if (
+      preparingRef.current ||
+      (action === 'cancel' ? row.processed_as !== 'residents' : row.processed_as)
+    )
+      return;
     preparingRef.current = true;
     setPreparing(true);
     setError('');
@@ -118,6 +124,18 @@ function InflowEntry({
         row={row}
         actionResult={
           row.processed_as ? (row.processed_as === 'residents' ? 'Заселён' : 'Выселен') : undefined
+        }
+        processedActions={
+          row.processed_as === 'residents' && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--compact"
+              disabled={saving || preparing}
+              onClick={() => void prepare('cancel')}
+            >
+              Отменить заселение
+            </button>
+          )
         }
         fields={[
           'settlement_date',
@@ -250,9 +268,7 @@ function InflowContent({
     setError,
   );
   const { options: pagingOptions, setInfo } = pager;
-  const [processing, setProcessing] = useState<{ row: InflowRow; action: InflowAction } | null>(
-    null,
-  );
+  const [processing, setProcessing] = useState<{ row: InflowRow; action: RowAction } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -297,6 +313,11 @@ function InflowContent({
     }
   }
 
+  function applyRow(updated: InflowRow): void {
+    setRows((current) => current.map((row) => (row.id === updated.id ? updated : row)));
+    setProcessing(null);
+  }
+
   return (
     <DormitoryTableFrame
       className={styles.page}
@@ -330,17 +351,23 @@ function InflowContent({
         </button>
       }
     >
-      {processing && (
-        <InflowActionDialog
+      {processing?.action === 'cancel' ? (
+        <CancelSettlementDialog
           dormitoryId={dormitoryId}
           row={processing.row}
-          action={processing.action}
           onClose={() => setProcessing(null)}
-          onProcessed={(updated) => {
-            setRows((current) => current.map((row) => (row.id === updated.id ? updated : row)));
-            setProcessing(null);
-          }}
+          onCancelled={applyRow}
         />
+      ) : (
+        processing && (
+          <InflowActionDialog
+            dormitoryId={dormitoryId}
+            row={processing.row}
+            action={processing.action}
+            onClose={() => setProcessing(null)}
+            onProcessed={applyRow}
+          />
+        )
       )}
       {adding && (
         <InflowEntryDialog
@@ -386,7 +413,7 @@ function InflowContent({
             <tbody>
               {rows.map((row) => (
                 <InflowEntry
-                  key={row.id}
+                  key={`${row.id}:${row.processed_as ?? ''}`}
                   row={row}
                   dormitoryId={dormitoryId}
                   onDelete={setDeleting}

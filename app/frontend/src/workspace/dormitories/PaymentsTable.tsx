@@ -148,7 +148,7 @@ function PaymentsContent({
 }: {
   dormitoryId: string;
   kind: PaymentKind;
-  range: DateRange;
+  range?: DateRange;
 }): JSX.Element {
   const { clearList = true } = useContext(TableLayoutContext);
   const [rows, setRows] = useState<PaymentRow[]>([]);
@@ -160,8 +160,8 @@ function PaymentsContent({
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const from = kind === 'settlement' ? range.from : '';
-  const to = kind === 'settlement' ? range.to : '';
+  const from = range?.from ?? '';
+  const to = range?.to ?? '';
   const title = kind === 'advance' ? 'На аванс' : 'На расчёт';
   const [hasLoaded, setHasLoaded] = useState(false);
   const pager = useDormitoryPages(
@@ -413,7 +413,7 @@ function PaymentsContent({
 export function PaymentsTable(props: {
   dormitoryId: string;
   kind: PaymentKind;
-  range: DateRange;
+  range?: DateRange;
 }): JSX.Element {
   return (
     <TableColumnsProvider

@@ -18,6 +18,7 @@ from app.report_defaults import DEFAULT_REPORT_FORMULA, missing_report_metrics
 from app.report_templates import restore_report_colors
 from app.schemas.table_column import report_link_adapter
 from app.section_state import SECTIONS, locked_dormitory
+from app.standard_period_filters import remap_period_filter
 from app.tab_catalog import TabChoice, TabVariant, catalog, normalized_name
 from app.tab_tree import copy_columns
 from app.table_data import columns_for, ensure_columns, get_custom_tab, snapshot_link, validate_link
@@ -91,7 +92,16 @@ def initialize_structure(
             continue
         if item.dormitory_id:
             ensure_columns(db, item.dormitory_id, item.section_key)
-            copy_columns(db, item.dormitory_id, item.section_key, dorm.id, item.section_key)
+            mapping = copy_columns(
+                db, item.dormitory_id, item.section_key, dorm.id, item.section_key
+            )
+            source_dorm = db.get(Dormitory, item.dormitory_id)
+            assert source_dorm is not None
+            if config := (source_dorm.standard_period_filters or {}).get(item.section_key):
+                dorm.standard_period_filters = {
+                    **(dorm.standard_period_filters or {}),
+                    item.section_key: remap_period_filter(config, mapping),
+                }
         else:
             ensure_columns(db, dorm.id, item.section_key)
     pending = [item for item in selected if item.kind == "custom"]

@@ -529,7 +529,13 @@ def column_dependencies(
         for row in rows
         if not row.get("archived")
         and (rule := row.get("link"))
-        and column.id in (rule.get("column_id"), rule.get("date_column_id"))
+        and column.id
+        in (
+            rule.get("column_id"),
+            rule.get("date_column_id"),
+            (rule.get("stay_start") or {}).get("column_id"),
+            (rule.get("stay_end") or {}).get("column_id"),
+        )
     }
 
     return (

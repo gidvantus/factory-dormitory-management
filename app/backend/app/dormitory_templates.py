@@ -21,6 +21,7 @@ from app.report_defaults import DEFAULT_REPORT_FORMULA, legacy_report_metric, mi
 from app.report_templates import restore_report_colors
 from app.schemas.table_column import report_link_adapter
 from app.section_state import SECTIONS, locked_dormitory, section_parents, section_status
+from app.standard_period_filters import remap_period_filter
 from app.tab_tree import all_tabs
 from app.table_data import DEFAULT_COLUMNS, columns_for, ensure_columns, validate_link
 from app.table_views import TableColors, restore_table_colors, table_colors
@@ -71,6 +72,7 @@ def take_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
         "parents": section_parents(dorm),
         "exchange_options": deepcopy(dorm.exchange_options or {}),
         "standard_clear_list": dict(dorm.standard_clear_list or {}),
+        "standard_period_filters": deepcopy(dorm.standard_period_filters or {}),
         "table_colors": views,
         "tabs": [
             {
@@ -235,6 +237,11 @@ def apply_snapshot(
             db.add(col)
             db.flush()
             columns[original_id] = col.id
+    dorm.standard_period_filters = {
+        key: remap_period_filter(config, columns)
+        for key, config in data.get("standard_period_filters", {}).items()
+        if key in chosen
+    }
     for tab, _ in created:
         tab.options = mapped_options(tab, columns)
     remap_copied_fills(db, dorm.id, columns, tables)

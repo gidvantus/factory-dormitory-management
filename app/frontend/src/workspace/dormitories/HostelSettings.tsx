@@ -379,6 +379,7 @@ function HostelEditor({
                     dormitoryId={dormitoryId}
                     initial={row.link}
                     onChange={(link) => {
+                      setLinkModes((current) => ({ ...current, [row.key]: true }));
                       patchRow({ link });
                       if (link) clearPending();
                     }}

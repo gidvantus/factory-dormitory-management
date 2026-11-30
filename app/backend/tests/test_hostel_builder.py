@@ -7,14 +7,122 @@ from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import hostel_occupancy
+from app import hostel_occupancy, personnel
 from app.models.hostel import Hostel
 from app.models.personnel import EmployeeEvent
 from app.models.resident import Resident
 from tests.conftest import sign_in
+from tests.test_inflow_actions import column
 from tests.test_inflow_entry import form, payload, settle
 from tests.test_reports import create_dormitory
 from tests.test_table_exchange import filled, upload, workbook_rows
+
+
+def test_stay_uses_two_selected_columns_and_counts_through_today_after_outflow(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sign_in(client, db_session)
+    today = date(2026, 11, 30)
+    monkeypatch.setattr(hostel_occupancy, "occupancy_today", lambda: today)
+    monkeypatch.setattr(personnel, "today", lambda: today)
+    dormitory_id = create_dormitory(client)
+    base = f"/api/dormitories/{dormitory_id}"
+    month = "2026-10-01"
+    gender = next(
+        col["id"]
+        for col in client.get(f"{base}/tables/residents/columns").json()
+        if col["builtin_key"] == "gender"
+    )
+    arrival = column(client, dormitory_id, "inflow", "Начало проживания", "date")
+    departure = column(client, dormitory_id, "outflow", "Конец проживания", "date")
+    rule = {
+        "table_key": "residents",
+        "column_id": gender,
+        "value": "М",
+        "scope": "hostel",
+        "count_mode": "stay",
+        "stay_start": {"table_key": "inflow", "column_id": arrival["id"]},
+        "stay_end": {"table_key": "outflow", "column_id": departure["id"]},
+    }
+    rows = [{"key": "residents_m", "name": "Проживает М", "link": rule}]
+    hostel = client.post(f"{base}/hostels", json={"name": "Корпус", "month": month, "rows": rows})
+    assert hostel.status_code == 201, hostel.text
+    values = {"full_name": "Иванов Иван", "gender": "М", "hostel_id": hostel.json()["id"]}
+    inflow = client.post(
+        f"{base}/inflow/entries", json=payload(client, form(client, dormitory_id), values)
+    )
+    assert inflow.status_code == 201, inflow.text
+    inflow_id = inflow.json()["id"]
+    assert (
+        client.patch(
+            f"{base}/inflow/{inflow_id}", json={"settlement_date": "2026-11-15"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            f"{base}/tables/inflow/rows/{inflow_id}/cells/{arrival['id']}",
+            json={"value": "2026-11-10"},
+        ).status_code
+        == 200
+    )
+
+    query = f"{base}/hostels?from=2026-11-09&to=2026-12-01"
+
+    def counts() -> dict[str, int]:
+        response = client.get(query)
+        assert response.status_code == 200, response.text
+        return {
+            day: value
+            for month_data in response.json()["months"]
+            for day, value in month_data["hostels"][0]["values"]["residents_m"].items()
+        }
+
+    assert set(counts().values()) == {0}
+    resident_id = settle(client, dormitory_id, inflow_id)["row_id"]
+    expected = {f"2026-11-{day:02}": int(day >= 10) for day in range(9, 31)}
+    assert counts() == expected
+    url = f"{base}/residents/{resident_id}/outflow"
+    preview = client.post(url + "/preview")
+    assert preview.status_code == 200, preview.text
+    outflow = client.post(
+        url,
+        json={
+            "preview_token": preview.json()["preview_token"],
+            "confirm_loss": True,
+            "reason": "Окончание вахты",
+            "departure_date": "2026-11-24",
+        },
+    )
+    assert outflow.status_code == 201, outflow.text
+    # В выбранном столбце пока пусто, хотя стандартная дата в оттоке заполнена.
+    assert counts() == expected
+    end_cell = f"{base}/tables/outflow/rows/{outflow.json()['id']}/cells/{departure['id']}"
+    assert client.put(end_cell, json={"value": "2026-12-10"}).status_code == 200
+    assert counts() == expected
+
+    today = date(2026, 12, 11)
+    assert counts()["2026-12-01"] == 1
+    query = f"{base}/hostels?from=2026-12-09&to=2026-12-12"
+    assert counts() == {"2026-12-09": 1, "2026-12-10": 0, "2026-12-11": 0}
+
+    assert client.put(end_cell, json={"value": "2026-11-28"}).status_code == 200
+    query = f"{base}/hostels?from=2026-11-27&to=2026-11-29"
+    assert counts() == {"2026-11-27": 1, "2026-11-28": 0, "2026-11-29": 0}
+    assert client.put(end_cell, json={"value": None}).status_code == 200
+    assert counts() == {"2026-11-27": 1, "2026-11-28": 1, "2026-11-29": 1}
+
+    template = client.post(f"{base}/hostels/templates", json={"name": "По датам", "rows": rows})
+    assert template.status_code == 201, template.text
+    target_id = create_dormitory(client, "Другой корпус")
+    copied_arrival = column(client, target_id, "inflow", "Начало проживания", "date")
+    copied_departure = column(client, target_id, "outflow", "Конец проживания", "date")
+    copy = client.get(f"/api/dormitories/{target_id}/hostels/templates/{template.json()['id']}")
+    assert copy.status_code == 200, copy.text
+    assert copy.json()["warnings"] == {}
+    copied_rule = copy.json()["rows"][0]["link"]
+    assert copied_rule["stay_start"]["column_id"] == copied_arrival["id"] != arrival["id"]
+    assert copied_rule["stay_end"]["column_id"] == copied_departure["id"] != departure["id"]
 
 
 def test_layout_keeps_history_and_updates_existing_report_link(

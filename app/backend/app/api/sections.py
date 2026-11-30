@@ -19,7 +19,7 @@ from app.models.payment import PaymentEntry
 from app.models.report import ReportCell, ReportRow
 from app.models.resident import Resident
 from app.models.table_column import ArchiveEntry, TableColumn
-from app.personnel import record_changed
+from app.personnel import clear_source_rows
 from app.personnel_builder_dependencies import builder_dependencies
 from app.report_defaults import DEFAULT_REPORT_FORMULA, REPORT_METRIC_NAMES
 from app.section_state import (
@@ -213,7 +213,7 @@ def clear_section_rows(
     key: Literal["residents", "inflow", "outflow"],
     user: SubscribedUser,
     db: DbSession,
-    _dormitory: OwnDormitory,
+    dormitory: OwnDormitory,
 ) -> None:
     require_clear_list(db, dormitory_id, key)
     rows: Sequence[Resident | PersonnelInflow | PersonnelOutflow]
@@ -233,9 +233,7 @@ def clear_section_rows(
                 PersonnelOutflow.evicted_at.is_(None),
             )
         ).all()
-    for row in rows:
-        record_changed(db, row, user.id, kind="deleted", title=f"Очищен список «{SECTIONS[key]}»")
-        db.delete(row)
+    clear_source_rows(db, dormitory, key, rows, user.id)
     db.commit()
 
 

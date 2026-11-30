@@ -10,12 +10,14 @@ import type {
   TableKey,
   CustomTab,
   OutflowFields,
+  StayDateSource,
 } from '../../api/client';
 import { OutflowReasonInput } from './OutflowReasonInput';
 import styles from './ReportTable.module.css';
 import { customChain, customLabel, standardChain } from './tabStructure';
 import { PlaceLinkEditor } from './PlaceLinkEditor';
 import { EditorSection } from '../../components/EditorSection';
+import { StayDatePicker } from './StayDatePicker';
 
 interface Source {
   key: string;
@@ -45,6 +47,7 @@ const builtInSources: Source[] = [
   },
   { key: 'archive', name: 'Архив', tables: [{ key: 'archive', name: 'Архив' }] },
 ];
+const stayDateTables = new Set<TableKey>(['residents', 'inflow', 'outflow', 'archive']);
 
 export function ReportLinkEditor({
   dormitoryId,
@@ -82,6 +85,8 @@ export function ReportLinkEditor({
   const [countMode, setCountMode] = useState(
     legacy ? 'snapshot' : (initialHostel?.count_mode ?? 'daily'),
   );
+  const [stayStart, setStayStart] = useState(initialHostel?.stay_start ?? null);
+  const [stayEnd, setStayEnd] = useState(initialHostel?.stay_end ?? null);
   const [scope, setScope] = useState<'dormitory' | 'hostel'>(
     legacy ? 'hostel' : (initialHostel?.scope ?? 'dormitory'),
   );
@@ -92,6 +97,7 @@ export function ReportLinkEditor({
   const [reportError, setReportError] = useState('');
   const [reportAttempt, setReportAttempt] = useState(0);
   const snapshot = hostel && table === 'residents' && countMode === 'snapshot';
+  const stay = hostel && table === 'residents' && countMode === 'stay';
   const [legacyFilter, setLegacyFilter] = useState(legacy?.gender ?? null);
 
   const onChange = useCallback(
@@ -303,20 +309,26 @@ export function ReportLinkEditor({
     nextOperator: 'equals' | 'not_empty' = operator,
     nextMode = countMode,
     nextScope = scope,
+    dates: { start: StayDateSource | null; end: StayDateSource | null } = {
+      start: stayStart,
+      end: stayEnd,
+    },
   ): void {
     onChange(
       table &&
         nextColumn &&
-        (nextOperator === 'not_empty' || (nextValue !== '' && nextValue !== null))
+        (nextOperator === 'not_empty' || (nextValue !== '' && nextValue !== null)) &&
+        (nextMode !== 'stay' || (dates.start && dates.end))
         ? {
             table_key: table,
             column_id: nextColumn,
             operator: nextOperator,
             value: nextOperator === 'not_empty' ? null : nextValue,
-            date_column_id: nextMode === 'snapshot' ? null : nextDate,
+            date_column_id: nextMode === 'daily' ? nextDate : null,
             ...(hostel
-              ? { count_mode: nextMode, scope: nextMode === 'snapshot' ? 'hostel' : nextScope }
+              ? { count_mode: nextMode, scope: nextMode === 'daily' ? nextScope : 'hostel' }
               : {}),
+            ...(nextMode === 'stay' ? { stay_start: dates.start, stay_end: dates.end } : {}),
           }
         : null,
     );
@@ -331,6 +343,8 @@ export function ReportLinkEditor({
     setOperator('equals');
     setValue('');
     setDateId(null);
+    setStayStart(null);
+    setStayEnd(null);
     onChange(null);
   }
   const readableValue =
@@ -341,6 +355,20 @@ export function ReportLinkEditor({
           ? 'Да'
           : 'Нет'
         : String(value ?? '');
+  const dateTables = stay
+    ? sources.flatMap((item) =>
+        item.tables.filter(
+          ({ key }) =>
+            stayDateTables.has(key) ||
+            tabs.some(
+              (tab) =>
+                tab.table_key === key &&
+                tab.kind !== 'archive' &&
+                tab.options?.data_source !== 'arrival_plan',
+            ),
+        ),
+      )
+    : [];
   return (
     <fieldset disabled={disabled} className={styles.linkFields}>
       <legend>Связь с таблицей</legend>
@@ -474,7 +502,7 @@ export function ReportLinkEditor({
                 <select
                   value={countMode}
                   onChange={(event) => {
-                    const next = event.target.value as 'snapshot' | 'daily';
+                    const next = event.target.value as 'snapshot' | 'daily' | 'stay';
                     setCountMode(next);
                     setLegacyFilter(null);
                     setColumnId(selectedColumnId);
@@ -482,6 +510,7 @@ export function ReportLinkEditor({
                   }}
                 >
                   <option value="snapshot">Состав на дату</option>
+                  <option value="stay">Проживание между датами</option>
                   <option value="daily">Записи за день</option>
                 </select>
               </label>
@@ -489,7 +518,7 @@ export function ReportLinkEditor({
                 <p className={styles.formulaHelp}>
                   Текущий хостел. Сегодня — текущий состав, за прошедшие дни — состав на конец дня.
                 </p>
-              ) : (
+              ) : !stay ? (
                 <label className={styles.field}>
                   Где считать
                   <select
@@ -504,7 +533,7 @@ export function ReportLinkEditor({
                     <option value="dormitory">Всё общежитие</option>
                   </select>
                 </label>
-              )}
+              ) : null}
             </>
           )}
           <EditorSection
@@ -629,7 +658,41 @@ export function ReportLinkEditor({
               </>
             )}
           </EditorSection>
-          {column && !snapshot && (
+          {stay && (
+            <EditorSection title="Даты проживания">
+              <StayDatePicker
+                dormitoryId={dormitoryId}
+                label="начала"
+                tables={dateTables}
+                source={stayStart}
+                onChange={(start) => {
+                  setStayStart(start);
+                  emit(selectedColumnId, value, dateId, operator, countMode, scope, {
+                    start,
+                    end: stayEnd,
+                  });
+                }}
+              />
+              <StayDatePicker
+                dormitoryId={dormitoryId}
+                label="окончания"
+                tables={dateTables}
+                source={stayEnd}
+                onChange={(end) => {
+                  setStayEnd(end);
+                  emit(selectedColumnId, value, dateId, operator, countMode, scope, {
+                    start: stayStart,
+                    end,
+                  });
+                }}
+              />
+              <p className={styles.formulaHelp}>
+                Считаются дни с даты начала до дня перед выездом. При пустой или будущей дате
+                окончания подсчёт идёт по сегодня включительно.
+              </p>
+            </EditorSection>
+          )}
+          {column && !snapshot && !stay && (
             <EditorSection
               title="По какой дате считать"
               description="Выберите дату события или используйте дату создания записи."

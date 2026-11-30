@@ -50,7 +50,7 @@ const plan: InflowActionPreview = {
   settlement_date: row.settlement_date,
 };
 
-it('заселяет и оставляет строку притока с заблокированными действиями', async () => {
+it('после заселения оставляет статус и действие отмены', async () => {
   mockTableFetch((url) =>
     url.includes('/inflow?')
       ? { status: 200, body: { rows: [row], total: 1, page: 1 } }
@@ -80,10 +80,12 @@ it('заселяет и оставляет строку притока с заб
   await user.click(within(dialog).getByRole('button', { name: 'Подтвердить' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(process).toHaveBeenCalledWith('7', 5, 'settle', plan.preview_token, {});
-  expect(source).toHaveTextContent('Заселён');
-  expect(within(source).queryByRole('button', { name: 'Заселить' })).not.toBeInTheDocument();
-  expect(within(source).queryByRole('button', { name: 'В отток' })).not.toBeInTheDocument();
-  expect(within(source).queryByRole('button', { name: 'Удалить' })).not.toBeInTheDocument();
+  const settled = screen.getByTestId('inflow-row-5');
+  expect(settled).toHaveTextContent('Заселён');
+  expect(within(settled).getByRole('button', { name: 'Действия, строка 5' })).toBeInTheDocument();
+  expect(within(settled).queryByRole('button', { name: 'Заселить' })).not.toBeInTheDocument();
+  expect(within(settled).queryByRole('button', { name: 'В отток' })).not.toBeInTheDocument();
+  expect(within(settled).queryByRole('button', { name: 'Удалить' })).not.toBeInTheDocument();
 });
 
 it('запрашивает причину и дату, сохраняет черновик после ошибки и обновляет изменённый снимок', async () => {
@@ -141,7 +143,7 @@ it.each([
   ['residents', 'Заселён'],
   ['outflow', 'Выселен'],
 ] as const)(
-  'при загрузке обработанного притока %s показывает только результат',
+  'при загрузке обработанного притока %s показывает доступные действия',
   async (processed_as, label) => {
     mockTableFetch((url) =>
       url.includes('/inflow?')
@@ -156,8 +158,16 @@ it.each([
     const source = await screen.findByTestId('inflow-row-5');
     expect(source).toHaveTextContent(label);
     expect(
-      within(source).queryByRole('button', { name: /Действия|Заселить|В отток|Удалить/ }),
+      within(source).queryByRole('button', { name: /Заселить|В отток|Удалить/ }),
     ).not.toBeInTheDocument();
+    const actions = within(source).queryByRole('button', { name: 'Действия, строка 5' });
+    if (processed_as === 'residents') {
+      expect(actions).toBeInTheDocument();
+      await userEvent.click(actions!);
+      expect(screen.getByRole('button', { name: 'Отменить заселение' })).toBeInTheDocument();
+    } else {
+      expect(actions).not.toBeInTheDocument();
+    }
   },
 );
 

@@ -22,7 +22,6 @@ import { ReportReadiness } from './ReportReadiness';
 import { TableExchange } from './TableExchange';
 import { DormitoryTableFrame } from './DormitoryTableFrame';
 import { TableLayoutContext } from './tableLayoutContext';
-
 import {
   standardTabs as sections,
   standardClearListDefaults,
@@ -31,6 +30,13 @@ import {
   standardPath,
   customChain,
 } from './tabStructure';
+
+const defaultPeriodColumns: Record<string, string> = {
+  inflow: 'Дата заселения',
+  outflow: 'Дата выезда',
+  settlement: 'Дата расчёта',
+  archive: 'Дата создания записи',
+};
 
 export function DormitoryDetails(): JSX.Element {
   const navigate = useNavigate();
@@ -175,7 +181,22 @@ export function DormitoryDetails(): JSX.Element {
       to: `${placesMonth}-${new Date(Date.UTC(year, month, 0)).getUTCDate()}`,
     };
   }, [placesMonth]);
-  const periodMode = primaryPath === 'custom' ? customPeriodMode : 'range';
+  const standardPeriod = standardKey ? dormitory?.period_filters?.[standardKey] : undefined;
+  const periodColumn = standardPeriod
+    ? standardPeriod.source === 'created'
+      ? 'Дата создания записи'
+      : standardPeriod.column_name
+    : defaultPeriodColumns[standardKey ?? ''];
+  const standardPeriodEnabled = standardPeriod ? standardPeriod.source !== 'none' : !!periodColumn;
+  const periodMode =
+    primaryPath === 'custom'
+      ? customPeriodMode
+      : section?.path === 'report' || standardPeriodEnabled
+        ? 'range'
+        : 'none';
+  const periodFilterKey = standardPeriod
+    ? `${standardPeriod.source}:${standardPeriod.column_id}:${standardPeriod.include_undated}`
+    : '';
   const periodRange = useMemo(() => {
     if (periodMode !== 'month') return range;
     const prefix = range.from.slice(0, 7);
@@ -199,6 +220,9 @@ export function DormitoryDetails(): JSX.Element {
         mode={periodMode}
         range={periodRange}
         onChange={changePeriod}
+        caption={
+          primaryPath !== 'custom' && periodColumn ? `Период по полю «${periodColumn}»` : undefined
+        }
       />
     ) : null;
   const exchange =
@@ -427,7 +451,10 @@ export function DormitoryDetails(): JSX.Element {
               <TableLayoutContext.Provider
                 value={{ exchange, period, readOnly: standardReadOnly, clearList }}
               >
-                <div key={dataRevision} className={styles.sectionContent}>
+                <div
+                  key={`${dataRevision}:${primaryPath === 'custom' ? '' : periodFilterKey}`}
+                  className={styles.sectionContent}
+                >
                   {primaryPath === 'custom' ? (
                     tabsLoading ? (
                       <p role="status">Загружаем вкладку…</p>
@@ -473,7 +500,10 @@ export function DormitoryDetails(): JSX.Element {
                       onMonthChange={setPlacesMonth}
                     />
                   ) : sectionFound && section.path === 'residents' ? (
-                    <ResidentsTable dormitoryId={dormitoryId} />
+                    <ResidentsTable
+                      dormitoryId={dormitoryId}
+                      range={standardPeriodEnabled ? range : undefined}
+                    />
                   ) : sectionFound && standardKey === 'inflow' ? (
                     <InflowTable dormitoryId={dormitoryId} range={range} />
                   ) : sectionFound && standardKey === 'outflow' ? (
@@ -483,7 +513,9 @@ export function DormitoryDetails(): JSX.Element {
                     <PaymentsTable
                       dormitoryId={dormitoryId}
                       kind={standardKey as 'advance' | 'settlement'}
-                      range={range}
+                      range={
+                        standardKey === 'settlement' || standardPeriodEnabled ? range : undefined
+                      }
                     />
                   ) : sectionFound && section.path === 'archive' ? (
                     <ArchiveTable dormitoryId={dormitoryId} range={range} />
@@ -527,6 +559,7 @@ export function DormitoryDetails(): JSX.Element {
                         ...current,
                         exchange_options: data.exchange_options,
                         standard_clear_list: data.standard_clear_list,
+                        period_filters: data.standard_period_filters,
                         section_states: Object.fromEntries(
                           data.sections.map((item) => [item.key, item.status]),
                         ),

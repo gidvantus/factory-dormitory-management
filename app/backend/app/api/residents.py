@@ -47,6 +47,7 @@ from app.schemas.resident_transfer import (
     TransferResidentRequest,
 )
 from app.section_state import require_section_writable
+from app.standard_period_filters import filter_period
 from app.table_data import columns_for, lock_dormitory, validate_resident_gender
 from app.table_pagination import Paging, record_page
 
@@ -102,12 +103,15 @@ def list_residents(
     month: Annotated[date, Query()],
     dormitory: OwnDormitory,
     paging: Paging,
+    from_date: Annotated[date | None, Query(alias="from")] = None,
+    to_date: Annotated[date | None, Query(alias="to")] = None,
 ) -> ResidentsResponse | ResidentsPage:
     if month.day != 1:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Укажите первый день месяца")
     query = (
         select(Resident).where(Resident.dormitory_id == dormitory_id).order_by(Resident.id.desc())
     )
+    query = filter_period(db, dormitory, "residents", query, Resident, from_date, to_date)
     selected = None
     if paging.page is None:
         residents = db.scalars(query).all()

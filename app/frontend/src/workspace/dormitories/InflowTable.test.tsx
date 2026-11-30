@@ -6,6 +6,7 @@ import type { InflowRow } from '../../api/client';
 import type { IdentityChoice } from '../../api/personnel';
 import { mockTableFetch as mockFetch } from '../../test/tableColumns';
 import { InflowTable } from './InflowTable';
+import { SettingsContext } from './settingsContext';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -20,6 +21,68 @@ const blank: InflowRow = {
 };
 
 describe('Приток', () => {
+  it('показывает отмену заселения и последующее удаление в обычном меню действий', async () => {
+    let row: InflowRow | null = {
+      ...blank,
+      full_name: 'Иванов Иван',
+      processed_as: 'residents',
+      processed_row_id: 15,
+    };
+    const cancellation = vi.fn();
+    const token = 'a'.repeat(64);
+    mockFetch((url, init) => {
+      if (url.includes('/api/dormitories/7/inflow?') && !init?.method)
+        return { status: 200, body: { rows: row ? [row] : [], total: row ? 1 : 0, page: 1 } };
+      if (url.endsWith('/inflow/5/settlement/cancel/preview'))
+        return {
+          status: 200,
+          body: {
+            preview_token: token,
+            deletes: [
+              { dormitory_name: 'Северное', table: 'residents', count: 1 },
+              { dormitory_name: 'Северное', table: 'advance', count: 1 },
+            ],
+          },
+        };
+      if (url.endsWith('/inflow/5/settlement/cancel')) {
+        cancellation(JSON.parse(String(init?.body)));
+        row = { ...blank, full_name: 'Иванов Иван', processed_as: null };
+        return { status: 200, body: row };
+      }
+      if (url.endsWith('/inflow/5') && init?.method === 'DELETE') {
+        row = null;
+        return { status: 204 };
+      }
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+    render(
+      <SettingsContext.Provider value={{ open: vi.fn(), revision: 0, readOnly: false }}>
+        <InflowTable dormitoryId="7" range={{ from: '2026-10-01', to: '2026-10-31' }} />
+      </SettingsContext.Provider>,
+    );
+    const settled = await screen.findByTestId('inflow-row-5');
+    const actions = within(settled).getByRole('button', { name: 'Действия, строка 5' });
+    expect(within(actions).getByText('Заселён')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Отменить заселение' })).not.toBeInTheDocument();
+    await user.click(actions);
+    const menu = await screen.findByRole('group', { name: 'Действия, строка 5' });
+    await user.click(within(menu).getByRole('button', { name: 'Отменить заселение' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Отменить заселение?' });
+    expect(await within(dialog).findByText('На аванс (Северное) — 1')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Отменить заселение' }));
+    await waitFor(() => expect(cancellation).toHaveBeenCalledWith({ preview_token: token }));
+    const pending = await screen.findByTestId('inflow-row-5');
+    const pendingActions = within(pending).getByRole('button', { name: 'Действия, строка 5' });
+    expect(within(pendingActions).queryByText('Заселён')).not.toBeInTheDocument();
+    await user.click(pendingActions);
+    const pendingMenu = await screen.findByRole('group', { name: 'Действия, строка 5' });
+    await user.click(within(pendingMenu).getByRole('button', { name: 'Удалить' }));
+    const remove = await screen.findByRole('dialog', { name: 'Удалить строку притока?' });
+    await user.click(within(remove).getByRole('button', { name: 'Удалить строку' }));
+    await waitFor(() => expect(screen.queryByTestId('inflow-row-5')).not.toBeInTheDocument());
+  });
+
   it('создаёт строку по полям проживающих, сохраняет поля и использует верхний период', async () => {
     let row: InflowRow | null = null;
     const created: IdentityChoice[] = [];
