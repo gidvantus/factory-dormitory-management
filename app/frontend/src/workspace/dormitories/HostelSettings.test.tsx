@@ -60,6 +60,84 @@ it('выбирает пол и пользовательский вариант �
   );
 });
 
+it('сохраняет выбранное значение из проживающих вместе с двумя источниками дат', async () => {
+  mockFetch((url) => {
+    if (url.endsWith('/tables/residents/columns'))
+      return {
+        status: 200,
+        body: [
+          {
+            id: 42,
+            name: 'Пол',
+            kind: 'select',
+            archived: false,
+            options: [{ id: 'М', label: 'М', archived: false }],
+          },
+        ],
+      };
+    if (url.endsWith('/tables/inflow/columns'))
+      return {
+        status: 200,
+        body: [
+          { id: 60, name: 'Дата заселения', kind: 'date', archived: false },
+          { id: 61, name: 'Фактический заезд', kind: 'date', archived: false },
+          { id: 62, name: 'Старая дата', kind: 'date', archived: true },
+          { id: 63, name: 'Примечание', kind: 'text', archived: false },
+        ],
+      };
+    if (url.endsWith('/tables/outflow/columns'))
+      return {
+        status: 200,
+        body: [{ id: 75, name: 'Дата выезда', kind: 'date', archived: false }],
+      };
+    return { status: 200, body: [] };
+  });
+  const change = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <ReportLinkEditor
+      dormitoryId="7"
+      hostel
+      disabled={false}
+      initial={{
+        table_key: 'residents',
+        column_id: 42,
+        operator: 'equals',
+        value: 'М',
+        date_column_id: null,
+        count_mode: 'snapshot',
+        scope: 'hostel',
+      }}
+      onChange={change}
+    />,
+  );
+  await user.selectOptions(await screen.findByLabelText('Что считать за день'), 'stay');
+  expect(change).toHaveBeenLastCalledWith(null);
+  await user.selectOptions(screen.getByLabelText('Таблица даты начала'), 'inflow');
+  const from = await screen.findByLabelText('Столбец даты начала');
+  expect(await within(from).findByRole('option', { name: 'Дата заселения' })).toBeInTheDocument();
+  expect(
+    within(from)
+      .getAllByRole('option')
+      .map((option) => option.textContent),
+  ).toEqual(['Выберите столбец', 'Дата заселения', 'Фактический заезд']);
+  await user.selectOptions(from, '61');
+  await user.selectOptions(screen.getByLabelText('Таблица даты окончания'), 'outflow');
+  await screen.findByRole('option', { name: 'Дата выезда' });
+  await user.selectOptions(screen.getByLabelText('Столбец даты окончания'), '75');
+  expect(change).toHaveBeenLastCalledWith({
+    table_key: 'residents',
+    column_id: 42,
+    operator: 'equals',
+    value: 'М',
+    date_column_id: null,
+    count_mode: 'stay',
+    scope: 'hostel',
+    stay_start: { table_key: 'inflow', column_id: 61 },
+    stay_end: { table_key: 'outflow', column_id: 75 },
+  });
+});
+
 it('открывает редактор хостелов в настройках и обновляет рабочую таблицу после сохранения', async () => {
   const initial: HostelRow[] = [
     { key: 'paid_m', name: 'Оплачено мест М', formula: null, link: null, archived: false },

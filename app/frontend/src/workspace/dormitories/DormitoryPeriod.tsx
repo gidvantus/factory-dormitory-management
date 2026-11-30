@@ -8,6 +8,7 @@ export function DormitoryPeriod({
   range,
   onChange,
   label = 'Период общежития',
+  caption,
   limitToYear = true,
   resetRange,
 }: {
@@ -15,6 +16,7 @@ export function DormitoryPeriod({
   range: DateRange;
   onChange: (range: DateRange) => Promise<void> | void;
   label?: string;
+  caption?: string;
   limitToYear?: boolean;
   resetRange?: DateRange;
 }): JSX.Element {
@@ -67,6 +69,7 @@ export function DormitoryPeriod({
         void apply(draft);
       }}
     >
+      {caption && <span className={styles.periodCaption}>{caption}</span>}
       <div className={styles.periodFields}>
         {mode === 'month' ? (
           <>

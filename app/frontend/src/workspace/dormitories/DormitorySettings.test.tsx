@@ -88,8 +88,31 @@ it('показывает сохранённое соответствие и по
   expect(await screen.findByText('Соответствия сохранены.')).toBeInTheDocument();
 });
 
-it('собирает несколько столбцов и порядок в один запрос, показывает зависимости до удаления', async () => {
+it('сохраняет новый столбец даты вместе с настройкой фильтра и показывает зависимости', async () => {
   const data = snapshot();
+  const firstColumn = data.tables.residents[0];
+  data.tables.residents.push(
+    {
+      ...firstColumn,
+      id: 11,
+      builtin_key: 'shift_start',
+      name: 'Начало вахты',
+      kind: 'date',
+      used_by: [],
+    },
+    {
+      ...firstColumn,
+      id: 12,
+      builtin_key: null,
+      name: 'Дата в архиве',
+      kind: 'date',
+      archived: true,
+      used_by: [],
+    },
+  );
+  data.standard_period_filters = {
+    residents: { source: 'none', column_id: null, include_undated: false },
+  };
   vi.spyOn(api, 'dormitorySettings').mockResolvedValue(data);
   const save = vi
     .spyOn(api, 'saveDormitorySettings')
@@ -105,29 +128,42 @@ it('собирает несколько столбцов и порядок в о
   );
   const user = userEvent.setup();
   await screen.findByLabelText('Название столбца 1');
+  const period = screen.getByLabelText('Столбец для фильтра по периоду');
+  expect(
+    within(period)
+      .getAllByRole('option')
+      .map((option) => option.textContent),
+  ).toEqual(['Без фильтра', 'Начало вахты']);
   expect(screen.getByRole('button', { name: 'Удалить пустую вкладку' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Убрать' })).toBeDisabled();
+  expect(screen.getByTitle('Используется в связях: Проживает')).toBeDisabled();
   expect(screen.getByText(/Используется в отчёте: Проживает/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '+ Добавить столбец' }));
-  await user.type(screen.getByLabelText('Название столбца 2'), 'Причина');
-  await user.selectOptions(screen.getByLabelText('Формат столбца 2'), 'select');
-  await user.type(screen.getByLabelText('Вариант 1 столбца 2'), 'Сбежал');
+  await user.type(screen.getByLabelText('Название столбца 3'), 'Причина');
+  await user.selectOptions(screen.getByLabelText('Формат столбца 3'), 'select');
+  await user.type(screen.getByLabelText('Вариант 1 столбца 3'), 'Сбежал');
   await user.click(screen.getByRole('button', { name: '+ Добавить столбец' }));
-  await user.type(screen.getByLabelText('Название столбца 3'), 'Дата');
-  await user.selectOptions(screen.getByLabelText('Формат столбца 3'), 'date');
+  await user.type(screen.getByLabelText('Название столбца 4'), 'Дата');
+  await user.selectOptions(screen.getByLabelText('Формат столбца 4'), 'date');
   await user.click(screen.getByRole('button', { name: 'Выше: Дата' }));
+  await user.selectOptions(period, within(period).getByRole('option', { name: 'Дата' }));
+  await user.click(screen.getByLabelText('Показывать записи без даты'));
   expect(save).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
   await waitFor(() => expect(changed).toHaveBeenCalled());
   expect(save).toHaveBeenCalledTimes(1);
-  expect(
-    save.mock.calls[0][1].tables[0].columns.map((column) => [column.name, column.kind]),
-  ).toEqual([
+  const input = save.mock.calls[0][1];
+  const active = input.tables[0].columns.filter((column) => !column.archived);
+  expect(active.map((column) => [column.name, column.kind])).toEqual([
     ['ФИО', 'text'],
+    ['Начало вахты', 'date'],
     ['Дата', 'date'],
     ['Причина', 'select'],
   ]);
-  expect(save.mock.calls[0][1].tables[0].columns[2].options[0].label).toBe('Сбежал');
+  expect(active[3].options[0].label).toBe('Сбежал');
+  expect(active[2].client_id).toBeLessThan(0);
+  expect(input.standard_period_filters).toEqual({
+    residents: { source: 'column', column_id: active[2].client_id, include_undated: true },
+  });
 });
 
 it('настраивает связь пользовательской таблицы в её параметрах, сохраняя правильный ID вкладки', async () => {

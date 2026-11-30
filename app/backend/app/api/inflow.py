@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import notification_rules
@@ -20,6 +20,7 @@ from app.db import get_db
 from app.hostel_resident_fields import set_occupancy_day
 from app.inflow_actions import InflowAction, prepare_inflow_action
 from app.inflow_entry import copy_entry_to_inflow, entry_form, resident_data
+from app.inflow_settlement_cancellation import cancel_settlement, prepare_cancellation
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
 from app.models.resident import Resident
@@ -40,10 +41,13 @@ from app.schemas.inflow import (
     InflowEntryForm,
     InflowEntryRequest,
     InflowResponse,
+    SettlementCancellationPreview,
+    SettlementCancellationRequest,
     UpdateInflowRequest,
 )
 from app.schemas.resident import UpdateResidentRequest
 from app.section_state import require_section_writable
+from app.standard_period_filters import filter_period
 from app.table_data import ensure_columns, lock_dormitory
 from app.table_pagination import Paging, TablePage, record_page
 
@@ -64,6 +68,29 @@ def get_inflow(db: Session, dormitory_id: int, row_id: int) -> PersonnelInflow:
     return row
 
 
+@router.post("/{row_id}/settlement/cancel/preview", response_model=SettlementCancellationPreview)
+def preview_settlement_cancellation(
+    row_id: InflowId, _user: SubscribedUser, db: DbSession, dormitory: OwnDormitory
+) -> SettlementCancellationPreview:
+    plan = prepare_cancellation(db, dormitory, row_id)
+    db.commit()
+    return plan.preview
+
+
+@router.post("/{row_id}/settlement/cancel", response_model=InflowResponse)
+def cancel_inflow_settlement(
+    row_id: InflowId,
+    payload: SettlementCancellationRequest,
+    user: SubscribedUser,
+    db: DbSession,
+    dormitory: OwnDormitory,
+) -> PersonnelInflow:
+    plan = prepare_cancellation(db, dormitory, row_id)
+    cancel_settlement(db, plan, payload.preview_token, user.id)
+    db.commit()
+    return plan.inflow
+
+
 @router.get(
     "", response_model=list[InflowResponse] | TablePage[InflowResponse], summary="Приток за период"
 )
@@ -76,19 +103,12 @@ def list_inflow(
     dormitory: OwnDormitory,
     paging: Paging,
 ) -> list[PersonnelInflow] | TablePage[InflowResponse]:
-    if from_date > to_date or (to_date - from_date).days > 365:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Выберите период не длиннее года")
     query = (
         select(PersonnelInflow)
-        .where(
-            PersonnelInflow.dormitory_id == dormitory_id,
-            or_(
-                PersonnelInflow.settlement_date.is_(None),
-                PersonnelInflow.settlement_date.between(from_date, to_date),
-            ),
-        )
+        .where(PersonnelInflow.dormitory_id == dormitory_id)
         .order_by(PersonnelInflow.id.desc())
     )
+    query = filter_period(db, dormitory, "inflow", query, PersonnelInflow, from_date, to_date)
     if paging.page is None:
         return list(db.scalars(query))
     return record_page(

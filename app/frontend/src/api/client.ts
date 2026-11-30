@@ -101,6 +101,7 @@ export interface Dormitory {
   section_parents?: Record<string, string | null>;
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
+  period_filters?: Record<string, StandardPeriodFilterView>;
   created_at: string;
 }
 
@@ -574,9 +575,16 @@ export interface DormitoryReport {
 
 export type PlaceField = 'residents_m' | 'residents_f' | 'paid_m' | 'paid_f';
 
+export interface StayDateSource {
+  table_key: TableKey;
+  column_id: number;
+}
+
 export interface HostelTableLink extends ReportTableLink {
-  count_mode?: 'daily' | 'snapshot';
+  count_mode?: 'daily' | 'snapshot' | 'stay';
   scope?: 'dormitory' | 'hostel';
+  stay_start?: StayDateSource | null;
+  stay_end?: StayDateSource | null;
 }
 
 export type HostelLink =
@@ -763,6 +771,15 @@ export interface InflowActionResponse {
   inflow: InflowRow;
   destination: 'residents' | 'outflow';
   row_id: number;
+}
+
+export interface SettlementCancellationPreview {
+  preview_token: string;
+  deletes: {
+    dormitory_name: string;
+    table: 'residents' | 'advance' | 'settlement';
+    count: number;
+  }[];
 }
 
 export interface OutflowRow {
@@ -1154,9 +1171,18 @@ export interface TabCatalogItem {
 export interface SettingsColumn extends TableColumn {
   used_by: string[];
 }
+export interface StandardPeriodFilter {
+  source: 'none' | 'created' | 'column';
+  column_id: number | null;
+  include_undated: boolean;
+}
+export interface StandardPeriodFilterView extends StandardPeriodFilter {
+  column_name?: string | null;
+}
 export interface DormitorySettings {
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
+  standard_period_filters?: Record<string, StandardPeriodFilterView>;
   revision: string;
   tables: Record<string, SettingsColumn[]>;
   tabs: CustomTab[];
@@ -1166,6 +1192,7 @@ export interface DormitorySettings {
 export interface SettingsInput {
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
+  standard_period_filters?: Record<string, StandardPeriodFilter>;
   revision: string;
   tables: { key: string; columns: (ColumnInput & { id?: number; archived: boolean })[] }[];
   tabs: {
@@ -2036,8 +2063,9 @@ export const api = {
     month: string,
     signal?: AbortSignal,
     paging?: TablePageOptions,
+    range?: { from: string; to: string },
   ): Promise<ResidentsResponse & { total?: number; page?: number }> {
-    const query = tableQuery({ month: `${month}-01` }, paging);
+    const query = tableQuery({ month: `${month}-01`, ...range }, paging);
     return request(`/dormitories/${encodeURIComponent(id)}/residents${query}`, {
       signal,
     });
@@ -2257,6 +2285,25 @@ export const api = {
       method: 'DELETE',
     });
   },
+  previewSettlementCancellation(
+    id: string,
+    rowId: number,
+    signal?: AbortSignal,
+  ): Promise<SettlementCancellationPreview> {
+    return request(
+      `/dormitories/${encodeURIComponent(id)}/inflow/${rowId}/settlement/cancel/preview`,
+      {
+        method: 'POST',
+        signal,
+      },
+    );
+  },
+  cancelInflowSettlement(id: string, rowId: number, previewToken: string): Promise<InflowRow> {
+    return request(`/dormitories/${encodeURIComponent(id)}/inflow/${rowId}/settlement/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ preview_token: previewToken }),
+    });
+  },
 
   outflow(
     id: string,
@@ -2321,7 +2368,7 @@ export const api = {
     signal?: AbortSignal,
     paging?: TablePageOptions,
   ): Promise<TablePage<PaymentRow> | PaymentRow[]> {
-    const query = tableQuery(kind === 'settlement' ? { from, to } : {}, paging);
+    const query = tableQuery(from && to ? { from, to } : {}, paging);
     return request(`/dormitories/${encodeURIComponent(id)}/payments/${kind}${query}`, {
       signal,
     });

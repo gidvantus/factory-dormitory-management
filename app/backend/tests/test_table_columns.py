@@ -64,6 +64,54 @@ def test_residents_settlement_action_updates_existing_columns_once(
     )["archived"]
 
 
+def test_cancel_settlement_action_can_be_configured_for_an_existing_inflow(
+    client: TestClient, db_session: Session
+) -> None:
+    dorm, base = setup_table(client, db_session, "inflow")
+    columns = client.get(f"{base}/columns").json()
+    original = next(col for col in columns if col["builtin_key"] == "action_cancel_settlement")
+    stored = db_session.get(TableColumn, original["id"])
+    assert stored is not None
+    db_session.delete(stored)
+    db_session.commit()
+
+    active = client.get(f"{base}/columns").json()
+    settings_url = f"/api/dormitories/{dorm}/settings"
+    snapshot = client.get(settings_url).json()
+    inflow = snapshot["tables"]["inflow"]
+    action = next(col for col in inflow if col["builtin_key"] == "action_cancel_settlement")
+    assert action["name"] == "Отменить заселение" and action["kind"] == "action"
+    assert action["id"] == next(
+        col["id"] for col in active if col["builtin_key"] == "action_cancel_settlement"
+    )
+    assert {col["id"] for col in columns if col["id"] != original["id"]} <= {
+        col["id"] for col in inflow
+    }
+
+    fields = ("id", "name", "kind", "options", "archived")
+    action["archived"] = True
+    update = client.put(
+        settings_url,
+        json={
+            "revision": snapshot["revision"],
+            "tables": [
+                {
+                    "key": "inflow",
+                    "columns": [{field: col[field] for field in fields} for col in inflow],
+                }
+            ],
+        },
+    )
+    assert update.status_code == 200, update.text
+    archived = next(
+        col for col in client.get(f"{base}/columns").json() if col["id"] == action["id"]
+    )
+    assert archived["archived"]
+    restored = client.post(f"{base}/columns/{action['id']}/restore")
+    assert restored.status_code == 200, restored.text
+    assert not restored.json()["archived"]
+
+
 def test_rename_archive_restore_keeps_values_and_ids(
     client: TestClient, db_session: Session
 ) -> None:

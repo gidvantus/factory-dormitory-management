@@ -8,6 +8,7 @@ import type { DateRange } from '../dashboard/dates';
 import { InflowEntryDialog } from './InflowEntryDialog';
 import { EmployeeNameCell } from './EmployeeNameCell';
 import { InflowActionDialog } from './InflowActionDialog';
+import { CancelSettlementDialog } from './CancelSettlementDialog';
 import { useTableSaves } from './tableColumnsContext';
 import styles from './InflowTable.module.css';
 import { DormitoryTableFrame } from './DormitoryTableFrame';
@@ -22,6 +23,8 @@ import {
 } from './ConfigurableColumns';
 
 type FieldValue = string | number | null;
+type RowAction = InflowAction | 'cancel';
+const statusColumn = { id: 'inflow-status', label: 'Статус', sortable: false };
 
 function InflowEntry({
   row,
@@ -32,7 +35,7 @@ function InflowEntry({
   row: InflowRow;
   dormitoryId: string;
   onDelete: (row: InflowRow) => void;
-  onAction: (row: InflowRow, action: InflowAction) => void;
+  onAction: (row: InflowRow, action: RowAction) => void;
 }): JSX.Element {
   const [draft, setDraft] = useState(row);
   const [shiftCountText, setShiftCountText] = useState(row.shift_count?.toString() ?? '');
@@ -44,8 +47,12 @@ function InflowEntry({
   const [preparing, setPreparing] = useState(false);
   const preparingRef = useRef(false);
 
-  async function prepare(action: InflowAction): Promise<void> {
-    if (preparingRef.current || row.processed_as) return;
+  async function prepare(action: RowAction): Promise<void> {
+    if (
+      preparingRef.current ||
+      (action === 'cancel' ? row.processed_as !== 'residents' : row.processed_as)
+    )
+      return;
     preparingRef.current = true;
     setPreparing(true);
     setError('');
@@ -116,9 +123,20 @@ function InflowEntry({
     <tr data-testid={`inflow-row-${row.id}`}>
       <ConfiguredCells
         row={row}
-        actionResult={
-          row.processed_as ? (row.processed_as === 'residents' ? 'Заселён' : 'Выселен') : undefined
-        }
+        extra={[
+          {
+            id: statusColumn.id,
+            node: (
+              <td>
+                {row.processed_as === 'residents'
+                  ? 'Заселён'
+                  : row.processed_as === 'outflow'
+                    ? 'В оттоке'
+                    : 'Ожидает'}
+              </td>
+            ),
+          },
+        ]}
         fields={[
           'settlement_date',
           'personnel_number',
@@ -128,6 +146,7 @@ function InflowEntry({
           'shift_count',
           'action_check_in',
           'action_outflow',
+          'action_cancel_settlement',
           'action_delete',
         ]}
       >
@@ -186,37 +205,53 @@ function InflowEntry({
           />
         </td>
         <td className={styles.actionCell}>
-          <button
-            type="button"
-            className="btn btn--ghost btn--compact"
-            disabled={saving || preparing || !!row.processed_as}
-            onClick={() => void prepare('settle')}
-          >
-            Заселить
-          </button>
+          {!row.processed_as && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--compact"
+              disabled={saving || preparing}
+              onClick={() => void prepare('settle')}
+            >
+              Заселить
+            </button>
+          )}
         </td>
         <td className={styles.actionCell}>
-          <button
-            type="button"
-            className="btn btn--ghost btn--compact"
-            disabled={saving || preparing || !!row.processed_as}
-            onClick={() => void prepare('outflow')}
-          >
-            В отток
-          </button>
+          {!row.processed_as && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--compact"
+              disabled={saving || preparing}
+              onClick={() => void prepare('outflow')}
+            >
+              В отток
+            </button>
+          )}
         </td>
         <td className={styles.actionCell}>
-          <button
-            type="button"
-            className="btn btn--ghost btn--compact"
-            aria-busy={saving}
-            disabled={saving || !!row.processed_as}
-            onClick={() => {
-              if (!row.processed_as) onDelete(draft);
-            }}
-          >
-            Удалить
-          </button>
+          {row.processed_as === 'residents' && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--compact"
+              disabled={saving || preparing}
+              onClick={() => void prepare('cancel')}
+            >
+              Отменить заселение
+            </button>
+          )}
+        </td>
+        <td className={styles.actionCell}>
+          {!row.processed_as && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--compact"
+              aria-busy={saving}
+              disabled={saving}
+              onClick={() => onDelete(draft)}
+            >
+              Удалить
+            </button>
+          )}
           {(saving || error) && (
             <span role={error ? 'alert' : 'status'} className={error ? styles.error : undefined}>
               {error || 'Сохраняем…'}
@@ -250,9 +285,7 @@ function InflowContent({
     setError,
   );
   const { options: pagingOptions, setInfo } = pager;
-  const [processing, setProcessing] = useState<{ row: InflowRow; action: InflowAction } | null>(
-    null,
-  );
+  const [processing, setProcessing] = useState<{ row: InflowRow; action: RowAction } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -297,6 +330,11 @@ function InflowContent({
     }
   }
 
+  function applyRow(updated: InflowRow): void {
+    setRows((current) => current.map((row) => (row.id === updated.id ? updated : row)));
+    setProcessing(null);
+  }
+
   return (
     <DormitoryTableFrame
       className={styles.page}
@@ -330,17 +368,23 @@ function InflowContent({
         </button>
       }
     >
-      {processing && (
-        <InflowActionDialog
+      {processing?.action === 'cancel' ? (
+        <CancelSettlementDialog
           dormitoryId={dormitoryId}
           row={processing.row}
-          action={processing.action}
           onClose={() => setProcessing(null)}
-          onProcessed={(updated) => {
-            setRows((current) => current.map((row) => (row.id === updated.id ? updated : row)));
-            setProcessing(null);
-          }}
+          onCancelled={applyRow}
         />
+      ) : (
+        processing && (
+          <InflowActionDialog
+            dormitoryId={dormitoryId}
+            row={processing.row}
+            action={processing.action}
+            onClose={() => setProcessing(null)}
+            onProcessed={applyRow}
+          />
+        )
       )}
       {adding && (
         <InflowEntryDialog
@@ -377,16 +421,18 @@ function InflowContent({
       )}
       {hasData && (
         <div className={styles.tableScroll}>
-          <ConfiguredTable className={styles.table} {...pager.tableProps}>
+          <ConfiguredTable className={styles.table} trailing={[statusColumn]} {...pager.tableProps}>
             <thead>
               <tr>
-                <ConfiguredHeaders />
+                <ConfiguredHeaders
+                  extra={[{ id: statusColumn.id, node: <th scope="col">{statusColumn.label}</th> }]}
+                />
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
                 <InflowEntry
-                  key={row.id}
+                  key={`${row.id}:${row.processed_as ?? ''}`}
                   row={row}
                   dormitoryId={dormitoryId}
                   onDelete={setDeleting}

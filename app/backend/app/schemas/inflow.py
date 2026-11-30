@@ -74,6 +74,22 @@ class InflowActionResponse(BaseModel):
     row_id: int
 
 
+class SettlementCancellationImpact(BaseModel):
+    dormitory_name: str
+    table: Literal["residents", "advance", "settlement"]
+    count: int
+
+
+class SettlementCancellationPreview(BaseModel):
+    preview_token: str
+    deletes: list[SettlementCancellationImpact]
+
+
+class SettlementCancellationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preview_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class InflowEntryForm(BaseModel):
     columns: list[ColumnResponse]
     identity_columns: dict[str, int]

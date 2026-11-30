@@ -7,10 +7,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.hostel_rows import report_link_target, validate_report_target
+from app.hostel_stays import validate_stay_sources
 from app.models.custom_tab import CustomTab
 from app.models.report import ReportRow
 from app.models.table_column import TableColumn
-from app.schemas.hostel import HostelReportLink, HostelRow, HostelTableLink
+from app.schemas.hostel import HostelReportLink, HostelRow, HostelTableLink, StayDateSource
 from app.table_data import read_columns, snapshot_table, validate_link
 
 
@@ -23,6 +24,11 @@ def snapshot_rows(db: Session, dormitory_id: int, rows: list[HostelRow]) -> list
         source = None
         if isinstance(link, HostelTableLink):
             source = snapshot_table(db, dormitory_id, link.table_key, link.model_dump())
+            for key, date_source in (("stay_start", link.stay_start), ("stay_end", link.stay_end)):
+                if date_source is not None:
+                    source[key] = snapshot_table(
+                        db, dormitory_id, date_source.table_key, date_source.model_dump()
+                    )
         elif isinstance(link, HostelReportLink):
             target = report_link_target(db, dormitory_id, link)
             source = {"report_row": target.name, "metric": target.metric_key}
@@ -83,14 +89,26 @@ def match_source(
         if replacement is None:
             raise HTTPException(422, f"Выберите значение столбца «{column.name}» в новом общежитии")
         value = replacement
-    return link.model_copy(
-        update={
-            "table_key": key,
-            "column_id": column.id,
-            "value": value,
-            "date_column_id": match(link.date_column_id).id if link.date_column_id else None,
-        }
-    )
+    changes: dict[str, Any] = {
+        "table_key": key,
+        "column_id": column.id,
+        "value": value,
+        "date_column_id": match(link.date_column_id).id if link.date_column_id else None,
+    }
+    for side, date_source in (("stay_start", link.stay_start), ("stay_end", link.stay_end)):
+        if date_source is None:
+            continue
+        date_snapshot = snapshot.get(side)
+        if date_snapshot is None:
+            raise HTTPException(422, "Выберите источник даты проживания в новом общежитии")
+        target = match_source(
+            db,
+            dormitory_id,
+            HostelTableLink(**date_source.model_dump(), operator="not_empty"),
+            date_snapshot,
+        )
+        changes[side] = StayDateSource(table_key=target.table_key, column_id=target.column_id)
+    return link.model_copy(update=changes)
 
 
 def template_rows(
@@ -107,6 +125,8 @@ def template_rows(
                 validated = validate_link(db, dormitory_id, link)
                 assert isinstance(validated, HostelTableLink)
                 link = validated
+                if link.count_mode == "stay":
+                    validate_stay_sources(db, dormitory_id, link)
             elif isinstance(link, HostelReportLink):
                 match = (
                     ReportRow.metric_key == source["metric"]

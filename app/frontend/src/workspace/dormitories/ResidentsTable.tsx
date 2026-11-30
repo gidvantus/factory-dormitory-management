@@ -12,6 +12,7 @@ import type {
 } from '../../api/client';
 import { Modal } from '../../components/Modal';
 import { currentMonth } from '../dashboard/dates';
+import type { DateRange } from '../dashboard/dates';
 import styles from './ResidentsTable.module.css';
 import { DormitoryTableFrame } from './DormitoryTableFrame';
 import { useDormitoryPages } from './useDormitoryPages';
@@ -510,7 +511,13 @@ function ResidentRow({
   );
 }
 
-function ResidentsContent({ dormitoryId }: { dormitoryId: string }): JSX.Element {
+function ResidentsContent({
+  dormitoryId,
+  range,
+}: {
+  dormitoryId: string;
+  range?: DateRange;
+}): JSX.Element {
   const { reload: reloadColumns, columns, personnelFields, values } = useColumns();
   const month = currentMonth().from.slice(0, 7);
   const [data, setData] = useState<ResidentsResponse & { page?: number }>({
@@ -525,7 +532,12 @@ function ResidentsContent({ dormitoryId }: { dormitoryId: string }): JSX.Element
   const [removing, setRemoving] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [hasLoaded, setHasLoaded] = useState(false);
-  const pager = useDormitoryPages(dormitoryId, month, () => setAttempt((n) => n + 1), setError);
+  const pager = useDormitoryPages(
+    dormitoryId,
+    `${month}:${range?.from ?? ''}:${range?.to ?? ''}`,
+    () => setAttempt((n) => n + 1),
+    setError,
+  );
   const { options: pagingOptions, setInfo, setSearch } = pager;
   const serverPaging = data.page !== undefined;
   const [transferring, setTransferring] = useState<{
@@ -566,7 +578,7 @@ function ResidentsContent({ dormitoryId }: { dormitoryId: string }): JSX.Element
     const controller = new AbortController();
     setStatus('loading');
     void api
-      .residents(dormitoryId, month, controller.signal, pagingOptions)
+      .residents(dormitoryId, month, controller.signal, pagingOptions, range)
       .then((result) => {
         if (!controller.signal.aborted) {
           setData(result);
@@ -585,7 +597,7 @@ function ResidentsContent({ dormitoryId }: { dormitoryId: string }): JSX.Element
         }
       });
     return () => controller.abort();
-  }, [dormitoryId, month, attempt, pagingOptions, setInfo]);
+  }, [dormitoryId, month, range, attempt, pagingOptions, setInfo]);
 
   function add(): void {
     setAdding(true);
@@ -860,7 +872,7 @@ function ResidentsContent({ dormitoryId }: { dormitoryId: string }): JSX.Element
   );
 }
 
-export function ResidentsTable(props: { dormitoryId: string }): JSX.Element {
+export function ResidentsTable(props: { dormitoryId: string; range?: DateRange }): JSX.Element {
   return (
     <TableColumnsProvider key={props.dormitoryId} dormitoryId={props.dormitoryId} table="residents">
       <ResidentsContent {...props} />

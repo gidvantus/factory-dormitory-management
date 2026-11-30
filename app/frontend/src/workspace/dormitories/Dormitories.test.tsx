@@ -601,8 +601,24 @@ describe('общежития', () => {
   it('переключает основные и вложенные разделы по прямым ссылкам без повторной загрузки общежития', async () => {
     const fetchMock = mockFetch((url) => {
       if (url.endsWith('/api/me')) return { status: 200, body: USER };
-      if (url.endsWith('/api/dormitories/7')) return { status: 200, body: DORMITORY };
+      if (url.endsWith('/api/dormitories/7'))
+        return {
+          status: 200,
+          body: {
+            ...DORMITORY,
+            period_filters: {
+              residents: {
+                source: 'column',
+                column_id: 42,
+                column_name: 'Начало вахты',
+                include_undated: false,
+              },
+            },
+          },
+        };
       if (url.includes('/api/dormitories/7/payments/')) return { status: 200, body: [] };
+      if (url.includes('/api/dormitories/7/residents?'))
+        return { status: 200, body: { residents: [], hostels: [] } };
       return { status: 404, body: {} };
     });
     const user = userEvent.setup();
@@ -619,6 +635,10 @@ describe('общежития', () => {
     );
     await user.click(within(details).getByTestId('dormitory-tab-payments'));
     expect(within(details).getByRole('heading', { name: 'На аванс' })).toBeInTheDocument();
+    expect(
+      within(details).queryByRole('form', { name: 'Период общежития' }),
+    ).not.toBeInTheDocument();
+    await user.click(within(details).getByTestId('dormitory-subtab-settlement'));
     expect(within(details).getByRole('form', { name: 'Период общежития' })).toBeInTheDocument();
     fireEvent.change(within(details).getByTestId('dormitory-period-from'), {
       target: { value: '2026-09-01' },
@@ -627,7 +647,6 @@ describe('общежития', () => {
       target: { value: '2026-09-30' },
     });
     await user.click(within(details).getByRole('button', { name: 'Применить' }));
-    await user.click(within(details).getByTestId('dormitory-subtab-settlement'));
     expect(within(details).getByRole('heading', { name: 'На расчёт' })).toBeInTheDocument();
     expect(within(details).getByRole('form', { name: 'Период общежития' })).toBeInTheDocument();
     expect(within(details).getByTestId('dormitory-period-from')).toHaveValue('2026-09-01');
@@ -641,16 +660,30 @@ describe('общежития', () => {
     );
     await user.click(within(details).getByTestId('dormitory-tab-payments'));
     expect(within(details).getByRole('heading', { name: 'На аванс' })).toBeInTheDocument();
-    expect(within(details).getByRole('form', { name: 'Период общежития' })).toBeInTheDocument();
-    expect(within(details).getByTestId('dormitory-period-from')).toHaveValue('2026-09-01');
-    expect(within(details).getByTestId('dormitory-period-to')).toHaveValue('2026-09-30');
+    expect(
+      within(details).queryByRole('form', { name: 'Период общежития' }),
+    ).not.toBeInTheDocument();
     await user.click(within(details).getByTestId('dormitory-subtab-advance'));
-    expect(within(details).getByRole('form', { name: 'Период общежития' })).toBeInTheDocument();
+    expect(
+      within(details).queryByRole('form', { name: 'Период общежития' }),
+    ).not.toBeInTheDocument();
     await user.click(within(details).getByTestId('dormitory-tab-archive'));
     expect(within(details).getByRole('heading', { name: 'Архив' })).toBeInTheDocument();
+    expect(within(details).getByTestId('dormitory-period-from')).toHaveValue('2026-09-01');
+    expect(within(details).getByTestId('dormitory-period-to')).toHaveValue('2026-09-30');
     expect(
       within(details).queryByRole('navigation', { name: 'Разделы: Выплаты' }),
     ).not.toBeInTheDocument();
+    await user.click(within(details).getByTestId('dormitory-tab-residents'));
+    expect(within(details).getByText('Период по полю «Начало вахты»')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([url]) =>
+            url.includes('/residents?month=') && url.includes('from=2026-09-01&to=2026-09-30'),
+        ),
+      ).toBe(true),
+    );
     expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/api/dormitories/7'))).toHaveLength(
       1,
     );

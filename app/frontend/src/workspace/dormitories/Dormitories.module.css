@@ -211,6 +211,11 @@
   gap: 6px;
   min-width: 0;
 }
+.periodCaption {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
 .periodFields {
   display: flex;
   align-items: flex-end;

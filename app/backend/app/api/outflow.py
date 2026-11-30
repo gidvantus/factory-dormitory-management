@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import notification_rules
@@ -22,6 +22,7 @@ from app.schemas.outflow import (
     UpdateOutflowRequest,
 )
 from app.section_state import require_section_writable
+from app.standard_period_filters import filter_period
 from app.table_data import ensure_columns, lock_dormitory
 from app.table_pagination import Paging, TablePage, record_page
 
@@ -56,19 +57,12 @@ def list_outflow(
     dormitory: OwnDormitory,
     paging: Paging,
 ) -> list[PersonnelOutflow] | TablePage[OutflowResponse]:
-    if from_date > to_date or (to_date - from_date).days > 365:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Выберите период не длиннее года")
     query = (
         select(PersonnelOutflow)
-        .where(
-            PersonnelOutflow.dormitory_id == dormitory_id,
-            or_(
-                PersonnelOutflow.departure_date.is_(None),
-                PersonnelOutflow.departure_date.between(from_date, to_date),
-            ),
-        )
+        .where(PersonnelOutflow.dormitory_id == dormitory_id)
         .order_by(PersonnelOutflow.id.desc())
     )
+    query = filter_period(db, dormitory, "outflow", query, PersonnelOutflow, from_date, to_date)
     if paging.page is None:
         return list(db.scalars(query))
     return record_page(db, dormitory, "outflow", query, paging).response(

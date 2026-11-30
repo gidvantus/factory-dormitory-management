@@ -1,9 +1,8 @@
 """Настройки столбцов, типизированные дополнительные ячейки и записи архива."""
 
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime
 from typing import Annotated, Any
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict
@@ -22,6 +21,7 @@ from app.models.table_column import ArchiveEntry, TableColumn
 from app.outflow_fields import sync_outflow_cell
 from app.personnel import record_changed
 from app.schemas.table_column import CellRequest, ColumnRequest, ColumnResponse, TableKey
+from app.standard_period_filters import filter_period
 from app.table_data import (
     column_dependencies,
     column_type_change_reason,
@@ -272,20 +272,12 @@ def list_archive(
     dormitory: OwnDormitory,
     paging: Paging,
 ) -> list[ArchiveEntry] | TablePage[ArchiveResponse]:
-    if from_date > to_date or (to_date - from_date).days > 365:
-        raise HTTPException(422, "Выберите период не длиннее года")
-    zone = ZoneInfo("Europe/Moscow")
-    start = datetime.combine(from_date, time.min, zone).astimezone(UTC)
-    end = datetime.combine(to_date + timedelta(days=1), time.min, zone).astimezone(UTC)
     query = (
         select(ArchiveEntry)
-        .where(
-            ArchiveEntry.dormitory_id == dormitory_id,
-            ArchiveEntry.created_at >= start,
-            ArchiveEntry.created_at < end,
-        )
+        .where(ArchiveEntry.dormitory_id == dormitory_id)
         .order_by(ArchiveEntry.id)
     )
+    query = filter_period(db, dormitory, "archive", query, ArchiveEntry, from_date, to_date)
     if paging.page is None:
         return list(db.scalars(query))
     return record_page(db, dormitory, "archive", query, paging).response(
