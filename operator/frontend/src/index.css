@@ -2974,6 +2974,13 @@ input[type='number']::-webkit-outer-spin-button {
   .journal__status {
     font-size: 12.5px;
   }
+  .journal__change {
+    padding-left: 152px;
+    text-indent: -152px;
+  }
+  .journal__change-field {
+    width: 140px;
+  }
 }
 @media (max-width: 760px) {
   .filters {
