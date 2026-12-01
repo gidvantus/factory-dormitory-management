@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { ApiError, PAGE_SIZE, listJournal } from '../api/client';
-import type { JournalEntry, JournalKind } from '../api/client';
+import type { JournalChange, JournalEntry, JournalKind } from '../api/client';
 import { OperatorNav } from '../components/OperatorNav';
 import { OperatorTopBar } from '../components/OperatorTopBar';
 import { Screen } from '../components/Screen';
@@ -135,6 +135,106 @@ function actionCell(entry: JournalEntry): { text: string; unknown: boolean } {
   return { text: entry.action_title, unknown: entry.action_title === entry.action };
 }
 
+/** Группа строк одной сущности: заголовок и её изменения по порядку снимка. */
+interface ChangeGroup {
+  title: string;
+  items: JournalChange[];
+}
+
+/** Записи снимка по сущностям; хвост `_omitted` строками не считается. */
+function changeGroups(changes: JournalChange[]): ChangeGroup[] {
+  const groups = new Map<string, JournalChange[]>();
+  for (const change of changes) {
+    if (change._omitted !== undefined) continue;
+    const title = change.entity_title || change.entity;
+    const items = groups.get(title);
+    if (items === undefined) {
+      groups.set(title, [change]);
+    } else {
+      items.push(change);
+    }
+  }
+  return [...groups.entries()].map(([title, items]) => ({ title, items }));
+}
+
+/**
+ * Блок «Изменения» в раскрытии записи: подпись поля и пара «было → стало».
+ *
+ * Тексты `old_text`/`new_text` печатаются дословно — экран их не сокращает и не
+ * переводит. Подзаголовок сущности рисуется, только когда сущностей больше
+ * одной. Хвост `_omitted` даёт одну строку с числом.
+ */
+function JournalChanges({ entry }: { entry: JournalEntry }): JSX.Element | null {
+  const changes = entry.changes;
+  if (changes === null || changes.length === 0) return null;
+  const groups = changeGroups(changes);
+  const omitted = changes.reduce((total, change) => total + (change._omitted ?? 0), 0);
+  if (groups.length === 0 && omitted === 0) return null;
+
+  const showEntity = groups.length > 1;
+  const titleId = `journal-changes-${entry.id}`;
+
+  return (
+    <div
+      className="journal__changes"
+      data-testid="operator-journal-changes"
+      aria-labelledby={titleId}
+    >
+      <p className="journal__changes-title" id={titleId}>
+        Изменения
+      </p>
+      {groups.map((group, groupIndex) => {
+        const entityId = `journal-changes-${entry.id}-${groupIndex}`;
+        return (
+          <div className="journal__changes-group" key={entityId}>
+            {showEntity && (
+              <p
+                className="journal__changes-entity"
+                id={entityId}
+                data-testid="operator-journal-change-entity"
+              >
+                {group.title}
+              </p>
+            )}
+            <ul className="journal__changes-list" aria-labelledby={showEntity ? entityId : titleId}>
+              {group.items.map((change, changeIndex) => (
+                <li
+                  className="journal__change"
+                  data-testid="operator-journal-change"
+                  key={`${entityId}-${changeIndex}`}
+                >
+                  <span
+                    className="journal__change-field"
+                    data-testid="operator-journal-change-field"
+                  >
+                    {change.field_title || change.field}
+                  </span>
+                  <span className="visually-hidden">было </span>
+                  <span className="journal__change-old" data-testid="operator-journal-change-old">
+                    {change.old_text}
+                  </span>
+                  <span className="journal__change-arrow" aria-hidden="true">
+                    →
+                  </span>
+                  <span className="visually-hidden">стало </span>
+                  <span className="journal__change-new" data-testid="operator-journal-change-new">
+                    {change.new_text}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+      {omitted > 0 && (
+        <p className="journal__changes-omitted" data-testid="operator-journal-changes-omitted">
+          Ещё {omitted} изменений не поместилось в запись
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Строка журнала: шесть ячеек по правилам постановки. */
 function JournalRow({ entry }: { entry: JournalEntry }): JSX.Element {
   const [open, setOpen] = useState(false);
@@ -224,6 +324,7 @@ function JournalRow({ entry }: { entry: JournalEntry }): JSX.Element {
               <span className="summary__open">Скрыть запись</span>
               <span className="summary__id">№ {entry.id}</span>
             </summary>
+            <JournalChanges entry={entry} />
             <div className="json-wrap">
               <pre className="json" data-testid="operator-journal-json">
                 {JSON.stringify(entry, null, 2)}
