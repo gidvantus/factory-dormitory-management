@@ -432,6 +432,28 @@ export function updateInvoiceStatus(id: number, status: InvoiceStatus): Promise<
 export type JournalKind = 'security' | 'data' | 'noise';
 
 /**
+ * Одна запись снимка «было → стало» из `changes`.
+ *
+ * Шесть технических ключей основного API плюс четыре, которые он считает на
+ * чтении: `entity_title`, `field_title`, `old_text`, `new_text`. Служебный
+ * `_omitted` приходит у хвоста, которому не хватило места, и новых ключей не
+ * имеет.
+ */
+export interface JournalChange {
+  entity: string;
+  id: number | null;
+  op: string;
+  field: string;
+  old: unknown;
+  new: unknown;
+  entity_title: string;
+  field_title: string;
+  old_text: string;
+  new_text: string;
+  _omitted?: number;
+}
+
+/**
  * Строка журнала всех организаций. `organization_id = null` - строка платформенного
  * контура (вход, восстановление пароля); `organization_name = null` - имени нет.
  */
@@ -452,7 +474,7 @@ export interface JournalEntry {
   request_id: string | null;
   path_params: Record<string, unknown> | null;
   request_body: unknown;
-  changes: Array<Record<string, unknown>> | null;
+  changes: JournalChange[] | null;
   organization_id: number | null;
   organization_name: string | null;
 }

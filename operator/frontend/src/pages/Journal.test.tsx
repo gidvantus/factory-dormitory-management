@@ -211,6 +211,142 @@ describe('раздел «Журнал» кабинета оператора', ()
     await waitFor(() => expect(company).not.toHaveClass('journal__row--open'));
   });
 
+  it('блок «Изменения»: две сущности, тексты дословно, сырой JSON ниже', async () => {
+    const row = entry({
+      id: 14900,
+      changes: [
+        {
+          entity: 'residents',
+          id: 11,
+          op: 'update',
+          field: 'full_name',
+          old: { _masked: 'И*** И***', fp: 'deadbeefcafe0001' },
+          new: { _masked: 'П*** П***', fp: 'deadbeefcafe0002' },
+          entity_title: 'Проживающий',
+          field_title: 'ФИО',
+          old_text: 'И*** И***',
+          new_text: 'П*** П***',
+        },
+        {
+          entity: 'payment_entries',
+          id: 12,
+          op: 'update',
+          field: 'advance_amount',
+          old: '1000.00',
+          new: '2000.00',
+          entity_title: 'Выплата',
+          field_title: 'Сумма аванса',
+          old_text: '1000.00',
+          new_text: '2000.00',
+        },
+      ],
+    });
+    renderJournal([{ status: 200, body: { items: [row], next_cursor: null, total: 1 } }]);
+    await screen.findByTestId('operator-journal-count');
+
+    const detail = screen.getByTestId('operator-journal-detail');
+    const block = within(detail).getByTestId('operator-journal-changes');
+    expect(within(block).getByText('Изменения')).toBeInTheDocument();
+    expect(
+      within(block)
+        .getAllByTestId('operator-journal-change-entity')
+        .map((entity) => entity.textContent),
+    ).toEqual(['Проживающий', 'Выплата']);
+
+    const changes = within(block).getAllByTestId('operator-journal-change');
+    expect(within(changes[0]).getByTestId('operator-journal-change-field')).toHaveTextContent(
+      /^ФИО$/,
+    );
+    expect(within(changes[0]).getByTestId('operator-journal-change-old').textContent).toBe(
+      'И*** И***',
+    );
+    expect(within(changes[0]).getByTestId('operator-journal-change-new').textContent).toBe(
+      'П*** П***',
+    );
+    expect(within(changes[1]).getByTestId('operator-journal-change-field')).toHaveTextContent(
+      /^Сумма аванса$/,
+    );
+    expect(within(changes[1]).getByTestId('operator-journal-change-new').textContent).toBe(
+      '2000.00',
+    );
+
+    // Сырой JSON остаётся ниже блока изменений и печатает запись целиком.
+    const json = within(detail).getByTestId('operator-journal-json');
+    expect(block.compareDocumentPosition(json) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const parsed = JSON.parse(json.textContent ?? '') as Record<string, unknown>;
+    expect(parsed.id).toBe(14900);
+    expect(parsed.changes).toHaveLength(2);
+  });
+
+  it('одна сущность: подзаголовка нет, строка изменений одна', async () => {
+    const row = entry({
+      id: 14901,
+      changes: [
+        {
+          entity: 'organizations',
+          id: 3,
+          op: 'update',
+          field: 'inn',
+          old: '7701234567',
+          new: '7701234568',
+          entity_title: 'Организация',
+          field_title: 'ИНН',
+          old_text: '7701234567',
+          new_text: '7701234568',
+        },
+      ],
+    });
+    renderJournal([{ status: 200, body: { items: [row], next_cursor: null, total: 1 } }]);
+    await screen.findByTestId('operator-journal-count');
+
+    const detail = screen.getByTestId('operator-journal-detail');
+    expect(within(detail).queryByTestId('operator-journal-change-entity')).not.toBeInTheDocument();
+    expect(within(detail).getAllByTestId('operator-journal-change')).toHaveLength(1);
+    expect(within(detail).getByTestId('operator-journal-change-field')).toHaveTextContent(/^ИНН$/);
+    expect(within(detail).getByTestId('operator-journal-change-old').textContent).toBe(
+      '7701234567',
+    );
+    expect(within(detail).getByTestId('operator-journal-change-new').textContent).toBe(
+      '7701234568',
+    );
+  });
+
+  it('changes: null - блока «Изменения» нет, сырой JSON на месте', async () => {
+    renderJournal([
+      {
+        status: 200,
+        body: { items: [entry({ id: 14902, changes: null })], next_cursor: null, total: 1 },
+      },
+    ]);
+    await screen.findByTestId('operator-journal-count');
+
+    const detail = screen.getByTestId('operator-journal-detail');
+    expect(within(detail).queryByTestId('operator-journal-changes')).not.toBeInTheDocument();
+    expect(within(detail).getByTestId('operator-journal-json')).toBeInTheDocument();
+  });
+
+  it('единственный _omitted: одна строка с числом, строк изменений нет', async () => {
+    renderJournal([
+      {
+        status: 200,
+        body: {
+          items: [entry({ id: 14903, changes: [{ _omitted: 3 }] })],
+          next_cursor: null,
+          total: 1,
+        },
+      },
+    ]);
+    await screen.findByTestId('operator-journal-count');
+
+    const detail = screen.getByTestId('operator-journal-detail');
+    const block = within(detail).getByTestId('operator-journal-changes');
+    expect(within(block).getByTestId('operator-journal-changes-omitted')).toHaveTextContent(
+      'Ещё 3 изменений не поместилось в запись',
+    );
+    expect(within(block).queryAllByTestId('operator-journal-change')).toHaveLength(0);
+    expect(within(block).queryByTestId('operator-journal-change-entity')).not.toBeInTheDocument();
+  });
+
   it('фильтр по виду уходит параметром kind и заменяет ленту', async () => {
     const security = { items: [PLATFORM_ROW], next_cursor: null, total: 1 };
     const network = renderJournal([

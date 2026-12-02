@@ -20,6 +20,7 @@ from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app import audit as audit_rules
+from app.journal_titles import humanize_changes
 from app.models.audit import AuditEvent
 from app.report_readiness import today_moscow
 from app.schemas.audit import JournalEntry, JournalKind
@@ -97,7 +98,9 @@ def entry(row: AuditEvent) -> JournalEntry:
         request_id=row.request_id,
         path_params=row.path_params,
         request_body=row.request_body,
-        changes=row.changes,
+        # Подписи и тексты считаются на чтении: в базе остаётся тот же снимок,
+        # а незнакомое поле печатается своим кодом.
+        changes=humanize_changes(row.changes) if row.changes is not None else None,
     )
 
 
