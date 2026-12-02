@@ -31,6 +31,22 @@ def test_free_text_shows_length_not_content() -> None:
     assert format_value(value) == "текст скрыт, 12 символов"
 
 
+def test_non_string_mask_hides_content_and_keys() -> None:
+    # Политика маскирования сменилась и `_masked` стал словарём: печатать его
+    # через `str()` нельзя — вложенные ключи и `fp` утекли бы в журнал.
+    value = {
+        "_masked": {"phone": "+7***22", "fp": "deadbeefcafe0007"},
+        "fp": "deadbeefcafe0008",
+    }
+
+    rendered = format_value(value)
+
+    assert rendered == "значение скрыто"
+    assert "phone" not in rendered
+    assert "deadbeefcafe0007" not in rendered
+    assert "deadbeefcafe0008" not in rendered
+
+
 def test_truncated_value_shows_bytes() -> None:
     assert format_value({"_truncated": True, "_bytes": 500}) == "значение не сохранено, 500 байт"
 
@@ -59,6 +75,15 @@ def test_nested_json_is_compact_and_has_no_fingerprint() -> None:
 def test_other_values_fall_back_to_str() -> None:
     assert format_value(42) == "42"
     assert format_value("просто текст") == "просто текст"
+
+
+def test_non_json_value_shows_marker_instead_of_str() -> None:
+    # В снимке таких значений нет (JSON-колонка + `_json_safe`), но если тип
+    # просочится, `str()` напечатал бы содержимое объекта. Ожидаем маркер.
+    value = object()
+
+    assert format_value(value) == "значение скрыто"
+    assert "object" not in format_value(value)
 
 
 def test_fingerprint_never_reaches_any_text() -> None:

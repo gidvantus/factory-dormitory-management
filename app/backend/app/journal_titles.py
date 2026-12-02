@@ -121,6 +121,12 @@ FIELD_TITLES: dict[str, str] = {
 TRUNCATED_KEY = "_truncated"
 BYTES_KEY = "_bytes"
 
+# Текст вместо значения, которое нельзя безопасно напечатать: маска оказалась не
+# строкой или снимок принёс тип, которого в JSON не бывает. Печатать такое через
+# `str()` нельзя — вложенные ключи маски могут раскрыть отпечаток или само
+# значение, — поэтому явный маркер вместо догадки.
+HIDDEN_VALUE_TEXT = "значение скрыто"
+
 # Значение снимка — строка, поэтому форма распознаётся по ней, а не по типу:
 # отдельного признака типа в снимке нет. UTC-строку в московское время
 # переводим явно — «считается UTC» без перевода дало бы неверный час.
@@ -169,7 +175,12 @@ def format_value(value: Any) -> str:
             masked = value[MASKED_KEY]
             if masked == FREE_TEXT_MARK and LENGTH_KEY in value:
                 return f"текст скрыт, {value[LENGTH_KEY]} символов"
-            return str(masked)
+            # Маска по контракту — строка. Нестрока означает смену политики
+            # маскирования: печатать её содержимое (вложенные ключи, `fp`) нельзя,
+            # а перебирать структуру наугад — тем более. Честный маркер лучше.
+            if not isinstance(masked, str):
+                return HIDDEN_VALUE_TEXT
+            return masked
         if value.get(TRUNCATED_KEY) is True:
             return f"значение не сохранено, {value.get(BYTES_KEY, 0)} байт"
         return json.dumps(
@@ -202,7 +213,14 @@ def format_value(value: Any) -> str:
                 pass
             else:
                 return _format_datetime(moment)
-    return str(value)
+        return value
+    # Снимок хранится в JSON-колонке, на записи проходит `_json_safe`, поэтому
+    # сюда доходят только JSON-скаляры. Число печатаем как есть; всё остальное —
+    # тип, которого в снимке быть не должно: не угадываем его `str()`, а честно
+    # показываем маркер, чтобы случайный объект не вылил содержимое в журнал.
+    if isinstance(value, (int, float)):
+        return str(value)
+    return HIDDEN_VALUE_TEXT
 
 
 def humanize_changes(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
