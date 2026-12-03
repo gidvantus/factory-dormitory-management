@@ -105,20 +105,50 @@ def test_card_is_proxied(client: TestClient, main_api: MainApi) -> None:
 # --- Правка -----------------------------------------------------------------
 
 
-def test_patch_forwards_only_the_full_name(client: TestClient, main_api: MainApi) -> None:
-    """Тело правки — единственное поле: email, роль и активность не уходят."""
+def test_patch_forwards_the_full_name_and_the_email(client: TestClient, main_api: MainApi) -> None:
+    """Тело правки уходит наверх целиком: ФИО и email одним запросом."""
     main_api.handler = lambda request: httpx.Response(200, json=USER)
     login(client)
 
-    response = client.patch(f"{USERS}/142", json={"full_name": "Иванов Иван Иванович"})
+    response = client.patch(
+        f"{USERS}/142",
+        json={"full_name": "Иванов Иван Иванович", "email": "new@example.com"},
+    )
 
     assert response.status_code == 200, response.text
     assert response.json() == USER
     request = main_api.requests[-1]
     assert request.method == "PATCH"
     assert request.url.path == "/api/platform/users/142"
-    assert json.loads(request.content) == {"full_name": "Иванов Иван Иванович"}
+    assert json.loads(request.content) == {
+        "full_name": "Иванов Иван Иванович",
+        "email": "new@example.com",
+    }
     assert request.headers[OPERATOR_TOKEN_HEADER] == SERVICE_TOKEN
+
+
+def test_patch_without_email_forwards_only_the_full_name(
+    client: TestClient, main_api: MainApi
+) -> None:
+    """Без `email` кабинет не добавляет поле: основной API не трогает адрес."""
+    main_api.handler = lambda request: httpx.Response(200, json=USER)
+    login(client)
+
+    response = client.patch(f"{USERS}/142", json={"full_name": "Иванов Иван Иванович"})
+
+    assert response.status_code == 200, response.text
+    assert json.loads(main_api.requests[-1].content) == {"full_name": "Иванов Иван Иванович"}
+
+
+def test_patch_requires_the_full_name(client: TestClient, main_api: MainApi) -> None:
+    """ФИО обязательно: запрос только с email не уходит наверх даже с сессией."""
+    login(client)
+
+    response = client.patch(f"{USERS}/142", json={"email": "new@example.com"})
+
+    assert response.status_code == 422
+    # До основного API запрос не дошёл: схема прокси отвергла тело сама.
+    assert main_api.requests == []
 
 
 # --- Вход под пользователем ---------------------------------------------------
@@ -241,6 +271,20 @@ def test_validation_errors_keep_the_list_of_errors(client: TestClient, main_api:
 
     assert response.status_code == 422
     assert response.json() == {"detail": errors}
+
+
+def test_email_conflict_is_passed_through(client: TestClient, main_api: MainApi) -> None:
+    """`409` основного API — тот же код и тот же текст, клиент покажет дословно."""
+    main_api.handler = respond("Этот email уже занят другим пользователем", 409)
+    login(client)
+
+    response = client.patch(
+        f"{USERS}/142",
+        json={"full_name": "Иванов Иван Иванович", "email": "taken@example.com"},
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Этот email уже занят другим пользователем"}
 
 
 def test_rejected_token_is_a_bad_gateway(client: TestClient, main_api: MainApi) -> None:
