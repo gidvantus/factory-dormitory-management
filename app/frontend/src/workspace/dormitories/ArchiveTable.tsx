@@ -103,7 +103,7 @@ function ArchiveContent({
       heading={<h2>Архив</h2>}
       paging={hasLoaded && { pager, loading }}
       secondary={<ColumnsControls />}
-      primary={
+      addRow={
         <button
           type="button"
           className="btn btn--primary btn--compact"

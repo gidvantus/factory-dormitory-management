@@ -70,5 +70,6 @@ class DormitoryResponse(BaseModel):
     section_parents: dict[str, str | None] = Field(default_factory=dict)
     exchange_options: dict[str, dict[str, bool]] = Field(default_factory=dict)
     standard_clear_list: dict[str, bool] = Field(default_factory=dict)
+    standard_add_row: dict[str, bool] = Field(default_factory=dict)
     period_filters: dict[str, PeriodFilterView] = Field(default_factory=dict)
     created_at: datetime

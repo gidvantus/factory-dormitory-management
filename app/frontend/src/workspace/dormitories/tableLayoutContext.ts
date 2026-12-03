@@ -6,4 +6,5 @@ export const TableLayoutContext = createContext<{
   period: ReactNode;
   readOnly: boolean;
   clearList?: boolean;
+  addRowEnabled?: boolean;
 }>({ exchange: null, period: null, readOnly: false });

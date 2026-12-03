@@ -93,14 +93,6 @@
   letter-spacing: -0.7px;
   margin: 6px 0;
 }
-.heading h1 small {
-  display: inline-block;
-  font: 700 13px var(--font-body);
-  background: #edf2e9;
-  padding: 5px 8px;
-  border-radius: 7px;
-  vertical-align: middle;
-}
 .heading p,
 .hint {
   color: #6a756f;
@@ -136,13 +128,6 @@
   color: #2f7658;
   border-bottom-color: #2f7658;
   font-weight: 800;
-}
-.tabs b {
-  background: #edf2e9;
-  font-size: 11px;
-  padding: 2px 6px;
-  margin-left: 5px;
-  border-radius: 5px;
 }
 .toolbar {
   display: flex;

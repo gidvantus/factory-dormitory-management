@@ -1,4 +1,4 @@
-"""Пользователи платформы: список, карточка, правка ФИО и ссылка входа под пользователем.
+"""Пользователи платформы: список, карточка, правка ФИО и email, ссылка входа под пользователем.
 
 Контур отдельный, тот же, что у организаций (`app/api/platform_organizations.py`):
 ручки открывает сервисный токен кабинета оператора (`X-Operator-Token`), а не
@@ -15,9 +15,10 @@ cookie основного кабинета. Своего хранилища у �
 
 * `user_id` есть в пути и в ответе — здесь это предмет запроса, а не «свой
   профиль»;
-* правка меняет **только** `full_name`: email в проекте и есть логин, роль
-  решается отдельно (#100), а `is_active` значит «кабинет не активирован», а не
-  «заблокирован». Ручки, которая меняет email, роль или активность, нет вовсе;
+* правка меняет `full_name` и, если он передан, `email`: email в проекте и есть
+  логин, поэтому меняется он на той же ручке (#274), а роль решается отдельно
+  (#100), и `is_active` значит «кабинет не активирован», а не «заблокирован».
+  Отдельной ручки для email, роли или активности нет вовсе;
 * роли и организации у пользователя может не быть: строка членства живёт в
   `organization_members`, и без неё `role` — `null`, а не выдуманное «участник».
 """
@@ -26,6 +27,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -38,7 +40,7 @@ from app.schemas.platform_user import (
     PlatformUserPage,
     PlatformUserUpdate,
 )
-from app.schemas.user import ErrorResponse
+from app.schemas.user import ErrorResponse, normalize_email
 from app.security import (
     CABINET_NOT_ACTIVATED_DETAIL,
     INVALID_OPERATOR_TOKEN_DETAIL,
@@ -50,6 +52,10 @@ from app.sql_like import ESCAPE_CHARACTER, like_pattern
 # Текст отказа — часть контракта: кабинет передаёт его дословно, а тестировщик
 # сверяет построчно. Поэтому константа одна на роутер и на тесты.
 USER_NOT_FOUND_DETAIL = "Пользователь не найден"
+
+# Занятый email — тоже контракт для клиента: кабинет показывает текст дословно,
+# а тесты сверяют его построчно.
+EMAIL_TAKEN_DETAIL = "Этот email уже занят другим пользователем"
 
 # Зависимость стоит на роутере целиком: ни одна ручка платформенного контура не
 # открывается без сервисного токена, и новая ручка не может её забыть.
@@ -98,9 +104,15 @@ UPDATE_RESPONSES: dict[int | str, dict[str, object]] = {
         "model": ErrorResponse,
         "description": USER_NOT_FOUND_DETAIL,
     },
+    status.HTTP_409_CONFLICT: {
+        "model": ErrorResponse,
+        "description": EMAIL_TAKEN_DETAIL,
+    },
     status.HTTP_422_UNPROCESSABLE_ENTITY: {
         "model": ErrorResponse,
-        "description": "ФИО не может быть пустым или в теле есть лишнее поле",
+        "description": (
+            "ФИО не может быть пустым, email невалиден или пуст, в теле есть лишнее поле"
+        ),
     },
 }
 
@@ -218,21 +230,43 @@ def read_user(user_id: int, db: DbSession) -> PlatformUser:
 @router.patch(
     "/{user_id}",
     response_model=PlatformUser,
-    summary="Изменить ФИО пользователя",
+    summary="Изменить ФИО и email пользователя",
     responses=UPDATE_RESPONSES,
 )
 def update_user(user_id: int, payload: PlatformUserUpdate, db: DbSession) -> PlatformUser:
-    """Правка одного поля: меняется только ФИО.
+    """Правка ФИО и, если передан, email в одной транзакции.
 
-    Остальные поля объекта не трогаются вовсе: email, роль, организация и
-    `is_active` — только чтение. Значение уже схлопнуто по пробелам валидатором
-    схемы, пустая строка до обработчика не доходит.
+    `full_name` обязателен, `email` — нет: `null` или отсутствие поля означают
+    «не менять». Email нормализуется в схеме и ещё раз здесь: адрес — логин, и
+    сравнение с текущим значением и проверка занятости идут по одной форме.
+
+    Совпадение с текущим адресом (в любом регистре) конфликтом не считается.
+    Адрес другого пользователя — `409` до записи; гонка на уникальном индексе
+    ловится `IntegrityError` уже после коммита и тоже даёт `409` после
+    `rollback`, поэтому новое ФИО не сохранится наполовину.
+
+    Роль, организация и `is_active` — только чтение.
     """
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, USER_NOT_FOUND_DETAIL)
+
+    email = normalize_email(payload.email) if payload.email is not None else None
+    if email is not None and email != user.email:
+        taken = db.scalar(select(User.id).where(User.email == email, User.id != user_id))
+        if taken is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, EMAIL_TAKEN_DETAIL)
+
     user.full_name = payload.full_name
-    db.commit()
+    if email is not None:
+        user.email = email
+    try:
+        db.commit()
+    except IntegrityError:
+        # Между проверкой и коммитом адрес мог занять другой запрос: уникальный
+        # индекс — последняя линия защиты, и отказ тот же, что до записи.
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, EMAIL_TAKEN_DETAIL) from None
     db.refresh(user)
     row = db.execute(_user_query().where(User.id == user_id)).one()
     return _to_platform_user(row)

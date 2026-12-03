@@ -46,7 +46,7 @@ from app.schemas.resident_transfer import (
     TransferPreviewResponse,
     TransferResidentRequest,
 )
-from app.section_state import require_section_writable
+from app.section_state import require_section_writable, require_standard_add_row
 from app.standard_period_filters import filter_period
 from app.table_data import columns_for, lock_dormitory, validate_resident_gender
 from app.table_pagination import Paging, record_page
@@ -171,7 +171,7 @@ def create_resident(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> ResidentResponse:
-    require_section_writable(db, dormitory_id, "residents")
+    require_standard_add_row(db, dormitory_id, "residents")
     resident = Resident(dormitory_id=dormitory_id)
     db.add(resident)
     db.commit()

@@ -67,7 +67,7 @@ describe('Конструктор на штатной странице проек
       within(tabs)
         .getAllByRole('tab')
         .map((tab) => tab.textContent),
-    ).toEqual(['Рабочая поверхность', 'Сотрудники5', 'План заездов', 'Учёт работы']);
+    ).toEqual(['Рабочая поверхность', 'Сотрудники', 'План заездов', 'Учёт работы']);
     expect(screen.getByTestId('personnel-workspace')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Настроить поверхность' })).toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: /^Сотрудники/ }));

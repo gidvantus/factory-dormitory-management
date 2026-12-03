@@ -31,6 +31,7 @@ from app.schemas.table_column import CellFill, ColumnRequest, ColumnResponse
 from app.schemas.transfer_columns import TransferColumnChoice, TransferColumnUpdate, TransferTable
 from app.section_state import (
     SECTIONS,
+    STANDARD_ADD_ROW_SECTIONS,
     STANDARD_CLEAR_LIST_DEFAULTS,
     locked_dormitory,
     require_section,
@@ -175,6 +176,7 @@ class SaveSettings(BaseModel):
     deleted: list[str] = Field(default_factory=list)
     exchange_options: dict[str, ExchangeOptions] = Field(default_factory=dict)
     standard_clear_list: dict[str, bool] = Field(default_factory=dict)
+    standard_add_row: dict[str, bool] = Field(default_factory=dict)
     standard_period_filters: dict[str, PeriodFilterInput] = Field(default_factory=dict)
 
 
@@ -213,6 +215,7 @@ def settings_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
     configuration = {
         "exchange_options": dorm.exchange_options or {},
         "standard_clear_list": dorm.standard_clear_list or {},
+        "standard_add_row": dorm.standard_add_row or {},
         "standard_period_filters": dorm.standard_period_filters or {},
         "tables": tables,
         "tabs": [
@@ -239,6 +242,7 @@ def settings_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
     return {
         "exchange_options": dorm.exchange_options or {},
         "standard_clear_list": dorm.standard_clear_list or {},
+        "standard_add_row": dorm.standard_add_row or {},
         "standard_period_filters": {
             key: value.model_dump()
             for key, value in period_filter_views(db, [dorm])[dorm.id].items()
@@ -367,6 +371,9 @@ def write_settings(
             **(dorm.standard_clear_list or {}),
             **payload.standard_clear_list,
         }
+        if payload.standard_add_row.keys() - STANDARD_ADD_ROW_SECTIONS:
+            raise HTTPException(422, "Выберите стандартную таблицу с добавлением строк")
+        dorm.standard_add_row = {**(dorm.standard_add_row or {}), **payload.standard_add_row}
         if len({item.key for item in payload.tabs}) != len(payload.tabs) or len(
             {item.key for item in payload.tables}
         ) != len(payload.tables):

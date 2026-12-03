@@ -16,7 +16,7 @@ import type {
 } from '../../api/client';
 import { CustomTabOptionsEditor } from './CustomTabOptionsEditor';
 import { defaultTabOptions } from './customTabOptions';
-import { standardClearListDefaults } from './tabStructure';
+import { standardAddRowTables, standardClearListDefaults } from './tabStructure';
 import { Modal } from '../../components/Modal';
 import { columnKinds } from './columnKinds';
 import { RowDialog } from './ReportTable';
@@ -30,6 +30,8 @@ import styles from './DormitorySettingsDialog.module.css';
 import optionStyles from './CustomTabOptionsEditor.module.css';
 import { CellFillEditor } from './CellFillEditor';
 import { ExchangeOptionsEditor } from './ExchangeOptionsEditor';
+import { TableSettingsMatrix } from './TableSettingsMatrix';
+import type { TableSettingsGroup } from './TableSettingsMatrix';
 import { cellFillError, personnelFillSource, sourceFields, supportsCellFill } from './cellFill';
 import type { CellFillSource } from '../../api/client';
 
@@ -46,6 +48,7 @@ interface Node {
   options?: CustomTabOptions;
   exchange?: ExchangeOptions;
   clearList?: boolean;
+  addRow?: boolean;
   periodFilter?: StandardPeriodFilterView;
   dateColumnName?: string | null;
 }
@@ -70,6 +73,70 @@ function availablePeriodFilter(
     !selectableDates(columns).some((column) => (column.id ?? -column.local) === filter.column_id)
     ? noPeriodFilter
     : filter;
+}
+
+function standardSettingsGroups(
+  node: Node,
+  periodFilter: StandardPeriodFilterView | undefined,
+  updateNode: (patch: Partial<Node>) => void,
+): TableSettingsGroup[] {
+  const groups: TableSettingsGroup[] = [];
+  if (periodFilter?.source === 'column' && periodFilter.column_id !== null) {
+    groups.push({
+      title: 'Фильтр по периоду',
+      rows: [
+        {
+          label: 'Показывать записи без даты',
+          description: 'Оставляет в таблице строки без даты, когда выбран период.',
+          checked: periodFilter.include_undated,
+          onChange: (include_undated) =>
+            updateNode({ periodFilter: { ...periodFilter, include_undated } }),
+        },
+      ],
+    });
+  }
+
+  const actions: TableSettingsGroup['rows'] = [];
+  if (node.addRow !== undefined) {
+    actions.push({
+      label: 'Добавить строку',
+      description: 'Показывает кнопку для ручного добавления строки.',
+      checked: node.addRow,
+      onChange: (addRow) => updateNode({ addRow }),
+    });
+  }
+  if (node.clearList !== undefined) {
+    actions.push({
+      label: 'Очистить список',
+      description: 'Показывает кнопку очистки списка. Очистка требует подтверждения.',
+      checked: node.clearList,
+      onChange: (clearList) => updateNode({ clearList }),
+    });
+  }
+  if (actions.length) groups.push({ title: 'Действия с таблицей', rows: actions });
+
+  const exchange = node.exchange ?? {};
+  groups.push({
+    title: 'Работа с Excel',
+    rows: [
+      {
+        label: 'Импорт данных по шаблону',
+        description:
+          node.key === 'report' || node.key === 'places'
+            ? 'Заполняет пустые ячейки из Excel по шаблону таблицы.'
+            : 'Добавляет строки из Excel по шаблону с текущими столбцами таблицы.',
+        checked: exchange.import_enabled ?? true,
+        onChange: (import_enabled) => updateNode({ exchange: { ...exchange, import_enabled } }),
+      },
+      {
+        label: 'Экспорт данных в Excel',
+        description: 'Позволяет скачать данные таблицы в файле Excel.',
+        checked: exchange.export_enabled ?? true,
+        onChange: (export_enabled) => updateNode({ exchange: { ...exchange, export_enabled } }),
+      },
+    ],
+  });
+  return groups;
 }
 
 export function DormitorySettingsDialog({
@@ -134,6 +201,9 @@ export function DormitorySettingsDialog({
         custom: false,
         exchange: data.exchange_options?.[item.key] ?? {},
         clearList: data.standard_clear_list?.[item.key] ?? standardClearListDefaults[item.key],
+        addRow: standardAddRowTables.has(item.key)
+          ? (data.standard_add_row?.[item.key] ?? true)
+          : undefined,
         periodFilter: data.standard_period_filters?.[item.key],
         reason: item.delete_block_reason,
       })),
@@ -342,6 +412,14 @@ export function DormitorySettingsDialog({
             item.clearList !==
               (snapshot.standard_clear_list?.[item.key] ?? standardClearListDefaults[item.key])
               ? [[item.key, item.clearList]]
+              : [],
+          ),
+        ),
+        standard_add_row: Object.fromEntries(
+          nodes.flatMap((item) =>
+            item.addRow !== undefined &&
+            item.addRow !== (snapshot.standard_add_row?.[item.key] ?? true)
+              ? [[item.key, item.addRow]]
               : [],
           ),
         ),
@@ -769,66 +847,31 @@ export function DormitorySettingsDialog({
                             </select>
                           </label>
                         </div>
-                        {periodFilter.source === 'column' && periodFilter.column_id !== null && (
-                          <div className={optionStyles.checks}>
-                            <label>
-                              <input
-                                type="checkbox"
-                                checked={periodFilter.include_undated}
-                                disabled={blocked || busy}
-                                onChange={(event) =>
-                                  updateNode({
-                                    periodFilter: {
-                                      ...periodFilter,
-                                      include_undated: event.target.checked,
-                                    },
-                                  })
-                                }
-                              />
-                              Показывать записи без даты
-                            </label>
-                          </div>
-                        )}
                       </EditorSection>
                     )}
-                    {node.clearList !== undefined && (
-                      <EditorSection
-                        title="Кнопки и действия"
-                        description="Настройте доступные действия для этой таблицы."
-                      >
-                        <div className={optionStyles.checks}>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={node.clearList}
-                              disabled={blocked || busy}
-                              onChange={(event) => updateNode({ clearList: event.target.checked })}
-                            />
-                            Очистить список
-                          </label>
+                    {!node.custom && !['movement', 'payments'].includes(node.key) && (
+                      <EditorSection title="Фильтр и действия">
+                        <div className={styles.tableOptions}>
+                          <TableSettingsMatrix
+                            groups={standardSettingsGroups(node, periodFilter, updateNode)}
+                            disabled={blocked || busy}
+                          />
                         </div>
                       </EditorSection>
                     )}
-                    {((!node.custom && !['movement', 'payments'].includes(node.key)) ||
-                      node.kind === 'archive') && (
+                    {node.kind === 'archive' && (
                       <ExchangeOptionsEditor
-                        value={
-                          node.custom ? (node.options ?? defaultTabOptions) : (node.exchange ?? {})
-                        }
-                        history={node.kind === 'archive'}
+                        value={node.options ?? defaultTabOptions}
+                        history
                         disabled={blocked || busy}
                         onChange={(exchange) =>
-                          updateNode(
-                            node.custom
-                              ? {
-                                  options: {
-                                    ...(node.options ?? defaultTabOptions),
-                                    ...exchange,
-                                    import_enabled: false,
-                                  },
-                                }
-                              : { exchange },
-                          )
+                          updateNode({
+                            options: {
+                              ...(node.options ?? defaultTabOptions),
+                              ...exchange,
+                              import_enabled: false,
+                            },
+                          })
                         }
                       />
                     )}

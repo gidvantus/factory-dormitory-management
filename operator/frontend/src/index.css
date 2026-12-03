@@ -2816,6 +2816,84 @@ input[type='number']::-webkit-outer-spin-button {
   overflow-wrap: anywhere;
   tab-size: 2;
 }
+.journal__changes {
+  padding: 2px 16px 14px;
+}
+.journal__changes-title {
+  margin: 0 0 10px;
+  color: var(--n-grey-deep);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.journal__changes-group {
+  display: grid;
+  gap: 6px;
+}
+.journal__changes-group + .journal__changes-group {
+  margin-top: 12px;
+}
+.journal__changes-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.journal__changes-entity {
+  margin: 0;
+  color: var(--n-ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.journal__change {
+  padding-left: 180px;
+  text-indent: -180px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.journal__change-field {
+  display: inline-block;
+  width: 168px;
+  padding-right: 12px;
+  text-indent: 0;
+  vertical-align: top;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+.journal__change-old,
+.journal__change-new {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.journal__change-old {
+  color: var(--color-text-muted);
+}
+.journal__change-new {
+  color: var(--n-ink);
+}
+.journal__change-old::before,
+.journal__change-new::before {
+  content: '«';
+}
+.journal__change-old::after,
+.journal__change-new::after {
+  content: '»';
+}
+.journal__change-arrow {
+  display: inline;
+  margin: 0 5px;
+  color: var(--color-text-muted);
+  user-select: none;
+}
+.journal__changes-omitted {
+  margin: 10px 0 0;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
 .skeleton {
   display: block;
   height: 12px;
@@ -2895,6 +2973,13 @@ input[type='number']::-webkit-outer-spin-button {
   .journal__kind,
   .journal__status {
     font-size: 12.5px;
+  }
+  .journal__change {
+    padding-left: 152px;
+    text-indent: -152px;
+  }
+  .journal__change-field {
+    width: 140px;
   }
 }
 @media (max-width: 760px) {
@@ -2993,6 +3078,26 @@ input[type='number']::-webkit-outer-spin-button {
   }
   .json {
     max-height: 176px;
+  }
+  .journal__changes {
+    padding: 0 16px 12px;
+  }
+  .journal__change {
+    padding-left: 0;
+    text-indent: 0;
+  }
+  .journal__change-field {
+    display: block;
+    width: auto;
+    margin-bottom: 1px;
+    padding-right: 0;
+    font-size: 12.5px;
+  }
+  .journal__change-arrow {
+    margin: 0 4px;
+  }
+  .journal__changes-entity {
+    font-size: 12.5px;
   }
   .journal__table tbody tr.skeleton-row {
     display: grid;

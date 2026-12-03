@@ -276,7 +276,7 @@ function PaymentsContent({
           )}
         </>
       }
-      primary={
+      addRow={
         <button
           type="button"
           className="btn btn--primary btn--compact"

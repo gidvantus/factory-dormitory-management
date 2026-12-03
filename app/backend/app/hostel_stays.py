@@ -18,7 +18,7 @@ from app.models.outflow import PersonnelOutflow
 from app.models.personnel import EmployeeEvent
 from app.models.resident import Resident
 from app.models.table_column import ArchiveEntry, TableColumn
-from app.personnel import CANCELLED_SETTLEMENT_EVENT, root_map
+from app.personnel import CANCELLED_SETTLEMENT_EVENT
 from app.schemas.hostel import HostelTableLink, StayDateSource
 from app.section_state import require_section
 from app.table_data import record_value
@@ -149,7 +149,7 @@ class StayData:
         self.db = db
         self.dormitory_id = dormitory_id
         self.today = today
-        _, self.roots = root_map(db)
+        _, self.roots = read_cache.root_map(db)
         self.residences = read_residences(db, dormitory_id, self.roots, today)
         self.dates: dict[tuple[int, bool], StayDates] = {}
 

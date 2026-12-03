@@ -67,7 +67,7 @@ describe('карточка пользователя кабинета опера�
     expect(screen.getByTestId('operator-user-active')).toHaveTextContent('Активирован');
     expect(screen.getByText(/Пользователь №142 · создан 12 февраля 2026/)).toBeInTheDocument();
     expect(screen.getByTestId('operator-user-edit')).toBeInTheDocument();
-    // Поля ввода в просмотре нет: правится только ФИО и только в правке.
+    // Полей ввода в просмотре нет: ФИО и email правятся только в правке.
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
 
     expect(network.calls[0].url).toBe('/api/users/142');
@@ -102,30 +102,121 @@ describe('карточка пользователя кабинета опера�
     expect(screen.queryByTestId('operator-user-card')).not.toBeInTheDocument();
   });
 
-  it('сохранение отправляет только ФИО и показывает ответ сервера', async () => {
+  it('сохранение отправляет ФИО и email и показывает ответ сервера', async () => {
     const network = await renderLoaded([
       { status: 200, body: USER },
-      { status: 200, body: { ...USER, full_name: 'Иванова Екатерина Сергеевна' } },
+      {
+        status: 200,
+        body: {
+          ...USER,
+          full_name: 'Иванова Екатерина Сергеевна',
+          email: 'e.ivanova@vostok-stroy.ru',
+        },
+      },
     ]);
     const user = userEvent.setup();
 
     await user.click(screen.getByTestId('operator-user-edit'));
     await user.clear(screen.getByTestId('operator-user-full-name'));
     await user.type(screen.getByTestId('operator-user-full-name'), 'Иванова Екатерина Сергеевна');
+    await user.clear(screen.getByTestId('operator-user-email-input'));
+    await user.type(screen.getByTestId('operator-user-email-input'), 'e.ivanova@vostok-stroy.ru');
     await user.click(screen.getByTestId('operator-user-save'));
 
     expect(await screen.findByTestId('operator-user-edit')).toBeInTheDocument();
     expect(screen.getByTestId('operator-user-full-name')).toHaveTextContent(
       'Иванова Екатерина Сергеевна',
     );
+    expect(screen.getByTestId('operator-user-email')).toHaveTextContent(
+      'e.ivanova@vostok-stroy.ru',
+    );
 
     const [, patch] = network.calls;
     expect(patch.url).toBe('/api/users/142');
     expect(patch.init.method).toBe('PATCH');
-    // В теле ровно одно поле: email, роль, организация и активность не отправляются.
+    // В теле ровно два поля: email и ФИО. Роль, организация и активность не уходят.
     expect(JSON.parse(String(patch.init.body))).toEqual({
       full_name: 'Иванова Екатерина Сергеевна',
+      email: 'e.ivanova@vostok-stroy.ru',
     });
+  });
+
+  it('в правке два поля: email и ФИО, под email — подпись про логин', async () => {
+    await renderLoaded([{ status: 200, body: USER }]);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByTestId('operator-user-edit'));
+
+    const email = screen.getByTestId('operator-user-email-input');
+    expect(email).toHaveAttribute('type', 'email');
+    expect(email).toHaveAttribute('autocomplete', 'email');
+    expect(email).toHaveValue('e.zhuravleva@vostok-stroy.ru');
+    expect(screen.getByTestId('operator-user-full-name')).toHaveValue(
+      'Журавлёва Екатерина Сергеевна',
+    );
+
+    const hint = screen.getByTestId('operator-user-email-hint');
+    expect(hint).toHaveTextContent(
+      'Email — это логин. После сохранения вход будет только по новому адресу.',
+    );
+    expect(email.getAttribute('aria-describedby')?.split(' ')).toContain(hint.id);
+    // Старой подписи «Email … изменить нельзя» больше нет.
+    expect(screen.queryByText(/Email, организацию и роль изменить нельзя/)).not.toBeInTheDocument();
+  });
+
+  it('409 по email показывает текст под email, помечает поле и ставит на отказ фокус', async () => {
+    await renderLoaded([
+      { status: 200, body: USER },
+      { status: 409, body: { detail: 'Этот email уже занят другим пользователем' } },
+    ]);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByTestId('operator-user-edit'));
+    await user.clear(screen.getByTestId('operator-user-email-input'));
+    await user.type(screen.getByTestId('operator-user-email-input'), 'taken@example.com');
+    await user.click(screen.getByTestId('operator-user-save'));
+
+    const error = await screen.findByTestId('operator-user-email-error');
+    expect(error).toHaveTextContent(/^Этот email уже занят другим пользователем$/);
+    expect(error).toHaveAttribute('role', 'alert');
+    expect(error).toHaveFocus();
+    expect(screen.getByTestId('operator-user-email-input')).toHaveAttribute('aria-invalid', 'true');
+    // Ошибка не ушла в общий блок — там её нет, и форма осталась открытой.
+    expect(screen.queryByTestId('operator-user-error')).not.toBeInTheDocument();
+    expect(screen.getByTestId('operator-user-save')).toBeInTheDocument();
+  });
+
+  it('422 по email показывает текст под email, а не в общем блоке', async () => {
+    await renderLoaded([
+      { status: 200, body: USER },
+      {
+        status: 422,
+        body: {
+          detail: [
+            {
+              type: 'value_error',
+              loc: ['body', 'email'],
+              msg: 'value is not a valid email address: An email address must have an @-sign.',
+            },
+          ],
+        },
+      },
+    ]);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByTestId('operator-user-edit'));
+    await user.clear(screen.getByTestId('operator-user-email-input'));
+    await user.type(screen.getByTestId('operator-user-email-input'), 'not-an-email');
+    await user.click(screen.getByTestId('operator-user-save'));
+
+    const error = await screen.findByTestId('operator-user-email-error');
+    expect(error).toHaveTextContent(
+      /^value is not a valid email address: An email address must have an @-sign\.$/,
+    );
+    expect(error).toHaveFocus();
+    expect(screen.getByTestId('operator-user-email-input')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('operator-user-full-name')).not.toHaveAttribute('aria-invalid');
+    expect(screen.queryByTestId('operator-user-error')).not.toBeInTheDocument();
   });
 
   it('422 показывает «ФИО не может быть пустым» дословно и не сбрасывает введённое', async () => {
@@ -162,22 +253,30 @@ describe('карточка пользователя кабинета опера�
     expect(screen.getByTestId('operator-user-cancel')).toBeInTheDocument();
   });
 
-  it('«Отмена» возвращает значение последнего ответа сервера', async () => {
+  it('«Отмена» возвращает оба значения последнего ответа сервера', async () => {
     await renderLoaded([{ status: 200, body: USER }]);
     const user = userEvent.setup();
 
     await user.click(screen.getByTestId('operator-user-edit'));
     await user.clear(screen.getByTestId('operator-user-full-name'));
     await user.type(screen.getByTestId('operator-user-full-name'), 'Черновик');
+    await user.clear(screen.getByTestId('operator-user-email-input'));
+    await user.type(screen.getByTestId('operator-user-email-input'), 'draft@example.com');
     await user.click(screen.getByTestId('operator-user-cancel'));
 
     expect(screen.getByTestId('operator-user-full-name')).toHaveTextContent(
       'Журавлёва Екатерина Сергеевна',
     );
+    expect(screen.getByTestId('operator-user-email')).toHaveTextContent(
+      'e.zhuravleva@vostok-stroy.ru',
+    );
 
     await user.click(screen.getByTestId('operator-user-edit'));
     expect(screen.getByTestId('operator-user-full-name')).toHaveValue(
       'Журавлёва Екатерина Сергеевна',
+    );
+    expect(screen.getByTestId('operator-user-email-input')).toHaveValue(
+      'e.zhuravleva@vostok-stroy.ru',
     );
   });
 

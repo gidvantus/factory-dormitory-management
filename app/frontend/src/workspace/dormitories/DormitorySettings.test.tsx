@@ -146,7 +146,10 @@ it('сохраняет новый столбец даты вместе с нас
   await user.selectOptions(screen.getByLabelText('Формат столбца 4'), 'date');
   await user.click(screen.getByRole('button', { name: 'Выше: Дата' }));
   await user.selectOptions(period, within(period).getByRole('option', { name: 'Дата' }));
-  await user.click(screen.getByLabelText('Показывать записи без даты'));
+  const matrix = within(screen.getByRole('table', { name: 'Настройки таблицы' }));
+  expect(matrix.getByRole('columnheader', { name: 'Что меняется' })).toBeInTheDocument();
+  await user.click(matrix.getByRole('checkbox', { name: 'Показывать записи без даты' }));
+  await user.click(matrix.getByRole('checkbox', { name: 'Импорт данных по шаблону' }));
   expect(save).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
   await waitFor(() => expect(changed).toHaveBeenCalled());
@@ -164,6 +167,7 @@ it('сохраняет новый столбец даты вместе с нас
   expect(input.standard_period_filters).toEqual({
     residents: { source: 'column', column_id: active[2].client_id, include_undated: true },
   });
+  expect(input.exchange_options?.residents).toEqual({ import_enabled: false });
 });
 
 it('настраивает связь пользовательской таблицы в её параметрах, сохраняя правильный ID вкладки', async () => {

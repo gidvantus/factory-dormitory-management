@@ -21,6 +21,7 @@ from app.schemas.dashboard_block import (
     WidgetResult,
 )
 from app.section_state import require_section
+from app.sql_diagnostics import stage
 
 
 def normalized_name(value: str) -> str:
@@ -45,6 +46,19 @@ def validate_summary(db: Session, config: WidgetConfig, organization_id: int) ->
 
 
 def calculate_summary(
+    db: Session,
+    user: User,
+    block: WidgetDefinition,
+    dormitories: list[Dormitory],
+    start: date,
+    end: date,
+) -> WidgetResult:
+    """Сводный блок в целом: период, строки источников и сборка результата."""
+    with stage("widget_summary"):
+        return _calculate_summary(db, user, block, dormitories, start, end)
+
+
+def _calculate_summary(
     db: Session,
     user: User,
     block: WidgetDefinition,

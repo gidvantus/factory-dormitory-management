@@ -12,7 +12,7 @@ from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
 from app.db import get_db
 from app.models.payment import PaymentEntry
 from app.schemas.payment import PaymentKind, PaymentResponse, UpdatePaymentRequest
-from app.section_state import require_clear_list, require_section_writable
+from app.section_state import require_clear_list, require_section_writable, require_standard_add_row
 from app.standard_period_filters import filter_period
 from app.table_data import lock_dormitory
 from app.table_pagination import Paging, TablePage, record_page
@@ -74,7 +74,7 @@ def create_payment(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> PaymentEntry:
-    require_section_writable(db, dormitory_id, kind)
+    require_standard_add_row(db, dormitory_id, kind)
     lock_dormitory(db, dormitory_id)
     row = PaymentEntry(dormitory_id=dormitory_id, kind=kind)
     db.add(row)

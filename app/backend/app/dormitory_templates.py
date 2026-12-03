@@ -72,6 +72,7 @@ def take_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
         "parents": section_parents(dorm),
         "exchange_options": deepcopy(dorm.exchange_options or {}),
         "standard_clear_list": dict(dorm.standard_clear_list or {}),
+        "standard_add_row": dict(dorm.standard_add_row or {}),
         "standard_period_filters": deepcopy(dorm.standard_period_filters or {}),
         "table_colors": views,
         "tabs": [
@@ -196,6 +197,9 @@ def apply_snapshot(
     }
     dorm.standard_clear_list = {
         key: value for key, value in data.get("standard_clear_list", {}).items() if key in chosen
+    }
+    dorm.standard_add_row = {
+        key: value for key, value in data.get("standard_add_row", {}).items() if key in chosen
     }
     tables: dict[str, str] = {}
     created: list[tuple[CustomTab, bool]] = []

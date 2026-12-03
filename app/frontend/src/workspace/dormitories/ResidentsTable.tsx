@@ -665,7 +665,7 @@ function ResidentsContent({
           />
         </>
       }
-      primary={
+      addRow={
         <button
           type="button"
           className="btn btn--primary btn--compact"
@@ -784,7 +784,7 @@ function ResidentsContent({
             </tbody>
           </ConfiguredTable>
           {data.residents.length === 0 && !(serverPaging && pager.search) && (
-            <p className={styles.empty}>Здесь пока нет проживающих. Добавьте первую строку.</p>
+            <p className={styles.empty}>Здесь пока нет проживающих.</p>
           )}
           {(data.residents.length > 0 || (serverPaging && pager.search)) && !visible.length && (
             <p className={styles.empty}>По вашему запросу проживающие не найдены.</p>
