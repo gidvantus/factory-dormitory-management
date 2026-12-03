@@ -107,18 +107,54 @@ def root_map(db: Session) -> tuple[dict[str, Employee], dict[str, str]]:
     return employees, roots
 
 
-def get_employee(db: Session, employee_id: str) -> Employee:
-    employees, roots = root_map(db)
-    if employee_id not in employees:
+def resolve_root(db: Session, employee_id: str) -> Employee:
+    """Корень слияния карточки — по ссылкам `merged_into_id`, без чтения реестра.
+
+    Прежний путь строил карту всех сотрудников (`root_map`), поэтому одна правка
+    ячейки стоила полного `SELECT` по `employees` (#280). Здесь читаются только
+    карточки самой цепочки. Отказы прежние: нет карточки — `404`, цикл — `409`,
+    битая ссылка — `409`.
+    """
+    employee = db.get(Employee, employee_id)
+    if employee is None:
         raise HTTPException(404, "Карточка сотрудника не найдена")
-    return employees[roots[employee_id]]
+    current = employee
+    seen: set[str] = set()
+    while current.merged_into_id:
+        if current.id in seen:
+            raise HTTPException(409, "Обнаружена некорректная связь карточек")
+        seen.add(current.id)
+        target = db.get(Employee, current.merged_into_id)
+        if target is None:
+            raise HTTPException(409, "Связанная карточка не найдена")
+        current = target
+    return current
+
+
+def group_of(db: Session, root: Employee) -> list[str]:
+    """Состав группы слияния: корень и все, кто в него слит транзитивно.
+
+    Рекурсивный CTE идёт вниз по индексу `merged_into_id`; прежний путь ради
+    этого списка строил карту всей таблицы (#280). `UNION` вместо `UNION ALL`
+    не даёт ошибочной циклической связи зациклить запрос.
+    """
+    tree = select(Employee.id).where(Employee.id == root.id).cte("employee_group", recursive=True)
+    tree = tree.union(select(Employee.id).where(Employee.merged_into_id == tree.c.id))
+    return list(db.scalars(select(tree.c.id).order_by(tree.c.id)))
+
+
+def employee_group(db: Session, employee_id: str) -> tuple[Employee, list[str]]:
+    """Корень и состав его группы — один резолв на вызывающего (#280)."""
+    root = resolve_root(db, employee_id)
+    return root, group_of(db, root)
+
+
+def get_employee(db: Session, employee_id: str) -> Employee:
+    return resolve_root(db, employee_id)
 
 
 def group_ids(db: Session, employee_id: str) -> list[str]:
-    employees, roots = root_map(db)
-    if employee_id not in employees:
-        raise HTTPException(404, "Карточка сотрудника не найдена")
-    return [id for id, root in roots.items() if root == roots[employee_id]]
+    return group_of(db, resolve_root(db, employee_id))
 
 
 def group_identities(
@@ -415,10 +451,10 @@ def record_changed(
         db.add(employee)
         db.flush()
         row.employee_id = employee.id
-    employee = get_employee(db, row.employee_id)
+    employee, ids = employee_group(db, row.employee_id)
     sole_source = (
         employee.id == row.employee_id
-        and len(group_ids(db, employee.id)) == 1
+        and len(ids) == 1
         and sum(
             db.scalar(
                 select(func.count()).select_from(model).where(model.employee_id == employee.id)
