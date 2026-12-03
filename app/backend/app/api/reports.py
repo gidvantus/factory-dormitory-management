@@ -167,23 +167,37 @@ def read_report(
 ) -> ReportResponse:
     if from_date > to_date or (to_date - from_date).days > 365:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Выберите период не длиннее года")
+    days = [from_date + timedelta(days=offset) for offset in range((to_date - from_date).days + 1)]
+    iso_by_date = {day: day.isoformat() for day in days}
     with stage("report_load"):
         rows = get_rows(db, dormitory_id)
         result = [row_response(row) for row in rows]
         if not rows:
             return ReportResponse(from_date=from_date, to_date=to_date, rows=result)
         # Только значения: ORM-объекты ячеек здесь не нужны, а их создание на
-        # 85 тысячах строк стоит дороже самого чтения.
+        # 85 тысячах строк стоит дороже самого чтения. Значения раскладываются
+        # сразу по строкам ответа: промежуточный `dict` на 85 тыс. ключей
+        # `(row_id, date)` больше не нужен.
         cells = db.execute(
-            select(ReportCell.row_id, ReportCell.report_date, ReportCell.value).where(
+            select(ReportCell.row_id, ReportCell.report_date, ReportCell.value)
+            .where(
                 ReportCell.row_id.in_([row.id for row in rows]),
                 ReportCell.report_date >= from_date,
                 ReportCell.report_date <= to_date,
             )
+            .order_by(ReportCell.row_id, ReportCell.report_date)
         )
-        raw = {(row_id, report_date): value for row_id, report_date, value in cells}
+        stored: dict[int, dict[str, str]] = {row.id: {} for row in rows}
+        for row_id, report_date, value in cells:
+            stored[row_id][iso_by_date[report_date]] = value
         names = {row.name: row for row in rows}
         compiled = {row.id: compile_formula(row.formula)[0] for row in rows if row.formula}
+        computed_rows: list[tuple[ReportRow, ReportRowResponse, str]] = []
+        for row, output in zip(rows, result, strict=True):
+            if row.formula or row.link:
+                computed_rows.append((row, output, row.name))
+            else:
+                output.values = stored[row.id]
     linked_values: dict[int, Mapping[date, int | Decimal]] = {}
     link_errors: dict[int, str] = {}
     daily_link_errors: dict[int, dict[date, str]] = {}
@@ -221,28 +235,16 @@ def read_report(
                     detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
                     link_errors[row.id] = f"Проверьте связь: {detail}"
     with stage("report_days"):
-        days = [
-            from_date + timedelta(days=offset) for offset in range((to_date - from_date).days + 1)
-        ]
-        # Строки без формулы и связи не проходят через `Decimal`: исходное
-        # значение уже строка ответа. Индекс отделяет их от вычисляемых один раз.
-        plain_rows = [
-            (row, output)
-            for row, output in zip(rows, result, strict=True)
-            if not row.formula and not row.link
-        ]
-        computed_rows = [
-            (row, output)
-            for row, output in zip(rows, result, strict=True)
-            if row.formula or row.link
-        ]
-
         for day in days:
-            iso_day = day.isoformat()
+            iso_day = iso_by_date[day]
             day_cache: dict[str, Decimal] = {}
 
             def value_for(
-                name: str, *, day: date = day, cache: dict[str, Decimal] = day_cache
+                name: str,
+                *,
+                day: date = day,
+                iso_day: str = iso_day,
+                cache: dict[str, Decimal] = day_cache,
             ) -> Decimal:
                 if name in cache:
                     return cache[name]
@@ -258,7 +260,8 @@ def read_report(
                 elif row.formula:
                     value = calculate_formula(compiled[row.id], value_for)
                 else:
-                    text = raw.get((row.id, day))
+                    values = stored.get(row.id)
+                    text = values.get(iso_day) if values is not None else None
                     if text is None:
                         value = Decimal(0)
                     else:
@@ -271,12 +274,9 @@ def read_report(
                 cache[name] = value
                 return value
 
-            for row, output in plain_rows:
-                if (cell_value := raw.get((row.id, day))) is not None:
-                    output.values[iso_day] = cell_value
-            for row, output in computed_rows:
+            for _row, output, name in computed_rows:
                 try:
-                    output.values[iso_day] = format_number(value_for(row.name))
+                    output.values[iso_day] = format_number(value_for(name))
                 except (FormulaError, InvalidOperation, OverflowError) as exc:
                     output.errors[iso_day] = str(exc)
 

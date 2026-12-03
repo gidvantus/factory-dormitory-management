@@ -133,19 +133,27 @@ def read_dashboard(
         item for item in scoped_dormitories(db, membership.organization_id) if not item.is_archived
     ]
 
+    # Раскладка нужна раньше отчётов: только сводный блок читает период до
+    # `to_date`, остальным достаточно снимка. Широкий отчёт считается один раз
+    # и только когда он действительно нужен сводке (#281).
+    with stage("layout"):
+        layout = layout_response(db, membership.organization_id)
+    visible_blocks = [block for block in layout.blocks if f"custom:{block.id}" not in layout.hidden]
+    needs_wide_report = any(block.config.display == "summary" for block in visible_blocks)
+    report_end = to_date if needs_wide_report else snapshot_date
+
     # Чтения идут через кэш запроса: блоки читают те же отчёты, таблицы и
     # размещение, и без кэша один дашборд набирает сотни одинаковых SQL (#242).
     with stage("reports"):
         if dormitory_id is not None and not any(item.id == dormitory_id for item in dormitories):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Общежитие не найдено")
         for dormitory in dormitories:
-            # Один отчёт на общежитие за запрос: период — максимальный из тех, что
-            # нужны блокам (`from..to_date`). Снимок на `snapshot_date` читается
-            # из него же: `read_cache.report` отдаёт покрывающий отчёт без
-            # повторного расчёта формул.
+            # Один отчёт на общежитие за запрос. Снимок на `snapshot_date`
+            # читается из того же отчёта: `read_cache.report` отдаёт
+            # покрывающий отчёт без повторного расчёта формул.
             report = (
-                read_cache.report(db, dormitory.id, dormitory, from_date, to_date)
-                if snapshot_date
+                read_cache.report(db, dormitory.id, dormitory, from_date, report_end)
+                if report_end is not None
                 else None
             )
             rows = {row.metric_key: row for row in report.rows if row.metric_key} if report else {}
@@ -186,8 +194,6 @@ def read_dashboard(
         for day in days
     ]
     snapshot_totals = by_day[snapshot_date] if snapshot_date is not None else None
-    with stage("layout"):
-        layout = layout_response(db, membership.organization_id)
     with stage("widgets"):
         # Параметр `reports` в `calculate_widget` остался ради сигнатуры, но
         # чтения внутри блока идут через `read_cache`: его ключ включает период,
@@ -204,8 +210,7 @@ def read_dashboard(
                 else snapshot_date,
                 {},
             )
-            for block in layout.blocks
-            if f"custom:{block.id}" not in layout.hidden
+            for block in visible_blocks
         ]
     return DashboardResponse(
         layout=layout,

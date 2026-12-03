@@ -21,9 +21,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import personnel, read_cache, report_readiness, sql_diagnostics
+from app import hostel_occupancy, personnel, read_cache, report_readiness, sql_diagnostics
 from app.api import reports as reports_api
 from app.api.dashboard import read_dashboard
+from app.hostel_rows import DEFAULT_ROWS
 from app.models.custom_tab import CustomTab, CustomTabEntry
 from app.models.dashboard_block import DashboardBlock
 from app.models.dormitory import Dormitory
@@ -31,6 +32,8 @@ from app.models.hostel import Hostel, HostelCell
 from app.models.organization import OrganizationMember
 from app.models.report import ReportCell, ReportRow
 from app.models.table_column import TableColumn
+from app.schemas.hostel import HostelRow
+from app.table_data import ensure_columns
 from tests.conftest import sign_in
 
 # Часы заморожены: эталон не должен меняться от дня прогона.
@@ -250,6 +253,53 @@ def prepare(client: TestClient, db_session: Session) -> list[dict[str, Any]]:
     return fixture
 
 
+def add_stay_row(db: Session, fixture: list[dict[str, Any]]) -> None:
+    """Строка хостела со связью «проживание», чтобы дашборд читал `StayData`.
+
+    Ручные значения и формулы хостела остаются прежними (`DEFAULT_ROWS`), поэтому
+    замороженный ответ дашборда не меняется. Новая строка нужна только чтобы
+    путь `read_place_days -> read_cache.stay_data -> root_map` действительно
+    исполнился внутри запроса.
+    """
+    for item in fixture:
+        dormitory_id = item["dormitory_id"]
+        residents = {
+            column.builtin_key: column for column in ensure_columns(db, dormitory_id, "residents")
+        }
+        inflow = {
+            column.builtin_key: column for column in ensure_columns(db, dormitory_id, "inflow")
+        }
+        outflow = {
+            column.builtin_key: column for column in ensure_columns(db, dormitory_id, "outflow")
+        }
+        hostel = db.scalar(select(Hostel).where(Hostel.dormitory_id == dormitory_id))
+        assert hostel is not None
+        stay = HostelRow(
+            key="stay_total",
+            name="Проживает по датам",
+            link={
+                "table_key": "residents",
+                "column_id": residents["gender"].id,
+                "value": "М",
+                "scope": "hostel",
+                "count_mode": "stay",
+                "stay_start": {
+                    "table_key": "inflow",
+                    "column_id": inflow["settlement_date"].id,
+                },
+                "stay_end": {
+                    "table_key": "outflow",
+                    "column_id": outflow["departure_date"].id,
+                },
+            },
+        )
+        hostel.layouts = {
+            "2026-10-01": [row.model_dump() for row in DEFAULT_ROWS] + [stay.model_dump()]
+        }
+        hostel.layout_version = (hostel.layout_version or 0) + 1
+    db.commit()
+
+
 def count_sql(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> int:
     """Сколько SQL выполнил один `GET /api/dashboard`.
 
@@ -297,8 +347,6 @@ def test_dashboard_sql_count_stays_under_the_ceiling(
 def test_commit_clears_the_cache_and_shows_the_new_value(
     client: TestClient, db_session: Session
 ) -> None:
-    from app import read_cache
-
     prepare(client, db_session)
     before = client.get(DASHBOARD_URL).json()
     assert read_cache.INFO_KEY in db_session.info
@@ -419,13 +467,15 @@ def test_one_report_calculation_per_dormitory_even_with_a_summary_block(
 def test_root_map_is_read_once_per_request(
     client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`root_map` читает `employees` один раз на всё общежитие и запрос.
+    """`root_map` читает `employees` один раз на запрос дашборда.
 
-    Блок размещения и связи общего отчёта читают `StayData` по нескольку раз на
-    одно и то же общежитие и на разные общежития; без кэша каждый вид виджета
-    делал свой полный `SELECT employees`. Одна сессия — один запрос (`get_db`).
+    В фикстуру добавлена строка хостела со связью «проживание»: только она
+    доводит запрос до `read_cache.stay_data`, а значит и до `root_map`. Счётчик
+    стоит на `personnel.root_map`, который кэш вызывает лениво внутри запроса.
     """
     fixture = prepare(client, db_session)
+    add_stay_row(db_session, fixture)
+    monkeypatch.setattr(hostel_occupancy, "occupancy_today", lambda: TODAY)
     calls: list[int] = []
     original = personnel.root_map
 
@@ -434,9 +484,8 @@ def test_root_map_is_read_once_per_request(
         return original(db)
 
     monkeypatch.setattr(personnel, "root_map", counting)
-    first = read_cache.stay_data(db_session, fixture[0]["dormitory_id"], TODAY)
-    second = read_cache.stay_data(db_session, fixture[1]["dormitory_id"], TODAY)
-    assert first is not second
+    response = client.get(DASHBOARD_URL)
+    assert response.status_code == 200, response.text
     assert len(calls) == 1
 
 
@@ -447,8 +496,9 @@ def test_future_to_date_does_not_change_snapshot_blocks(
 
     Отчёт теперь считается за `from..to_date`, а не за `from..snapshot_date`.
     Значения привязаны к датам, поэтому ответ на дашборд с будущим концом
-    периода обязан совпасть с ответом, где конец — сегодня: агрегаты `average`
-    и `last` видят только дни до снимка, а сводного блока здесь нет.
+    периода обязан совпасть с ответом, где конец — сегодня. Сводного блока в
+    фикстуре нет, поэтому `average`/`last` здесь не проверяются: их период
+    задаёт сам сводный блок, и это отдельный тест ниже.
     """
     prepare(client, db_session)
     up_to_today = client.get("/api/dashboard?from=2026-10-01&to=2026-10-09")
