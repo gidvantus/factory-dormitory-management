@@ -11,18 +11,19 @@ cookie основного кабинета. Поэтому схемы отдел
 намеренно: список отдаёт персональные данные всех учётных записей платформы
 закрытому контуру, и лишнего в нём быть не должно.
 
-Тело правки — только `full_name`. Email в проекте и есть логин, роль решается
-отдельно (#100), а `is_active` значит «кабинет не активирован», а не
-«заблокирован», поэтому менять его из кабинета оператора нечем. Правило и текст
-отказа «ФИО не может быть пустым» берутся из `app/schemas/user.py`: копия
+Тело правки — `full_name` и необязательный `email`. Email в проекте и есть
+логин, поэтому меняется он здесь же, вместе с ФИО (#274): отдельной ручки для
+email нет. Роль решается отдельно (#100), а `is_active` значит «кабинет не
+активирован», а не «заблокирован», поэтому менять его из кабинета оператора
+нечем. Правила и тексты отказов берутся из `app/schemas/user.py`: копия
 неминуемо разошлась бы с регистрацией и приглашением.
 """
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from app.schemas.user import normalize_full_name
+from app.schemas.user import normalize_email, normalize_full_name
 
 
 class PlatformUser(BaseModel):
@@ -58,21 +59,34 @@ class PlatformUserPage(BaseModel):
 
 
 class PlatformUserUpdate(BaseModel):
-    """Тело правки: единственное поле — ФИО.
+    """Тело правки: ФИО обязательно, email — необязателен.
 
-    `extra="forbid"`: лишнее поле, в том числе `email`, — это `422`, а не
-    молча проигнорированная попытка правки логина. Значение схлопывается по
-    пробелам тем же помощником, что и при регистрации.
+    `extra="forbid"`: лишнее поле — это `422`, а не молча проигнорированная
+    попытка правки. `full_name` схлопывается по пробелам и валидируется тем же
+    помощником, что и при регистрации.
+
+    `email`: `null` или отсутствие поля — «не менять»; строка проверяется
+    `EmailStr`, приводится к нижнему регистру и хранится в том же
+    нормализованном виде, что и при регистрации. Пустая строка — `422`
+    стандартным текстом `pydantic`, потому что это не адрес.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     full_name: str = Field(min_length=1, max_length=255)
+    email: EmailStr | None = Field(default=None, max_length=320)
 
     @field_validator("full_name")
     @classmethod
     def validate_full_name(cls, value: str) -> str:
         return normalize_full_name(value)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_email(value)
 
 
 class ImpersonationLink(BaseModel):

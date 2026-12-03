@@ -147,13 +147,16 @@ class PlatformUserPage(BaseModel):
 
 
 class UpdatePlatformUserRequest(ForwardedBody):
-    """Тело правки пользователя: единственное поле — ФИО.
+    """Тело правки пользователя: ФИО обязательно, email — необязателен.
 
-    Проверок здесь нет: пустое ФИО отсекает основной API своим `422` с текстом
-    «ФИО не может быть пустым», и кабинет передаёт его дословно.
+    Проверок значений здесь нет: пустое ФИО и формат email отсекает основной
+    API, и кабинет передаёт его `422` дословно. `email = null` или отсутствие
+    поля — «не менять»; `EmailStr` в кабинет не завозим, у него нет
+    `email-validator`, а формат всё равно проверяет основной API.
     """
 
-    full_name: str | None = None
+    full_name: str
+    email: str | None = None
 
 
 class ImpersonationLink(BaseModel):
