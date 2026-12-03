@@ -184,6 +184,43 @@ Email — это логин: после сохранения вход работ
 Смена на тот же адрес в другом регистре конфликтом не считается: значение
 нормализуется, ответ `200`.
 
+#### Экран карточки во фронтенде
+
+Просмотр: email — текст `operator-user-email`, ФИО — заголовок
+`operator-user-full-name`. «Редактировать» открывает форму с двумя полями —
+`operator-user-full-name` и `operator-user-email-input` (`type="email"`,
+`autoComplete="email"`); оба инициализируются из последнего ответа сервера.
+Под email — подпись `operator-user-email-hint`: «Email — это логин. После
+сохранения вход будет только по новому адресу.» — она связана с полем через
+`aria-describedby`. «Сохранить» отправляет `{full_name, email}`, «Отмена»
+возвращает оба значения из последнего ответа сервера и сбрасывает ошибки.
+
+Отказы сохранения:
+
+* `409` и `422` с `field = "email"` — дословный текст под email в
+  `operator-user-email-error` (`role="alert"`), `aria-invalid="true"` на поле
+  email, фокус — на тексте отказа;
+* `422` с `field = "full_name"` — в существующем `operator-user-error`,
+  `aria-invalid="true"` на ФИО, фокус — на тексте отказа;
+* прочие (`404`, `502`, `503`) — дословный `detail` в `operator-user-error`.
+
+`ApiError.field` — необязательное поле: у `422` это последний сегмент
+`detail[0].loc` (`email` или `full_name`), у строкового `detail` (`409`, `502`,
+`503`) — `null`, и карточка сама относит `409` к email. Успех — просмотр с
+новыми значениями; подписи «Email … изменить нельзя» нет.
+
+| `data-testid` | Что |
+| --- | --- |
+| `operator-user-card` | карточка целиком |
+| `operator-user-email` | email в просмотре |
+| `operator-user-full-name` | ФИО: заголовок в просмотре, поле в правке |
+| `operator-user-email-input` | поле email в правке |
+| `operator-user-email-hint` | подпись про логин под email |
+| `operator-user-email-error` | отказ по email |
+| `operator-user-edit` / `operator-user-save` / `operator-user-cancel` | действия правки |
+| `operator-user-error` | общий отказ сохранения, в том числе `422` по ФИО |
+| `operator-user-back` | «К списку» |
+
 ### Реквизиты поставщика (issue #179)
 
 Это **единственное место**, где правятся реквизиты поставщика и строка про НДС.

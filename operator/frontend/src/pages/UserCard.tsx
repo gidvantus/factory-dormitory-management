@@ -20,6 +20,11 @@ const IMPERSONATE_ERROR = 'Не удалось получить ссылку в�
 const FULL_NAME_ID = 'user-full-name';
 const FULL_NAME_ERROR_ID = 'user-full-name-error';
 
+/** `id` поля email, подписи про логин и текста отказа: те же связки. */
+const EMAIL_ID = 'user-email';
+const EMAIL_HINT_ID = 'user-email-hint';
+const EMAIL_ERROR_ID = 'user-email-error';
+
 type CardState =
   | { status: 'loading' }
   | { status: 'missing'; text: string }
@@ -42,18 +47,22 @@ function errorMessage(error: unknown, fallback: string): string {
 function DetailsList({
   data,
   flush = false,
+  omitEmail = false,
 }: {
   data: PlatformUser;
   flush?: boolean;
+  omitEmail?: boolean;
 }): JSX.Element {
   return (
     <dl className={flush ? 'req req--flush' : 'req'}>
-      <div className="req__row">
-        <dt className="req__key">Email</dt>
-        <dd className="req__val" data-testid="operator-user-email">
-          {data.email}
-        </dd>
-      </div>
+      {!omitEmail && (
+        <div className="req__row">
+          <dt className="req__key">Email</dt>
+          <dd className="req__val" data-testid="operator-user-email">
+            {data.email}
+          </dd>
+        </div>
+      )}
       <div className="req__row">
         <dt className="req__key">Организация</dt>
         <dd
@@ -89,11 +98,13 @@ function DetailsList({
  * API по сервисному токену. Экраны: загрузка; `404` — «Пользователь не найден»
  * и ссылка «К списку»; ошибка загрузки; просмотр; правка.
  *
- * Правится единственное поле — ФИО. Email (он же логин), организация, роль и
- * признак активации остаются текстом: ручек для них нет. Отказ (`422` пустое
- * ФИО) показывается дословно, введённое значение остаётся в поле, фокус — на
- * тексте отказа внутри формы. «Отмена» возвращает значение последнего ответа
- * сервера — черновик никуда не сохраняется.
+ * Правится ФИО и email. Организация, роль и признак активации остаются текстом:
+ * ручек для них нет. Email — логин учётной записи, поэтому под полем стоит
+ * честная подпись: после сохранения вход будет только по новому адресу. Отказ
+ * (`422` пустое ФИО, `422`/`409` по email) показывается дословно под своим
+ * полем, введённые значения остаются, фокус — на тексте отказа. «Отмена»
+ * возвращает оба значения последнего ответа сервера — черновик никуда не
+ * сохраняется.
  *
  * В шапке карточки есть второе действие — «Войти под пользователем». Кабинет
  * только просит ссылку у основного API и переходит по готовому `url` из ответа:
@@ -107,11 +118,14 @@ export function UserCard(): JSX.Element {
   const [state, setState] = useState<CardState>({ status: 'loading' });
   const [editing, setEditing] = useState(false);
   const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const [impersonateError, setImpersonateError] = useState<string | null>(null);
   const errorRef = useRef<HTMLParagraphElement | null>(null);
+  const emailErrorRef = useRef<HTMLParagraphElement | null>(null);
   const impersonateErrorRef = useRef<HTMLParagraphElement | null>(null);
 
   useEffect(() => {
@@ -138,12 +152,16 @@ export function UserCard(): JSX.Element {
     };
   }, [id]);
 
-  // После отказа фокус — на тексте отказа внутри формы: кнопка на время запроса
-  // неактивна, и браузер снимает с неё фокус, а требование постановки — «фокус
-  // остаётся в форме».
+  // После отказа фокус — на тексте отказа: кнопка на время запроса неактивна,
+  // и браузер снимает с неё фокус, а требование постановки — «фокус остаётся в
+  // форме». У отказа по email своё место — под полем email.
   useEffect(() => {
     if (saveError !== null) errorRef.current?.focus();
   }, [saveError]);
+
+  useEffect(() => {
+    if (emailError !== null) emailErrorRef.current?.focus();
+  }, [emailError]);
 
   // У отказа «Войти под пользователем» своё место — над панелью, и фокус
   // переходит на него: кнопка на время запроса неактивна, а просить повторить
@@ -155,13 +173,19 @@ export function UserCard(): JSX.Element {
   function handleEdit(): void {
     if (state.status !== 'ready') return;
     setFullName(state.data.full_name);
+    setEmail(state.data.email);
     setSaveError(null);
+    setEmailError(null);
     setEditing(true);
   }
 
   function handleCancel(): void {
-    if (state.status === 'ready') setFullName(state.data.full_name);
+    if (state.status === 'ready') {
+      setFullName(state.data.full_name);
+      setEmail(state.data.email);
+    }
     setSaveError(null);
+    setEmailError(null);
     setEditing(false);
   }
 
@@ -170,14 +194,25 @@ export function UserCard(): JSX.Element {
     if (state.status !== 'ready' || saving) return;
     setSaving(true);
     setSaveError(null);
+    setEmailError(null);
     try {
-      // Отправляется только ФИО: остальные поля учётной записи не правятся.
-      const updated = await updateUser(state.data.id, { full_name: fullName });
+      // Отправляются оба поля: ФИО обязательно, email — логин учётной записи.
+      const updated = await updateUser(state.data.id, { full_name: fullName, email });
       setState({ status: 'ready', data: updated });
       setFullName(updated.full_name);
+      setEmail(updated.email);
       setEditing(false);
     } catch (error: unknown) {
-      setSaveError(errorMessage(error, SAVE_ERROR));
+      // `409` — строковый `detail` без поля: контракт относит занятый email к
+      // email. `422` знает своё поле через `loc`; остальное — общий отказ.
+      if (
+        error instanceof ApiError &&
+        (error.status === 409 || (error.status === 422 && error.field === 'email'))
+      ) {
+        setEmailError(error.message);
+      } else {
+        setSaveError(errorMessage(error, SAVE_ERROR));
+      }
     } finally {
       setSaving(false);
     }
@@ -366,10 +401,51 @@ export function UserCard(): JSX.Element {
                     }
                     data-testid="operator-user-full-name"
                   />
-                  <p className="field__hint">Email, организацию и роль изменить нельзя.</p>
+                  <p className="field__hint">Организацию и роль изменить нельзя.</p>
                 </div>
 
-                <DetailsList data={data} flush />
+                <div className="field">
+                  <label className="field__label" htmlFor={EMAIL_ID}>
+                    Email
+                  </label>
+                  <input
+                    className="field__input"
+                    id={EMAIL_ID}
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    aria-invalid={emailError !== null ? true : undefined}
+                    aria-describedby={
+                      emailError !== null ? `${EMAIL_HINT_ID} ${EMAIL_ERROR_ID}` : EMAIL_HINT_ID
+                    }
+                    onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                      setEmail(event.target.value)
+                    }
+                    data-testid="operator-user-email-input"
+                  />
+                  <p
+                    className="field__hint"
+                    id={EMAIL_HINT_ID}
+                    data-testid="operator-user-email-hint"
+                  >
+                    Email — это логин. После сохранения вход будет только по новому адресу.
+                  </p>
+                  {emailError !== null && (
+                    <p
+                      className="field__error"
+                      id={EMAIL_ERROR_ID}
+                      role="alert"
+                      tabIndex={-1}
+                      ref={emailErrorRef}
+                      data-testid="operator-user-email-error"
+                    >
+                      {emailError}
+                    </p>
+                  )}
+                </div>
+
+                <DetailsList data={data} flush omitEmail />
 
                 {saveError !== null && (
                   <p
@@ -408,8 +484,8 @@ export function UserCard(): JSX.Element {
               <>
                 <DetailsList data={data} />
                 <p className="panel__note">
-                  Правится только ФИО. Email — это логин учётной записи, организация и роль в
-                  кабинете не меняются.
+                  Правятся ФИО и email. Email — это логин учётной записи: вход работает только по
+                  адресу из карточки. Организация и роль в кабинете не меняются.
                 </p>
               </>
             )}
