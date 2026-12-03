@@ -21,7 +21,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import report_readiness, sql_diagnostics
+from app import personnel, read_cache, report_readiness, sql_diagnostics
+from app.api import reports as reports_api
 from app.api.dashboard import read_dashboard
 from app.models.custom_tab import CustomTab, CustomTabEntry
 from app.models.dashboard_block import DashboardBlock
@@ -38,15 +39,15 @@ DAYS = [date(2026, 10, day) for day in (1, 2, 3)]
 DASHBOARD_URL = "/api/dashboard?from=2026-10-01&to=2026-10-03"
 
 # Потолок числа SQL на фикстуре `build_fixture`. Числа — из прогона этой же
-# фикстуры на SQLite: до кэша чтения было 45 SQL, после стало 25. Остаток —
-# чтения, которые в фикстуре не повторяются между блоками (столбцы таблиц,
-# отчёты и размещение уже делятся между блоками), плюс служебные запросы
-# обработчика. Потолок оставлен с запасом в три запроса, чтобы тест не падал от
-# безобидного нового чтения в соседнем шаге дашборда, но и не пропускал возврат
-# к прежнему числу.
+# фикстуры на SQLite: до кэша чтения было 45 SQL, после #242 стало 25, после
+# #281 (один отчёт на общежитие и список столбцов на пару «общежитие, таблица»)
+# — 23. Остаток — чтения, которые в фикстуре не повторяются между блоками, плюс
+# служебные запросы обработчика. Потолок оставлен с запасом в три запроса, чтобы
+# тест не падал от безобидного нового чтения в соседнем шаге дашборда, но и не
+# пропускал возврат к прежнему числу.
 SQL_BEFORE = 45
-SQL_AFTER = 25
-SQL_CEILING = 28
+SQL_AFTER = 23
+SQL_CEILING = 26
 
 # Ответ `GET /api/dashboard` на фикстуре `build_fixture`, снятый с прогона после
 # перевода чтений на кэш. Эталон заморожен целиком: смена любого поля, значения
@@ -348,3 +349,110 @@ def test_dashboard_route_marks_read_stages(client: TestClient, db_session: Sessi
 
     assert request_sql is not None
     assert {"readiness", "reports", "layout", "widgets"} <= set(request_sql.stages_ms)
+    # Подэтапы отчёта и расчёта блока: по ним видно, где именно ушло время.
+    assert {"report_load", "report_links", "report_days"} <= set(request_sql.stages_ms)
+    assert {"widget_report", "widget_table", "widget_place", "widget_series"} <= set(
+        request_sql.stages_ms
+    )
+
+
+def add_summary_block(db: Session, organization_id: int) -> None:
+    """Сводный блок, который читает отчёт за `from..to_date`, а не за снимок."""
+    rows = db.scalars(select(ReportRow).where(ReportRow.metric_key == "attendance")).all()
+    config: dict[str, Any] = {
+        "name": "Сводка",
+        "display": "summary",
+        "source_kind": "report",
+        "period": "range",
+        "sources": [],
+        "all_dormitories": True,
+        "summary": {
+            "view": "daily",
+            "label": "dormitory",
+            "dormitory_ids": [],
+            "metrics": [
+                {
+                    "name": "Выход",
+                    "aggregate": "sum",
+                    "sources": [
+                        {"kind": "report", "dormitory_id": row.dormitory_id, "row_id": row.id}
+                        for row in rows
+                    ],
+                }
+            ],
+        },
+    }
+    db.add(DashboardBlock(organization_id=organization_id, config=config))
+    db.commit()
+
+
+def test_one_report_calculation_per_dormitory_even_with_a_summary_block(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Снимок и сводка с `to_date` в будущем — один расчёт формул на общежитие.
+
+    Сводный блок читает `from..to_date`, а обычные блоки — `from..snapshot_date`.
+    Пока ключ кэша был точным, эти периоды считались отдельно; теперь отчёт за
+    широкий период покрывает снимок.
+    """
+    user = sign_in(client, db_session)
+    assert user.active_organization_id is not None
+    fixture = build_fixture(db_session, user.active_organization_id)
+    add_blocks(db_session, user.active_organization_id, fixture)
+    add_summary_block(db_session, user.active_organization_id)
+
+    calls: list[int] = []
+    original = reports_api.read_report
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        calls.append(args[0])
+        return original(*args, **kwargs)
+
+    # `read_cache.report` импортирует `read_report` из модуля при вызове, поэтому
+    # подмена видит именно расчёты, а не попадания в кэш.
+    monkeypatch.setattr(reports_api, "read_report", counting)
+    response = client.get("/api/dashboard?from=2026-10-01&to=2026-10-20")
+    assert response.status_code == 200, response.text
+    assert sorted(calls) == sorted(item["dormitory_id"] for item in fixture)
+
+
+def test_root_map_is_read_once_per_request(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`root_map` читает `employees` один раз на всё общежитие и запрос.
+
+    Блок размещения и связи общего отчёта читают `StayData` по нескольку раз на
+    одно и то же общежитие и на разные общежития; без кэша каждый вид виджета
+    делал свой полный `SELECT employees`. Одна сессия — один запрос (`get_db`).
+    """
+    fixture = prepare(client, db_session)
+    calls: list[int] = []
+    original = personnel.root_map
+
+    def counting(db: Session) -> Any:
+        calls.append(1)
+        return original(db)
+
+    monkeypatch.setattr(personnel, "root_map", counting)
+    first = read_cache.stay_data(db_session, fixture[0]["dormitory_id"], TODAY)
+    second = read_cache.stay_data(db_session, fixture[1]["dormitory_id"], TODAY)
+    assert first is not second
+    assert len(calls) == 1
+
+
+def test_future_to_date_does_not_change_snapshot_blocks(
+    client: TestClient, db_session: Session
+) -> None:
+    """Будущий `to_date` не подмешивает дни в снимок и обычные блоки.
+
+    Отчёт теперь считается за `from..to_date`, а не за `from..snapshot_date`.
+    Значения привязаны к датам, поэтому ответ на дашборд с будущим концом
+    периода обязан совпасть с ответом, где конец — сегодня: агрегаты `average`
+    и `last` видят только дни до снимка, а сводного блока здесь нет.
+    """
+    prepare(client, db_session)
+    up_to_today = client.get("/api/dashboard?from=2026-10-01&to=2026-10-09")
+    with_future = client.get("/api/dashboard?from=2026-10-01&to=2026-10-20")
+    assert up_to_today.status_code == 200, up_to_today.text
+    assert with_future.status_code == 200, with_future.text
+    assert with_future.json() == up_to_today.json()

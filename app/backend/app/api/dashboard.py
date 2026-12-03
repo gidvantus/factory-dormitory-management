@@ -139,8 +139,12 @@ def read_dashboard(
         if dormitory_id is not None and not any(item.id == dormitory_id for item in dormitories):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Общежитие не найдено")
         for dormitory in dormitories:
+            # Один отчёт на общежитие за запрос: период — максимальный из тех, что
+            # нужны блокам (`from..to_date`). Снимок на `snapshot_date` читается
+            # из него же: `read_cache.report` отдаёт покрывающий отчёт без
+            # повторного расчёта формул.
             report = (
-                read_cache.report(db, dormitory.id, dormitory, from_date, snapshot_date)
+                read_cache.report(db, dormitory.id, dormitory, from_date, to_date)
                 if snapshot_date
                 else None
             )
