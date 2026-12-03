@@ -81,12 +81,19 @@ class PlatformUserUpdate(BaseModel):
     def validate_full_name(cls, value: str) -> str:
         return normalize_full_name(value)
 
-    @field_validator("email")
+    @field_validator("email", mode="before")
     @classmethod
-    def validate_email(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        return normalize_email(value)
+    def validate_email(cls, value: object) -> object:
+        """`strip().lower()` до проверки формата.
+
+        `EmailStr` проверяет адрес до пост-валидаторов, поэтому без `mode="before"`
+        `" New@Example.COM "` отклонялся бы как невалидный, хотя контракт обещает
+        нормализацию. Возвращаем не-строку как есть: тип и формат проверит
+        `EmailStr`, а `null` — это «не менять».
+        """
+        if isinstance(value, str):
+            return normalize_email(value)
+        return value
 
 
 class ImpersonationLink(BaseModel):

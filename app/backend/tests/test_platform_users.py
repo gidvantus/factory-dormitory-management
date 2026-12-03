@@ -17,6 +17,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -407,6 +408,26 @@ def test_patch_changes_email_and_full_name_at_once(
     assert refreshed.active_organization_id == organization.id
 
 
+def test_patch_strips_spaces_around_the_email_before_validation(
+    client: TestClient, db_session: Session, operator_token: None
+) -> None:
+    """Пробелы вокруг адреса снимаются до `EmailStr`, а не дают `422`."""
+    user = create_user(db_session, email="old@example.com", full_name="Старое ФИО")
+
+    response = client.patch(
+        f"{PLATFORM}/{user.id}",
+        headers=OPERATOR_HEADERS,
+        json={"full_name": "Новое ФИО", "email": " New@Example.COM "},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["email"] == "new@example.com"
+
+    db_session.expire_all()
+    refreshed = db_session.get(User, user.id)
+    assert refreshed is not None and refreshed.email == "new@example.com"
+
+
 def test_patch_of_the_same_email_in_another_case_is_not_a_conflict(
     client: TestClient, db_session: Session, operator_token: None
 ) -> None:
@@ -452,6 +473,79 @@ def test_patch_of_a_taken_email_is_a_conflict_and_changes_nothing(
     other_refreshed = db_session.get(User, other.id)
     assert other_refreshed is not None
     assert other_refreshed.email == "taken@example.com"
+
+
+def test_patch_rolls_back_when_the_unique_index_rejects_the_email(
+    client: TestClient,
+    db_session: Session,
+    operator_token: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Гонка: пред-проверка прошла, а коммит падает на уникальном индексе.
+
+    `commit` подменён на первый вызов: он дописывает изменения в транзакцию
+    (`flush`) и бросает `IntegrityError`, как это сделал бы уникальный индекс,
+    если бы соседний запрос успел занять адрес между проверкой и записью.
+    Обработчик обязан откатить транзакцию и ответить `409`, а не `500`.
+    """
+    user = create_user(db_session, email="target@example.com", full_name="Старое ФИО")
+    real_commit = db_session.commit
+    calls = 0
+
+    def racy_commit() -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            # Изменения уходят в транзакцию, но не фиксируются: откат должен
+            # вернуть и email, и ФИО к прежним значениям.
+            db_session.flush()
+            raise IntegrityError("UPDATE users", {}, Exception("duplicate key"))
+        real_commit()
+
+    monkeypatch.setattr(db_session, "commit", racy_commit)
+
+    response = client.patch(
+        f"{PLATFORM}/{user.id}",
+        headers=OPERATOR_HEADERS,
+        json={"full_name": "Новое ФИО", "email": "new@example.com"},
+    )
+
+    assert calls == 1
+    assert response.status_code == 409
+    assert response.json() == {"detail": EMAIL_TAKEN_DETAIL}
+
+    # После отката в базе прежние значения: частичного сохранения нет.
+    db_session.expire_all()
+    refreshed = db_session.get(User, user.id)
+    assert refreshed is not None
+    assert refreshed.email == "target@example.com"
+    assert refreshed.full_name == "Старое ФИО"
+
+
+@pytest.mark.parametrize("foreign", [{"role": "owner"}, {"is_active": False}])
+def test_patch_rejects_role_and_is_active_as_foreign_fields(
+    client: TestClient,
+    db_session: Session,
+    operator_token: None,
+    foreign: dict[str, object],
+) -> None:
+    """`role` и `is_active` — только чтение: лишнее поле в теле — `422`."""
+    user = create_user(db_session, email="keep@example.com", full_name="Старое ФИО")
+
+    response = client.patch(
+        f"{PLATFORM}/{user.id}",
+        headers=OPERATOR_HEADERS,
+        json={"full_name": "Иванов Иван", **foreign},
+    )
+
+    assert response.status_code == 422
+
+    db_session.expire_all()
+    refreshed = db_session.get(User, user.id)
+    assert refreshed is not None
+    assert refreshed.email == "keep@example.com"
+    assert refreshed.full_name == "Старое ФИО"
+    assert refreshed.is_active is True
 
 
 @pytest.mark.parametrize("email", ["not-an-email", ""])

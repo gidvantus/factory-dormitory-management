@@ -140,13 +140,15 @@ def test_patch_without_email_forwards_only_the_full_name(
     assert json.loads(main_api.requests[-1].content) == {"full_name": "Иванов Иван Иванович"}
 
 
-def test_patch_requires_the_full_name(client: TestClient) -> None:
+def test_patch_requires_the_full_name(client: TestClient, main_api: MainApi) -> None:
     """ФИО обязательно: запрос только с email не уходит наверх даже с сессией."""
     login(client)
 
     response = client.patch(f"{USERS}/142", json={"email": "new@example.com"})
 
     assert response.status_code == 422
+    # До основного API запрос не дошёл: схема прокси отвергла тело сама.
+    assert main_api.requests == []
 
 
 # --- Вход под пользователем ---------------------------------------------------
