@@ -307,6 +307,14 @@ def test_structure_validation_rejects_bad_tabs(client: TestClient, db_session: S
     rejected(
         client,
         state(
+            table("t1", "Одна ёлка", [column("a", "А")], []),
+            table("t2", "одна елка", [column("a", "А")], []),
+        ),
+        "Названия подвкладок",
+    )
+    rejected(
+        client,
+        state(
             table("parent", "Группа", [column("a", "А")], []),
             table("child", "Дочерняя", [column("a", "А")], []),
         )
@@ -343,6 +351,16 @@ def test_structure_validation_rejects_bad_tabs(client: TestClient, db_session: S
     rejected(
         client,
         state(table("t1", "Работа", [column("a", ""), column("b", "")], [])),
+        "заполните разные названия столбцов",
+    )
+    rejected(
+        client,
+        state(table("t1", "Работа", [], [])),
+        "заполните разные названия столбцов",
+    )
+    rejected(
+        client,
+        state(table("t1", "Работа", [column("a", "  ")], [])),
         "заполните разные названия столбцов",
     )
     rejected(
