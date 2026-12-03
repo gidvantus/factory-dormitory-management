@@ -37,6 +37,7 @@ from app.schemas.dashboard_block import (
 from app.schemas.report import ReportResponse
 from app.schemas.table_column import ColumnResponse
 from app.section_state import SECTIONS, require_section, section_ancestors, section_status
+from app.sql_diagnostics import stage
 from app.table_data import (
     DEFAULT_COLUMNS,
     ensure_columns,
@@ -436,23 +437,28 @@ def calculate_chart(
                 raise HTTPException(422, "Не выбран источник. Откройте настройки блока.")
             validate_source(db, config, source)
             if isinstance(source, ReportWidgetSource):
-                report = read_cache.report(db, dorm.id, dorm, start, end)
-                row = next(item for item in report.rows if item.id == source.row_id)
-                for day in days:
-                    cell = row.values.get(day.isoformat())
-                    if cell is None or day.isoformat() in row.errors:
-                        invalid[day] = f"Строка «{row.name}» не заполнена или содержит ошибку"
-                    else:
-                        values[day] = Decimal(cell)
+                with stage("widget_report"):
+                    report = read_cache.report(db, dorm.id, dorm, start, end)
+                    row = next(item for item in report.rows if item.id == source.row_id)
+                    for day in days:
+                        iso_day = day.isoformat()
+                        cell = row.values.get(iso_day)
+                        if cell is None or iso_day in row.errors:
+                            invalid[day] = f"Строка «{row.name}» не заполнена или содержит ошибку"
+                        else:
+                            values[day] = Decimal(cell)
             elif isinstance(source, PlaceWidgetSource):
-                values, invalid = place_daily_values(db, source, days)
+                with stage("widget_place"):
+                    values, invalid = place_daily_values(db, source, days)
             elif isinstance(source, ArrivalPlanWidgetSource):
-                values = {
-                    day: Decimal(count)
-                    for day, count in report_arrivals(db, dorm.id, start, end).items()
-                }
+                with stage("widget_report"):
+                    values = {
+                        day: Decimal(count)
+                        for day, count in report_arrivals(db, dorm.id, start, end).items()
+                    }
             else:
-                groups, invalid = table_daily_groups(db, config, source, start, end)
+                with stage("widget_table"):
+                    groups, invalid = table_daily_groups(db, config, source, start, end)
                 values = {day: sum(items.values(), Decimal(0)) for day, items in groups.items()}
                 if config.period == "snapshot":
                     running = sum(
@@ -475,20 +481,23 @@ def calculate_chart(
             )
             invalid = dict.fromkeys(days, message)
         if config.chart_mode == "dormitories":
-            series.append(
-                WidgetSeries(
-                    dormitory_id=dorm.id,
-                    label=dorm.name,
-                    is_archived=dorm.is_archived,
-                    daily=[
-                        WidgetPoint(
-                            date=day,
-                            value=None if day in invalid else float(values.get(day, Decimal(0))),
-                        )
-                        for day in days
-                    ],
+            with stage("widget_series"):
+                series.append(
+                    WidgetSeries(
+                        dormitory_id=dorm.id,
+                        label=dorm.name,
+                        is_archived=dorm.is_archived,
+                        daily=[
+                            WidgetPoint(
+                                date=day,
+                                value=None
+                                if day in invalid
+                                else float(values.get(day, Decimal(0))),
+                            )
+                            for day in days
+                        ],
+                    )
                 )
-            )
         messages: dict[str, list[date]] = {}
         for day in days:
             if day in invalid:
@@ -506,10 +515,11 @@ def calculate_chart(
     if not included:
         totals = dict.fromkeys(days)
         errors.append("Нет выбранных общежитий")
-    daily = [
-        WidgetPoint(date=day, value=float(value) if value is not None else None)
-        for day, value in totals.items()
-    ]
+    with stage("widget_series"):
+        daily = [
+            WidgetPoint(date=day, value=float(value) if value is not None else None)
+            for day, value in totals.items()
+        ]
     return WidgetResult(
         id=block.id, value=daily[-1].value, items=[], errors=errors, daily=daily, series=series
     )
@@ -558,23 +568,29 @@ def calculate_widget(
                 raise HTTPException(422, "Не выбран источник. Откройте настройки блока.")
             validate_source(db, config, source)
             if isinstance(source, ReportWidgetSource):
-                report = read_cache.report(db, dorm.id, dorm, start, end)
-                row = next(item for item in report.rows if item.id == source.row_id)
-                cells = [row.values.get(day.isoformat()) for day in days]
-                if any(
-                    cell is None or day.isoformat() in row.errors
-                    for day, cell in zip(days, cells, strict=True)
-                ):
-                    raise HTTPException(
-                        422, f"Не все значения строки «{row.name}» заполнены или в ней ошибка"
-                    )
-                value = sum((Decimal(cell) for cell in cells if cell is not None), Decimal(0))
+                with stage("widget_report"):
+                    report = read_cache.report(db, dorm.id, dorm, start, end)
+                    row = next(item for item in report.rows if item.id == source.row_id)
+                    day_values = [(day, day.isoformat()) for day in days]
+                    cells = [row.values.get(iso_day) for _, iso_day in day_values]
+                    if any(
+                        cell is None or iso_day in row.errors
+                        for (_, iso_day), cell in zip(day_values, cells, strict=True)
+                    ):
+                        raise HTTPException(
+                            422,
+                            f"Не все значения строки «{row.name}» заполнены или в ней ошибка",
+                        )
+                    value = sum((Decimal(cell) for cell in cells if cell is not None), Decimal(0))
             elif isinstance(source, PlaceWidgetSource):
-                value = place_value(db, source, days)
+                with stage("widget_place"):
+                    value = place_value(db, source, days)
             elif isinstance(source, ArrivalPlanWidgetSource):
-                value = Decimal(sum(report_arrivals(db, dorm.id, days[0], days[-1]).values()))
+                with stage("widget_report"):
+                    value = Decimal(sum(report_arrivals(db, dorm.id, days[0], days[-1]).values()))
             else:
-                values = table_values(db, config, source, start, end)
+                with stage("widget_table"):
+                    values = table_values(db, config, source, start, end)
                 value = sum(values.values(), Decimal(0))
                 if config.grouping == "value":
                     for label, number in values.items():

@@ -1,13 +1,14 @@
-"""Платформенный контур кабинета оператора: список, карточка и правка ФИО.
+"""Платформенный контур кабинета оператора: список, карточка и правка ФИО и email.
 
 Проверяется то, что видит кабинет: сервисный токен в заголовке `X-Operator-Token`,
-страницы списка с поиском, карточка, правка единственного поля ФИО и тексты
-отказов. Контур отдельный — cookie основного кабинета (`crm_session`) его не
-открывает, и это проверяется здесь же.
+страницы списка с поиском, карточка, правка ФИО вместе с email и тексты отказов.
+Контур отдельный — cookie основного кабинета (`crm_session`) его не открывает, и
+это проверяется здесь же.
 
-Главное правило задачи — в ответе нет ничего, кроме полей контракта, а правка
-меняет только ФИО. Поэтому набор полей строки сверяется целиком, а неизменность
-email, роли, организации и `is_active` проверяется и по ответу, и по базе.
+Главное правило задачи — в ответе нет ничего, кроме полей контракта. Правка
+меняет ФИО и, если адрес передан, email одной транзакцией; роль, организация и
+`is_active` остаются прежними. Поэтому набор полей строки сверяется целиком, а
+неизменность остальных полей проверяется и по ответу, и по базе.
 """
 
 from collections.abc import Iterator
@@ -16,11 +17,12 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import audit
 from app import db as db_module
-from app.api.platform_users import USER_NOT_FOUND_DETAIL, _search_condition
+from app.api.platform_users import EMAIL_TAKEN_DETAIL, USER_NOT_FOUND_DETAIL, _search_condition
 from app.config import get_settings
 from app.models.audit import AuditEvent
 from app.models.organization import Organization
@@ -373,16 +375,167 @@ def test_patch_rejects_an_empty_full_name(
     assert refreshed is not None and refreshed.full_name == "Иванов Иван Иванович"
 
 
-def test_patch_rejects_a_foreign_field(
+def test_patch_changes_email_and_full_name_at_once(
     client: TestClient, db_session: Session, operator_token: None
 ) -> None:
-    """Лишнее поле, в том числе `email`, — `422`: правится только ФИО."""
-    user = create_user(db_session, email="fixed@example.com")
+    """Один запрос меняет оба поля, остальные остаются прежними."""
+    user = make_member(db_session, email="old@example.com", full_name="Старое ФИО", role="admin")
+    organization = db_session.get(Organization, user.active_organization_id)
+    assert organization is not None
 
     response = client.patch(
         f"{PLATFORM}/{user.id}",
         headers=OPERATOR_HEADERS,
-        json={"full_name": "Иванов", "email": "new@example.com"},
+        json={"full_name": "  Иванов  Иван  Иванович ", "email": "New@Example.COM"},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["full_name"] == "Иванов Иван Иванович"
+    # Email — логин: он нормализуется той же функцией, что при регистрации.
+    assert body["email"] == "new@example.com"
+    assert body["is_active"] is True
+    assert body["organization_id"] == organization.id
+    assert body["organization_name"] == "ООО Ромашка"
+    assert body["role"] == "admin"
+
+    db_session.expire_all()
+    refreshed = db_session.get(User, user.id)
+    assert refreshed is not None
+    assert refreshed.full_name == "Иванов Иван Иванович"
+    assert refreshed.email == "new@example.com"
+    assert refreshed.is_active is True
+    assert refreshed.active_organization_id == organization.id
+
+
+def test_patch_strips_spaces_around_the_email_before_validation(
+    client: TestClient, db_session: Session, operator_token: None
+) -> None:
+    """Пробелы вокруг адреса снимаются до `EmailStr`, а не дают `422`."""
+    user = create_user(db_session, email="old@example.com", full_name="Старое ФИО")
+
+    response = client.patch(
+        f"{PLATFORM}/{user.id}",
+        headers=OPERATOR_HEADERS,
+        json={"full_name": "Новое ФИО", "email": " New@Example.COM "},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["email"] == "new@example.com"
+
+    db_session.expire_all()
+    refreshed = db_session.get(User, user.id)
+    assert refreshed is not None and refreshed.email == "new@example.com"
+
+
+def test_patch_of_the_same_email_in_another_case_is_not_a_conflict(
+    client: TestClient, db_session: Session, operator_token: None
+) -> None:
+    """Свой же адрес в другом регистре — успех: конфликта с самим собой нет."""
+    user = create_user(db_session, email="same@example.com", full_name="Старое ФИО")
+
+    response = client.patch(
+        f"{PLATFORM}/{user.id}",
+        headers=OPERATOR_HEADERS,
+        json={"full_name": "Новое ФИО", "email": "Same@Example.COM"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["email"] == "same@example.com"
+    assert response.json()["full_name"] == "Новое ФИО"
+
+    db_session.expire_all()
+    refreshed = db_session.get(User, user.id)
+    assert refreshed is not None and refreshed.email == "same@example.com"
+
+
+def test_patch_of_a_taken_email_is_a_conflict_and_changes_nothing(
+    client: TestClient, db_session: Session, operator_token: None
+) -> None:
+    """Дубль адреса — `409` дословно, и ни одно поле не сохранилось."""
+    user = create_user(db_session, email="target@example.com", full_name="Старое ФИО")
+    other = create_user(db_session, email="taken@example.com", full_name="Чужое ФИО")
+
+    response = client.patch(
+        f"{PLATFORM}/{user.id}",
+        headers=OPERATOR_HEADERS,
+        json={"full_name": "Новое ФИО", "email": "Taken@Example.COM"},
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": EMAIL_TAKEN_DETAIL}
+
+    db_session.expire_all()
+    refreshed = db_session.get(User, user.id)
+    assert refreshed is not None
+    assert refreshed.email == "target@example.com"
+    assert refreshed.full_name == "Старое ФИО"
+    other_refreshed = db_session.get(User, other.id)
+    assert other_refreshed is not None
+    assert other_refreshed.email == "taken@example.com"
+
+
+def test_patch_rolls_back_when_the_unique_index_rejects_the_email(
+    client: TestClient,
+    db_session: Session,
+    operator_token: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Гонка: пред-проверка прошла, а коммит падает на уникальном индексе.
+
+    `commit` подменён на первый вызов: он дописывает изменения в транзакцию
+    (`flush`) и бросает `IntegrityError`, как это сделал бы уникальный индекс,
+    если бы соседний запрос успел занять адрес между проверкой и записью.
+    Обработчик обязан откатить транзакцию и ответить `409`, а не `500`.
+    """
+    user = create_user(db_session, email="target@example.com", full_name="Старое ФИО")
+    real_commit = db_session.commit
+    calls = 0
+
+    def racy_commit() -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            # Изменения уходят в транзакцию, но не фиксируются: откат должен
+            # вернуть и email, и ФИО к прежним значениям.
+            db_session.flush()
+            raise IntegrityError("UPDATE users", {}, Exception("duplicate key"))
+        real_commit()
+
+    monkeypatch.setattr(db_session, "commit", racy_commit)
+
+    response = client.patch(
+        f"{PLATFORM}/{user.id}",
+        headers=OPERATOR_HEADERS,
+        json={"full_name": "Новое ФИО", "email": "new@example.com"},
+    )
+
+    assert calls == 1
+    assert response.status_code == 409
+    assert response.json() == {"detail": EMAIL_TAKEN_DETAIL}
+
+    # После отката в базе прежние значения: частичного сохранения нет.
+    db_session.expire_all()
+    refreshed = db_session.get(User, user.id)
+    assert refreshed is not None
+    assert refreshed.email == "target@example.com"
+    assert refreshed.full_name == "Старое ФИО"
+
+
+@pytest.mark.parametrize("foreign", [{"role": "owner"}, {"is_active": False}])
+def test_patch_rejects_role_and_is_active_as_foreign_fields(
+    client: TestClient,
+    db_session: Session,
+    operator_token: None,
+    foreign: dict[str, object],
+) -> None:
+    """`role` и `is_active` — только чтение: лишнее поле в теле — `422`."""
+    user = create_user(db_session, email="keep@example.com", full_name="Старое ФИО")
+
+    response = client.patch(
+        f"{PLATFORM}/{user.id}",
+        headers=OPERATOR_HEADERS,
+        json={"full_name": "Иванов Иван", **foreign},
     )
 
     assert response.status_code == 422
@@ -390,8 +543,106 @@ def test_patch_rejects_a_foreign_field(
     db_session.expire_all()
     refreshed = db_session.get(User, user.id)
     assert refreshed is not None
-    assert refreshed.email == "fixed@example.com"
-    assert refreshed.full_name == "Иванов Иван Иванович"
+    assert refreshed.email == "keep@example.com"
+    assert refreshed.full_name == "Старое ФИО"
+    assert refreshed.is_active is True
+
+
+@pytest.mark.parametrize("email", ["not-an-email", ""])
+def test_patch_rejects_an_invalid_or_empty_email(
+    client: TestClient, db_session: Session, operator_token: None, email: str
+) -> None:
+    """Невалидный и пустой адрес — `422`, и ни одно поле не изменилось."""
+    user = create_user(db_session, email="keep@example.com", full_name="Старое ФИО")
+
+    response = client.patch(
+        f"{PLATFORM}/{user.id}",
+        headers=OPERATOR_HEADERS,
+        json={"full_name": "Новое ФИО", "email": email},
+    )
+
+    assert response.status_code == 422
+
+    db_session.expire_all()
+    refreshed = db_session.get(User, user.id)
+    assert refreshed is not None
+    assert refreshed.email == "keep@example.com"
+    assert refreshed.full_name == "Старое ФИО"
+
+
+def test_patch_with_null_email_keeps_the_address(
+    client: TestClient, db_session: Session, operator_token: None
+) -> None:
+    """`email = null` — «не менять», а не «стереть»."""
+    user = create_user(db_session, email="keep@example.com", full_name="Старое ФИО")
+
+    response = client.patch(
+        f"{PLATFORM}/{user.id}",
+        headers=OPERATOR_HEADERS,
+        json={"full_name": "Новое ФИО", "email": None},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["email"] == "keep@example.com"
+    assert response.json()["full_name"] == "Новое ФИО"
+
+    db_session.expire_all()
+    refreshed = db_session.get(User, user.id)
+    assert refreshed is not None and refreshed.email == "keep@example.com"
+
+
+def test_patch_requires_the_full_name(
+    client: TestClient, db_session: Session, operator_token: None
+) -> None:
+    """ФИО остаётся обязательным: запрос только с email — `422`."""
+    user = create_user(db_session, email="keep@example.com", full_name="Старое ФИО")
+
+    response = client.patch(
+        f"{PLATFORM}/{user.id}",
+        headers=OPERATOR_HEADERS,
+        json={"email": "new@example.com"},
+    )
+
+    assert response.status_code == 422
+
+    db_session.expire_all()
+    refreshed = db_session.get(User, user.id)
+    assert refreshed is not None
+    assert refreshed.email == "keep@example.com"
+    assert refreshed.full_name == "Старое ФИО"
+
+
+def test_patch_masks_the_email_in_the_journal(
+    client: TestClient, db_session: Session, operator_token: None
+) -> None:
+    """Строка `security`, а новый адрес в теле и снимке — только маской."""
+    user = create_user(db_session, email="old@example.com", full_name="Старое ФИО")
+
+    response = client.patch(
+        f"{PLATFORM}/{user.id}",
+        headers=OPERATOR_HEADERS,
+        json={"full_name": "Новое ФИО", "email": "new@example.com"},
+    )
+    assert response.status_code == 200, response.text
+
+    row = events(db_session)[-1]
+    assert row.kind == audit.KIND_SECURITY
+    assert row.action == "patch_platform_users"
+
+    body = row.request_body
+    assert isinstance(body, dict)
+    assert body["email"]["_masked"] == "n***@example.com"
+    assert "new@example.com" not in str(body)
+    assert "old@example.com" not in str(body)
+
+    email_records = [
+        record
+        for record in (row.changes or [])
+        if record.get("entity") == "users" and record.get("field") == "email"
+    ]
+    assert len(email_records) == 1
+    assert email_records[0]["old"]["_masked"] == "o***@example.com"
+    assert email_records[0]["new"]["_masked"] == "n***@example.com"
 
 
 def test_patch_of_an_unknown_user_is_not_found(client: TestClient, operator_token: None) -> None:

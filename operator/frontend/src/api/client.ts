@@ -49,14 +49,22 @@ export function updateAccessRights(
   return request(`/access-rights/${role}`, { method: 'PATCH', body: JSON.stringify(rights) });
 }
 
-/** Отказ API с кодом ответа и текстом, который сервер прислал в `detail`. */
+/**
+ * Отказ API с кодом ответа и текстом, который сервер прислал в `detail`.
+ *
+ * `field` — имя поля из `422` (`email`, `full_name`): экран ставит такой отказ
+ * под само поле. У ошибки приложения со строковым `detail` (`409` и прочие)
+ * поля нет — `null`, и экран сам решает, к какому полю её отнести.
+ */
 export class ApiError extends Error {
   readonly status: number;
+  readonly field: string | null;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, field: string | null = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.field = field;
   }
 }
 
@@ -72,12 +80,31 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
 
   if (!response.ok) {
-    throw new ApiError(response.status, await readErrorMessage(response));
+    throw await readError(response);
   }
   if (response.status === 204) {
     return undefined as T;
   }
   return (await response.json()) as T;
+}
+
+/**
+ * Отказ из ответа: текст и, у `422`, имя первого поля валидации.
+ *
+ * Тело читается один раз: `response.json()` отдаёт поток, повторный вызов уже
+ * упадёт, а экрану нужны и текст, и поле.
+ */
+async function readError(response: Response): Promise<ApiError> {
+  try {
+    const body: unknown = await response.json();
+    return new ApiError(
+      response.status,
+      errorText(response.status, body),
+      errorField(response.status, body),
+    );
+  } catch {
+    return new ApiError(response.status, `Запрос не удался (${response.status})`);
+  }
 }
 
 /**
@@ -88,14 +115,6 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
  * список объектов `{type, loc, msg, input}`: берём первое `msg`, иначе
  * пользователь увидел бы «Запрос не удался (422)» вместо причины.
  */
-async function readErrorMessage(response: Response): Promise<string> {
-  try {
-    return errorText(response.status, await response.json());
-  } catch {
-    return `Запрос не удался (${response.status})`;
-  }
-}
-
 function errorText(status: number, body: unknown): string {
   if (body && typeof body === 'object' && 'detail' in body) {
     const detail = (body as { detail: unknown }).detail;
@@ -108,6 +127,36 @@ function errorText(status: number, body: unknown): string {
     }
   }
   return `Запрос не удался (${status})`;
+}
+
+/**
+ * Имя поля у `422`: последний сегмент `loc` первой ошибки валидации.
+ *
+ * `loc` FastAPI — путь (`["body", "email"]`), и последний сегмент — само поле.
+ * У ошибок приложения (строковый `detail`) поля нет: экран сам относит такую
+ * ошибку к нужному месту, поэтому здесь только `422`.
+ */
+function errorField(status: number, body: unknown): string | null {
+  if (status !== 422) {
+    return null;
+  }
+  if (body === null || typeof body !== 'object' || !('detail' in body)) {
+    return null;
+  }
+  const detail = (body as { detail: unknown }).detail;
+  if (!Array.isArray(detail) || detail.length === 0) {
+    return null;
+  }
+  const first = detail[0];
+  if (first === null || typeof first !== 'object') {
+    return null;
+  }
+  const loc = (first as { loc?: unknown }).loc;
+  if (!Array.isArray(loc) || loc.length === 0) {
+    return null;
+  }
+  const last: unknown = loc[loc.length - 1];
+  return typeof last === 'string' ? last : null;
 }
 
 /**
@@ -235,7 +284,7 @@ export function updateOrganization(
 /** Учётная запись платформы: строка списка, карточка и ответ правки. */
 export interface PlatformUser {
   id: number;
-  /** Email — он же логин учётной записи; только чтение. */
+  /** Email — он же логин учётной записи; меняется вместе с ФИО. */
   email: string;
   full_name: string;
   is_active: boolean;
@@ -261,13 +310,16 @@ export interface UserListQuery {
 }
 
 /**
- * Тело правки: единственное поле — ФИО.
+ * Тело правки: ФИО и email.
  *
- * Email, роль, организация и признак активности не отправляются: ручек для них
- * нет, и лишнее поле основной API отвергнет.
+ * `full_name` обязателен — основной API без него отвечает `422`. `email`
+ * необязателен: `undefined` или `null` — «не менять», а карточка всегда
+ * отправляет оба поля. Роль, организация и признак активности не отправляются:
+ * их в кабинете не правят, и лишнее поле основной API отвергнет.
  */
 export interface PlatformUserUpdate {
   full_name: string;
+  email?: string;
 }
 
 /**
@@ -289,7 +341,7 @@ export function getUser(id: number): Promise<PlatformUser> {
   return request<PlatformUser>(`/users/${id}`);
 }
 
-/** Правка ФИО: ответ — то, что сохранил основной API. */
+/** Правка ФИО и email: ответ — то, что сохранил основной API. */
 export function updateUser(id: number, payload: PlatformUserUpdate): Promise<PlatformUser> {
   return request<PlatformUser>(`/users/${id}`, {
     method: 'PATCH',
@@ -432,6 +484,28 @@ export function updateInvoiceStatus(id: number, status: InvoiceStatus): Promise<
 export type JournalKind = 'security' | 'data' | 'noise';
 
 /**
+ * Одна запись снимка «было → стало» из `changes`.
+ *
+ * Шесть технических ключей основного API плюс четыре, которые он считает на
+ * чтении: `entity_title`, `field_title`, `old_text`, `new_text`. Служебный
+ * `_omitted` приходит у хвоста, которому не хватило места, и новых ключей не
+ * имеет.
+ */
+export interface JournalChange {
+  entity: string;
+  id: number | null;
+  op: string;
+  field: string;
+  old: unknown;
+  new: unknown;
+  entity_title: string;
+  field_title: string;
+  old_text: string;
+  new_text: string;
+  _omitted?: number;
+}
+
+/**
  * Строка журнала всех организаций. `organization_id = null` - строка платформенного
  * контура (вход, восстановление пароля); `organization_name = null` - имени нет.
  */
@@ -452,7 +526,7 @@ export interface JournalEntry {
   request_id: string | null;
   path_params: Record<string, unknown> | null;
   request_body: unknown;
-  changes: Array<Record<string, unknown>> | null;
+  changes: JournalChange[] | null;
   organization_id: number | null;
   organization_name: string | null;
 }

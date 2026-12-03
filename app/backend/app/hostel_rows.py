@@ -209,9 +209,8 @@ def read_place_days(
     today = hostel_occupancy.occupancy_today()
     past_days = [day for day in days if day <= today]
 
-    @lru_cache
     def stay_data(dormitory_id: int) -> StayData:
-        return StayData(db, dormitory_id, today)
+        return read_cache.stay_data(db, dormitory_id, today)
 
     @lru_cache
     def stay_values(

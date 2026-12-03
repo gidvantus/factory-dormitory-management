@@ -83,6 +83,7 @@ def add_event(
     created_at: datetime | None = None,
     kind: str = audit_rules.KIND_DATA,
     action: str = "patch_dormitories",
+    changes: list[dict[str, Any]] | None = None,
 ) -> AuditEvent:
     """Строка журнала напрямую в базе: настоящей ручкой строку платформы не создать."""
     event = AuditEvent(
@@ -94,6 +95,7 @@ def add_event(
         kind=kind,
         status=200,
         duration_ms=5,
+        changes=changes,
     )
     db_session.add(event)
     db_session.commit()
@@ -278,3 +280,94 @@ def test_explicit_single_day_window(
 
     assert response.status_code == 200, response.text
     assert [item["id"] for item in response.json()["items"]] == [inside.id]
+
+
+# Ключи записи снимка: шесть прежних плюс четыре, считанные на чтении.
+CHANGE_FIELDS = {
+    "entity",
+    "id",
+    "op",
+    "field",
+    "old",
+    "new",
+    "entity_title",
+    "field_title",
+    "old_text",
+    "new_text",
+}
+
+
+def test_changes_are_enriched_on_read(
+    client: TestClient, db_session: Session, operator_token: None
+) -> None:
+    """К шести ключам снимка добавлены подписи и тексты; `_omitted` не обогащается."""
+    company = organization(db_session, "Северное", "7701000009")
+    event = add_event(
+        db_session,
+        organization_id=company.id,
+        changes=[
+            {
+                "entity": "organizations",
+                "id": company.id,
+                "op": "update",
+                "field": "inn",
+                "old": "7701234567",
+                "new": "7701234568",
+            },
+            {"_omitted": 3},
+        ],
+    )
+
+    response = get_journal(client)
+
+    assert response.status_code == 200, response.text
+    item = next(row for row in response.json()["items"] if row["id"] == event.id)
+    first, omitted = item["changes"]
+    assert set(first) == CHANGE_FIELDS
+    assert first["entity_title"] == "Организация"
+    assert first["field_title"] == "ИНН"
+    assert first["old_text"] == "7701234567"
+    assert first["new_text"] == "7701234568"
+    assert omitted == {"_omitted": 3}
+
+
+def test_unknown_field_title_is_the_field_code(
+    client: TestClient, db_session: Session, operator_token: None
+) -> None:
+    """Незнакомое поле печатается кодом, а не выдуманной подписью."""
+    company = organization(db_session, "Северное", "7701000010")
+    event = add_event(
+        db_session,
+        organization_id=company.id,
+        changes=[
+            {
+                "entity": "residents",
+                "id": 1,
+                "op": "update",
+                "field": "pass_series",
+                "old": "4500",
+                "new": "4501",
+            }
+        ],
+    )
+
+    response = get_journal(client)
+
+    assert response.status_code == 200, response.text
+    item = next(row for row in response.json()["items"] if row["id"] == event.id)
+    assert item["changes"][0]["field_title"] == "pass_series"
+    assert item["changes"][0]["entity_title"] == "Проживающий"
+
+
+def test_absent_changes_stay_null(
+    client: TestClient, db_session: Session, operator_token: None
+) -> None:
+    """`changes = null` в базе приходит как `null`, а не как пустой список."""
+    company = organization(db_session, "Северное", "7701000011")
+    event = add_event(db_session, organization_id=company.id)
+
+    response = get_journal(client)
+
+    assert response.status_code == 200, response.text
+    item = next(row for row in response.json()["items"] if row["id"] == event.id)
+    assert item["changes"] is None

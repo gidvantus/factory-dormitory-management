@@ -36,6 +36,7 @@ from app.schemas.report import (
 from app.schemas.table_column import ArrivalPlanReportLink, PlaceReportLink, report_link_adapter
 from app.schemas.user import ErrorResponse
 from app.section_state import require_section_writable, require_standard_add_row
+from app.sql_diagnostics import stage
 from app.table_data import (
     Record,
     linked_counts,
@@ -166,93 +167,116 @@ def read_report(
 ) -> ReportResponse:
     if from_date > to_date or (to_date - from_date).days > 365:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Выберите период не длиннее года")
-    rows = get_rows(db, dormitory_id)
-    result = [row_response(row) for row in rows]
-    if not rows:
-        return ReportResponse(from_date=from_date, to_date=to_date, rows=result)
-    cells = db.scalars(
-        select(ReportCell).where(
-            ReportCell.row_id.in_([row.id for row in rows]),
-            ReportCell.report_date >= from_date,
-            ReportCell.report_date <= to_date,
+    days = [from_date + timedelta(days=offset) for offset in range((to_date - from_date).days + 1)]
+    iso_by_date = {day: day.isoformat() for day in days}
+    with stage("report_load"):
+        rows = get_rows(db, dormitory_id)
+        result = [row_response(row) for row in rows]
+        if not rows:
+            return ReportResponse(from_date=from_date, to_date=to_date, rows=result)
+        # Только значения: ORM-объекты ячеек здесь не нужны, а их создание на
+        # 85 тысячах строк стоит дороже самого чтения. Значения раскладываются
+        # сразу по строкам ответа: промежуточный `dict` на 85 тыс. ключей
+        # `(row_id, date)` больше не нужен.
+        cells = db.execute(
+            select(ReportCell.row_id, ReportCell.report_date, ReportCell.value).where(
+                ReportCell.row_id.in_([row.id for row in rows]),
+                ReportCell.report_date >= from_date,
+                ReportCell.report_date <= to_date,
+            )
         )
-    )
-    raw = {(cell.row_id, cell.report_date): cell.value for cell in cells}
-    names = {row.name: row for row in rows}
-    compiled = {row.id: compile_formula(row.formula)[0] for row in rows if row.formula}
+        stored: dict[int, dict[str, str]] = {row.id: {} for row in rows}
+        for row_id, report_date, value in cells:
+            stored[row_id][iso_by_date[report_date]] = value
+        names = {row.name: row for row in rows}
+        compiled = {row.id: compile_formula(row.formula)[0] for row in rows if row.formula}
+        computed_rows: list[tuple[ReportRowResponse, str]] = []
+        for row, output in zip(rows, result, strict=True):
+            if row.formula or row.link:
+                computed_rows.append((output, row.name))
+            else:
+                output.values = stored[row.id]
     linked_values: dict[int, Mapping[date, int | Decimal]] = {}
     link_errors: dict[int, str] = {}
     daily_link_errors: dict[int, dict[date, str]] = {}
     source_records: dict[str, list[Record]] = {}
-    for row in rows:
-        if row.link:
-            try:
-                link = report_link_adapter.validate_python(row.link)
-                if isinstance(link, ArrivalPlanReportLink):
-                    linked_values[row.id] = report_arrivals(db, dormitory_id, from_date, to_date)
-                    continue
-                if isinstance(link, PlaceReportLink):
-                    if exclude_places:
-                        raise FormulaError("Строка отчёта зависит от размещения персонала")
-                    linked_values[row.id], daily_link_errors[row.id] = linked_place_values(
-                        db, dormitory_id, link, from_date, to_date
-                    )
-                    continue
-                if link.table_key not in source_records:
-                    source_records[link.table_key] = read_cache.records(
-                        db, dormitory_id, link.table_key
-                    )
-                linked_values[row.id] = linked_counts(
-                    db,
-                    dormitory_id,
-                    link,
-                    source_records[link.table_key],
-                    from_date,
-                    to_date,
-                )
-            except (HTTPException, ValueError) as exc:
-                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
-                link_errors[row.id] = f"Проверьте связь: {detail}"
-    days = (from_date + timedelta(days=offset) for offset in range((to_date - from_date).days + 1))
-
-    for day in days:
-        cache: dict[str, Decimal] = {}
-
-        def value_for(name: str, *, day: date = day, cache: dict[str, Decimal] = cache) -> Decimal:
-            if name in cache:
-                return cache[name]
-            row = names.get(name)
-            if row is None:
-                raise FormulaError(f"Строка не найдена: {name}")
+    with stage("report_links"):
+        for row in rows:
             if row.link:
-                if error := link_errors.get(row.id) or daily_link_errors.get(row.id, {}).get(day):
-                    raise FormulaError(error)
-                value = Decimal(linked_values[row.id].get(day, 0))
-            elif row.formula:
-                value = calculate_formula(compiled[row.id], value_for)
-            else:
-                text = raw.get((row.id, day))
-                if text is None:
-                    value = Decimal(0)
-                else:
-                    try:
-                        value = Decimal(text.replace(",", "."))
-                        if not value.is_finite():
-                            raise InvalidOperation
-                    except InvalidOperation as exc:
-                        raise FormulaError(f"В строке «{name}» за {day} не число") from exc
-            cache[name] = value
-            return value
+                try:
+                    link = report_link_adapter.validate_python(row.link)
+                    if isinstance(link, ArrivalPlanReportLink):
+                        linked_values[row.id] = report_arrivals(
+                            db, dormitory_id, from_date, to_date
+                        )
+                        continue
+                    if isinstance(link, PlaceReportLink):
+                        if exclude_places:
+                            raise FormulaError("Строка отчёта зависит от размещения персонала")
+                        linked_values[row.id], daily_link_errors[row.id] = linked_place_values(
+                            db, dormitory_id, link, from_date, to_date
+                        )
+                        continue
+                    if link.table_key not in source_records:
+                        source_records[link.table_key] = read_cache.records(
+                            db, dormitory_id, link.table_key
+                        )
+                    linked_values[row.id] = linked_counts(
+                        db,
+                        dormitory_id,
+                        link,
+                        source_records[link.table_key],
+                        from_date,
+                        to_date,
+                    )
+                except (HTTPException, ValueError) as exc:
+                    detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                    link_errors[row.id] = f"Проверьте связь: {detail}"
+    with stage("report_days"):
+        for day in days:
+            iso_day = iso_by_date[day]
+            day_cache: dict[str, Decimal] = {}
 
-        for row, output in zip(rows, result, strict=True):
-            if not row.formula and not row.link:
-                if (cell_value := raw.get((row.id, day))) is not None:
-                    output.values[day.isoformat()] = cell_value
-                continue
-            try:
-                output.values[day.isoformat()] = format_number(value_for(row.name))
-            except (FormulaError, InvalidOperation, OverflowError) as exc:
-                output.errors[day.isoformat()] = str(exc)
+            def value_for(
+                name: str,
+                *,
+                day: date = day,
+                iso_day: str = iso_day,
+                cache: dict[str, Decimal] = day_cache,
+            ) -> Decimal:
+                if name in cache:
+                    return cache[name]
+                row = names.get(name)
+                if row is None:
+                    raise FormulaError(f"Строка не найдена: {name}")
+                if row.link:
+                    if error := link_errors.get(row.id) or daily_link_errors.get(row.id, {}).get(
+                        day
+                    ):
+                        raise FormulaError(error)
+                    value = Decimal(linked_values[row.id].get(day, 0))
+                elif row.formula:
+                    value = calculate_formula(compiled[row.id], value_for)
+                else:
+                    values = stored.get(row.id)
+                    text = values.get(iso_day) if values is not None else None
+                    if text is None:
+                        value = Decimal(0)
+                    else:
+                        try:
+                            value = Decimal(text.replace(",", "."))
+                            if not value.is_finite():
+                                raise InvalidOperation
+                        except InvalidOperation as exc:
+                            raise FormulaError(f"В строке «{name}» за {day} не число") from exc
+                cache[name] = value
+                return value
+
+            for output, name in computed_rows:
+                try:
+                    output.values[iso_day] = format_number(value_for(name))
+                except (FormulaError, InvalidOperation, OverflowError) as exc:
+                    output.errors[iso_day] = str(exc)
 
     return ReportResponse(from_date=from_date, to_date=to_date, rows=result)
 

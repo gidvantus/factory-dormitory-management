@@ -28,9 +28,14 @@
 
 Кроме крупных чтений, кэшируются точечные, которые блоки запрашивают по
 нескольку раз на одно и то же общежитие: столбец таблицы, список хостелов,
-пользовательская вкладка и строка отчёта. Это тоже чистое чтение: `get_column`,
-`get_custom_tab`, `select(Hostel)` и `db.get(ReportRow)` ничего не пишут, а
-`after_commit`/`after_rollback` не дают кэшу пережить запись.
+пользовательская вкладка и строка отчёта. Это тоже чистое чтение: `columns_for`,
+`get_column`, `get_custom_tab`, `select(Hostel)` и `db.get(ReportRow)` ничего не
+пишут, а `after_commit`/`after_rollback` не дают кэшу пережить запись.
+
+Справочники `root_map` и `StayData` тоже живут на запрос: блок размещения и
+вложенный отчёт читают их по нескольку раз на одно и то же общежитие, а полное
+чтение `employees` на каждый виджет стоит дорого. `StayData` опирается на
+`read_cache.records`, то есть на те же прочитанные в этом запросе строки.
 """
 
 from dataclasses import dataclass, field
@@ -49,7 +54,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from app.hostel_rows import PlaceDay
+    from app.hostel_stays import StayData
     from app.models.dormitory import Dormitory
+    from app.models.personnel import Employee
     from app.schemas.report import ReportResponse
     from app.table_data import Record
 
@@ -67,10 +74,14 @@ class _Cache:
     places: dict[tuple[tuple[int, ...], date, date], "dict[tuple[int, date], PlaceDay]"] = field(
         default_factory=dict
     )
+    table_columns: dict[tuple[int, str], list[TableColumn]] = field(default_factory=dict)
     columns: dict[tuple[int, str, int], TableColumn] = field(default_factory=dict)
     dormitory_hostels: dict[int, list[Hostel]] = field(default_factory=dict)
     tabs: dict[tuple[int, int], CustomTab] = field(default_factory=dict)
     report_rows: dict[tuple[int, int], ReportRow | None] = field(default_factory=dict)
+    employees: "dict[str, Employee] | None" = None
+    roots: "dict[str, str] | None" = None
+    stay_datas: dict[tuple[int, date], "StayData"] = field(default_factory=dict)
 
 
 def _cache(db: Session) -> _Cache:
@@ -106,25 +117,44 @@ def report(
     *,
     exclude_places: bool = False,
 ) -> "ReportResponse":
-    """Общий отчёт за период — один раз на запрос для этого периода.
+    """Общий отчёт за период — один раз на запрос для этого общежития.
 
     `user` не передаётся: он не участвует в `read_report` (см. докстринг
     модуля). `dormitory` нужен только для сигнатуры самой ручки отчёта.
+
+    Отчёт за более широкий период покрывает любой вложенный: строки и ячейки в
+    ответе привязаны к датам, поэтому блок, которому нужен снимок на
+    `snapshot_date`, берёт его из отчёта `from..to_date` без второго расчёта
+    формул. Совпадение считается по `from_date`/`to_date` включительно.
     """
     key = (dormitory_id, from_date, to_date, exclude_places)
     cache = _cache(db)
     if key not in cache.reports:
-        from app.api.reports import read_report
-
-        cache.reports[key] = read_report(
-            dormitory_id,
+        covering = next(
+            (
+                cached
+                for cache_key, cached in cache.reports.items()
+                if cache_key[0] == dormitory_id
+                and cache_key[3] == exclude_places
+                and cache_key[1] <= from_date
+                and cache_key[2] >= to_date
+            ),
             None,
-            db,
-            from_date,
-            to_date,
-            dormitory,
-            exclude_places=exclude_places,
         )
+        if covering is not None:
+            cache.reports[key] = covering
+        else:
+            from app.api.reports import read_report
+
+            cache.reports[key] = read_report(
+                dormitory_id,
+                None,
+                db,
+                from_date,
+                to_date,
+                dormitory,
+                exclude_places=exclude_places,
+            )
     return cache.reports[key]
 
 
@@ -158,20 +188,74 @@ def place_days(
     return cache.places[key]
 
 
-def column(db: Session, dormitory_id: int, table_key: str, column_id: int) -> TableColumn:
-    """Столбец таблицы — один раз на запрос.
+def columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]:
+    """Столбцы таблицы — один раз на пару (общежитие, таблица) за запрос.
 
-    `get_column` читает по первичному ключу и ничего не пишет, поэтому кэш
-    безопасен. `ensure_columns` по-прежнему не кэшируется: он создаёт столбцы и
-    делает `flush`.
+    `columns_for` — чистое чтение. `ensure_columns` по-прежнему не кэшируется:
+    он создаёт недостающие столбцы и делает `flush`, поэтому его результат не
+    должен пережить запись внутри того же запроса.
+    """
+    key = (dormitory_id, table_key)
+    cache = _cache(db)
+    if key not in cache.table_columns:
+        from app.table_data import columns_for
+
+        cache.table_columns[key] = columns_for(db, dormitory_id, table_key)
+    return cache.table_columns[key]
+
+
+def column(db: Session, dormitory_id: int, table_key: str, column_id: int) -> TableColumn:
+    """Столбец таблицы — один раз на запрос, из уже прочитанного списка.
+
+    Список столбцов таблицы читается один раз на пару (общежитие, таблица), а
+    не отдельным `SELECT` на каждый столбец: блок берёт из одного источника
+    значение, дату, группу и условие. `get_column` остаётся проверкой ошибки
+    для столбца, которого в списке нет.
     """
     key = (dormitory_id, table_key, column_id)
     cache = _cache(db)
     if key not in cache.columns:
-        from app.table_data import get_column
+        found = next(
+            (item for item in columns(db, dormitory_id, table_key) if item.id == column_id),
+            None,
+        )
+        if found is None:
+            from app.table_data import get_column
 
-        cache.columns[key] = get_column(db, dormitory_id, table_key, column_id)
+            found = get_column(db, dormitory_id, table_key, column_id)
+        cache.columns[key] = found
     return cache.columns[key]
+
+
+def root_map(db: Session) -> tuple["dict[str, Employee]", "dict[str, str]"]:
+    """Корневые карточки сотрудников — один полный `SELECT employees` на запрос.
+
+    Справочник меняется только записью, а `after_commit`/`after_rollback`
+    сбрасывают кэш целиком. Объекты общие для читателей: менять их нельзя.
+    """
+    cache = _cache(db)
+    if cache.roots is None:
+        from app.personnel import root_map as read_root_map
+
+        cache.employees, cache.roots = read_root_map(db)
+    assert cache.employees is not None and cache.roots is not None
+    return cache.employees, cache.roots
+
+
+def stay_data(db: Session, dormitory_id: int, today: date) -> "StayData":
+    """Строки проживания общежития — один раз на запрос.
+
+    `StayData` только читает (через `read_cache.records`) и кэширует внутри себя
+    разобранные даты, поэтому общий объект безопасен и экономит повторный разбор
+    на каждый блок и вложенный отчёт.
+    """
+    key = (dormitory_id, today)
+    cache = _cache(db)
+    if key not in cache.stay_datas:
+        from app.hostel_stays import StayData
+
+        cache.stay_datas[key] = StayData(db, dormitory_id, today)
+    return cache.stay_datas[key]
 
 
 def hostels(db: Session, dormitory_id: int) -> list[Hostel]:

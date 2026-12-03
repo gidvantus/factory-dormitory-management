@@ -1,0 +1,2644 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Макет #269 — Журнал: «было → стало» человеческим языком</title>
+    <style>
+      /* ==========================================================================
+         Макет постановки #269. Статичная страница: без сборки, без сети, без
+         внешних шрифтов. Токены и правила взяты из operator/frontend/src/index.css
+         дословно — новых цветов, шрифтов и радиусов нет.
+
+         Что здесь новое и обсуждается: блок `.journal__changes*` (правила в конце
+         файла, рядом с `.json-wrap`) и разметка внутри `<details>`.
+         Остальное — обвязка макета и существующие компоненты продукта.
+         ========================================================================== */
+
+      /* --- токены кабинета оператора (index.css) ------------------------------- */
+      :root {
+        --n-beige: #e2d9ca;
+        --n-linen: #e8e1d7;
+        --n-sage: #9ca590;
+        --n-sage-dark: #8c9581;
+        --n-grey: #79726a;
+        --n-grey-deep: #3a362f;
+        --n-ink: #262420;
+        --n-brick: #8a4b33;
+        --n-brick-tint: #f3e6df;
+        --n-brick-line: #e2cdc1;
+
+        --color-bg-page: #f0eee8;
+        --color-bg-surface: #ffffff;
+        --color-bg-open: #faf7f0;
+        --color-border: #dedbd3;
+        --color-border-strong: #c9c4b9;
+        --color-text: var(--n-ink);
+        --color-text-body: #55534d;
+        --color-text-muted: #6d6960;
+        --color-text-placeholder: #9a958b;
+        --color-accent: var(--n-sage);
+        --color-accent-hover: var(--n-sage-dark);
+        --color-on-accent: var(--n-ink);
+        --color-focus: var(--n-sage);
+        --color-danger: var(--n-brick);
+
+        --font-display: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+        --font-body: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+        --font-mono: ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, 'Courier New', monospace;
+        --text-sm: 0.9375rem;
+
+        --radius-xs: 6px;
+        --radius-sm: 10px;
+        --radius-md: 14px;
+        --control-h: 44px;
+        --control-h-sm: 36px;
+        --shadow-card: 0 1px 2px rgba(58, 54, 47, 0.04);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        min-height: 100%;
+      }
+
+      body {
+        margin: 0;
+        background: var(--color-bg-page);
+        color: var(--color-text);
+        font-family: var(--font-body);
+        font-size: 16px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--color-focus);
+        outline-offset: 2px;
+        border-radius: var(--radius-xs);
+      }
+
+      ::selection {
+        background: var(--n-beige);
+        color: var(--n-ink);
+      }
+
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      /* --- каркас экрана ------------------------------------------------------- */
+      .screen {
+        display: flex;
+        flex-direction: column;
+        min-height: 100vh;
+        background: var(--color-bg-page);
+        color: var(--color-text);
+        font-family: var(--font-body);
+      }
+
+      .topbar {
+        display: flex;
+        flex: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        height: 68px;
+        padding: 0 40px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg-surface);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        width: fit-content;
+        color: var(--color-text);
+        text-decoration: none;
+      }
+
+      .brand__mark {
+        display: block;
+        width: 34px;
+        height: 34px;
+        flex: none;
+      }
+
+      .brand__name {
+        font: 600 19px/1.15 var(--font-display);
+        letter-spacing: -0.2px;
+      }
+
+      .topbar__right {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .account {
+        color: var(--color-text-muted);
+        font-size: 13px;
+      }
+
+      .nav {
+        display: flex;
+        align-items: stretch;
+        gap: 2px;
+        margin-left: 32px;
+        margin-right: auto;
+        margin-bottom: -1px;
+      }
+
+      .nav__link {
+        display: inline-flex;
+        align-items: center;
+        padding: 0 12px;
+        border-bottom: 2px solid transparent;
+        color: var(--color-text-muted);
+        font-size: 13.5px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+
+      .nav__link:first-child {
+        padding-left: 0;
+      }
+
+      .nav__link[aria-current='page'] {
+        border-bottom-color: var(--color-accent);
+        color: var(--n-ink);
+      }
+
+      .screen__main {
+        flex: 1;
+        padding: 32px 40px 48px;
+      }
+
+      .page {
+        display: grid;
+        gap: 20px;
+        width: 100%;
+        max-width: 1120px;
+      }
+
+      .page--journal {
+        max-width: 1280px;
+      }
+
+      .page__head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .page__title {
+        margin: 0;
+        font: 600 26px/1.25 var(--font-display);
+        letter-spacing: -0.4px;
+        color: var(--n-ink);
+        overflow-wrap: anywhere;
+      }
+
+      .page__meta {
+        margin: 0;
+        color: var(--color-text-muted);
+        font-size: 13.5px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* --- фильтры и поля ------------------------------------------------------ */
+      .filters {
+        display: flex;
+        align-items: flex-end;
+        flex-wrap: wrap;
+        gap: 12px 14px;
+      }
+
+      .filter--date {
+        width: 176px;
+      }
+
+      .filter--kind {
+        width: 216px;
+      }
+
+      .field {
+        display: grid;
+        gap: 7px;
+      }
+
+      .field__label {
+        font-weight: 600;
+        font-size: 12.5px;
+        letter-spacing: 0.01em;
+        color: var(--color-text-body);
+      }
+
+      .field__input {
+        width: 100%;
+        min-height: var(--control-h);
+        padding: 11px 14px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--color-bg-surface);
+        color: var(--color-text);
+        font: inherit;
+        font-size: var(--text-sm);
+      }
+
+      .field__input[aria-invalid='true'] {
+        border-color: var(--color-danger);
+        background: #fdf9f7;
+      }
+
+      .filter__select {
+        appearance: none;
+        padding-right: 38px;
+        background-image:
+          linear-gradient(45deg, transparent 50%, var(--color-text-body) 50%),
+          linear-gradient(135deg, var(--color-text-body) 50%, transparent 50%);
+        background-position:
+          calc(100% - 19px) calc(50% + 1px),
+          calc(100% - 14px) calc(50% + 1px);
+        background-size:
+          5px 5px,
+          5px 5px;
+        background-repeat: no-repeat;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        min-height: var(--control-h);
+        padding: 10px 18px;
+        border: 1px solid transparent;
+        border-radius: var(--radius-sm);
+        background: none;
+        white-space: nowrap;
+        flex: none;
+        font-family: var(--font-display);
+        font-weight: 600;
+        font-size: 14.5px;
+        letter-spacing: 0.01em;
+        text-decoration: none;
+        cursor: pointer;
+      }
+
+      .btn--primary {
+        background: var(--color-accent);
+        color: var(--color-on-accent);
+      }
+
+      .btn--ghost {
+        background: transparent;
+        border-color: var(--color-border-strong);
+        color: var(--n-grey-deep);
+      }
+
+      .btn--compact {
+        min-height: var(--control-h-sm);
+        padding: 7px 13px;
+        border-radius: var(--radius-xs);
+        font-size: 13px;
+      }
+
+      /* --- реестр и таблица ---------------------------------------------------- */
+      .list {
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-surface);
+        box-shadow: var(--shadow-card);
+        overflow: hidden;
+      }
+
+      .list__table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+      }
+
+      .list__table th {
+        padding: 11px 20px;
+        border-bottom: 1px solid var(--color-border);
+        color: var(--color-text-muted);
+        font: 600 12.5px/1.4 var(--font-body);
+        letter-spacing: 0.01em;
+        text-align: start;
+      }
+
+      .list__table td {
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--color-border);
+        vertical-align: middle;
+        color: var(--color-text-body);
+      }
+
+      .list__table tbody tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .list__name--empty {
+        color: var(--color-text-muted);
+        font-weight: 400;
+      }
+
+      .list__foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 14px 20px;
+        border-top: 1px solid var(--color-border);
+        background: var(--color-bg-surface);
+      }
+
+      .list__shown {
+        margin: 0;
+        color: var(--color-text-muted);
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .state {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 30px 24px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-surface);
+        color: var(--color-text-muted);
+        font-size: 14px;
+      }
+
+      .spinner {
+        width: 16px;
+        height: 16px;
+        flex: none;
+        border: 1.5px solid var(--color-border-strong);
+        border-top-color: var(--n-sage);
+        border-radius: 50%;
+      }
+
+      .empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 252px;
+        padding: 36px 24px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-surface);
+        text-align: center;
+      }
+
+      .empty__icon {
+        display: grid;
+        place-items: center;
+        margin-bottom: 8px;
+        color: var(--n-grey);
+      }
+
+      .empty__icon svg {
+        width: 26px;
+        height: 26px;
+        stroke-width: 1.4;
+      }
+
+      .empty h2 {
+        margin: 0;
+        font: 600 17px/1.3 var(--font-display);
+        color: var(--n-ink);
+      }
+
+      .empty p {
+        max-width: 42ch;
+        margin: 0;
+        color: var(--color-text-muted);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+
+      .alert {
+        margin: 0;
+        padding: 11px 14px;
+        border: 1px solid transparent;
+        border-radius: var(--radius-sm);
+        font-size: 13.5px;
+        font-weight: 500;
+        line-height: 1.45;
+      }
+
+      .alert--error {
+        border-color: var(--n-brick-line);
+        background: var(--n-brick-tint);
+        color: var(--color-danger);
+      }
+
+      .alert-line {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .alert-line .alert {
+        flex: 1 1 auto;
+      }
+
+      /* --- журнал (#255) ------------------------------------------------------- */
+      .journal__table {
+        table-layout: fixed;
+      }
+
+      .journal__table th,
+      .journal__table td {
+        padding: 12px 16px;
+      }
+
+      .journal__table th:nth-child(1) {
+        width: 13.5%;
+      }
+
+      .journal__table th:nth-child(2) {
+        width: 20%;
+      }
+
+      .journal__table th:nth-child(3) {
+        width: 15.5%;
+      }
+
+      .journal__table th:nth-child(4) {
+        width: 26%;
+      }
+
+      .journal__table th:nth-child(5) {
+        width: 12.5%;
+      }
+
+      .journal__table th:nth-child(6) {
+        width: 12.5%;
+      }
+
+      .journal__when {
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.4;
+      }
+
+      .journal__date {
+        color: var(--n-ink);
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .journal__time {
+        margin-left: 6px;
+        color: var(--color-text-muted);
+        font-size: 12px;
+      }
+
+      .journal__company {
+        color: var(--n-ink);
+        font-weight: 600;
+        overflow-wrap: anywhere;
+        line-height: 1.4;
+      }
+
+      .journal__company--platform {
+        color: var(--color-text-body);
+        font-weight: 400;
+      }
+
+      .journal__actor {
+        overflow-wrap: anywhere;
+        line-height: 1.4;
+      }
+
+      .journal__actor--none {
+        color: var(--color-text-muted);
+      }
+
+      .journal__action {
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+      }
+
+      .journal__action[data-unknown='true'] {
+        color: var(--color-text-body);
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+      }
+
+      .journal__kind {
+        color: var(--color-text-body);
+        font-size: 13.5px;
+        line-height: 1.4;
+      }
+
+      .journal__kind--security {
+        color: var(--n-ink);
+        font-weight: 600;
+      }
+
+      .journal__status {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 13.5px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: var(--color-text-body);
+      }
+
+      .journal__status[data-state='ok'] .status-dot {
+        border-color: var(--color-accent);
+        background: var(--color-accent);
+      }
+
+      .journal__status[data-state='fail'] .status-dot {
+        border-color: var(--color-danger);
+        background: var(--color-danger);
+      }
+
+      .journal__status[data-state='none'] {
+        color: var(--color-text-muted);
+        font-weight: 400;
+      }
+
+      .journal__ms {
+        color: var(--color-text-muted);
+        font-size: 12px;
+        font-weight: 400;
+      }
+
+      .status-dot {
+        width: 7px;
+        height: 7px;
+        flex: none;
+        border-radius: 50%;
+      }
+
+      .journal__row--open td {
+        background: var(--color-bg-open);
+      }
+
+      .details-row > td {
+        padding: 0;
+        background: var(--color-bg-open);
+        border-bottom: 1px solid var(--color-border);
+      }
+
+      .summary {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-height: 30px;
+        padding: 4px 16px;
+        color: var(--color-text-muted);
+        font-size: 11.5px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        cursor: pointer;
+        list-style: none;
+      }
+
+      .summary::-webkit-details-marker {
+        display: none;
+      }
+
+      .summary__chevron {
+        width: 12px;
+        height: 12px;
+        flex: none;
+        fill: none;
+        stroke: currentcolor;
+        stroke-width: 2.4;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .summary-block[open] .summary__chevron {
+        transform: rotate(90deg);
+      }
+
+      .summary__open {
+        display: none;
+      }
+
+      .summary-block[open] .summary__open {
+        display: inline;
+      }
+
+      .summary-block[open] .summary__closed {
+        display: none;
+      }
+
+      .summary__id {
+        margin-left: auto;
+        color: var(--color-text-muted);
+        font-weight: 400;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .json-wrap {
+        padding: 0 16px 16px;
+      }
+
+      .json {
+        max-height: 208px;
+        overflow: auto;
+        margin: 0;
+        padding: 12px 14px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-xs);
+        background: var(--color-bg-surface);
+        color: var(--n-grey-deep);
+        font: 400 11px/1.45 var(--font-mono);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        tab-size: 2;
+      }
+
+      .skeleton {
+        display: block;
+        height: 12px;
+        border-radius: var(--radius-xs);
+        background: var(--n-linen);
+      }
+
+      .skeleton--when {
+        width: 88px;
+      }
+
+      .skeleton--company {
+        width: 132px;
+      }
+
+      .skeleton--actor {
+        width: 112px;
+      }
+
+      .skeleton--action {
+        width: 240px;
+        max-width: 100%;
+      }
+
+      .skeleton--kind {
+        width: 78px;
+      }
+
+      .skeleton--status {
+        width: 58px;
+      }
+
+      .skeleton-row td {
+        height: 50px;
+      }
+
+      /* ==========================================================================
+         НОВОЕ (#269): блок «Изменения» в раскрытии записи.
+         Живёт сразу после `.json-wrap` в index.css, чтобы фронтендер перенёс его
+         одним куском. Только существующие токены.
+         ========================================================================== */
+      .journal__changes {
+        padding: 2px 16px 14px;
+      }
+
+      .journal__changes-title {
+        margin: 0 0 10px;
+        color: var(--n-grey-deep);
+        font-size: 12.5px;
+        font-weight: 600;
+        line-height: 1.4;
+      }
+
+      .journal__changes-group {
+        display: grid;
+        gap: 6px;
+      }
+
+      .journal__changes-group + .journal__changes-group {
+        margin-top: 12px;
+      }
+
+      .journal__changes-list {
+        display: grid;
+        gap: 8px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .journal__changes-entity {
+        margin: 0;
+        color: var(--n-ink);
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+      }
+
+      /* Строка изменения — висячий отступ: подпись поля колонкой 168 px, пара
+         «было → стало» идёт сплошной фразой и переносится под свою же колонку.
+         Так пара читается как одна фраза, а подписи полей встают друг под друга. */
+      .journal__change {
+        padding-left: 180px;
+        text-indent: -180px;
+        font-size: 13.5px;
+        line-height: 1.5;
+      }
+
+      .journal__change-field {
+        display: inline-block;
+        width: 168px;
+        padding-right: 12px;
+        text-indent: 0;
+        vertical-align: top;
+        color: var(--color-text-muted);
+        overflow-wrap: anywhere;
+      }
+
+      .journal__change-old,
+      .journal__change-new {
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+
+      /* «Было» приглушено, «стало» — основным тоном: человек ищет новое значение,
+         пара не симметрична. */
+      .journal__change-old {
+        color: var(--color-text-muted);
+      }
+
+      .journal__change-new {
+        color: var(--n-ink);
+      }
+
+      /* Кавычки — псевдоэлементы, а не разметка: textContent элемента с
+         `data-testid="operator-journal-change-old"` остаётся ровно `old_text`,
+         поэтому тестировщик сравнивает строки без снятия кавычек. */
+      .journal__change-old::before,
+      .journal__change-new::before {
+        content: '«';
+      }
+
+      .journal__change-old::after,
+      .journal__change-new::after {
+        content: '»';
+      }
+
+      .journal__change-arrow {
+        display: inline;
+        margin: 0 5px;
+        color: var(--color-text-muted);
+        user-select: none;
+      }
+
+      .journal__changes-omitted {
+        margin: 10px 0 0;
+        color: var(--color-text-muted);
+        font-size: 12.5px;
+        line-height: 1.5;
+      }
+
+      /* ==========================================================================
+         Обвязка макета: не часть продукта.
+         ========================================================================== */
+      .doc,
+      main {
+        width: 100%;
+        max-width: 1360px;
+        margin: 0 auto;
+        padding-inline: 24px;
+      }
+
+      .doc {
+        padding-top: 30px;
+        padding-bottom: 6px;
+      }
+
+      .doc-kicker {
+        margin: 0 0 6px;
+        color: var(--n-sage-dark);
+        font: 600 12px/1.3 var(--font-display);
+      }
+
+      .doc h1 {
+        margin: 0 0 10px;
+        color: var(--n-ink);
+        font: 600 28px/1.2 var(--font-display);
+        letter-spacing: -0.5px;
+      }
+
+      .doc-lead {
+        max-width: 76ch;
+        margin: 0;
+        color: var(--color-text-muted);
+        font-size: 14px;
+      }
+
+      .doc-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 20px;
+        margin: 14px 0 0;
+        padding: 0;
+        list-style: none;
+        color: var(--color-text-muted);
+        font-size: 12.5px;
+      }
+
+      .doc-meta b {
+        color: var(--color-text-body);
+        font-weight: 600;
+      }
+
+      main {
+        padding-top: 10px;
+        padding-bottom: 56px;
+      }
+
+      .shot + .shot {
+        margin-top: 38px;
+      }
+
+      .shot-cap {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        margin: 0 0 10px;
+        color: var(--n-ink);
+        font: 600 15px/1.35 var(--font-display);
+      }
+
+      .shot-cap span {
+        color: var(--n-sage-dark);
+        font-variant-numeric: tabular-nums;
+        font-size: 13px;
+      }
+
+      .shot-note {
+        max-width: 96ch;
+        margin: 10px 0 0;
+        color: var(--color-text-muted);
+        font-size: 12.5px;
+        line-height: 1.6;
+      }
+
+      .app {
+        overflow: hidden;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-page);
+      }
+
+      /* Внутри макета экран не тянется на 100vh — иначе каждый кадр в кадре. */
+      .app .screen {
+        min-height: 0;
+      }
+
+      .specimen {
+        overflow: hidden;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-surface);
+      }
+
+      .specimen + .specimen {
+        margin-top: 14px;
+      }
+
+      .specimen-cap {
+        margin: 0;
+        padding: 11px 16px;
+        border-bottom: 1px solid var(--color-border);
+        color: var(--color-text-muted);
+        font-size: 12.5px;
+      }
+
+      .specimen-cap b {
+        color: var(--n-ink);
+        font-weight: 600;
+      }
+
+      .specimen .summary-block {
+        background: var(--color-bg-open);
+      }
+
+      .states {
+        display: grid;
+        gap: 22px;
+      }
+
+      .state-demo__cap {
+        margin: 0 0 8px;
+        color: var(--color-text-muted);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .state-demo .list,
+      .state-demo .state + .list {
+        margin-top: 0;
+      }
+
+      .state-demo .state {
+        margin-bottom: 12px;
+      }
+
+      /* --- адаптив продукта ---------------------------------------------------- */
+      @media (min-width: 761px) and (max-width: 1180px) {
+        .topbar--nav {
+          flex-wrap: wrap;
+          height: auto;
+        }
+
+        .topbar--nav .brand,
+        .topbar--nav .topbar__right {
+          min-height: 64px;
+        }
+
+        .topbar--nav .nav {
+          order: 3;
+          flex: 1 1 100%;
+          height: 46px;
+          margin-left: 0;
+          margin-right: 0;
+        }
+
+        .journal__table th,
+        .journal__table td {
+          padding: 11px 12px;
+        }
+
+        .journal__table th {
+          font-size: 12px;
+        }
+
+        .journal__table th:nth-child(1) {
+          width: 15%;
+        }
+
+        .journal__table th:nth-child(3) {
+          width: 15%;
+        }
+
+        .journal__table th:nth-child(4) {
+          width: 27%;
+        }
+
+        .journal__table th:nth-child(5) {
+          width: 11%;
+        }
+
+        .journal__table th:nth-child(6) {
+          width: 12%;
+        }
+
+        .journal__change {
+          padding-left: 152px;
+          text-indent: -152px;
+        }
+
+        .journal__change-field {
+          width: 140px;
+          padding-right: 12px;
+        }
+      }
+
+      @media (max-width: 760px) {
+        .doc,
+        main {
+          padding-inline: 16px;
+        }
+
+        .doc h1 {
+          font-size: 23px;
+        }
+
+        .topbar {
+          height: 60px;
+          padding: 0 20px;
+        }
+
+        .brand__mark {
+          width: 30px;
+          height: 30px;
+        }
+
+        .brand__name {
+          font-size: 17px;
+        }
+
+        .topbar__right {
+          gap: 10px;
+        }
+
+        .screen__main {
+          padding: 24px 20px 32px;
+        }
+
+        .page {
+          gap: 16px;
+        }
+
+        .page__title {
+          font-size: 21px;
+        }
+
+        .filters {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 12px;
+        }
+
+        .filter--date,
+        .filter--kind {
+          width: 100%;
+        }
+
+        .filters .btn {
+          width: 100%;
+        }
+
+        .list__table,
+        .list__table tbody,
+        .list__table tr,
+        .list__table td {
+          display: block;
+          width: auto;
+        }
+
+        .list__table {
+          table-layout: auto;
+        }
+
+        .list__table thead {
+          display: none;
+        }
+
+        .list__table tr {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 2px 12px;
+          padding: 15px 20px;
+          border-bottom: 1px solid var(--color-border);
+        }
+
+        .list__table tbody tr:last-child {
+          border-bottom: 0;
+        }
+
+        .list__table td {
+          padding: 0;
+          border: 0;
+        }
+
+        .list__foot {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 10px;
+          padding: 14px 20px 16px;
+        }
+
+        .list__foot .btn {
+          width: 100%;
+        }
+
+        .list__shown {
+          order: 2;
+          text-align: center;
+        }
+
+        .empty {
+          padding: 28px 20px;
+        }
+
+        .state {
+          padding: 24px 20px;
+        }
+
+        .topbar--nav {
+          flex-wrap: wrap;
+          height: auto;
+          padding: 0;
+        }
+
+        .topbar--nav .brand {
+          height: 56px;
+          margin-left: 20px;
+        }
+
+        .topbar--nav .topbar__right {
+          height: 56px;
+          margin-left: auto;
+          padding-right: 20px;
+        }
+
+        .topbar--nav .nav {
+          order: 3;
+          flex-basis: 100%;
+          flex-wrap: wrap;
+          height: auto;
+          margin: 0;
+          padding: 0 20px;
+          border-top: 1px solid var(--color-border);
+        }
+
+        .topbar--nav .nav__link {
+          flex: 1 1 auto;
+          height: 44px;
+          justify-content: center;
+          padding: 0 10px;
+        }
+
+        .topbar--nav .nav__link:first-child {
+          padding-left: 10px;
+        }
+
+        .journal__table,
+        .journal__table tbody,
+        .journal__table tr,
+        .journal__table td {
+          display: block;
+          width: auto;
+        }
+
+        .journal__table {
+          table-layout: auto;
+        }
+
+        .journal__table thead {
+          display: none;
+        }
+
+        .journal__table tbody tr.journal__row {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 3px 10px;
+          padding: 14px 16px;
+          border-bottom: 1px solid var(--color-border);
+        }
+
+        .journal__table tbody tr.journal__row td {
+          padding: 0;
+          border-bottom: 0;
+        }
+
+        .journal__table tbody tr.journal__row--open {
+          background: var(--color-bg-open);
+        }
+
+        .journal__table tbody tr.journal__row--open td {
+          background: transparent;
+        }
+
+        .journal__row .journal__when {
+          grid-row: 1;
+          grid-column: 1;
+        }
+
+        .journal__row .journal__status-cell {
+          grid-row: 1;
+          grid-column: 2;
+          justify-self: end;
+          text-align: end;
+        }
+
+        .journal__row .journal__company {
+          grid-row: 2;
+          grid-column: 1 / -1;
+          margin-top: 4px;
+          font-size: 15px;
+        }
+
+        .journal__row .journal__action {
+          grid-row: 3;
+          grid-column: 1 / -1;
+          margin-top: 1px;
+          font-size: 13.5px;
+        }
+
+        .journal__row .journal__actor {
+          grid-row: 4;
+          grid-column: 1;
+          margin-top: 7px;
+          color: var(--color-text-muted);
+          font-size: 12.5px;
+        }
+
+        .journal__row .journal__kind {
+          grid-row: 4;
+          grid-column: 2;
+          justify-self: end;
+          margin-top: 7px;
+          font-size: 12.5px;
+        }
+
+        .journal__row--open {
+          border-bottom: 0;
+        }
+
+        .details-row {
+          border-bottom: 1px solid var(--color-border);
+        }
+
+        .details-row > td {
+          border-bottom: 0;
+        }
+
+        .summary {
+          padding: 6px 16px;
+        }
+
+        .json-wrap {
+          padding: 0 16px 16px;
+        }
+
+        .json {
+          max-height: 176px;
+        }
+
+        .journal__table tbody tr.skeleton-row {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 9px 10px;
+          padding: 14px 16px;
+          border-bottom: 1px solid var(--color-border);
+        }
+
+        .journal__table tbody tr.skeleton-row td {
+          padding: 0;
+          border-bottom: 0;
+          height: auto;
+        }
+
+        .skeleton-row td:nth-child(1) {
+          grid-row: 1;
+          grid-column: 1;
+        }
+
+        .skeleton-row td:nth-child(6) {
+          grid-row: 1;
+          grid-column: 2;
+          justify-self: end;
+        }
+
+        .skeleton-row td:nth-child(2) {
+          grid-row: 2;
+          grid-column: 1 / -1;
+        }
+
+        .skeleton-row td:nth-child(4) {
+          grid-row: 3;
+          grid-column: 1 / -1;
+        }
+
+        .skeleton-row td:nth-child(3),
+        .skeleton-row td:nth-child(5) {
+          display: none;
+        }
+
+        /* НОВОЕ (#269) на узком экране: подпись поля уходит на свою строку, пара
+           ««было» → «стало»» идёт следом и переносится по словам. */
+        .journal__changes {
+          padding: 0 16px 12px;
+        }
+
+        .journal__change {
+          padding-left: 0;
+          text-indent: 0;
+        }
+
+        .journal__change-field {
+          display: block;
+          width: auto;
+          margin-bottom: 1px;
+          padding-right: 0;
+          font-size: 12.5px;
+        }
+
+        .journal__change-arrow {
+          margin: 0 4px;
+        }
+
+        .journal__changes-entity {
+          font-size: 12.5px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .summary__chevron {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc">
+      <p class="doc-kicker">Макет постановки · #269</p>
+      <h1>Журнал: «было → стало» человеческим языком</h1>
+      <p class="doc-lead">
+        В раскрытии записи журнала появляется блок «Изменения»: по каждой изменённой строке — подпись поля и
+        пара «было → стало», как её посчитал основной API. Сырой JSON остаётся ниже и не меняется. Экран ничего
+        не сокращает и не переводит: тексты печатаются дословно.
+      </p>
+      <ul class="doc-meta">
+        <li>Кадры: <b>01 правка организации · 02 две сущности · 03 образцы · 04 состояния</b></li>
+        <li>Ширины: <b>1440 и 375</b></li>
+        <li>Токены: <b>operator/frontend/src/index.css</b> — новых цветов, шрифтов и радиусов нет</li>
+      </ul>
+    </header>
+
+    <main>
+      <!-- ===================================================================
+           Кадр 01. Одна сущность: строки изменений без подзаголовка
+           =================================================================== -->
+      <section class="shot">
+        <p class="shot-cap"><span>01</span> Правка реквизитов организации — блок над сырым JSON</p>
+        <div class="app">
+          <div class="screen">
+            <header class="topbar topbar--nav">
+              <span class="brand" aria-label="Домовой — кабинет оператора">
+                <svg class="brand__mark" viewBox="0 0 40 40" aria-hidden="true">
+                  <rect width="40" height="40" rx="12" fill="#E8E1D7" />
+                  <g
+                    fill="none"
+                    stroke="#3A362F"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                  </g>
+                </svg>
+                <span class="brand__name">Домовой</span>
+              </span>
+              <nav class="nav" aria-label="Разделы кабинета">
+                <a class="nav__link" href="#">Организации</a>
+                <a class="nav__link" href="#">Счета</a>
+                <a class="nav__link" href="#">Тарифы</a>
+                <a class="nav__link" href="#">Решения</a>
+                <a class="nav__link" href="#">Пользователи</a>
+                <a class="nav__link" href="#">Права доступа</a>
+                <a class="nav__link" href="#" aria-current="page">Журнал</a>
+                <a class="nav__link" href="#">Реквизиты</a>
+              </nav>
+              <div class="topbar__right">
+                <span class="account">operator</span>
+                <button class="btn btn--ghost btn--compact" type="button">Выйти</button>
+              </div>
+            </header>
+
+            <div class="screen__main">
+              <div class="page page--journal">
+                <div class="page__head">
+                  <h1 class="page__title">Журнал</h1>
+                  <p class="page__meta">Все компании платформы · время московское</p>
+                </div>
+
+                <form class="filters" aria-label="Период и вид записей" onsubmit="return false">
+                  <div class="field filter--date">
+                    <label class="field__label" for="j1-from">От</label>
+                    <input class="field__input" id="j1-from" type="date" value="2026-11-25" />
+                  </div>
+                  <div class="field filter--date">
+                    <label class="field__label" for="j1-to">До</label>
+                    <input class="field__input" id="j1-to" type="date" value="2026-12-01" />
+                  </div>
+                  <div class="field filter--kind">
+                    <label class="field__label" for="j1-kind">Вид действий</label>
+                    <select class="field__input filter__select" id="j1-kind">
+                      <option>Все действия</option>
+                    </select>
+                  </div>
+                  <button class="btn btn--primary" type="submit">Применить</button>
+                </form>
+
+                <div class="list">
+                  <table class="list__table journal__table">
+                    <caption class="visually-hidden">
+                      События всех компаний платформы за 25.11.2026 — 01.12.2026, время московское
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Когда</th>
+                        <th scope="col">Компания</th>
+                        <th scope="col">Сотрудник</th>
+                        <th scope="col">Действие</th>
+                        <th scope="col">Вид</th>
+                        <th scope="col">Статус</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr class="journal__row journal__row--open">
+                        <td class="journal__when">
+                          <span class="journal__date">01.12.2026</span>
+                          <span class="journal__time">15:42</span>
+                        </td>
+                        <td class="journal__company">Северный дом и К</td>
+                        <td class="journal__actor">Елена Ковалёва</td>
+                        <td class="journal__action">
+                          Изменить название, ИНН и реквизиты организации
+                        </td>
+                        <td class="journal__kind journal__kind--data">Данные</td>
+                        <td class="journal__status-cell">
+                          <span class="journal__status" data-state="ok">
+                            <span class="status-dot" aria-hidden="true"></span>200
+                          </span>
+                          <span class="journal__ms"> 143 мс</span>
+                        </td>
+                      </tr>
+                      <tr class="details-row">
+                        <td colspan="6">
+                          <details class="summary-block" open>
+                            <summary class="summary">
+                              <svg
+                                class="summary__chevron"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="m9 6 6 6-6 6" />
+                              </svg>
+                              <span class="summary__closed">Запись журнала</span>
+                              <span class="summary__open">Скрыть запись</span>
+                              <span class="summary__id">№ 4812</span>
+                            </summary>
+
+                            <div
+                              class="journal__changes"
+                              data-testid="operator-journal-changes"
+                              aria-labelledby="j1-changes"
+                            >
+                              <p class="journal__changes-title" id="j1-changes">Изменения</p>
+                              <div class="journal__changes-group">
+                                <ul
+                                  class="journal__changes-list"
+                                  aria-labelledby="j1-changes"
+                                >
+                                  <li class="journal__change" data-testid="operator-journal-change">
+                                    <span
+                                      class="journal__change-field"
+                                      data-testid="operator-journal-change-field"
+                                      >Название</span
+                                    >
+                                    <span class="visually-hidden">было </span><span class="journal__change-old"
+                                      data-testid="operator-journal-change-old"
+                                      >Северный дом</span
+                                    >
+                                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                                    <span class="visually-hidden">стало </span><span class="journal__change-new"
+                                      data-testid="operator-journal-change-new"
+                                      >Северный дом и К</span
+                                    >
+                                  </li>
+                                  <li class="journal__change" data-testid="operator-journal-change">
+                                    <span
+                                      class="journal__change-field"
+                                      data-testid="operator-journal-change-field"
+                                      >ИНН</span
+                                    >
+                                    <span class="visually-hidden">было </span><span class="journal__change-old"
+                                      data-testid="operator-journal-change-old"
+                                      >7701234567</span
+                                    >
+                                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                                    <span class="visually-hidden">стало </span><span class="journal__change-new"
+                                      data-testid="operator-journal-change-new"
+                                      >7701234568</span
+                                    >
+                                  </li>
+                                  <li class="journal__change" data-testid="operator-journal-change">
+                                    <span
+                                      class="journal__change-field"
+                                      data-testid="operator-journal-change-field"
+                                      >КПП</span
+                                    >
+                                    <span class="visually-hidden">было </span><span class="journal__change-old"
+                                      data-testid="operator-journal-change-old"
+                                      >770101001</span
+                                    >
+                                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                                    <span class="visually-hidden">стало </span><span class="journal__change-new"
+                                      data-testid="operator-journal-change-new"
+                                      >770101002</span
+                                    >
+                                  </li>
+                                  <li class="journal__change" data-testid="operator-journal-change">
+                                    <span
+                                      class="journal__change-field"
+                                      data-testid="operator-journal-change-field"
+                                      >ОГРН</span
+                                    >
+                                    <span class="visually-hidden">было </span><span class="journal__change-old"
+                                      data-testid="operator-journal-change-old"
+                                      >пусто</span
+                                    >
+                                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                                    <span class="visually-hidden">стало </span><span class="journal__change-new"
+                                      data-testid="operator-journal-change-new"
+                                      >1157746123456</span
+                                    >
+                                  </li>
+                                  <li class="journal__change" data-testid="operator-journal-change">
+                                    <span
+                                      class="journal__change-field"
+                                      data-testid="operator-journal-change-field"
+                                      >Адрес</span
+                                    >
+                                    <span class="visually-hidden">было </span><span class="journal__change-old"
+                                      data-testid="operator-journal-change-old"
+                                      >г. Москва, ул. Лесная, 7</span
+                                    >
+                                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                                    <span class="visually-hidden">стало </span><span class="journal__change-new"
+                                      data-testid="operator-journal-change-new"
+                                      >г. Москва, ул. Лесная, 9, стр. 2</span
+                                    >
+                                  </li>
+                                </ul>
+                              </div>
+                            </div>
+
+                            <div class="json-wrap">
+                              <pre class="json" data-testid="operator-journal-json">
+{
+  "id": 4812,
+  "created_at": "2026-12-01T12:42:18Z",
+  "actor_id": 14,
+  "actor_name": "Елена Ковалёва",
+  "method": "PATCH",
+  "path": "/api/platform/organizations/37",
+  "action": "patch_organization",
+  "action_title": "Изменить название, ИНН и реквизиты организации",
+  "kind": "data",
+  "status": 200,
+  "duration_ms": 143,
+  "ip": "10.4.18.62",
+  "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+  "request_id": "f0d2c6a1-6b2e-4a97-8a3b-2f6d1c9e54aa",
+  "path_params": { "organization_id": 37 },
+  "request_body": { "inn": "7701234568", "kpp": "770101002" },
+  "changes": [
+    {
+      "entity": "organizations",
+      "id": 37,
+      "op": "update",
+      "field": "name",
+      "old": "Северный дом",
+      "new": "Северный дом и К",
+      "entity_title": "Организация",
+      "field_title": "Название",
+      "old_text": "Северный дом",
+      "new_text": "Северный дом и К"
+    },
+    {
+      "entity": "organizations",
+      "id": 37,
+      "op": "update",
+      "field": "inn",
+      "old": "7701234567",
+      "new": "7701234568",
+      "entity_title": "Организация",
+      "field_title": "ИНН",
+      "old_text": "7701234567",
+      "new_text": "7701234568"
+    }
+  ]
+}</pre>
+                            </div>
+                          </details>
+                        </td>
+                      </tr>
+
+                      <tr class="journal__row">
+                        <td class="journal__when">
+                          <span class="journal__date">01.12.2026</span>
+                          <span class="journal__time">15:18</span>
+                        </td>
+                        <td class="journal__company journal__company--platform">Платформа</td>
+                        <td class="journal__actor journal__actor--none">—</td>
+                        <td class="journal__action">
+                          Изменить срок действия тарифа организации
+                        </td>
+                        <td class="journal__kind journal__kind--data">Данные</td>
+                        <td class="journal__status-cell">
+                          <span class="journal__status" data-state="ok">
+                            <span class="status-dot" aria-hidden="true"></span>200
+                          </span>
+                          <span class="journal__ms"> 96 мс</span>
+                        </td>
+                      </tr>
+                      <tr class="details-row">
+                        <td colspan="6">
+                          <details class="summary-block">
+                            <summary class="summary">
+                              <svg
+                                class="summary__chevron"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="m9 6 6 6-6 6" />
+                              </svg>
+                              <span class="summary__closed">Запись журнала</span>
+                              <span class="summary__open">Скрыть запись</span>
+                              <span class="summary__id">№ 4810</span>
+                            </summary>
+                            <div class="json-wrap">
+                              <pre class="json" data-testid="operator-journal-json">
+{
+  "id": 4810,
+  "action": "patch_platform_organizations_subscription",
+  "changes": [{ "entity": "organization_solutions", "field": "active_to" }]
+}</pre>
+                            </div>
+                          </details>
+                        </td>
+                      </tr>
+
+                      <tr class="journal__row">
+                        <td class="journal__when">
+                          <span class="journal__date">01.12.2026</span>
+                          <span class="journal__time">14:56</span>
+                        </td>
+                        <td class="journal__company">Трансстрой-Логистик</td>
+                        <td class="journal__actor">Игорь Мальцев</td>
+                        <td class="journal__action">Сохранить поля проживающего</td>
+                        <td class="journal__kind journal__kind--data">Данные</td>
+                        <td class="journal__status-cell">
+                          <span class="journal__status" data-state="ok">
+                            <span class="status-dot" aria-hidden="true"></span>200
+                          </span>
+                          <span class="journal__ms"> 212 мс</span>
+                        </td>
+                      </tr>
+                      <tr class="details-row">
+                        <td colspan="6">
+                          <details class="summary-block">
+                            <summary class="summary">
+                              <svg
+                                class="summary__chevron"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="m9 6 6 6-6 6" />
+                              </svg>
+                              <span class="summary__closed">Запись журнала</span>
+                              <span class="summary__open">Скрыть запись</span>
+                              <span class="summary__id">№ 4809</span>
+                            </summary>
+                            <div class="json-wrap">
+                              <pre class="json" data-testid="operator-journal-json">
+{
+  "id": 4809,
+  "action": "patch_dormitories_residents",
+  "changes": [{ "entity": "residents", "field": "phone" }]
+}</pre>
+                            </div>
+                          </details>
+                        </td>
+                      </tr>
+
+                      <tr class="journal__row">
+                        <td class="journal__when">
+                          <span class="journal__date">01.12.2026</span>
+                          <span class="journal__time">14:31</span>
+                        </td>
+                        <td class="journal__company journal__company--platform">Платформа</td>
+                        <td class="journal__actor journal__actor--none">—</td>
+                        <td class="journal__action">Войти по email и паролю</td>
+                        <td class="journal__kind journal__kind--security">Безопасность</td>
+                        <td class="journal__status-cell">
+                          <span class="journal__status" data-state="ok">
+                            <span class="status-dot" aria-hidden="true"></span>200
+                          </span>
+                          <span class="journal__ms"> 41 мс</span>
+                        </td>
+                      </tr>
+                      <tr class="details-row">
+                        <td colspan="6">
+                          <details class="summary-block">
+                            <summary class="summary">
+                              <svg
+                                class="summary__chevron"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="m9 6 6 6-6 6" />
+                              </svg>
+                              <span class="summary__closed">Запись журнала</span>
+                              <span class="summary__open">Скрыть запись</span>
+                              <span class="summary__id">№ 4808</span>
+                            </summary>
+                            <div class="json-wrap">
+                              <pre class="json" data-testid="operator-journal-json">
+{
+  "id": 4808,
+  "action": "post_auth_login",
+  "changes": null
+}</pre>
+                            </div>
+                          </details>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  <div class="list__foot">
+                    <p class="list__shown">За этот период — 34 записи</p>
+                    <button class="btn btn--ghost" type="button">Показать ещё</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="shot-note">
+          Блок «Изменения» стоит выше сырого JSON — это единственное новое, что видно на экране. Подпись поля
+          колонкой 168 px, стрелка в своей колонке: строки встают друг под другом, и блок читается сверху вниз.
+          «Было» приглушено, «стало» — основным тоном. Кавычки нарисованы псевдоэлементами: текст в
+          <code>operator-journal-change-old</code> остаётся ровно <code>old_text</code>. Значение «пусто» —
+          это текст из API, а не прочерк экрана. JSON в макете сокращён до двух элементов, прокручивается он
+          так же, как в продукте.
+        </p>
+      </section>
+
+      <!-- ===================================================================
+           Кадр 02. Две сущности: подзаголовки и хвост _omitted
+           =================================================================== -->
+      <section class="shot">
+        <p class="shot-cap">
+          <span>02</span> Правка проживающего и выплаты — две сущности и хвост «не поместилось»
+        </p>
+        <div class="app">
+          <div class="screen">
+            <header class="topbar topbar--nav">
+              <span class="brand" aria-label="Домовой — кабинет оператора">
+                <svg class="brand__mark" viewBox="0 0 40 40" aria-hidden="true">
+                  <rect width="40" height="40" rx="12" fill="#E8E1D7" />
+                  <g
+                    fill="none"
+                    stroke="#3A362F"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                  </g>
+                </svg>
+                <span class="brand__name">Домовой</span>
+              </span>
+              <nav class="nav" aria-label="Разделы кабинета">
+                <a class="nav__link" href="#">Организации</a>
+                <a class="nav__link" href="#">Счета</a>
+                <a class="nav__link" href="#">Тарифы</a>
+                <a class="nav__link" href="#">Решения</a>
+                <a class="nav__link" href="#">Пользователи</a>
+                <a class="nav__link" href="#">Права доступа</a>
+                <a class="nav__link" href="#" aria-current="page">Журнал</a>
+                <a class="nav__link" href="#">Реквизиты</a>
+              </nav>
+              <div class="topbar__right">
+                <span class="account">operator</span>
+                <button class="btn btn--ghost btn--compact" type="button">Выйти</button>
+              </div>
+            </header>
+
+            <div class="screen__main">
+              <div class="page page--journal">
+                <div class="page__head">
+                  <h1 class="page__title">Журнал</h1>
+                  <p class="page__meta">Все компании платформы · время московское</p>
+                </div>
+
+                <form class="filters" aria-label="Период и вид записей" onsubmit="return false">
+                  <div class="field filter--date">
+                    <label class="field__label" for="j2-from">От</label>
+                    <input class="field__input" id="j2-from" type="date" value="2026-11-25" />
+                  </div>
+                  <div class="field filter--date">
+                    <label class="field__label" for="j2-to">До</label>
+                    <input class="field__input" id="j2-to" type="date" value="2026-12-01" />
+                  </div>
+                  <div class="field filter--kind">
+                    <label class="field__label" for="j2-kind">Вид действий</label>
+                    <select class="field__input filter__select" id="j2-kind">
+                      <option>Данные</option>
+                    </select>
+                  </div>
+                  <button class="btn btn--primary" type="submit">Применить</button>
+                </form>
+
+                <div class="list">
+                  <table class="list__table journal__table">
+                    <caption class="visually-hidden">
+                      События всех компаний платформы за 25.11.2026 — 01.12.2026, время московское
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Когда</th>
+                        <th scope="col">Компания</th>
+                        <th scope="col">Сотрудник</th>
+                        <th scope="col">Действие</th>
+                        <th scope="col">Вид</th>
+                        <th scope="col">Статус</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr class="journal__row">
+                        <td class="journal__when">
+                          <span class="journal__date">01.12.2026</span>
+                          <span class="journal__time">14:56</span>
+                        </td>
+                        <td class="journal__company">Трансстрой-Логистик</td>
+                        <td class="journal__actor">Игорь Мальцев</td>
+                        <td class="journal__action">Сохранить поля проживающего</td>
+                        <td class="journal__kind journal__kind--data">Данные</td>
+                        <td class="journal__status-cell">
+                          <span class="journal__status" data-state="ok">
+                            <span class="status-dot" aria-hidden="true"></span>200
+                          </span>
+                          <span class="journal__ms"> 212 мс</span>
+                        </td>
+                      </tr>
+                      <tr class="details-row">
+                        <td colspan="6">
+                          <details class="summary-block" open>
+                            <summary class="summary">
+                              <svg
+                                class="summary__chevron"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="m9 6 6 6-6 6" />
+                              </svg>
+                              <span class="summary__closed">Запись журнала</span>
+                              <span class="summary__open">Скрыть запись</span>
+                              <span class="summary__id">№ 4809</span>
+                            </summary>
+
+                            <div
+                              class="journal__changes"
+                              data-testid="operator-journal-changes"
+                              aria-labelledby="j2-changes"
+                            >
+                              <p class="journal__changes-title" id="j2-changes">Изменения</p>
+
+                              <div class="journal__changes-group">
+                                <p
+                                  class="journal__changes-entity"
+                                  id="j2-entity-residents"
+                                  data-testid="operator-journal-change-entity"
+                                >
+                                  Проживающий
+                                </p>
+                                <ul
+                                  class="journal__changes-list"
+                                  aria-labelledby="j2-entity-residents"
+                                >
+                                  <li class="journal__change" data-testid="operator-journal-change">
+                                    <span
+                                      class="journal__change-field"
+                                      data-testid="operator-journal-change-field"
+                                      >ФИО</span
+                                    >
+                                    <span class="visually-hidden">было </span><span class="journal__change-old"
+                                      data-testid="operator-journal-change-old"
+                                      >И*** И***</span
+                                    >
+                                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                                    <span class="visually-hidden">стало </span><span class="journal__change-new"
+                                      data-testid="operator-journal-change-new"
+                                      >П*** П***</span
+                                    >
+                                  </li>
+                                  <li class="journal__change" data-testid="operator-journal-change">
+                                    <span
+                                      class="journal__change-field"
+                                      data-testid="operator-journal-change-field"
+                                      >Телефон</span
+                                    >
+                                    <span class="visually-hidden">было </span><span class="journal__change-old"
+                                      data-testid="operator-journal-change-old"
+                                      >+7***22</span
+                                    >
+                                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                                    <span class="visually-hidden">стало </span><span class="journal__change-new"
+                                      data-testid="operator-journal-change-new"
+                                      >+7***45</span
+                                    >
+                                  </li>
+                                  <li class="journal__change" data-testid="operator-journal-change">
+                                    <span
+                                      class="journal__change-field"
+                                      data-testid="operator-journal-change-field"
+                                      >Дата заселения</span
+                                    >
+                                    <span class="visually-hidden">было </span><span class="journal__change-old"
+                                      data-testid="operator-journal-change-old"
+                                      >01.03.2026</span
+                                    >
+                                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                                    <span class="visually-hidden">стало </span><span class="journal__change-new"
+                                      data-testid="operator-journal-change-new"
+                                      >14.03.2026</span
+                                    >
+                                  </li>
+                                  <li class="journal__change" data-testid="operator-journal-change">
+                                    <span
+                                      class="journal__change-field"
+                                      data-testid="operator-journal-change-field"
+                                      >Примечание</span
+                                    >
+                                    <span class="visually-hidden">было </span><span class="journal__change-old"
+                                      data-testid="operator-journal-change-old"
+                                      >текст скрыт, 24 символов</span
+                                    >
+                                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                                    <span class="visually-hidden">стало </span><span class="journal__change-new"
+                                      data-testid="operator-journal-change-new"
+                                      >текст скрыт, 31 символов</span
+                                    >
+                                  </li>
+                                </ul>
+                              </div>
+
+                              <div class="journal__changes-group">
+                                <p
+                                  class="journal__changes-entity"
+                                  id="j2-entity-payments"
+                                  data-testid="operator-journal-change-entity"
+                                >
+                                  Выплата
+                                </p>
+                                <ul
+                                  class="journal__changes-list"
+                                  aria-labelledby="j2-entity-payments"
+                                >
+                                  <li class="journal__change" data-testid="operator-journal-change">
+                                    <span
+                                      class="journal__change-field"
+                                      data-testid="operator-journal-change-field"
+                                      >Сумма аванса</span
+                                    >
+                                    <span class="visually-hidden">было </span><span class="journal__change-old"
+                                      data-testid="operator-journal-change-old"
+                                      >12000.00</span
+                                    >
+                                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                                    <span class="visually-hidden">стало </span><span class="journal__change-new"
+                                      data-testid="operator-journal-change-new"
+                                      >13500.00</span
+                                    >
+                                  </li>
+                                  <li class="journal__change" data-testid="operator-journal-change">
+                                    <span
+                                      class="journal__change-field"
+                                      data-testid="operator-journal-change-field"
+                                      >Результат обработки</span
+                                    >
+                                    <span class="visually-hidden">было </span><span class="journal__change-old"
+                                      data-testid="operator-journal-change-old"
+                                      >пусто</span
+                                    >
+                                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                                    <span class="visually-hidden">стало </span><span class="journal__change-new"
+                                      data-testid="operator-journal-change-new"
+                                      >выплачено</span
+                                    >
+                                  </li>
+                                  <li class="journal__change" data-testid="operator-journal-change">
+                                    <span
+                                      class="journal__change-field"
+                                      data-testid="operator-journal-change-field"
+                                      >Дата обработки</span
+                                    >
+                                    <span class="visually-hidden">было </span><span class="journal__change-old"
+                                      data-testid="operator-journal-change-old"
+                                      >пусто</span
+                                    >
+                                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                                    <span class="visually-hidden">стало </span><span class="journal__change-new"
+                                      data-testid="operator-journal-change-new"
+                                      >14.03.2026 10:05 МСК</span
+                                    >
+                                  </li>
+                                </ul>
+                              </div>
+
+                              <p
+                                class="journal__changes-omitted"
+                                data-testid="operator-journal-changes-omitted"
+                              >
+                                Ещё 3 изменений не поместилось в запись
+                              </p>
+                            </div>
+
+                            <div class="json-wrap">
+                              <pre class="json" data-testid="operator-journal-json">
+{
+  "id": 4809,
+  "created_at": "2026-12-01T11:56:44Z",
+  "actor_name": "Игорь Мальцев",
+  "method": "PATCH",
+  "path": "/api/platform/organizations/52/residents/318",
+  "action": "patch_dormitories_residents",
+  "action_title": "Сохранить поля проживающего",
+  "kind": "data",
+  "status": 200,
+  "changes": [
+    {
+      "entity": "residents",
+      "id": 318,
+      "op": "update",
+      "field": "full_name",
+      "old": { "_masked": "И*** И***", "fp": "9c41" },
+      "new": { "_masked": "П*** П***", "fp": "b7e0" },
+      "entity_title": "Проживающий",
+      "field_title": "ФИО",
+      "old_text": "И*** И***",
+      "new_text": "П*** П***"
+    },
+    {
+      "entity": "payment_entries",
+      "id": 77,
+      "op": "update",
+      "field": "processed_at",
+      "old": null,
+      "new": "2026-03-14T10:05:00",
+      "entity_title": "Выплата",
+      "field_title": "Дата обработки",
+      "old_text": "пусто",
+      "new_text": "14.03.2026 10:05 МСК"
+    },
+    { "_omitted": 3 }
+  ]
+}</pre>
+                            </div>
+                          </details>
+                        </td>
+                      </tr>
+
+                      <tr class="journal__row">
+                        <td class="journal__when">
+                          <span class="journal__date">01.12.2026</span>
+                          <span class="journal__time">14:20</span>
+                        </td>
+                        <td class="journal__company">Альфа-Бетон</td>
+                        <td class="journal__actor">Сергей Гущин</td>
+                        <td class="journal__action">Изменить строку отчёта</td>
+                        <td class="journal__kind journal__kind--data">Данные</td>
+                        <td class="journal__status-cell">
+                          <span class="journal__status" data-state="ok">
+                            <span class="status-dot" aria-hidden="true"></span>200
+                          </span>
+                          <span class="journal__ms"> 187 мс</span>
+                        </td>
+                      </tr>
+                      <tr class="details-row">
+                        <td colspan="6">
+                          <details class="summary-block">
+                            <summary class="summary">
+                              <svg
+                                class="summary__chevron"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="m9 6 6 6-6 6" />
+                              </svg>
+                              <span class="summary__closed">Запись журнала</span>
+                              <span class="summary__open">Скрыть запись</span>
+                              <span class="summary__id">№ 4807</span>
+                            </summary>
+                            <div class="json-wrap">
+                              <pre class="json" data-testid="operator-journal-json">
+{
+  "id": 4807,
+  "action": "patch_dormitories_report_rows",
+  "changes": [{ "entity": "report_rows", "field": "values" }]
+}</pre>
+                            </div>
+                          </details>
+                        </td>
+                      </tr>
+
+                      <tr class="journal__row">
+                        <td class="journal__when">
+                          <span class="journal__date">01.12.2026</span>
+                          <span class="journal__time">13:58</span>
+                        </td>
+                        <td class="journal__company journal__company--platform">Платформа</td>
+                        <td class="journal__actor journal__actor--none">—</td>
+                        <td class="journal__action">Очистить весь список аванса или расчёта</td>
+                        <td class="journal__kind journal__kind--data">Данные</td>
+                        <td class="journal__status-cell">
+                          <span class="journal__status" data-state="fail">
+                            <span class="status-dot" aria-hidden="true"></span>409
+                          </span>
+                          <span class="journal__ms"> 64 мс</span>
+                        </td>
+                      </tr>
+                      <tr class="details-row">
+                        <td colspan="6">
+                          <details class="summary-block">
+                            <summary class="summary">
+                              <svg
+                                class="summary__chevron"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="m9 6 6 6-6 6" />
+                              </svg>
+                              <span class="summary__closed">Запись журнала</span>
+                              <span class="summary__open">Скрыть запись</span>
+                              <span class="summary__id">№ 4806</span>
+                            </summary>
+                            <div class="json-wrap">
+                              <pre class="json" data-testid="operator-journal-json">
+{
+  "id": 4806,
+  "action": "delete_dormitories_payments",
+  "changes": null
+}</pre>
+                            </div>
+                          </details>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  <div class="list__foot">
+                    <p class="list__shown">За этот период — 12 записей</p>
+                    <button class="btn btn--ghost" type="button">Показать ещё</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="shot-note">
+          Сущностей две — значит перед строками стоят подзаголовки «Проживающий» и «Выплата». Маски, длина
+          скрытого текста и даты уже человеческие: их отформатировал бэкенд, экран печатает дословно
+          («текст скрыт, 24 символов» — формулировка контракта, не макета). Хвост <code>{"_omitted": 3}</code>
+          печатается одной строкой внизу блока и не мешает строкам выше.
+        </p>
+      </section>
+
+      <!-- ===================================================================
+           Кадр 03. Образцы блока: null, только хвост, неизвестное поле,
+           длинное значение
+           =================================================================== -->
+      <section class="shot">
+        <p class="shot-cap"><span>03</span> Четыре образца блока — что печатается, а что нет</p>
+
+        <article class="specimen">
+          <p class="specimen-cap">
+            <b>changes: null</b> — блока «Изменения» нет вовсе; под summary остаётся только сырой JSON
+          </p>
+          <details class="summary-block" open>
+            <summary class="summary">
+              <svg
+                class="summary__chevron"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+              <span class="summary__closed">Запись журнала</span>
+              <span class="summary__open">Скрыть запись</span>
+              <span class="summary__id">№ 4808</span>
+            </summary>
+            <div class="json-wrap">
+              <pre class="json" data-testid="operator-journal-json">
+{
+  "id": 4808,
+  "created_at": "2026-12-01T11:31:05Z",
+  "actor_name": "operator",
+  "method": "POST",
+  "path": "/api/auth/login",
+  "action": "post_auth_login",
+  "action_title": "Войти по email и паролю",
+  "kind": "security",
+  "status": 200,
+  "changes": null
+}</pre>
+            </div>
+          </details>
+        </article>
+
+        <article class="specimen">
+          <p class="specimen-cap">
+            <b>только хвост</b> — в записи один <code>{"_omitted": 7}</code>: одна строка под заголовком
+          </p>
+          <details class="summary-block" open>
+            <summary class="summary">
+              <svg
+                class="summary__chevron"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+              <span class="summary__closed">Запись журнала</span>
+              <span class="summary__open">Скрыть запись</span>
+              <span class="summary__id">№ 4805</span>
+            </summary>
+            <div
+              class="journal__changes"
+              data-testid="operator-journal-changes"
+              aria-labelledby="j3-omitted"
+            >
+              <p class="journal__changes-title" id="j3-omitted">Изменения</p>
+              <p class="journal__changes-omitted" data-testid="operator-journal-changes-omitted">
+                Ещё 7 изменений не поместилось в запись
+              </p>
+            </div>
+            <div class="json-wrap">
+              <pre class="json" data-testid="operator-journal-json">
+{
+  "id": 4805,
+  "action": "patch_dormitories",
+  "changes": [{ "_omitted": 7 }]
+}</pre>
+            </div>
+          </details>
+        </article>
+
+        <article class="specimen">
+          <p class="specimen-cap">
+            <b>неизвестное поле</b> — подписи в словаре нет, печатается код поля как есть; рядом — длинное
+            значение на 250 символов
+          </p>
+          <details class="summary-block" open>
+            <summary class="summary">
+              <svg
+                class="summary__chevron"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+              <span class="summary__closed">Запись журнала</span>
+              <span class="summary__open">Скрыть запись</span>
+              <span class="summary__id">№ 4803</span>
+            </summary>
+            <div
+              class="journal__changes"
+              data-testid="operator-journal-changes"
+              aria-labelledby="j3-unknown"
+            >
+              <p class="journal__changes-title" id="j3-unknown">Изменения</p>
+              <div class="journal__changes-group">
+                <ul class="journal__changes-list" aria-labelledby="j3-unknown">
+                  <li class="journal__change" data-testid="operator-journal-change">
+                    <span class="journal__change-field" data-testid="operator-journal-change-field"
+                      >pass_series</span
+                    >
+                    <span class="visually-hidden">было </span><span class="journal__change-old" data-testid="operator-journal-change-old"
+                      >пусто</span
+                    >
+                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                    <span class="visually-hidden">стало </span><span class="journal__change-new" data-testid="operator-journal-change-new"
+                      >4510 123456</span
+                    >
+                  </li>
+                  <li class="journal__change" data-testid="operator-journal-change">
+                    <span class="journal__change-field" data-testid="operator-journal-change-field"
+                      >Адрес</span
+                    >
+                    <span class="visually-hidden">было </span><span class="journal__change-old" data-testid="operator-journal-change-old"
+                      >г. Москва, Пресненская набережная, дом 12</span
+                    >
+                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                    <span class="visually-hidden">стало </span><span class="journal__change-new" data-testid="operator-journal-change-new"
+                      >г. Москва, Пресненская набережная, дом 12, строение 3, помещение IV, этаж 7,
+                      кабинет 71, вход со стороны набережной через пропускной пункт у приёмной,
+                      звонок за 30 минут до визита, парковка на минус втором уровне по
+                      предъявлению пропуска</span
+                    >
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <div class="json-wrap">
+              <pre class="json" data-testid="operator-journal-json">
+{
+  "id": 4803,
+  "action": "patch_organization",
+  "changes": [
+    {
+      "entity": "organizations",
+      "field": "pass_series",
+      "old_text": "пусто",
+      "new_text": "4510 123456"
+    },
+    {
+      "entity": "organizations",
+      "field": "address",
+      "field_title": "Адрес",
+      "old_text": "г. Москва, Пресненская набережная, дом 12",
+      "new_text": "г. Москва, Пресненская набережная, дом 12, строение 3, помещение IV, этаж 7, кабинет 71, вход со стороны набережной через пропускной пункт у приёмной, звонок за 30 минут до визита, парковка на минус втором уровне по предъявлению пропуска"
+    }
+  ]
+}</pre>
+            </div>
+          </details>
+        </article>
+
+        <article class="specimen">
+          <p class="specimen-cap">
+            <b>свёрнутая запись</b> — блок живёт внутри <code>details</code> и не рисуется, пока запись
+            закрыта
+          </p>
+          <details class="summary-block">
+            <summary class="summary">
+              <svg
+                class="summary__chevron"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+              <span class="summary__closed">Запись журнала</span>
+              <span class="summary__open">Скрыть запись</span>
+              <span class="summary__id">№ 4802</span>
+            </summary>
+            <div
+              class="journal__changes"
+              data-testid="operator-journal-changes"
+              aria-labelledby="j3-closed"
+            >
+              <p class="journal__changes-title" id="j3-closed">Изменения</p>
+              <div class="journal__changes-group">
+                <ul class="journal__changes-list" aria-labelledby="j3-closed">
+                  <li class="journal__change" data-testid="operator-journal-change">
+                    <span class="journal__change-field" data-testid="operator-journal-change-field"
+                      >Название</span
+                    >
+                    <span class="visually-hidden">было </span><span class="journal__change-old" data-testid="operator-journal-change-old"
+                      >Хостел «Северный»</span
+                    >
+                    <span class="journal__change-arrow" aria-hidden="true">→</span>
+                    <span class="visually-hidden">стало </span><span class="journal__change-new" data-testid="operator-journal-change-new"
+                      >Хостел «Северный-2»</span
+                    >
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <div class="json-wrap">
+              <pre class="json" data-testid="operator-journal-json">
+{
+  "id": 4802,
+  "action": "post_dormitories_hostels",
+  "changes": [{ "entity": "hostels", "field": "name" }]
+}</pre>
+            </div>
+          </details>
+        </article>
+
+        <p class="shot-note">
+          Кода поля тесты не знают: <code>pass_series</code> печатается кодом, без придуманной подписи и без
+          отдельного выделения. Длинное значение не сокращается: кавычки закрываются в конце текста, строка
+          переносится по словам и не выдавливает соседнюю колонку.
+        </p>
+      </section>
+
+      <!-- ===================================================================
+           Кадр 04. Состояния экрана: загрузка, пусто, отказ шлюза
+           =================================================================== -->
+      <section class="shot">
+        <p class="shot-cap"><span>04</span> Состояния журнала — блок их не касается</p>
+        <div class="app">
+          <div class="screen">
+            <header class="topbar topbar--nav">
+              <span class="brand" aria-label="Домовой — кабинет оператора">
+                <svg class="brand__mark" viewBox="0 0 40 40" aria-hidden="true">
+                  <rect width="40" height="40" rx="12" fill="#E8E1D7" />
+                  <g
+                    fill="none"
+                    stroke="#3A362F"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                  </g>
+                </svg>
+                <span class="brand__name">Домовой</span>
+              </span>
+              <nav class="nav" aria-label="Разделы кабинета">
+                <a class="nav__link" href="#">Организации</a>
+                <a class="nav__link" href="#">Счета</a>
+                <a class="nav__link" href="#">Тарифы</a>
+                <a class="nav__link" href="#">Решения</a>
+                <a class="nav__link" href="#">Пользователи</a>
+                <a class="nav__link" href="#">Права доступа</a>
+                <a class="nav__link" href="#" aria-current="page">Журнал</a>
+                <a class="nav__link" href="#">Реквизиты</a>
+              </nav>
+              <div class="topbar__right">
+                <span class="account">operator</span>
+                <button class="btn btn--ghost btn--compact" type="button">Выйти</button>
+              </div>
+            </header>
+
+            <div class="screen__main">
+              <div class="page page--journal">
+                <div class="page__head">
+                  <h1 class="page__title">Журнал</h1>
+                  <p class="page__meta">Все компании платформы · время московское</p>
+                </div>
+
+                <form class="filters" aria-label="Период и вид записей" onsubmit="return false">
+                  <div class="field filter--date">
+                    <label class="field__label" for="j4-from">От</label>
+                    <input class="field__input" id="j4-from" type="date" value="2026-11-25" />
+                  </div>
+                  <div class="field filter--date">
+                    <label class="field__label" for="j4-to">До</label>
+                    <input class="field__input" id="j4-to" type="date" value="2026-12-01" />
+                  </div>
+                  <div class="field filter--kind">
+                    <label class="field__label" for="j4-kind">Вид действий</label>
+                    <select class="field__input filter__select" id="j4-kind">
+                      <option>Все действия</option>
+                    </select>
+                  </div>
+                  <button class="btn btn--primary" type="submit">Применить</button>
+                </form>
+
+                <div class="states">
+                  <div class="state-demo">
+                    <p class="state-demo__cap">Загрузка</p>
+                    <p class="state" role="status">
+                      <span class="spinner" aria-hidden="true"></span>
+                      Загружаем журнал…
+                    </p>
+                    <div class="list">
+                      <table class="list__table journal__table">
+                        <caption class="visually-hidden">
+                          События всех компаний платформы за 25.11.2026 — 01.12.2026
+                        </caption>
+                        <thead>
+                          <tr>
+                            <th scope="col">Когда</th>
+                            <th scope="col">Компания</th>
+                            <th scope="col">Сотрудник</th>
+                            <th scope="col">Действие</th>
+                            <th scope="col">Вид</th>
+                            <th scope="col">Статус</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr class="skeleton-row" aria-hidden="true">
+                            <td><span class="skeleton skeleton--when"></span></td>
+                            <td><span class="skeleton skeleton--company"></span></td>
+                            <td><span class="skeleton skeleton--actor"></span></td>
+                            <td><span class="skeleton skeleton--action"></span></td>
+                            <td><span class="skeleton skeleton--kind"></span></td>
+                            <td><span class="skeleton skeleton--status"></span></td>
+                          </tr>
+                          <tr class="skeleton-row" aria-hidden="true">
+                            <td><span class="skeleton skeleton--when"></span></td>
+                            <td><span class="skeleton skeleton--company"></span></td>
+                            <td><span class="skeleton skeleton--actor"></span></td>
+                            <td><span class="skeleton skeleton--action"></span></td>
+                            <td><span class="skeleton skeleton--kind"></span></td>
+                            <td><span class="skeleton skeleton--status"></span></td>
+                          </tr>
+                          <tr class="skeleton-row" aria-hidden="true">
+                            <td><span class="skeleton skeleton--when"></span></td>
+                            <td><span class="skeleton skeleton--company"></span></td>
+                            <td><span class="skeleton skeleton--actor"></span></td>
+                            <td><span class="skeleton skeleton--action"></span></td>
+                            <td><span class="skeleton skeleton--kind"></span></td>
+                            <td><span class="skeleton skeleton--status"></span></td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div class="state-demo">
+                    <p class="state-demo__cap">Пусто за период</p>
+                    <div class="empty">
+                      <span class="empty__icon" aria-hidden="true">
+                        <svg
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        >
+                          <path d="M5.5 3.5h9l4 4v13h-13z" />
+                          <path d="M14.5 3.5v4h4M8.5 12h6M8.5 15.5h4" />
+                        </svg>
+                      </span>
+                      <h2>За этот период записей нет</h2>
+                      <p>
+                        С 25.11.2026 по 01.12.2026 событий по данным по всем компаниям не записано.
+                        Выберите другой вид действий или расширьте период.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div class="state-demo">
+                    <p class="state-demo__cap">Отказ шлюза</p>
+                    <div class="alert-line">
+                      <p class="alert alert--error" role="alert">Основной API недоступен</p>
+                      <button class="btn btn--ghost" type="button">Повторить</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="shot-note">
+          Три состояния журнала не меняются задачей: блок «Изменения» живёт внутри раскрытой записи, а в
+          загрузке, пустом периоде и отказе раскрывать нечего. Показаны, чтобы разработчик видел: новая
+          разметка не лезет в эти ветки. Отказ по периоду (422) не рисуется — он остаётся прежним: красные
+          даты и текст основного API без «Повторить».
+        </p>
+      </section>
+    </main>
+  </body>
+</html>
