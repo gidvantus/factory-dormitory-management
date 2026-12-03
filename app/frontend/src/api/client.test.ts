@@ -7,7 +7,6 @@ import {
   requestBlob,
   waitForDormitoryWrites,
 } from './client';
-import { mockFetch } from '../test/mockFetch';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -134,11 +133,37 @@ describe('requestBlob', () => {
 
 describe('waitForDormitoryWrites', () => {
   it('ждёт незавершённую запись и пропускает успешную', async () => {
-    stubFetch(jsonResponse(200, {}));
+    let resolveResponse!: (response: Response) => void;
+    const response = new Promise<Response>((resolve) => {
+      resolveResponse = resolve;
+    });
+    const fetchMock = vi.fn(() => response);
+    vi.stubGlobal('fetch', fetchMock);
 
-    const write = request('/dormitories/7/settings', { method: 'PUT', body: '{}' });
-    await waitForDormitoryWrites('7');
-    await write;
+    let writeDone = false;
+    const write = request('/dormitories/7/settings', { method: 'PUT', body: '{}' }).then(() => {
+      writeDone = true;
+    });
+    let waited = false;
+    const waiting = waitForDormitoryWrites('7').then(() => {
+      waited = true;
+    });
+
+    // Пока запись висит, ожидание страницы не завершается: пустая реализация
+    // `waitForDormitoryWrites` выиграла бы гонку и уронила тест здесь.
+    const winner = await Promise.race([
+      waiting.then(() => 'waited'),
+      new Promise((resolve) => setTimeout(() => resolve('still-waiting'), 20)),
+    ]);
+    expect(winner).toBe('still-waiting');
+    expect(writeDone).toBe(false);
+    expect(waited).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resolveResponse(jsonResponse(200, {}));
+    await Promise.all([write, waiting]);
+    expect(writeDone).toBe(true);
+    expect(waited).toBe(true);
   });
 
   it('падает 409, если запись завершилась ошибкой', async () => {
@@ -165,16 +190,5 @@ describe('waitForDormitoryWrites', () => {
     });
 
     errorNode.remove();
-  });
-});
-
-describe('mockFetch', () => {
-  it('подменяет fetch и возвращает ответ', async () => {
-    const fake = mockFetch(() => ({ status: 200, body: { ok: true } }));
-
-    const response = await request<{ ok: boolean }>('/ok');
-
-    expect(response).toEqual({ ok: true });
-    expect(fake).toHaveBeenCalledTimes(1);
   });
 });

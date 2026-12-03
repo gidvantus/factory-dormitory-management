@@ -99,14 +99,10 @@ describe('Организация существующих конструктор
     await user.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: 'Настроить формулу' }));
-    // После сохранения на странице может остаться и скрытая копия формы:
-    // проверяем, что сохранённое выражение есть хотя бы в одном поле «Формула».
-    await waitFor(() => {
-      const values = screen
-        .getAllByLabelText('Формула')
-        .map((element) => (element as HTMLTextAreaElement).value);
-      expect(values).toContain('=([Проживает М]+2)*3-[Выбыло]');
-    });
+    const reopened = await screen.findByRole('dialog', { name: 'Настроить строку' });
+    expect(within(reopened).getByRole('textbox', { name: 'Формула' })).toHaveValue(
+      '=([Проживает М]+2)*3-[Выбыло]',
+    );
   });
 
   it('перестраивает оглавление по способу заполнения, сохраняя черновик формулы', async () => {

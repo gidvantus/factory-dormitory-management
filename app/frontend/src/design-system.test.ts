@@ -100,45 +100,12 @@ const BUTTON_RULE_EXCEPTIONS = [
  * Список точечный — пара «файл: селектор», а не модуль целиком: любая новая
  * кнопка в этих же модулях снова валит проверку. Когда экран переезжает на
  * глобальный слой, его строки отсюда удаляются.
+ *
+ * Макеты (`pages/*-preview/`, `*DesignPreview.module.css`) в проверку не входят:
+ * они отфильтрованы из `FILES` как дизайн-превью (#278), поэтому строк для них
+ * здесь нет.
  */
 const BUTTON_RULES_AWAITING_MIGRATION = [
-  'pages/DormitoryDesignPreview.module.css: .actionMenu button',
-  'pages/DormitoryDesignPreview.module.css: .actionMenu button:hover',
-  'pages/DormitoryDesignPreview.module.css: .modeChoices button',
-  'pages/DormitoryDesignPreview.module.css: .order button',
-  'pages/DormitoryDesignPreview.module.css: .page button:focus-visible',
-  'pages/DormitoryDesignPreview.module.css: .previewBar button',
-  'pages/DormitoryDesignPreview.module.css: .settingsTabs button',
-  'pages/DormitoryDesignPreview.module.css: .subtabs button',
-  'pages/DormitoryDesignPreview.module.css: .tabs button',
-  'pages/personnel-preview/Operations.module.css: .savedLists > div button',
-  'pages/personnel-preview/Operations.module.css: .taskMeta button',
-  'pages/personnel-preview/Operations.module.css: .week > button',
-  'pages/personnel-preview/Operations.module.css: .week > button:hover',
-  "pages/personnel-preview/Operations.module.css: .week > button[aria-pressed='true']",
-  'pages/personnel-preview/Operations.module.css: .widgetRows > button',
-  'pages/personnel-preview/Operations.module.css: .widgetTasks button',
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .cardFooter button',
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .filterChips button',
-  "pages/personnel-preview/PersonnelDesignPreview.module.css: .filterChips button[aria-pressed='true']",
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .metrics > button',
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .metrics > button:first-child',
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .metrics > button:hover',
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .metrics > button:last-child',
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .metrics > button:nth-child(3)',
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .residentTotal button',
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .sidebar nav button',
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .sidebar nav button[aria-current]',
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .sidebarNote button',
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .tabs button',
-  'pages/personnel-preview/PersonnelDesignPreview.module.css: .theme button:focus-visible',
-  'pages/StatisticsDesignPreview.module.css: .blockActions button',
-  'pages/StatisticsDesignPreview.module.css: .blockActions button:hover',
-  'pages/StatisticsDesignPreview.module.css: .breadcrumb button',
-  'pages/StatisticsDesignPreview.module.css: .formatGrid button',
-  'pages/StatisticsDesignPreview.module.css: .nav button',
-  'pages/StatisticsDesignPreview.module.css: .page button:focus-visible',
-  'pages/StatisticsDesignPreview.module.css: .tabs button',
   'workspace/dashboard/Dashboard.module.css: .dashboard .blocksActions button',
   "workspace/dashboard/Dashboard.module.css: .dashboard .blocksActions button[aria-pressed='true']",
   'workspace/dashboard/Dashboard.module.css: .dashboard .blockTools button',
