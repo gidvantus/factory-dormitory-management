@@ -215,7 +215,7 @@ def test_match_source_reports_missing_tab_and_missing_column(db_session: Session
     source = create_dormitory(db_session, "Северное")
     destination = create_dormitory(db_session, "Южное")
     source_tab = add_tab(db_session, source, "Список")
-    column = add_column(db_session, destination, source_tab.table_key, "Другое имя")
+    add_column(db_session, destination, source_tab.table_key, "Другое имя")
 
     with pytest.raises(HTTPException) as missing_tab:
         match_source(
@@ -234,7 +234,7 @@ def test_match_source_reports_missing_tab_and_missing_column(db_session: Session
     assert missing_tab.value.detail == "Создайте вкладку «Нет такой» или выберите другую таблицу"
 
     destination_tab = add_tab(db_session, destination, "Список")
-    destination_column = add_column(db_session, destination, destination_tab.table_key, "Имя")
+    add_column(db_session, destination, destination_tab.table_key, "Имя")
     snapshot = {
         "parent_tabs": [],
         "tab_name": "Список",
@@ -258,7 +258,6 @@ def test_match_source_reports_missing_tab_and_missing_column(db_session: Session
             snapshot,
         )
     assert missing_column.value.detail == "В таблице получателя нет столбца «Т/н»"
-    assert column.id != destination_column.id
 
 
 def test_match_source_remaps_select_value_by_label_and_rejects_lost_option(

@@ -282,17 +282,20 @@ def test_successful_import_result_is_stored_on_the_job(
 
 def test_process_import_queue_stops_on_the_event(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[int] = []
+    stop = asyncio.Event()
 
     def take_next() -> bool:
         calls.append(1)
+        # Остановку ставит сам мок после второго круга: тест не зависит от
+        # настенных 50 мс и не падает, если второй поток не успел стартовать.
+        if len(calls) == 2:
+            stop.set()
         # Первое задание обработано, очередь пуста: цикл идёт на следующий круг.
         return len(calls) == 1
 
     monkeypatch.setattr(table_import_queue, "run_next_import", take_next)
 
     async def run() -> None:
-        stop = asyncio.Event()
-        asyncio.get_running_loop().call_later(0.05, stop.set)
         await process_import_queue(stop)
 
     asyncio.run(run())
