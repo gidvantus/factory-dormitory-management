@@ -17,6 +17,69 @@ def input_columns(columns):
     ]
 
 
+def test_standard_add_row_blocks_only_manual_creation_in_selected_tables(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dormitory_id = create_dormitory(client)
+    base = f"/api/dormitories/{dormitory_id}"
+    resident = client.post(base + "/residents")
+    assert resident.status_code == 201, resident.text
+    settings = client.get(base + "/settings").json()
+    disabled = dict.fromkeys(
+        ("residents", "inflow", "outflow", "advance", "archive", "report"), False
+    )
+    saved = client.put(
+        base + "/settings", json={"revision": settings["revision"], "standard_add_row": disabled}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["revision"] != settings["revision"]
+    assert client.get(base).json()["standard_add_row"] == disabled
+
+    identity = {"mode": "new", "full_name": "Иванов Иван", "check_token": "0" * 64}
+    attempts = [
+        (base + "/residents", None),
+        (base + "/inflow", None),
+        (
+            base + "/inflow/entries",
+            {"identity": identity, "month": "2026-10-01", "schema_token": "0" * 64},
+        ),
+        (base + "/outflow", None),
+        (base + "/payments/advance", None),
+        (base + "/tables/archive/rows", None),
+        (base + "/report/rows", {"name": "Тестовая строка"}),
+        (
+            "/api/personnel/records",
+            {"dormitory_id": dormitory_id, "table_key": "residents", "identity": identity},
+        ),
+        (
+            "/api/personnel/records",
+            {"dormitory_id": dormitory_id, "table_key": "outflow", "identity": identity},
+        ),
+    ]
+    for path, body in attempts:
+        response = client.post(path, json=body)
+        assert response.status_code == 409, (path, response.text)
+        assert "Добавление строк отключено" in response.json()["detail"]
+
+    # Запись на выплату из действий проживающего и другая подвкладка работают.
+    resident_id = resident.json()["id"]
+    edited = client.patch(
+        f"{base}/residents/{resident_id}?month=2026-10-01",
+        json={"full_name": "Иванов Иван", "personnel_number": "123"},
+    )
+    assert edited.status_code == 200, edited.text
+    assert client.post(f"{base}/residents/{resident_id}/payments/advance").status_code == 201
+    assert client.post(base + "/payments/settlement").status_code == 201
+    restored = client.put(
+        base + "/settings",
+        json={"revision": saved.json()["revision"], "standard_add_row": {"residents": True}},
+    )
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["standard_add_row"] == {**disabled, "residents": True}
+    assert client.post(base + "/residents").status_code == 201
+
+
 @pytest.mark.parametrize(
     ("key", "endpoint"),
     [
@@ -238,6 +301,7 @@ def test_structure_template_is_frozen_and_remaps_links_without_records(
             "standard_period_filters": {
                 "residents": {"source": "column", "column_id": start_date["id"]}
             },
+            "standard_add_row": {"report": False},
         },
     )
     assert response.status_code == 200, response.text
@@ -263,6 +327,7 @@ def test_structure_template_is_frozen_and_remaps_links_without_records(
     assert created.status_code == 201, created.text
     target_base = f"/api/dormitories/{created.json()['id']}"
     target = client.get(target_base + "/settings").json()
+    assert target["standard_add_row"] == {"report": False}
     copied = next(item for item in target["tabs"] if item["name"] == "Документы")
     copied_status = next(
         col for col in target["tables"][copied["table_key"]] if col["name"] == "Статус"

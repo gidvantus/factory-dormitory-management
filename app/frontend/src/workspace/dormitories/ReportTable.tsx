@@ -810,7 +810,7 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
           Сохранить как шаблон
         </button>
       }
-      primary={
+      addRow={
         <button
           className="btn btn--primary btn--compact"
           type="button"
@@ -863,9 +863,6 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
       {status === 'ready' && rows.length === 0 && !pager.search && (
         <div className={styles.empty}>
           <strong>Пока нет строк отчёта</strong>
-          <p>
-            Добавьте строку, дайте ей название и выберите ручной ввод, формулу или связь с таблицей.
-          </p>
         </div>
       )}
       {status === 'ready' && rows.length > 0 && (

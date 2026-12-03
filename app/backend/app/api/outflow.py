@@ -21,7 +21,7 @@ from app.schemas.outflow import (
     OutflowResponse,
     UpdateOutflowRequest,
 )
-from app.section_state import require_section_writable
+from app.section_state import require_section_writable, require_standard_add_row
 from app.standard_period_filters import filter_period
 from app.table_data import ensure_columns, lock_dormitory
 from app.table_pagination import Paging, TablePage, record_page
@@ -82,7 +82,7 @@ def create_outflow(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> PersonnelOutflow:
-    require_section_writable(db, dormitory_id, "outflow")
+    require_standard_add_row(db, dormitory_id, "outflow")
     row = PersonnelOutflow(dormitory_id=dormitory_id)
     db.add(row)
     db.commit()

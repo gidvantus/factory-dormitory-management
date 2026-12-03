@@ -46,7 +46,7 @@ from app.schemas.inflow import (
     UpdateInflowRequest,
 )
 from app.schemas.resident import UpdateResidentRequest
-from app.section_state import require_section_writable
+from app.section_state import require_section_writable, require_standard_add_row
 from app.standard_period_filters import filter_period
 from app.table_data import ensure_columns, lock_dormitory
 from app.table_pagination import Paging, TablePage, record_page
@@ -133,7 +133,7 @@ def create_inflow(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> PersonnelInflow:
-    require_section_writable(db, dormitory_id, "inflow")
+    require_standard_add_row(db, dormitory_id, "inflow")
     row = PersonnelInflow(dormitory_id=dormitory_id)
     db.add(row)
     db.commit()
@@ -181,7 +181,7 @@ def create_entry(
     _dormitory: OwnDormitory,
 ) -> PersonnelInflow:
     lock_dormitory(db, dormitory_id)
-    require_section_writable(db, dormitory_id, "inflow")
+    require_standard_add_row(db, dormitory_id, "inflow")
     form = entry_form(db, dormitory_id, payload.month)
     if form.schema_token != payload.schema_token:
         raise HTTPException(409, "Столбцы или места проживания изменились. Проверьте форму ещё раз")

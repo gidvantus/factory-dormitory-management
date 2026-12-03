@@ -35,7 +35,7 @@ from app.schemas.report import (
 )
 from app.schemas.table_column import ArrivalPlanReportLink, PlaceReportLink, report_link_adapter
 from app.schemas.user import ErrorResponse
-from app.section_state import require_section_writable
+from app.section_state import require_section_writable, require_standard_add_row
 from app.table_data import (
     Record,
     linked_counts,
@@ -270,7 +270,7 @@ def create_row(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> ReportRowResponse:
-    require_section_writable(db, dormitory_id, "report")
+    require_standard_add_row(db, dormitory_id, "report")
     lock_dormitory(db, dormitory_id)
     if payload.link and payload.formula:
         raise HTTPException(422, "Выберите формулу или связь с таблицей")

@@ -112,6 +112,7 @@ export function DormitoryDetails(): JSX.Element {
     primaryPath !== 'custom' && standardKey
       ? (dormitory?.standard_clear_list?.[standardKey] ?? standardClearListDefaults[standardKey])
       : undefined;
+  const addRowEnabled = standardKey ? dormitory?.standard_add_row?.[standardKey] : undefined;
   const customReadOnly =
     standardReadOnly || standardDeleted || customAncestors.some((tab) => !tab.is_active);
   const rootSections = sections.filter(({ path }) => !parents[path]);
@@ -449,7 +450,7 @@ export function DormitoryDetails(): JSX.Element {
               </div>
             ) : (
               <TableLayoutContext.Provider
-                value={{ exchange, period, readOnly: standardReadOnly, clearList }}
+                value={{ exchange, period, readOnly: standardReadOnly, clearList, addRowEnabled }}
               >
                 <div
                   key={`${dataRevision}:${primaryPath === 'custom' ? '' : periodFilterKey}`}
@@ -559,6 +560,7 @@ export function DormitoryDetails(): JSX.Element {
                         ...current,
                         exchange_options: data.exchange_options,
                         standard_clear_list: data.standard_clear_list,
+                        standard_add_row: data.standard_add_row,
                         period_filters: data.standard_period_filters,
                         section_states: Object.fromEntries(
                           data.sections.map((item) => [item.key, item.status]),

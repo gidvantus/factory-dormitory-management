@@ -56,6 +56,69 @@ async function fillDialog(user: ReturnType<typeof userEvent.setup>): Promise<voi
 }
 
 describe('общежития', () => {
+  it('выключает и возвращает добавление строк только в выбранной вкладке', async () => {
+    const snapshot: DormitorySettings = {
+      revision: 'a'.repeat(64),
+      sections: [
+        {
+          key: 'residents',
+          name: 'Проживающие',
+          parent_key: null,
+          status: 'active',
+          has_data: false,
+          delete_block_reason: null,
+        },
+      ],
+      tabs: [],
+      tables: {},
+      rules: [],
+    };
+    mockFetch((url, init) => {
+      if (url.endsWith('/api/me')) return { status: 200, body: USER };
+      if (url.endsWith('/7')) {
+        return { status: 200, body: { ...DORMITORY, standard_add_row: snapshot.standard_add_row } };
+      }
+      if (url.endsWith('/7/settings')) {
+        if (init?.method === 'PUT') {
+          const input = JSON.parse(String(init.body)) as SettingsInput;
+          expect(input.standard_add_row).toEqual({
+            residents: !(snapshot.standard_add_row?.residents ?? true),
+          });
+          snapshot.standard_add_row = input.standard_add_row;
+        }
+        return { status: 200, body: snapshot };
+      }
+      if (url.includes('/7/residents?'))
+        return { status: 200, body: { residents: [], hostels: [] } };
+      if (url.includes('/7/inflow?')) return { status: 200, body: { rows: [], total: 0, page: 1 } };
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+    renderApp('/cabinet/dormitories/7/residents');
+
+    async function toggleAddRow(enabled: boolean): Promise<void> {
+      await user.click(screen.getByRole('button', { name: 'Настроить' }));
+      const settings = within(screen.getByRole('dialog', { name: 'Настройки общежития' }));
+      const checkbox = await settings.findByRole('checkbox', { name: 'Добавить строку' });
+      expect(checkbox).toHaveProperty('checked', enabled);
+      await user.click(checkbox);
+      await user.click(settings.getByRole('button', { name: 'Сохранить изменения' }));
+      await settings.findByText('Изменения сохранены');
+      await user.click(settings.getByRole('button', { name: 'Закрыть' }));
+    }
+
+    const addRow = { name: '+ Добавить строку' };
+    expect(await screen.findByRole('button', addRow)).toBeInTheDocument();
+    await toggleAddRow(true);
+    expect(screen.queryByRole('button', addRow)).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('dormitory-tab-movement'));
+    expect(await screen.findByRole('button', addRow)).toBeInTheDocument();
+    await user.click(screen.getByTestId('dormitory-tab-residents'));
+    expect(screen.queryByRole('button', addRow)).not.toBeInTheDocument();
+    await toggleAddRow(false);
+    expect(await screen.findByRole('button', addRow)).toBeInTheDocument();
+  });
+
   it('включает очистку уже созданного списка проживающих отдельно от других вкладок', async () => {
     const snapshot: DormitorySettings = {
       revision: 'a'.repeat(64),

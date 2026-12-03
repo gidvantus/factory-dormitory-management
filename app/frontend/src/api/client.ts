@@ -101,6 +101,7 @@ export interface Dormitory {
   section_parents?: Record<string, string | null>;
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
+  standard_add_row?: Record<string, boolean>;
   period_filters?: Record<string, StandardPeriodFilterView>;
   created_at: string;
 }
@@ -1182,6 +1183,7 @@ export interface StandardPeriodFilterView extends StandardPeriodFilter {
 export interface DormitorySettings {
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
+  standard_add_row?: Record<string, boolean>;
   standard_period_filters?: Record<string, StandardPeriodFilterView>;
   revision: string;
   tables: Record<string, SettingsColumn[]>;
@@ -1192,6 +1194,7 @@ export interface DormitorySettings {
 export interface SettingsInput {
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
+  standard_add_row?: Record<string, boolean>;
   standard_period_filters?: Record<string, StandardPeriodFilter>;
   revision: string;
   tables: { key: string; columns: (ColumnInput & { id?: number; archived: boolean })[] }[];

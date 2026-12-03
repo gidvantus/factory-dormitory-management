@@ -1,0 +1,98 @@
+.frame {
+  min-width: 0;
+  overflow: hidden;
+  container-type: inline-size;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.matrix {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  background: var(--color-bg-surface);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.matrix :is(th, td) {
+  padding: var(--gap-10) var(--gap-12);
+  text-align: left;
+  font-size: var(--text-xs);
+  white-space: normal;
+  text-transform: none;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+
+.matrix thead {
+  background: var(--color-bg-tint);
+  color: var(--color-text-body);
+}
+
+.matrix thead th:first-child {
+  width: 35%;
+}
+
+.matrix thead th:last-child {
+  width: 88px;
+}
+
+.matrix tbody :is(th, td) {
+  border-top: 1px solid var(--color-border);
+}
+
+.matrix :is(th, td):last-child {
+  text-align: center;
+}
+
+.matrix .group :is(th, td) {
+  padding-block: var(--gap-6);
+  background: var(--color-bg-alt);
+  color: var(--mint-700);
+  text-align: left;
+}
+
+.effect,
+.smallEffect {
+  color: var(--color-text-muted);
+}
+
+.smallEffect {
+  display: none;
+  margin-top: var(--gap-4);
+  font-weight: 400;
+}
+
+.label {
+  cursor: pointer;
+}
+
+.matrix input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--color-accent);
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.matrix input:disabled {
+  cursor: default;
+}
+
+@container (max-width: 460px) {
+  .matrix thead th:first-child {
+    width: auto;
+  }
+
+  .effect {
+    display: none;
+  }
+
+  .smallEffect {
+    display: block;
+  }
+}
