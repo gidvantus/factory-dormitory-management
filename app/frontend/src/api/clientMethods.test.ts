@@ -348,4 +348,50 @@ describe('client: платежи, переводы и отток', () => {
     const zoom = await expectCall(() => api.saveTableZoom('7', 1.25), '/api/7/zoom', 'PUT');
     expect(JSON.parse(zoom.body!)).toEqual({ percent: 1.25 });
   });
+
+  it('читает счёт, шаблон хостела и масштаб', async () => {
+    await expectCall(() => api.invoice(5), '/api/billing/invoices/5');
+    await expectCall(() => api.hostelTemplate('7', 3), '/api/dormitories/7/hostels/templates/3');
+    await expectCall(
+      () => api.tableZoom('people', new AbortController().signal),
+      '/api/people/zoom',
+    );
+  });
+
+  it('удаляет хостел и двигает строку отчёта', async () => {
+    const removed = await expectCall(() => api.removeHostel('7', 9, '2026-11-01'), '', 'DELETE');
+    expect(removed.url).toBe('/api/dormitories/7/hostels/9?month=2026-11-01');
+
+    const moved = await expectCall(
+      () => api.moveReportRow('7', 2, 'up'),
+      '/api/dormitories/7/report/rows/2/move',
+      'PATCH',
+    );
+    expect(JSON.parse(moved.body!)).toEqual({ direction: 'up' });
+  });
+
+  it('сохраняет одну и несколько ячеек отчёта', async () => {
+    const one = await expectCall(
+      () => api.saveReportCell('7', 2, '2026-11-02', '8'),
+      '/api/dormitories/7/report/rows/2/cells/2026-11-02',
+      'PUT',
+    );
+    expect(JSON.parse(one.body!)).toEqual({ value: '8' });
+
+    const many = await expectCall(
+      () =>
+        api.saveReportCells('7', [
+          { row_id: 2, report_date: '2026-11-02', value: '8' },
+          { row_id: 3, report_date: '2026-11-02', value: '9' },
+        ]),
+      '/api/dormitories/7/report/cells',
+      'PUT',
+    );
+    expect(JSON.parse(many.body!)).toEqual({
+      cells: [
+        { row_id: 2, report_date: '2026-11-02', value: '8' },
+        { row_id: 3, report_date: '2026-11-02', value: '9' },
+      ],
+    });
+  });
 });
