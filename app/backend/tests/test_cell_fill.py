@@ -543,7 +543,8 @@ def test_failed_selection_rolls_back_and_session_keeps_working(
 
     response = client.put(url, json={"record_id": "999999"})
 
-    assert response.status_code in (404, 409, 422), response.text
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "Выбранная запись больше недоступна. Выберите другую."
     # Откат не ломает сессию: следующая правка той же строки проходит.
     assert listed(client, data)["id"] == data["row"]["id"]
     assert choose(client, data, data["rows"][1]["id"])["fill_values"]

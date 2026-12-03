@@ -1,11 +1,16 @@
 """Сохранение, серверный расчёт, доступ и конфликты настоящих маршрутов конструктора."""
 
 from copy import deepcopy
+from decimal import Decimal
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.personnel_builder import dependencies, number
+from app.report_formula import FormulaError
+from app.schemas.personnel_builder import BuilderState, Rule
 from tests.conftest import add_colleague, login, sign_in
 from tests.test_reports import create_dormitory
 
@@ -518,6 +523,44 @@ def test_structure_validation_rejects_bad_tabs(client: TestClient, db_session: S
     )
     rejected(
         client,
+        state(
+            table("t1", "Работа", [column("a", "А")], []),
+            table("t1", "Другая", [column("a", "А")], []),
+        ),
+        "Идентификаторы подвкладок",
+    )
+    rejected(
+        client,
+        state(
+            table(
+                "t1",
+                "Работа",
+                [column("a", "А")],
+                [{"id": "r", "values": {"a": "1"}}, {"id": "r", "values": {}}],
+            )
+        ),
+        "Идентификаторы столбцов и строк",
+    )
+    rejected(
+        client,
+        state(
+            table(
+                "t1",
+                "Работа",
+                [column("a", "Флаг", "checkbox")],
+                [{"id": "r", "values": {"a": "да"}}],
+            )
+        ),
+        "Для чекбокса требуется логическое значение",
+    )
+    rejected(
+        client,
+        state({**table("t1", "Работа", [column("a", "А")], []), "archived": True})
+        | {"defaultTab": "t1"},
+        "Вкладка для открытия первой",
+    )
+    rejected(
+        client,
         state() | {"defaultTab": "ghost"},
         "Вкладка для открытия первой",
     )
@@ -829,3 +872,65 @@ def test_evaluate_reports_missing_tab_row_and_empty_table(
     )
     assert response.status_code == 404
     assert response.json()["detail"] == "Добавьте запись для проверки"
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (None, Decimal(0)),
+        ("", Decimal(0)),
+        (True, Decimal(1)),
+        ("Да", Decimal(1)),
+        ("Нет", Decimal(0)),
+        (" 1,5 ", Decimal("1.5")),
+        ("1e3", Decimal("1e3")),
+    ],
+)
+def test_number_parses_cells(value: Any, expected: Decimal) -> None:
+    assert number(value) == expected
+
+
+@pytest.mark.parametrize("value", ["abc", "NaN", "Infinity", "  "])
+def test_number_rejects_garbage(value: str) -> None:
+    with pytest.raises(FormulaError):
+        number(value)
+
+
+def test_dependencies_of_a_link_list_source_columns_and_rows() -> None:
+    link = {
+        "sourceId": "tab:source",
+        "operation": "sum",
+        "valueField": "c1",
+        "dateField": "d1",
+        "sourceRowId": "r1",
+        "match": {"sourceField": "c1", "localColumnId": "local"},
+        "filters": [{"field": "c1", "operator": "equals", "value": "1"}],
+    }
+    builder = BuilderState.model_validate(
+        state(
+            {
+                **table("t1", "Таблица", [column("local", "Ключ")], []),
+                "tableOptions": {"table_format": "calendar", "period_mode": "range"},
+            },
+            {
+                **table(
+                    "source",
+                    "Источник",
+                    [column("c1", "Число"), column("d1", "Дата")],
+                    [],
+                ),
+                "tableOptions": {"table_format": "calendar", "period_mode": "range"},
+            },
+        )
+    )
+    target = builder.tabs[0]
+    tabs = {item.id: item for item in builder.tabs}
+    rule = Rule.model_validate({"mode": "link", "link": link})
+
+    assert dependencies(target, "column", rule, tabs) == [
+        "t1:column:local",
+        "source:column:c1",
+        "source:column:d1",
+        "source:row:r1",
+    ]
+    assert dependencies(target, "column", None, tabs) == []
