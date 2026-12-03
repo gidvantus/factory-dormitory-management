@@ -22,10 +22,14 @@ function moduleCssFiles(directory: string): string[] {
   });
 }
 
-const FILES = moduleCssFiles(SRC).map((path) => ({
-  path: path.slice(SRC.length + 1).replace(/\\/g, '/'),
-  css: readFileSync(path, 'utf8'),
-}));
+const FILES = moduleCssFiles(SRC)
+  // Дизайн-превью и лаборатории — макеты, а не продукт (#278). Их палитра и
+  // локальные кнопки живут по своим правилам, пока не решена их судьба.
+  .filter((path) => !/-preview[\\/]/.test(path) && !/DesignPreview\.module\.css$/.test(path))
+  .map((path) => ({
+    path: path.slice(SRC.length + 1).replace(/\\/g, '/'),
+    css: readFileSync(path, 'utf8'),
+  }));
 
 /** Глобальный слой без комментариев: правила кнопок ищутся по точному селектору. */
 const INDEX_CSS = readFileSync(join(SRC, 'index.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');

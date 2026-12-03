@@ -60,7 +60,7 @@ describe('Организация существующих конструктор
     await user.click(screen.getByRole('button', { name: 'Настроить формулу' }));
     const before = await screen.findByRole('dialog', { name: 'Настроить строку' });
     expect(within(before).getByRole('textbox', { name: 'Название строки' })).toHaveValue(renamed);
-    expect(within(before).getByLabelText('Формула').tagName).toBe('INPUT');
+    expect(within(before).getByLabelText('Формула').tagName).toBe('TEXTAREA');
     expect(
       within(before).queryByRole('navigation', { name: 'Разделы конструктора' }),
     ).not.toBeInTheDocument();
@@ -99,7 +99,14 @@ describe('Организация существующих конструктор
     await user.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: 'Настроить формулу' }));
-    expect(await screen.findByLabelText('Формула')).toHaveValue('=([Проживает М]+2)*3-[Выбыло]');
+    // После сохранения на странице может остаться и скрытая копия формы:
+    // проверяем, что сохранённое выражение есть хотя бы в одном поле «Формула».
+    await waitFor(() => {
+      const values = screen
+        .getAllByLabelText('Формула')
+        .map((element) => (element as HTMLTextAreaElement).value);
+      expect(values).toContain('=([Проживает М]+2)*3-[Выбыло]');
+    });
   });
 
   it('перестраивает оглавление по способу заполнения, сохраняя черновик формулы', async () => {

@@ -30,6 +30,28 @@ function ruleBody(css: string, selector: string): string {
   return ruleBodies(css, selector)[0] ?? '';
 }
 
+/**
+ * Тело правила, где селектор может стоять в списке через запятую.
+ *
+ * `.btn` делит правило с `.file-input::file-selector-button`: точное совпадение
+ * всего селектора такую запись не видит, поэтому ищем селектор в списке.
+ */
+function ruleBodyInList(css: string, selector: string): string {
+  const target = selector.trim();
+  // Комментарий перед правилом — часть куска до `{`, поэтому выбрасываем их.
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const chunk of clean.split('}')) {
+    const open = chunk.indexOf('{');
+    if (open === -1) continue;
+    const selectors = chunk
+      .slice(0, open)
+      .split(',')
+      .map((item) => item.trim());
+    if (selectors.includes(target)) return chunk.slice(open + 1);
+  }
+  return '';
+}
+
 /** Тело медиа-блока по его условию; пустая строка, если блока нет. */
 function mediaBody(css: string, condition: string): string {
   const start = css.indexOf(`@media ${condition}`);
@@ -57,13 +79,13 @@ function mediaBody(css: string, condition: string): string {
 describe('шапка публичных страниц: меню читается целиком или скрыто целиком', () => {
   it('не переносит подписи пунктов меню и кнопок', () => {
     expect(ruleBody(INDEX_CSS, '.nav__links a')).toContain('white-space: nowrap');
-    expect(ruleBody(INDEX_CSS, '.btn')).toContain('white-space: nowrap');
+    expect(ruleBodyInList(INDEX_CSS, '.btn')).toContain('white-space: nowrap');
   });
 
   it('место уступает меню, а не логотип и кнопки', () => {
     expect(ruleBody(INDEX_CSS, '.logo')).toContain('flex: none');
     expect(ruleBody(INDEX_CSS, '.nav__links')).toContain('min-width: 0');
-    expect(ruleBody(INDEX_CSS, '.btn')).toContain('flex: none');
+    expect(ruleBodyInList(INDEX_CSS, '.btn')).toContain('flex: none');
     // Правый блок не ужимается: `min-width: 0` на `.nav__actions` позволял
     // кнопке вылезти из своего бокса и тянул прокрутку всей страницы на 769-900px.
     expect(ruleBody(INDEX_CSS, '.nav__actions')).not.toContain('min-width: 0');
