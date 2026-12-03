@@ -563,15 +563,16 @@ def test_stage_time_of_the_request_lands_in_the_event(
         assert value == round(value, 1)
 
 
-def test_stages_breakdown_keeps_the_eight_slowest_in_descending_order() -> None:
-    """В событие идут самые долгие этапы: потолок — восемь, порядок — по времени."""
+def test_stages_breakdown_keeps_the_slowest_in_descending_order() -> None:
+    """В событие идут самые долгие этапы: порядок — по времени, потолок — `STAGES_LIMIT`."""
     request = sql_diagnostics.RequestSql(request_id="probe", started=0.0)
     assert sql_diagnostics.stages_breakdown(request) == {}
 
-    for index in range(10):
+    for index in range(20):
         request.add_stage(f"stage{index}", float(index))
     breakdown = sql_diagnostics.stages_breakdown(request)
 
-    assert list(breakdown) == [f"stage{index}" for index in range(9, 1, -1)]
+    limit = sql_diagnostics.STAGES_LIMIT
+    assert list(breakdown) == [f"stage{index}" for index in range(19, 19 - limit, -1)]
     timed = list(breakdown.values())
     assert timed == sorted(timed, reverse=True)
