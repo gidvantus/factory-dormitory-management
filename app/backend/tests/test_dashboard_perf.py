@@ -29,7 +29,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, insert, select, text
+from sqlalchemy import delete, func, insert, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
@@ -179,12 +179,27 @@ def _build_stand(
 
 def build_production_stand(db: Session) -> tuple[int, int]:
     """Форма прода: 472 строки, 134 формулы, 480 ячеек, 9 общежитий, 3 блока."""
-    return _build_stand(
+    user_id, organization_id = _build_stand(
         db,
         rows_per_dormitory=list(PROD_ROWS),
         formulas_per_dormitory=list(PROD_FORMULAS),
         cells_per_dormitory=list(PROD_CELLS),
     )
+    # Форма замера должна быть фактом базы, а не константой: фильтр по дате или
+    # общежитию не должен незаметно отсечь ячейки и «ускорить» замер.
+    dormitory_ids = select(Dormitory.id).where(Dormitory.organization_id == organization_id)
+    row_ids = select(ReportRow.id).where(ReportRow.dormitory_id.in_(dormitory_ids))
+    rows = db.scalar(
+        select(func.count()).select_from(ReportRow).where(ReportRow.dormitory_id.in_(dormitory_ids))
+    )
+    cells = db.scalar(
+        select(func.count()).select_from(ReportCell).where(ReportCell.row_id.in_(row_ids))
+    )
+    assert (rows, cells) == (sum(PROD_ROWS), sum(PROD_CELLS)), (
+        f"форма замера съехала: строк {rows}, ячеек {cells}; "
+        f"ожидалось {sum(PROD_ROWS)} и {sum(PROD_CELLS)}"
+    )
+    return user_id, organization_id
 
 
 def build_stress_stand(db: Session) -> tuple[int, int]:
@@ -239,6 +254,7 @@ def _measure(
     *,
     title: str,
     cells: int,
+    dormitories: int,
 ) -> list[tuple[float, sql_diagnostics.RequestSql]]:
     """Сделать `RUNS` замеров, вакуумируя таблицы перед каждым."""
     measured: list[tuple[float, sql_diagnostics.RequestSql]] = []
@@ -273,7 +289,7 @@ def _measure(
                 f"widgets: {request_sql.stages_ms.get('widgets', 0):.0f} мс | "
                 f"SQL: {request_sql.total_ms:.0f} мс / {request_sql.count}"
             )
-            assert len(data.dormitories) == DORMITORIES
+            assert len(data.dormitories) == dormitories
             assert len(data.widgets) == 3
             assert set(request_sql.stages_ms) >= {
                 "readiness",
@@ -311,6 +327,7 @@ def _run(
     title: str,
     build: Any,
     cells: int,
+    dormitories: int,
 ) -> None:
     with db_module.SessionLocal() as db:
         user_id, organization_id = build(db)
@@ -321,6 +338,7 @@ def _run(
             organization_id,
             title=title,
             cells=cells,
+            dormitories=dormitories,
         )
     finally:
         with db_module.SessionLocal() as db:
@@ -335,6 +353,7 @@ def test_dashboard_cost_on_production_shape() -> None:
         title="форма прода",
         build=build_production_stand,
         cells=sum(PROD_CELLS),
+        dormitories=len(PROD_ROWS),
     )
 
 
@@ -345,4 +364,5 @@ def test_dashboard_cost_on_synthetic_stress() -> None:
         title="синтетический стресс",
         build=build_stress_stand,
         cells=DORMITORIES * (STRESS_ROWS - STRESS_ROWS // STRESS_FORMULA_EVERY) * DAYS,
+        dormitories=DORMITORIES,
     )
