@@ -68,6 +68,7 @@ FIELD_TITLES: dict[str, str] = {
     "section_parents": "Родительские разделы",
     "exchange_options": "Настройки обмена",
     "standard_clear_list": "Список очистки",
+    "standard_add_row": "Добавление строк",
     "standard_period_filters": "Фильтры периода",
     "transfer_column_mappings": "Сопоставление колонок",
     "is_archived": "В архиве",
