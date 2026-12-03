@@ -116,6 +116,25 @@ def upload_storage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> LocalStor
 
 
 @pytest.fixture
+def pdf_fonts() -> None:
+    """Пропустить тест, который собирает PDF, когда шрифтов DejaVu нет в системе.
+
+    Печатные формы (`app/billing_forms.py`) рисуют кириллицу встроенным
+    TrueType-шрифтом, а файлы шрифтов в git не лежат: пакет `fonts-dejavu-core`
+    ставится в образ `api` (`app/backend/Dockerfile`). На Windows шрифтов по
+    этому пути нет, и `fpdf2` падает `RuntimeError: не найден шрифт DejaVu`,
+    хотя проверяемая логика не сломана. Пропуск явный и с причиной в выводе:
+    тесты без рендера PDF идут везде, а на Linux/в контейнере пропуска нет.
+    """
+    fonts = (
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    )
+    if not all(font.exists() for font in fonts):
+        pytest.skip("нужны fonts-dejavu-core: они есть в образе api, на Windows их нет")
+
+
+@pytest.fixture
 def db_engine(monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
     """Свежая схема на каждый тест: тесты не делят состояние.
 

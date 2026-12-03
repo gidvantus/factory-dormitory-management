@@ -3,6 +3,7 @@
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -474,3 +475,103 @@ def test_foreign_organization_cannot_read_or_choose_sources(
         json={"record_id": employee.id},
     )
     assert response.status_code == 404
+
+
+def test_records_search_reports_empty_label_and_skips_unreadable_rows(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = setup(client, db_session)
+    # Пустая ячейка показывается подписью «Не заполнено», а не пустой строкой.
+    empty_row = client.post(f"{data['base']}/tabs/{data['source']['id']}/rows").json()
+    empty_id = str(empty_row["id"])
+
+    def read(self: FillResolver, source: str, record_id: str, field: str) -> Any:
+        if record_id == empty_id:
+            return ""
+        if record_id == str(data["rows"][0]["id"]):
+            raise HTTPException(422, "строка не читается")
+        return "Иванов Пётр"
+
+    monkeypatch.setattr(FillResolver, "read", read)
+    params = {
+        "source": data["source"]["table_key"],
+        "field": str(data["columns"][0]["id"]),
+    }
+
+    listed_rows = client.get(f"{data['base']}/cell-fill/records", params=params).json()
+    labels = [item["label"] for item in listed_rows["records"]]
+    assert "Не заполнено" in labels
+    # Строка, чтение которой упало, молча пропускается, а не роняет каталог.
+    assert str(data["rows"][0]["id"]) not in {item["id"] for item in listed_rows["records"]}
+
+    found = client.get(f"{data['base']}/cell-fill/records", params={**params, "search": "пётр"})
+    assert found.status_code == 200
+    assert [item["label"] for item in found.json()["records"]] == ["Иванов Пётр"]
+    nothing = client.get(f"{data['base']}/cell-fill/records", params={**params, "search": "петров"})
+    assert nothing.json() == {"records": [], "has_more": False}
+
+
+def test_selection_is_rejected_in_a_standard_table(client: TestClient, db_session: Session) -> None:
+    from app.models.resident import Resident as ResidentModel
+    from app.models.table_column import TableColumn
+
+    data = setup(client, db_session)
+    resident = ResidentModel(dormitory_id=data["dorm"], full_name="Иванов")
+    column = TableColumn(
+        dormitory_id=data["dorm"], table_key="residents", name="ФИО", kind="text", position=0
+    )
+    db_session.add_all([resident, column])
+    db_session.commit()
+
+    response = client.put(
+        f"{data['base']}/cell-fill/residents/rows/{resident.id}/selection/{column.id}",
+        json={"record_id": None},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Выбор записи доступен в пользовательских таблицах"
+
+
+def test_failed_selection_rolls_back_and_session_keeps_working(
+    client: TestClient, db_session: Session
+) -> None:
+    data = setup(client, db_session)
+    url = (
+        f"{data['base']}/cell-fill/{data['target']['table_key']}/rows/"
+        f"{data['row']['id']}/selection/{data['target_columns'][0]['id']}"
+    )
+
+    response = client.put(url, json={"record_id": "999999"})
+
+    assert response.status_code in (404, 409, 422), response.text
+    # Откат не ломает сессию: следующая правка той же строки проходит.
+    assert listed(client, data)["id"] == data["row"]["id"]
+    assert choose(client, data, data["rows"][1]["id"])["fill_values"]
+
+
+def test_values_endpoint_rejects_standard_tables_and_filters_by_row_ids(
+    client: TestClient, db_session: Session
+) -> None:
+    data = setup(client, db_session)
+    target = data["target"]["table_key"]
+
+    rejected = client.get(f"{data['base']}/cell-fill/residents/values")
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"] == "Связанные ячейки доступны в пользовательских таблицах"
+
+    everything = client.get(f"{data['base']}/cell-fill/{target}/values").json()
+    assert [item["id"] for item in everything] == [data["row"]["id"]]
+    only = client.get(
+        f"{data['base']}/cell-fill/{target}/values", params={"row_ids": str(data["row"]["id"])}
+    ).json()
+    assert [item["id"] for item in only] == [data["row"]["id"]]
+    missing = client.get(
+        f"{data['base']}/cell-fill/{target}/values", params={"row_ids": "999999"}
+    ).json()
+    assert missing == []
+    assert (
+        client.get(
+            f"{data['base']}/cell-fill/{target}/values", params={"row_ids": "1,2,"}
+        ).status_code
+        == 422
+    )

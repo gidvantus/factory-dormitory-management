@@ -90,6 +90,7 @@ def pdf_text(body: bytes) -> str:
 # --- 1. Счёт -------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_the_first_download_stores_one_object_and_one_registry_row(
     client: TestClient, db_session: Session, upload_storage: LocalStorage
 ) -> None:
@@ -123,6 +124,7 @@ def test_the_first_download_stores_one_object_and_one_registry_row(
     assert upload_storage.read_bytes(key) == response.content
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_the_second_download_returns_the_saved_bytes_without_rendering(
     client: TestClient,
     db_session: Session,
@@ -155,6 +157,7 @@ def test_the_second_download_returns_the_saved_bytes_without_rendering(
     assert len(registered(db_session, invoice.invoice_file_key)) == 1
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_the_saved_pdf_is_readable_and_contains_the_invoice_number(
     client: TestClient, db_session: Session
 ) -> None:
@@ -168,6 +171,7 @@ def test_the_saved_pdf_is_readable_and_contains_the_invoice_number(
     assert f"Счёт на оплату № {invoice.number}" in pdf_text(body)
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_the_download_name_stays_the_same(client: TestClient, db_session: Session) -> None:
     """Имя файла собирает ручка, а не модуль хранилища: контракт прежний."""
     owner(client, db_session)
@@ -204,6 +208,7 @@ def test_the_act_before_payment_is_not_found_and_creates_no_file(
     assert list(db_session.scalars(select(UploadedFile))) == []
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_the_act_after_payment_is_stored_with_its_own_purpose(
     client: TestClient, db_session: Session, upload_storage: LocalStorage
 ) -> None:
@@ -250,6 +255,7 @@ def test_the_foreign_invoice_is_not_found_and_nothing_is_stored(
     assert stored_keys(upload_storage) == []
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_a_lost_object_is_restored_under_the_same_key(
     client: TestClient, db_session: Session, upload_storage: LocalStorage
 ) -> None:
@@ -283,6 +289,7 @@ def test_a_lost_object_is_restored_under_the_same_key(
 # --- 4. Доработка по ревью #107 ------------------------------------------------
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_the_download_never_asks_the_storage_whether_the_object_exists(
     client: TestClient,
     db_session: Session,
@@ -318,6 +325,7 @@ def test_the_download_never_asks_the_storage_whether_the_object_exists(
     assert second.content == first.content
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_the_lost_registry_race_does_not_turn_into_an_error(
     client: TestClient,
     db_session: Session,
