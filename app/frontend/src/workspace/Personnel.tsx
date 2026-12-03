@@ -387,9 +387,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
       <div className={`${s.heading} ${w.heading}`}>
         <div>
           <span className={`${s.eyebrow} ${w.eyebrow}`}>ЛЮДИ И ИХ ИСТОРИЯ</span>
-          <h1>
-            Персонал <small>{summary('all') ?? '—'}</small>
-          </h1>
+          <h1>Персонал</h1>
           <p>Проживание, вахты и контакты — в одном месте.</p>
         </div>
         {(extension || view === 'workspace') && (
@@ -432,7 +430,6 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
             }}
           >
             {label}
-            {id === 'list' && <b>{summary('all') ?? ''}</b>}
           </button>
         ))}
         {extension?.tabs}

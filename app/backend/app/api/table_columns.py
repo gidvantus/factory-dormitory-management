@@ -21,6 +21,7 @@ from app.models.table_column import ArchiveEntry, TableColumn
 from app.outflow_fields import sync_outflow_cell
 from app.personnel import record_changed
 from app.schemas.table_column import CellRequest, ColumnRequest, ColumnResponse, TableKey
+from app.section_state import require_standard_add_row
 from app.standard_period_filters import filter_period
 from app.table_data import (
     column_dependencies,
@@ -290,7 +291,7 @@ def create_archive(
     dormitory_id: DormitoryId, _user: SubscribedUser, db: DbSession, _dormitory: OwnDormitory
 ) -> ArchiveEntry:
     lock_dormitory(db, dormitory_id)
-    require_writable_table(db, dormitory_id, "archive")
+    require_standard_add_row(db, dormitory_id, "archive")
     row = ArchiveEntry(dormitory_id=dormitory_id)
     db.add(row)
     db.commit()

@@ -600,8 +600,10 @@ export class Sandbox {
       if (section) section.status = 'deleted';
       if (tab) next.tabs = next.tabs.filter((item) => item.id !== tab.id);
     }
+    next.standard_add_row = { ...next.standard_add_row, ...input.standard_add_row };
     next.revision = String(Number(next.revision) + 1);
     dorm.settings = next;
+    dorm.info.standard_add_row = next.standard_add_row;
     this.changed();
     return this.settings(id);
   }

@@ -146,7 +146,7 @@ it('оставляет три фильтра, поиск и карточку б�
   await screen.findByRole('tab', { name: /Сотрудники/ });
   expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
     'Рабочая поверхность',
-    'Сотрудники4',
+    'Сотрудники',
     'План заездов',
   ]);
   expect(screen.queryByTestId('personnel-matches')).not.toBeInTheDocument();
@@ -528,7 +528,7 @@ it('проходит сценарий поверхности, ни разу не
   // Поверхность: блоки и сводка без карточек.
   await user.click(await screen.findByRole('tab', { name: /Рабочая поверхность/ }));
   // Сводка пришла полем `counts`, а карточки блоков — `block_previews`.
-  expect(await screen.findByRole('tab', { name: /Сотрудники\s*25/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: '25 Проживают сейчас' })).toBeInTheDocument();
   const ending = await screen.findByRole('article', { name: 'Заканчивается вахта' });
   expect(within(ending).getByText('Сотрудник 01')).toBeInTheDocument();
   expect(within(ending).getByText('Сотрудник 02')).toBeInTheDocument();
@@ -655,15 +655,15 @@ it('берёт сводку поверхности из рамки и не за�
       <Personnel />
     </MemoryRouter>,
   );
-  await user.click(await screen.findByRole('tab', { name: /Сотрудники/ }));
+  const employeesTab = await screen.findByRole('tab', { name: 'Сотрудники' });
+  expect(screen.getByRole('heading', { name: 'Персонал' })).toBeInTheDocument();
+  await user.click(employeesTab);
   await screen.findByRole('table');
   await waitFor(() => expect(pageRequests()).toHaveLength(1));
-  // Ни одного запроса из одной записи: числа в шапке пришли полем `counts`.
+  // Счётчики списка при пустом поиске берутся из `counts`.
   expect(vi.mocked(personnelApi.employees).mock.calls.map(([query]) => query.per_page)).toEqual([
     PAGE_SIZE,
   ]);
-  expect(screen.getByRole('heading', { name: /Персонал/ })).toHaveTextContent('4');
-  expect(screen.getByRole('tab', { name: /Сотрудники\s*4/ })).toBeInTheDocument();
 });
 
 it('после сохранения перезапрашивает рамку один раз и не объявляет успех ошибкой (#247)', async () => {
@@ -697,7 +697,6 @@ it('после сохранения перезапрашивает рамку о
   );
   await waitFor(() => expect(vi.mocked(personnelApi.workspace).mock.calls.length).toBe(frames + 1));
   expect(screen.queryByText(/Не удалось обновить данные/)).not.toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: /Персонал/ })).toHaveTextContent('2');
   expect(
     screen.getByRole('button', { name: 'Убрать сохранённый список «Проживают»' }),
   ).toBeInTheDocument();

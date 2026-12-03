@@ -17,10 +17,6 @@
 .surface .heading h1 {
   font-size: var(--text-h2);
 }
-.surface .heading h1 small {
-  background: var(--mint-100);
-  color: var(--mint-700);
-}
 .surface .heading p {
   color: var(--color-text-muted);
   font-size: var(--text-xs);

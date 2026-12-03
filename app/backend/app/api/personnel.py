@@ -90,6 +90,7 @@ from app.schemas.personnel import (
 )
 from app.schemas.resident import UpdateResidentRequest
 from app.schemas.table_column import TableKey
+from app.section_state import STANDARD_ADD_ROW_SECTIONS, require_standard_add_row
 from app.sql_diagnostics import stage
 from app.table_data import (
     column_type_change_reason,
@@ -375,7 +376,10 @@ def create_record(
     # Права проверяются раньше блокировки: чужое общежитие не блокируется.
     own_dormitory(db, payload.dormitory_id, membership)
     lock_dormitory(db, payload.dormitory_id)
-    require_writable_table(db, payload.dormitory_id, payload.table_key, data=True)
+    if payload.table_key in STANDARD_ADD_ROW_SECTIONS:
+        require_standard_add_row(db, payload.dormitory_id, payload.table_key)
+    else:
+        require_writable_table(db, payload.dormitory_id, payload.table_key, data=True)
     columns = ensure_columns(db, payload.dormitory_id, payload.table_key)
     entry_columns = (
         {str(role): column for role, column in payload.entry_columns.items()}
