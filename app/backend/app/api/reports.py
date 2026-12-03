@@ -179,23 +179,21 @@ def read_report(
         # сразу по строкам ответа: промежуточный `dict` на 85 тыс. ключей
         # `(row_id, date)` больше не нужен.
         cells = db.execute(
-            select(ReportCell.row_id, ReportCell.report_date, ReportCell.value)
-            .where(
+            select(ReportCell.row_id, ReportCell.report_date, ReportCell.value).where(
                 ReportCell.row_id.in_([row.id for row in rows]),
                 ReportCell.report_date >= from_date,
                 ReportCell.report_date <= to_date,
             )
-            .order_by(ReportCell.row_id, ReportCell.report_date)
         )
         stored: dict[int, dict[str, str]] = {row.id: {} for row in rows}
         for row_id, report_date, value in cells:
             stored[row_id][iso_by_date[report_date]] = value
         names = {row.name: row for row in rows}
         compiled = {row.id: compile_formula(row.formula)[0] for row in rows if row.formula}
-        computed_rows: list[tuple[ReportRow, ReportRowResponse, str]] = []
+        computed_rows: list[tuple[ReportRowResponse, str]] = []
         for row, output in zip(rows, result, strict=True):
             if row.formula or row.link:
-                computed_rows.append((row, output, row.name))
+                computed_rows.append((output, row.name))
             else:
                 output.values = stored[row.id]
     linked_values: dict[int, Mapping[date, int | Decimal]] = {}
@@ -274,7 +272,7 @@ def read_report(
                 cache[name] = value
                 return value
 
-            for _row, output, name in computed_rows:
+            for output, name in computed_rows:
                 try:
                     output.values[iso_day] = format_number(value_for(name))
                 except (FormulaError, InvalidOperation, OverflowError) as exc:

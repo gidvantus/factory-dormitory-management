@@ -1,29 +1,36 @@
-"""Стоимость `GET /api/dashboard` на объёме прода — с разбивкой по этапам (#281).
+"""Стоимость `GET /api/dashboard` — на форме прода и на синтетическом стрессе (#281).
 
 Прогон идёт только на стенде: `python -m pytest -q -m dbtest -s` внутри контейнера
 `api`, где `DATABASE_URL` указывает на живой PostgreSQL. В юнит-прогоне теста нет
 (`addopts` в `pyproject.toml` снимает метку `dbtest`): на SQLite времена не
-показывают ничего, а объём в сотни тысяч ячеек только замедлил бы прогон.
+показывают ничего, а объём в десятки тысяч ячеек только замедлил бы прогон.
 
-Объём по умолчанию повторяет форму прода на 03.12.2026: 9 действующих
-общежитий, по 39 строк отчёта (каждая третья — формула) и 365 дней, 3 блока.
-Тест печатает разбивку по этапам и SQL-время, поэтому запускается с `-s`.
-Утверждения касаются состава ответа и наличия подэтапов, а не миллисекунд: время
-в CI плавает.
+Два замера:
 
-Строки, которые тест заводит, он же и уносит: стенд — настоящая база. Объём
-задаётся переменными окружения `PERF_DORMITORIES`, `PERF_ROWS`, `PERF_DAYS`,
-чтобы прогон можно было повторить на меньшем объёме.
+* **форма прода** — 9 общежитий, 472 строки отчёта (134 с формулами), 480 ячеек
+  отчёта, 365 дней, 3 блока. Это критерий #281.
+* **синтетический стресс** — 9 общежитий, 39 строк на общежитие (каждая третья —
+  формула), ячейка на каждую простую строку и каждый день (~85 тыс. ячеек).
+  Это на два порядка больше прода по ячейкам, поэтому подписан отдельно.
+
+Перед каждым прогоном таблицы замера вакуумируются: тест вставляет и удаляет
+десятки тысяч строк, и без `VACUUM` мёртвые кортежи искажают время. Время
+печатается по каждому прогону и медианой: один прогон на стенде шумит.
+
+Утверждения касаются состава ответа и наличия подэтапов, а не миллисекунд:
+время в CI плавает. Строки, которые тест заводит, он же и уносит.
 """
 
 import os
+import statistics
 import time
 from datetime import date, timedelta
 from typing import Any
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app import db as db_module
@@ -36,13 +43,20 @@ from app.models.report import ReportCell, ReportRow
 from app.models.user import User
 
 DORMITORIES = int(os.environ.get("PERF_DORMITORIES", "9"))
-ROWS = int(os.environ.get("PERF_ROWS", "39"))
 DAYS = int(os.environ.get("PERF_DAYS", "365"))
+RUNS = int(os.environ.get("PERF_RUNS", "5"))
 FROM_DATE = date(2025, 1, 1)
 TO_DATE = FROM_DATE + timedelta(days=DAYS - 1)
-# Каждая третья строка — формула: на проде 134 формульные строки из 472.
-FORMULA_EVERY = 3
 CHUNK = 500
+
+# Синтетический стресс: 39 строк на общежитие, каждая третья — формула.
+STRESS_ROWS = int(os.environ.get("PERF_ROWS", "39"))
+STRESS_FORMULA_EVERY = 3
+
+# Форма прода на 03.12.2026: 472 строки, 134 из них с формулами, 480 ячеек.
+PROD_ROWS = (53, 53, 53, 53, 52, 52, 52, 52, 52)
+PROD_FORMULAS = (15, 15, 15, 15, 15, 15, 15, 15, 14)
+PROD_CELLS = (54, 54, 54, 53, 53, 53, 53, 53, 53)
 
 
 def _block_config(sources: list[dict[str, Any]], name: str, display: str) -> dict[str, Any]:
@@ -58,8 +72,19 @@ def _block_config(sources: list[dict[str, Any]], name: str, display: str) -> dic
     }
 
 
-def build_stand(db: Session) -> tuple[int, int, str]:
-    """Завести организацию, 9 общежитий с отчётами и 3 блока. Вернуть ключи уборки."""
+def _build_stand(
+    db: Session,
+    *,
+    rows_per_dormitory: list[int],
+    formulas_per_dormitory: list[int],
+    cells_per_dormitory: list[int] | None,
+) -> tuple[int, int]:
+    """Завести организацию, общежития с отчётами и 3 блока.
+
+    `cells_per_dormitory=None` — ячейка на каждую простую строку и каждый день
+    (синтетический стресс); иначе — ровно столько ячеек, разложенных по простым
+    строкам и дням.
+    """
     marker = uuid4().hex[:8]
     organization = Organization(name=f"Дашборд нагрузка {marker}")
     db.add(organization)
@@ -83,7 +108,7 @@ def build_stand(db: Session) -> tuple[int, int, str]:
 
     source_rows: list[dict[str, Any]] = []
     metric_keys = ("attendance", "residents", "turnover")
-    for dormitory_index in range(DORMITORIES):
+    for dormitory_index, row_count in enumerate(rows_per_dormitory):
         dormitory = Dormitory(
             organization_id=organization.id,
             created_by_id=user.id,
@@ -92,11 +117,11 @@ def build_stand(db: Session) -> tuple[int, int, str]:
         )
         db.add(dormitory)
         db.flush()
+        formula_count = formulas_per_dormitory[dormitory_index]
+        first_formula = row_count - formula_count + 1
         rows: list[ReportRow] = []
-        for position in range(1, ROWS + 1):
-            formula = (
-                "=[Показатель 1]+1" if position > 1 and position % FORMULA_EVERY == 0 else None
-            )
+        for position in range(1, row_count + 1):
+            formula = "=[Показатель 1]+1" if position >= first_formula else None
             row = ReportRow(
                 dormitory_id=dormitory.id,
                 name=f"Показатель {position}",
@@ -108,18 +133,29 @@ def build_stand(db: Session) -> tuple[int, int, str]:
             rows.append(row)
         db.flush()
         source_rows.append({"kind": "report", "dormitory_id": dormitory.id, "row_id": rows[0].id})
-        plain_cells = [
-            {
-                "row_id": row.id,
-                "report_date": FROM_DATE + timedelta(days=day_index),
-                "value": str((dormitory_index + 1) * 10 + day_index % 7),
-            }
-            for row in rows
-            if not row.formula
-            for day_index in range(DAYS)
-        ]
-        for start in range(0, len(plain_cells), CHUNK):
-            db.execute(insert(ReportCell), plain_cells[start : start + CHUNK])
+
+        plain_rows = [row for row in rows if not row.formula]
+        if cells_per_dormitory is None:
+            cells = [
+                {
+                    "row_id": row.id,
+                    "report_date": FROM_DATE + timedelta(days=day_index),
+                    "value": str((dormitory_index + 1) * 10 + day_index % 7),
+                }
+                for row in plain_rows
+                for day_index in range(DAYS)
+            ]
+        else:
+            cells = [
+                {
+                    "row_id": plain_rows[cell_index % len(plain_rows)].id,
+                    "report_date": FROM_DATE + timedelta(days=(cell_index * 7) % DAYS),
+                    "value": str((dormitory_index + 1) * 10 + cell_index % 7),
+                }
+                for cell_index in range(cells_per_dormitory[dormitory_index])
+            ]
+        for start in range(0, len(cells), CHUNK):
+            db.execute(insert(ReportCell), cells[start : start + CHUNK])
 
     db.add_all(
         [
@@ -138,7 +174,30 @@ def build_stand(db: Session) -> tuple[int, int, str]:
         ]
     )
     db.commit()
-    return user.id, organization.id, marker
+    return user.id, organization.id
+
+
+def build_production_stand(db: Session) -> tuple[int, int]:
+    """Форма прода: 472 строки, 134 формулы, 480 ячеек, 9 общежитий, 3 блока."""
+    return _build_stand(
+        db,
+        rows_per_dormitory=list(PROD_ROWS),
+        formulas_per_dormitory=list(PROD_FORMULAS),
+        cells_per_dormitory=list(PROD_CELLS),
+    )
+
+
+def build_stress_stand(db: Session) -> tuple[int, int]:
+    """Синтетический стресс: по 39 строк на общежитие и ячейка на каждый день."""
+    formulas = sum(
+        1 for position in range(1, STRESS_ROWS + 1) if position % STRESS_FORMULA_EVERY == 0
+    )
+    return _build_stand(
+        db,
+        rows_per_dormitory=[STRESS_ROWS] * DORMITORIES,
+        formulas_per_dormitory=[formulas] * DORMITORIES,
+        cells_per_dormitory=None,
+    )
 
 
 def clean_stand(db: Session, user_id: int, organization_id: int) -> None:
@@ -158,29 +217,42 @@ def clean_stand(db: Session, user_id: int, organization_id: int) -> None:
     db.commit()
 
 
-def report(title: str, elapsed_ms: float, request_sql: sql_diagnostics.RequestSql) -> None:
-    """Печатать разбивку — это и есть результат замера, а не побочный эффект."""
-    print(f"\n{title}: {elapsed_ms:.0f} мс")
-    print(f"  SQL: {request_sql.total_ms:.0f} мс в {request_sql.count} выполнениях")
-    print(f"  доля SQL: {request_sql.total_ms / elapsed_ms:.1%}")
-    for name, duration_ms in sql_diagnostics.stages_breakdown(request_sql).items():
-        print(f"  этап {name}: {duration_ms:.0f} мс")
+def vacuum_tables(engine: Engine) -> bool:
+    """Вакуумировать таблицы замера отдельным autocommit-соединением.
+
+    `VACUUM` нельзя запускать внутри транзакции, а сессия теста её уже открыла.
+    Возвращает `False` на не-PostgreSQL, чтобы прогон не падал на SQLite.
+    """
+    if engine.dialect.name != "postgresql":
+        return False
+    with engine.connect() as connection:
+        connection = connection.execution_options(isolation_level="AUTOCOMMIT")
+        connection.execute(text("VACUUM (ANALYZE) report_cells"))
+        connection.execute(text("VACUUM (ANALYZE) report_rows"))
+    return True
 
 
-@pytest.mark.dbtest
-def test_dashboard_cost_is_accounted_for_by_stages() -> None:
-    """Дашборд на форме прода укладывает работу в размеченные этапы."""
-    with db_module.SessionLocal() as db:
-        user_id, organization_id, marker = build_stand(db)
-        user = db.scalar(select(User).where(User.email == f"dashboard-perf-{marker}@example.com"))
-        membership = db.scalar(
-            select(OrganizationMember).where(
-                OrganizationMember.organization_id == organization_id,
-                OrganizationMember.user_id == user_id,
+def _measure(
+    engine: Engine,
+    user_id: int,
+    organization_id: int,
+    *,
+    title: str,
+    cells: int,
+) -> list[tuple[float, sql_diagnostics.RequestSql]]:
+    """Сделать `RUNS` замеров, вакуумируя таблицы перед каждым."""
+    measured: list[tuple[float, sql_diagnostics.RequestSql]] = []
+    for index in range(1, RUNS + 1):
+        vacuumed = vacuum_tables(engine)
+        with db_module.SessionLocal() as db:
+            user = db.get(User, user_id)
+            membership = db.scalar(
+                select(OrganizationMember).where(
+                    OrganizationMember.organization_id == organization_id,
+                    OrganizationMember.user_id == user_id,
+                )
             )
-        )
-        assert user is not None and membership is not None
-        try:
+            assert user is not None and membership is not None
             token = sql_diagnostics.start_request("perf-dashboard")
             started = time.perf_counter()
             try:
@@ -190,8 +262,17 @@ def test_dashboard_cost_is_accounted_for_by_stages() -> None:
                 request_sql = sql_diagnostics.current()
                 sql_diagnostics.finish_request(token)
             assert request_sql is not None
-            report("dashboard", elapsed_ms, request_sql)
-
+            measured.append((elapsed_ms, request_sql))
+            state = "VACUUM" if vacuumed else "без VACUUM"
+            print(
+                f"  {title} прогон {index}/{RUNS} | БД: {state} | ячеек: {cells} | "
+                f"duration: {elapsed_ms:.0f} мс | reports: "
+                f"{request_sql.stages_ms.get('reports', 0):.0f} мс | "
+                f"load: {request_sql.stages_ms.get('report_load', 0):.0f} мс | "
+                f"days: {request_sql.stages_ms.get('report_days', 0):.0f} мс | "
+                f"widgets: {request_sql.stages_ms.get('widgets', 0):.0f} мс | "
+                f"SQL: {request_sql.total_ms:.0f} мс / {request_sql.count}"
+            )
             assert len(data.dormitories) == DORMITORIES
             assert len(data.widgets) == 3
             assert set(request_sql.stages_ms) >= {
@@ -209,5 +290,59 @@ def test_dashboard_cost_is_accounted_for_by_stages() -> None:
             # дважды, поэтому суммируются только верхние этапы.
             top_level = ("readiness", "reports", "layout", "widgets")
             assert sum(request_sql.stages_ms[name] for name in top_level) <= elapsed_ms
-        finally:
+    return measured
+
+
+def _print_median(title: str, measured: list[tuple[float, sql_diagnostics.RequestSql]]) -> None:
+    elapsed = statistics.median(item[0] for item in measured)
+    reports = statistics.median(item[1].stages_ms.get("reports", 0) for item in measured)
+    load = statistics.median(item[1].stages_ms.get("report_load", 0) for item in measured)
+    days = statistics.median(item[1].stages_ms.get("report_days", 0) for item in measured)
+    widgets = statistics.median(item[1].stages_ms.get("widgets", 0) for item in measured)
+    print(f"\n{title}: медиана из {len(measured)} прогонов")
+    print(
+        f"  duration: {elapsed:.0f} мс | reports: {reports:.0f} мс "
+        f"(load {load:.0f}, days {days:.0f}) | widgets: {widgets:.0f} мс"
+    )
+
+
+def _run(
+    *,
+    title: str,
+    build: Any,
+    cells: int,
+) -> None:
+    with db_module.SessionLocal() as db:
+        user_id, organization_id = build(db)
+    try:
+        measured = _measure(
+            db_module.engine,
+            user_id,
+            organization_id,
+            title=title,
+            cells=cells,
+        )
+    finally:
+        with db_module.SessionLocal() as db:
             clean_stand(db, user_id, organization_id)
+    _print_median(title, measured)
+
+
+@pytest.mark.dbtest
+def test_dashboard_cost_on_production_shape() -> None:
+    """Критерий #281: 472 строки, 134 формулы, 480 ячеек, 365 дней, 3 блока."""
+    _run(
+        title="форма прода",
+        build=build_production_stand,
+        cells=sum(PROD_CELLS),
+    )
+
+
+@pytest.mark.dbtest
+def test_dashboard_cost_on_synthetic_stress() -> None:
+    """Синтетический стресс: ~85 тыс. ячеек — на два порядка больше прода."""
+    _run(
+        title="синтетический стресс",
+        build=build_stress_stand,
+        cells=DORMITORIES * (STRESS_ROWS - STRESS_ROWS // STRESS_FORMULA_EVERY) * DAYS,
+    )
