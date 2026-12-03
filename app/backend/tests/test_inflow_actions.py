@@ -305,6 +305,25 @@ def test_new_rows_are_first_and_existing_inflow_columns_get_actions(
     assert next(col for col in again if col["id"] == action["id"])["archived"]
 
 
+@pytest.mark.parametrize("action", ["settle", "outflow"])
+def test_action_does_not_read_all_employees(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    dorm, row = setup(client, db_session)
+    plan = preview(client, dorm, row, action)
+
+    def fail(_db: Session) -> None:
+        pytest.fail("обработка притока прочитала весь реестр сотрудников через root_map")
+
+    monkeypatch.setattr("app.personnel.root_map", fail)
+    fields = {"reason": "Не заехал", "departure_date": "2026-10-19"} if action == "outflow" else {}
+    response = process(client, dorm, row, action, plan, **fields)
+    assert response.status_code == 201, response.text
+
+
 def test_migration_keeps_existing_inflow_values() -> None:
     path = Path(__file__).resolve().parents[1] / "alembic/versions/0036_inflow_actions.py"
     spec = spec_from_file_location("inflow_actions_migration", path)
