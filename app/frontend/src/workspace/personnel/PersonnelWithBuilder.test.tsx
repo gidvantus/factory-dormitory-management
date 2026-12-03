@@ -74,6 +74,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -108,6 +109,12 @@ const amount = () =>
 
 describe('Рабочий конструктор организации', () => {
   it('не загружает примеры из localStorage, использует серверный расчёт и сохраняет только свои вкладки', async () => {
+    // Часы заморожены на дате серверной рамки: иначе первый диапазон месяца
+    // считается по календарю машины и после ответа меняется на `today` сервера —
+    // это законный второй запрос, а не двойная загрузка (#278). Первый запрос
+    // нужен, чтобы узнать `today` сервера; при расхождении дат второй допустим.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-11-02T12:00:00'));
     const storage = vi.spyOn(Storage.prototype, 'getItem');
     const view = open();
     await screen.findByRole('table', { name: 'Рабочая таблица' });

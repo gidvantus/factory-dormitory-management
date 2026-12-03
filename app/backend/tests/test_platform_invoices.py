@@ -675,6 +675,7 @@ def test_patch_leaves_a_security_row_in_the_journal(
 # --- Печатные формы ---------------------------------------------------------
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_invoice_file_is_downloaded_as_a_pdf(
     client: TestClient, db_session: Session, operator_token: None
 ) -> None:
@@ -692,6 +693,7 @@ def test_invoice_file_is_downloaded_as_a_pdf(
     assert ascii_filename(disposition).endswith(".pdf")
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_the_same_invoice_file_is_given_twice(
     client: TestClient, db_session: Session, operator_token: None
 ) -> None:
@@ -719,6 +721,7 @@ def test_act_file_is_not_found_before_payment(
     assert response.json() == {"detail": ACT_NOT_FOUND_DETAIL}
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_act_file_is_downloaded_after_payment(
     client: TestClient, db_session: Session, operator_token: None
 ) -> None:

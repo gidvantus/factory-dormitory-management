@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
@@ -338,3 +339,71 @@ def test_report_and_places_cells_have_row_hostel_metric_and_day_context(
         and "«5» на «8»" in item["action"]
         for item in rows
     )
+
+
+def test_history_rejects_non_archive_tab(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session)
+    dorm = create_dorm(client)
+    tab = client.post(f"/api/dormitories/{dorm}/tabs", json={"name": "Обычная"}).json()
+
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
+    response = client.get(
+        f"/api/dormitories/{dorm}/tabs/{tab['id']}/history?from={today}&to={today}"
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Эта вкладка не является архивом действий"
+
+
+def test_history_period_limits_and_broken_cursor(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session)
+    dorm = create_dorm(client)
+    archive = create_archive(client, dorm)
+    url = f"/api/dormitories/{dorm}/tabs/{archive['id']}/history"
+
+    for params in [
+        {"from": "2026-01-02", "to": "2026-01-01"},
+        {"from": "2024-01-01", "to": "2025-12-31"},
+        {"from": "0001-01-01", "to": "0001-01-31"},
+        {"from": "9999-01-01", "to": "9999-01-31"},
+    ]:
+        response = client.get(url, params=params)
+        assert response.status_code == 422, params
+        assert response.json()["detail"] == "Выберите период не длиннее года"
+
+    valid = {"from": "2026-01-01", "to": "2026-01-31"}
+    for cursor in [
+        "без-разделителя",
+        "2026-01-31T12:00:00|0",
+        "2026-01-31T12:00:00|oops",
+        "2026-01-31T12:00:00|5",
+    ]:
+        response = client.get(url, params={**valid, "cursor": cursor})
+        assert response.status_code == 422, cursor
+        assert response.json()["detail"] == "Некорректный курсор страницы"
+
+
+def test_history_numbered_pages_and_search(client: TestClient, db_session: Session) -> None:
+    user = sign_in(client, db_session)
+    dorm = create_dorm(client)
+    archive = create_archive(client, dorm)
+    for _ in range(3):
+        assert client.post(f"/api/dormitories/{dorm}/residents").status_code == 201
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
+    url = f"/api/dormitories/{dorm}/tabs/{archive['id']}/history?from={today}&to={today}"
+
+    first = client.get(url + "&page=1").json()
+    assert first["total"] == 3
+    assert first["page"] == 1
+    assert len(first["items"]) == 3
+
+    # Номер страницы за пределом возвращает последнюю существующую.
+    beyond = client.get(url + "&page=99").json()
+    assert beyond["page"] == 1
+    assert beyond["total"] == 3
+
+    found = client.get(url + "&page=1&q=" + quote(user.full_name.split()[0]))
+    assert found.status_code == 200, found.text
+    assert found.json()["total"] == 3
+    nothing = client.get(url + "&page=1&q=несуществующийавтор").json()
+    assert nothing == {"items": [], "next_cursor": None, "page": 1, "total": 0}

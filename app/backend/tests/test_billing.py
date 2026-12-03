@@ -861,6 +861,7 @@ def ascii_filename(disposition: str) -> str:
     return disposition.split('filename="', 1)[1].split('"', 1)[0]
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_invoice_file_is_downloaded_as_a_pdf(client: TestClient, db_session: Session) -> None:
     owner(client, db_session)
     tariff = add_tariff(db_session)
@@ -902,6 +903,7 @@ def test_invoice_file_is_downloaded_as_a_pdf(client: TestClient, db_session: Ses
     assert "данные поставщика будут заполнены позже" in text
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_invoice_file_keeps_the_buyer_name_as_is(client: TestClient, db_session: Session) -> None:
     """`<` и `&` из карточки организации доходят до файла как есть.
 
@@ -918,6 +920,7 @@ def test_invoice_file_keeps_the_buyer_name_as_is(client: TestClient, db_session:
     assert "&amp;" not in text
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_seats_invoice_file_shows_the_quantity(client: TestClient, db_session: Session) -> None:
     """Печатная форма счёта за места: количество, цена места и множитель (#177).
 
@@ -944,6 +947,7 @@ def test_seats_invoice_file_shows_the_quantity(client: TestClient, db_session: S
     assert amount_in_words(invoice.amount, invoice.currency) in text
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_tariff_invoice_file_has_no_quantity_row(client: TestClient, db_session: Session) -> None:
     """У тарифа количество неприменимо: в позиции его нет, а итог прежний."""
     owner(client, db_session)
@@ -963,6 +967,7 @@ def test_tariff_invoice_file_has_no_quantity_row(client: TestClient, db_session:
     assert amount_in_words(invoice.amount, invoice.currency) in text
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_invoice_file_omits_an_empty_buyer_requisite(
     client: TestClient, db_session: Session
 ) -> None:
@@ -1022,6 +1027,7 @@ def supplier_text(client: TestClient, invoice_id: int) -> str:
     return pdf_text(response.content)
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_invoice_prints_the_filled_supplier_details(
     client: TestClient, db_session: Session
 ) -> None:
@@ -1060,6 +1066,7 @@ def test_invoice_prints_the_filled_supplier_details(
     assert "данные поставщика будут заполнены позже" not in text
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_invoice_prints_only_the_filled_supplier_fields(
     client: TestClient, db_session: Session
 ) -> None:
@@ -1085,6 +1092,7 @@ def test_invoice_prints_only_the_filled_supplier_fields(
     assert "данные поставщика будут заполнены позже" not in text
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_invoice_prints_the_placeholder_when_no_field_is_filled(
     client: TestClient, db_session: Session
 ) -> None:
@@ -1100,6 +1108,7 @@ def test_invoice_prints_the_placeholder_when_no_field_is_filled(
     assert "Банк" not in text
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_invoice_prints_the_vat_line_after_the_subject(
     client: TestClient, db_session: Session
 ) -> None:
@@ -1115,6 +1124,7 @@ def test_invoice_prints_the_vat_line_after_the_subject(
     assert text.index("Всего к оплате:") < text.index("НДС не облагается")
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_invoice_has_no_vat_line_when_the_note_is_empty(
     client: TestClient, db_session: Session
 ) -> None:
@@ -1131,6 +1141,7 @@ def test_invoice_has_no_vat_line_when_the_note_is_empty(
     assert "ООО «Поставщик»" in text
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_act_prints_the_same_supplier_block_and_vat_line(
     client: TestClient, db_session: Session
 ) -> None:
@@ -1157,6 +1168,7 @@ def test_act_prints_the_same_supplier_block_and_vat_line(
     assert text.index("Всего к оплате:") < text.index("НДС не облагается")
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_table_columns_fill_the_page_width(monkeypatch: pytest.MonkeyPatch) -> None:
     """Таблица позиций рисуется ровно теми колонками, что заполняют полосу набора.
 
@@ -1199,6 +1211,7 @@ def test_table_columns_fill_the_page_width(monkeypatch: pytest.MonkeyPatch) -> N
         assert widths[1] > billing_forms.AMOUNT_WIDTH
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_the_logo_takes_its_own_line_above_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
     """Заголовок начинается ниже знака, а не рядом с ним.
 
@@ -1253,6 +1266,7 @@ def test_the_logo_asset_is_present_and_sized() -> None:
     assert 'height="40"' in source
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_the_logo_is_drawn_as_shapes_in_the_header() -> None:
     """Знак действительно нарисован: 11 мм на левом верхнем поле.
 
@@ -1273,6 +1287,7 @@ def test_the_logo_is_drawn_as_shapes_in_the_header() -> None:
     assert content.count("0.1529 0.1922 0.2392 RG") == 3
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_the_title_is_centered_on_the_type_area() -> None:
     """Заголовок стоит по центру страницы, а не съезжает вправо от знака.
 
@@ -1293,6 +1308,7 @@ def test_the_title_is_centered_on_the_type_area() -> None:
     assert center == pytest.approx(measure.w / 2, abs=0.5)
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_missing_logo_fails_with_a_clear_message(monkeypatch: pytest.MonkeyPatch) -> None:
     """Без знака форма не собирается: молчаливый PDF без логотипа недопустим."""
     invoice = Invoice(number="СЧ-2026-1", amount=Decimal("10000.00"), currency="RUB")
@@ -1313,6 +1329,7 @@ def test_act_file_is_not_found_before_payment(client: TestClient, db_session: Se
     assert response.json()["detail"] == "Акт по счёту ещё не сформирован"
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_act_file_is_downloaded_after_payment(client: TestClient, db_session: Session) -> None:
     owner(client, db_session)
     tariff = add_tariff(db_session)
@@ -1351,6 +1368,7 @@ def test_foreign_invoice_file_is_not_found(client: TestClient, db_session: Sessi
     assert client.get(f"{INVOICE_URL}/{invoice_id}/act-file").status_code == 404
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_manager_downloads_the_invoice_but_cannot_pay_it(
     client: TestClient, db_session: Session
 ) -> None:
@@ -1543,6 +1561,7 @@ def test_tariff_refusal_comes_before_the_owned_refusal(
     assert response.json()["detail"] == "Купить решение можно после оплаты тарифа"
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_payment_of_a_solution_invoice_grants_the_right_and_creates_the_act(
     client: TestClient, db_session: Session
 ) -> None:
