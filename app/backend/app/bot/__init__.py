@@ -395,6 +395,18 @@ def run_forever(*, settings: Settings | None = None) -> None:
             time.sleep(resolved.telegram_poll_interval_seconds)
 
 
+def idle_forever(*, interval: float) -> None:
+    """Стоять без работы, пока контейнер не остановят.
+
+    Выключенные уведомления — это не остановка бота: контейнер обязан оставаться
+    живым, иначе мониторинг пришлёт `ContainerStopped`, хотя всё в порядке.
+    `interval` держит ту же настройку паузы, что и рабочий цикл; тест подменяет
+    `time.sleep` и проверяет, что ни одного HTTP-клиента не создано.
+    """
+    while True:
+        time.sleep(interval)
+
+
 def main() -> None:
     """Точка входа `python -m app.bot`."""
     logging.basicConfig(
@@ -405,6 +417,13 @@ def main() -> None:
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
     settings = get_settings()
+    if not settings.telegram_notifications_enabled:
+        # Токены и прокси при выключенном флаге не проверяются: бот ничего не
+        # отправляет и не опрашивает, поэтому пустой токен здесь — нормальное
+        # состояние, а не повод выйти и уйти в рестарт.
+        logger.info("Telegram-уведомления выключены: бот не обращается к Bot API")
+        idle_forever(interval=settings.telegram_poll_interval_seconds)
+        return
     missing = [
         name
         for name, value in (
