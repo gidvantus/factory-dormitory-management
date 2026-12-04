@@ -182,6 +182,8 @@ def test_event_fields_are_the_documented_contract(
         "sql_ms",
         "sql_count",
         "sql_share",
+        "cpu_ms",
+        "cpu_share",
         "stages_ms",
         "thresholds",
         "slow_sql",
@@ -214,6 +216,8 @@ def test_sql_count_and_time_are_counted_per_request(
     assert event["sql_count"] == 3
     assert event["sql_ms"] > 0
     assert 0 < event["sql_share"] <= 1
+    assert event["cpu_ms"] >= 0
+    assert event["cpu_share"] >= 0
 
 
 def test_fast_request_is_not_logged(
