@@ -285,7 +285,20 @@ ID столбцов, без записей. Миграция `0040_custom_tab_op
 (`python -m app.bot`). Публичного вебхука нет: наружу не открыт ни один роут, бот
 сам ходит в Bot API. Токен бота (`TELEGRAM_BOT_TOKEN`) и служебный секрет
 `TELEGRAM_SERVICE_TOKEN` живут только в окружении; пока токен пуст, приложение
-работает как раньше, а подключение отвечает 503. Ручки кабинета —
+работает как раньше, а подключение отвечает 503.
+
+Отправку уведомлений закрывает флаг `TELEGRAM_NOTIFICATIONS_ENABLED`. По
+умолчанию он выключен (`false`): бот работает без единого обращения к Bot API —
+контейнер `bot` остаётся живым и видимым мониторингу, но `getUpdates` и
+`sendMessage` не вызываются, запись строки не пополняет очередь
+`notification_deliveries`, а `POST /api/telegram/connect`,
+`POST /api/telegram/test-message` и ручки бота отвечают 503 «Уведомления в
+Telegram отключены». Значение `true` включает прежнее поведение; флаг читается
+один раз на процесс, поэтому смена действует после перезапуска `api` и `bot`.
+Старые `pending`-доставки при выключенном флаге не удаляются и снова станут
+доступны боту после включения.
+
+Ручки кабинета —
 `GET /api/telegram/status`, `POST /api/telegram/connect`,
 `POST /api/telegram/disconnect`, `POST /api/telegram/test-message`; ручки бота
 (заголовок `X-Bot-Token`) — `POST /api/telegram/chat`, `GET /api/telegram/chats`,

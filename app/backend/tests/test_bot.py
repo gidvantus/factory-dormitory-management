@@ -28,11 +28,13 @@ def make_settings(
     service_token: str = SERVICE_TOKEN,
     crm_url: str = CRM_URL,
     proxy: str = "",
+    notifications: bool = True,
 ) -> Settings:
     """Настройки с явными значениями: окружение машины в тестах не участвует."""
     return Settings(
         database_url="sqlite+pysqlite:///:memory:",
         jwt_secret="unit-test-secret-value-0123456789",
+        telegram_notifications_enabled=notifications,
         telegram_bot_token=bot_token,
         telegram_bot_username="DormitoryNotifyBot",
         telegram_service_token=service_token,
@@ -515,6 +517,37 @@ def test_main_without_tokens_logs_and_exits_before_the_network(
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "TELEGRAM_BOT_TOKEN" in logged
     assert "TELEGRAM_SERVICE_TOKEN" in logged
+
+
+def test_main_without_notifications_idles_without_tokens_or_http(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Флаг выключен: бот живёт без токенов и не создаёт ни одного HTTP-клиента."""
+    settings = make_settings(bot_token="", service_token="", notifications=False)
+    monkeypatch.setattr(bot, "get_settings", lambda: settings)
+    sleeps: list[float] = []
+
+    def fake_sleep(seconds: float) -> None:
+        # Выход из бесконечного простоя: вызывается ровно один раз.
+        sleeps.append(seconds)
+        raise SystemExit
+
+    def forbidden_client(*args: object, **kwargs: object) -> None:
+        raise AssertionError("HTTP-клиент не должен создаваться")
+
+    monkeypatch.setattr(bot.time, "sleep", fake_sleep)
+    monkeypatch.setattr(bot.httpx, "Client", forbidden_client)
+    started: list[dict[str, object]] = []
+    monkeypatch.setattr(bot, "run_forever", lambda **kwargs: started.append(kwargs))
+
+    with caplog.at_level(logging.INFO, logger="app.bot"), pytest.raises(SystemExit):
+        bot.main()
+
+    assert started == []
+    assert sleeps == [settings.telegram_poll_interval_seconds]
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "Telegram-уведомления выключены" in logged
+    assert BOT_TOKEN not in logged and SERVICE_TOKEN not in logged
 
 
 def test_main_hides_http_library_urls_with_bot_token(

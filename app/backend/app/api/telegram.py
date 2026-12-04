@@ -40,6 +40,7 @@ from app.schemas.telegram import (
     INVALID_LINK_CODE_REASON,
     TELEGRAM_NOT_CONFIGURED_DETAIL,
     TELEGRAM_NOT_CONNECTED_DETAIL,
+    TELEGRAM_NOTIFICATIONS_DISABLED_DETAIL,
     BadRequestResponse,
     ChatLinkRequest,
     ChatLinkResponse,
@@ -94,6 +95,38 @@ NOT_CONFIGURED_RESPONSES: dict[int | str, dict[str, object]] = {
     },
 }
 
+# 503 у `/connect` бывает по двум причинам — бот не настроен или уведомления
+# выключены. Код ответа один, поэтому описание называет обе.
+CONNECT_UNAVAILABLE_RESPONSES: dict[int | str, dict[str, object]] = {
+    status.HTTP_503_SERVICE_UNAVAILABLE: {
+        "model": ErrorResponse,
+        "description": f"{TELEGRAM_NOT_CONFIGURED_DETAIL} или уведомления отключены",
+    },
+}
+
+# Ручки, которые ходят в Bot API или создают доставки, закрыты, пока уведомления
+# выключены флагом окружения (`TELEGRAM_NOTIFICATIONS_ENABLED=false`). Статус и
+# отвязка сюда не входят: они не обращаются к Telegram и ничего не ставят в очередь.
+NOTIFICATIONS_DISABLED_RESPONSES: dict[int | str, dict[str, object]] = {
+    status.HTTP_503_SERVICE_UNAVAILABLE: {
+        "model": ErrorResponse,
+        "description": TELEGRAM_NOTIFICATIONS_DISABLED_DETAIL,
+    },
+}
+
+
+def require_notifications_enabled() -> None:
+    """503, пока уведомления выключены: ни Bot API, ни очереди.
+
+    Вызывается в теле ручки, то есть после зависимостей авторизации: отказ
+    «выключено» не должен подменять 401 или 403 — порядок проверок часть контракта.
+    """
+    if not get_settings().telegram_notifications_enabled:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, TELEGRAM_NOTIFICATIONS_DISABLED_DETAIL
+        )
+
+
 NOT_CONNECTED_RESPONSES: dict[int | str, dict[str, object]] = {
     status.HTTP_409_CONFLICT: {
         "model": ErrorResponse,
@@ -117,7 +150,11 @@ BAD_REQUEST_RESPONSES: dict[int | str, dict[str, object]] = {
     response_model=ChatLinkResponse,
     response_model_exclude_none=True,
     summary="Привязать чат бота к кабинету по коду",
-    responses={**INVALID_CODE_RESPONSES, **BAD_REQUEST_RESPONSES},
+    responses={
+        **INVALID_CODE_RESPONSES,
+        **BAD_REQUEST_RESPONSES,
+        **NOTIFICATIONS_DISABLED_RESPONSES,
+    },
 )
 def link_chat(
     payload: ChatLinkRequest,
@@ -131,6 +168,7 @@ def link_chat(
     случая: различать их наружу незачем, а понять по ответу, «жив ли код», не
     должно быть можно.
     """
+    require_notifications_enabled()
     user = notifications.link_chat(
         db, code=payload.code, chat_id=payload.chat_id, username=payload.username
     )
@@ -141,7 +179,12 @@ def link_chat(
     return ChatLinkResponse(linked=True, full_name=user.full_name)
 
 
-@router.get("/feed", response_model=FeedResponse, summary="Забрать готовые уведомления чата")
+@router.get(
+    "/feed",
+    response_model=FeedResponse,
+    summary="Забрать готовые уведомления чата",
+    responses={**NOTIFICATIONS_DISABLED_RESPONSES},
+)
 def read_feed(
     _bot: ServiceBot,
     db: DbSession,
@@ -153,6 +196,7 @@ def read_feed(
     Пометка и выдача идут вместе: иначе обрыв между ними отправил бы то же
     сообщение второй раз. Пустая лента — это 200 с пустым `items`.
     """
+    require_notifications_enabled()
     deliveries = notifications.pending_for_chat(db, chat_id, limit)
     items = [FeedItemResponse(id=row.id, text=render_message(row)) for row in deliveries]
     notifications.mark_sent(db, [row.id for row in deliveries])
@@ -164,6 +208,7 @@ def read_feed(
     "/chats",
     response_model=ChatsResponse,
     summary="Чаты с живой привязкой",
+    responses={**NOTIFICATIONS_DISABLED_RESPONSES},
 )
 def list_chats(_bot: ServiceBot, db: DbSession) -> ChatsResponse:
     """Кому бот может доставить сообщение прямо сейчас.
@@ -172,6 +217,7 @@ def list_chats(_bot: ServiceBot, db: DbSession) -> ChatsResponse:
     без этого списка бот обходил бы только те чаты, откуда пришло обновление, и
     доставка ждала бы, пока получатель сам напишет боту.
     """
+    require_notifications_enabled()
     return ChatsResponse(items=notifications.connected_chats(db))
 
 
@@ -182,6 +228,7 @@ def list_chats(_bot: ServiceBot, db: DbSession) -> ChatsResponse:
     responses={
         status.HTTP_404_NOT_FOUND: {"model": ErrorResponse, "description": "Доставка не найдена"},
         **BAD_REQUEST_RESPONSES,
+        **NOTIFICATIONS_DISABLED_RESPONSES,
     },
 )
 def mark_delivery_failed(
@@ -191,6 +238,7 @@ def mark_delivery_failed(
     db: DbSession,
 ) -> None:
     """Bot API отказал: доставка помечается `failed` и больше не выдаётся."""
+    require_notifications_enabled()
     exists = db.scalar(
         select(NotificationDelivery.id).where(NotificationDelivery.id == delivery_id)
     )
@@ -219,7 +267,7 @@ def read_status(user: SolutionUser, db: DbSession) -> TelegramStatusResponse:
     "/connect",
     response_model=TelegramConnectResponse,
     summary="Выдать код привязки Telegram",
-    responses={**SOLUTION_REQUIRED_RESPONSES, **NOT_CONFIGURED_RESPONSES},
+    responses={**SOLUTION_REQUIRED_RESPONSES, **CONNECT_UNAVAILABLE_RESPONSES},
 )
 def connect(user: SolutionUser, db: DbSession) -> TelegramConnectResponse:
     """Выдать одноразовый код и ссылку на бота.
@@ -227,6 +275,7 @@ def connect(user: SolutionUser, db: DbSession) -> TelegramConnectResponse:
     Ссылку собирает сервер: фронт имени бота не знает. Пока бот не настроен
     (пустой токен или имя), ручка отвечает 503 — подключать некуда.
     """
+    require_notifications_enabled()
     settings = get_settings()
     bot_username = settings.telegram_bot_username.strip()
     if not settings.telegram_bot_token.strip() or not bot_username:
@@ -258,10 +307,15 @@ def disconnect(user: SolutionUser, db: DbSession) -> TelegramDisconnectResponse:
     "/test-message",
     response_model=TestMessageResponse,
     summary="Прислать тестовое уведомление",
-    responses={**SOLUTION_REQUIRED_RESPONSES, **NOT_CONNECTED_RESPONSES},
+    responses={
+        **SOLUTION_REQUIRED_RESPONSES,
+        **NOT_CONNECTED_RESPONSES,
+        **NOTIFICATIONS_DISABLED_RESPONSES,
+    },
 )
 def send_test_message(user: SolutionUser, db: DbSession) -> TestMessageResponse:
     """Проверить всю цепочку: очередь → бот → Telegram."""
+    require_notifications_enabled()
     if not notifications.queue_test_message(db, user):
         raise HTTPException(status.HTTP_409_CONFLICT, TELEGRAM_NOT_CONNECTED_DETAIL)
     db.commit()

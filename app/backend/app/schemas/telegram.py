@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 # Тексты отказа кабинета. Технических подробностей в них нет намеренно.
 TELEGRAM_NOT_CONFIGURED_DETAIL = "Telegram не настроен"
 TELEGRAM_NOT_CONNECTED_DETAIL = "Telegram не подключён"
+# Ручки кабинета и бота закрыты, пока уведомления выключены флагом окружения.
+TELEGRAM_NOTIFICATIONS_DISABLED_DETAIL = "Уведомления в Telegram отключены"
 
 # Причина 410 у бота: код неизвестен, просрочен или уже погашен.
 INVALID_LINK_CODE_REASON = "invalid_code"

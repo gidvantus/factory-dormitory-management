@@ -79,6 +79,11 @@ def _post(
     ответа — ни токена, ни `chat_id`, ни текста сообщения.
     """
     resolved = settings or get_settings()
+    if not resolved.telegram_notifications_enabled:
+        # Выключенные уведомления не должны трогать сеть вовсе: ни клиента, ни
+        # запроса. В лог идёт только метод — ни токена, ни `chat_id`.
+        logger.debug("Telegram-уведомления выключены: вызов %s пропущен", method)
+        return None
     if not _bot_token(resolved):
         logger.warning("Telegram не настроен: токен бота пуст, вызов %s пропущен", method)
         return None
