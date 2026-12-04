@@ -64,7 +64,7 @@ from app.personnel import (
 from app.personnel_export import export_people
 from app.resident_identity import (
     checked_entry_fields,
-    entry_fields,
+    entry_fields_from,
     save_entry_fields,
     write_entry_identity,
 )
@@ -785,9 +785,8 @@ def get_binding(
             PersonnelBinding.dormitory_id == dormitory_id, PersonnelBinding.table_key == table_key
         )
     )
-    db.commit()
-    return {
-        "fields": entry_fields(db, dormitory_id, columns)
+    result = {
+        "fields": entry_fields_from(item, columns)
         if table_key == "residents"
         else item.fields
         if item
@@ -801,12 +800,15 @@ def get_binding(
                 "has_fill": bool(c.fill),
                 "can_convert_to_text": table_key == "residents"
                 and c.kind == "number"
-                and column_type_change_reason(db, c) is None,
+                # Чтение не берёт блокировку организации: проверка ничего не меняет.
+                and column_type_change_reason(db, c, lock=False) is None,
             }
             for c in columns
             if not c.archived and c.kind != "action"
         ],
     }
+    db.commit()
+    return result
 
 
 @router.put("/bindings/{dormitory_id}/{table_key}")

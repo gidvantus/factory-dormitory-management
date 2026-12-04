@@ -14,12 +14,18 @@ def builder_dependencies(
     source_ids: set[str],
     field: str | None = None,
     row_id: str | None = None,
+    *,
+    lock: bool = True,
 ) -> list[str]:
     dorm = db.get(Dormitory, dormitory_id)
     if dorm is None:
         return []
-    # Та же блокировка, что при сохранении конструктора, закрывает гонку с удалением источника.
-    db.scalar(select(Organization).where(Organization.id == dorm.organization_id).with_for_update())
+    if lock:
+        # Та же блокировка, что при сохранении конструктора, закрывает гонку с удалением источника.
+        # На чтении (`lock=False`) она не нужна: ответ не меняет связей, а ждёт её вся запись.
+        db.scalar(
+            select(Organization).where(Organization.id == dorm.organization_id).with_for_update()
+        )
     config = db.scalar(
         select(PersonnelBuilder)
         .where(PersonnelBuilder.organization_id == dorm.organization_id)
