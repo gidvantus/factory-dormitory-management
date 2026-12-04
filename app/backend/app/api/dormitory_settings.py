@@ -180,9 +180,12 @@ class SaveSettings(BaseModel):
     standard_period_filters: dict[str, PeriodFilterInput] = Field(default_factory=dict)
 
 
-def settings_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
+def settings_snapshot(db: Session, dormitory_id: int, *, lock: bool = True) -> dict[str, Any]:
+    # `lock=True` — запись: проверка зависимостей держит `organizations FOR UPDATE`, чтобы
+    # параллельное сохранение конструктора не сослалось на удаляемую вкладку/раздел.
+    # `lock=False` — только чтение: ответ GET не должен ждать блокировку организации.
     dorm = locked_dormitory(db, dormitory_id)
-    sections = metadata(db, dormitory_id, lock=False)
+    sections = metadata(db, dormitory_id, lock=lock)
     tabs = all_tabs(db, dormitory_id)
     tables: dict[str, list[dict[str, Any]]] = {}
     for key in DEFAULT_COLUMNS:
@@ -197,12 +200,12 @@ def settings_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
         tables[key] = [
             {
                 **ColumnResponse.model_validate(col).model_dump(),
-                "used_by": column_dependencies(db, col, lock=False),
-                "type_change_reason": column_type_change_reason(db, col, lock=False),
+                "used_by": column_dependencies(db, col, lock=lock),
+                "type_change_reason": column_type_change_reason(db, col, lock=lock),
             }
             for col in columns_for(db, dormitory_id, key)
         ]
-    tab_data = [item.model_dump() for item in tab_responses(db, dormitory_id, tabs, lock=False)]
+    tab_data = [item.model_dump() for item in tab_responses(db, dormitory_id, tabs, lock=lock)]
     section_data = [item.model_dump() for item in sections]
     rules = [
         {"id": row.id, "name": row.name, "formula": row.formula, "link": row.link}
@@ -259,7 +262,7 @@ def settings_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
 def read_settings(
     dormitory_id: EntityId, _user: SubscribedUser, db: DbSession, _dormitory: OwnDormitory
 ) -> dict[str, Any]:
-    result = settings_snapshot(db, dormitory_id)
+    result = settings_snapshot(db, dormitory_id, lock=False)
     db.commit()
     return result
 

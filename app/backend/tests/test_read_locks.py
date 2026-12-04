@@ -121,6 +121,28 @@ def test_column_type_change_on_write_still_locks_organization(
     assert found == [ORGANIZATIONS]
 
 
+def test_write_settings_still_locks_organization(client: TestClient, db_session: Session) -> None:
+    """Запись настроек держит `organizations FOR UPDATE`: проверка удаления идёт под блокировкой.
+
+    Иначе параллельное сохранение конструктора успело бы сослаться на удаляемую вкладку/раздел.
+    """
+    sign_in(client, db_session)
+    dormitory_id = create_dormitory(client)
+    revision = client.get(f"/api/dormitories/{dormitory_id}/settings").json()["revision"]
+    engine = db_session.get_bind()
+    assert isinstance(engine, Engine)
+
+    with organization_locks(engine) as found:
+        response = client.put(
+            f"/api/dormitories/{dormitory_id}/settings",
+            json={"revision": revision, "standard_add_row": {"residents": True}},
+        )
+
+    assert response.status_code == 200, response.text
+    assert found, "запись настроек не взяла organizations FOR UPDATE"
+    assert set(found) == {ORGANIZATIONS}
+
+
 @pytest.mark.dbtest
 def test_get_settings_reads_while_organization_is_locked() -> None:
     """Чтение настроек не ждёт, пока другая сессия держит блокировку организации.
@@ -160,7 +182,7 @@ def test_get_settings_reads_while_organization_is_locked() -> None:
         try:
             reader.execute(text("SET lock_timeout = '500ms'"))
             started = time.perf_counter()
-            settings_snapshot(reader, dormitory_id)
+            settings_snapshot(reader, dormitory_id, lock=False)
             elapsed = time.perf_counter() - started
         finally:
             reader.rollback()
