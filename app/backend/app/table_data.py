@@ -299,12 +299,12 @@ def records_for(db: Session, dormitory_id: int, table_key: str) -> list[Record]:
     return list(db.scalars(query.order_by(model.id)))
 
 
-def column_type_change_reason(db: Session, column: TableColumn) -> str | None:
+def column_type_change_reason(db: Session, column: TableColumn, *, lock: bool = True) -> str | None:
     if column.builtin_key:
         return "Тип стандартного столбца связан с работой системы"
     if column.fill:
         return "Сначала отключите связь заполнения ячеек"
-    if column_dependencies(db, column):
+    if column_dependencies(db, column, lock=lock):
         return "Столбец используется в формулах, связях или настройках"
     from app.models.personnel import PersonnelBinding
 
@@ -526,7 +526,7 @@ def linked_place_values(
 
 
 def column_dependencies(
-    db: Session, column: TableColumn, *, include_fill: bool = True
+    db: Session, column: TableColumn, *, include_fill: bool = True, lock: bool = True
 ) -> list[str]:
     from app.cell_fill import fill_dependencies
     from app.personnel_builder_dependencies import builder_dependencies
@@ -554,6 +554,7 @@ def column_dependencies(
             column.dormitory_id,
             {f"dorm:{column.dormitory_id}:{column.table_key}"},
             field=str(column.id),
+            lock=lock,
         )
         + (fill_dependencies(db, column) if include_fill else [])
         + [

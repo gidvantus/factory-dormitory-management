@@ -182,7 +182,7 @@ class SaveSettings(BaseModel):
 
 def settings_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
     dorm = locked_dormitory(db, dormitory_id)
-    sections = metadata(db, dormitory_id)
+    sections = metadata(db, dormitory_id, lock=False)
     tabs = all_tabs(db, dormitory_id)
     tables: dict[str, list[dict[str, Any]]] = {}
     for key in DEFAULT_COLUMNS:
@@ -197,12 +197,12 @@ def settings_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
         tables[key] = [
             {
                 **ColumnResponse.model_validate(col).model_dump(),
-                "used_by": column_dependencies(db, col),
-                "type_change_reason": column_type_change_reason(db, col),
+                "used_by": column_dependencies(db, col, lock=False),
+                "type_change_reason": column_type_change_reason(db, col, lock=False),
             }
             for col in columns_for(db, dormitory_id, key)
         ]
-    tab_data = [item.model_dump() for item in tab_responses(db, dormitory_id, tabs)]
+    tab_data = [item.model_dump() for item in tab_responses(db, dormitory_id, tabs, lock=False)]
     section_data = [item.model_dump() for item in sections]
     rules = [
         {"id": row.id, "name": row.name, "formula": row.formula, "link": row.link}

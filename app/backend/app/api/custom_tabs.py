@@ -65,7 +65,9 @@ RESERVED_NAMES = {
 }
 
 
-def tab_responses(db: Session, dormitory_id: int, tabs: list[CustomTab]) -> list[TabResponse]:
+def tab_responses(
+    db: Session, dormitory_id: int, tabs: list[CustomTab], *, lock: bool = True
+) -> list[TabResponse]:
     # Look across the whole table, without filtering by date or visible columns.
     populated = set(
         db.scalars(
@@ -98,7 +100,7 @@ def tab_responses(db: Session, dormitory_id: int, tabs: list[CustomTab]) -> list
         elif used := table_fill_dependencies(db, dormitory_id, keys):
             reason = "Вкладка используется для заполнения ячеек: " + ", ".join(used)
         elif used := builder_dependencies(
-            db, dormitory_id, {f"dorm:{dormitory_id}:{key}" for key in keys}
+            db, dormitory_id, {f"dorm:{dormitory_id}:{key}" for key in keys}, lock=lock
         ):
             reason = "Вкладка используется в персонале: " + ", ".join(used)
         result.append(
@@ -134,7 +136,10 @@ def list_templates(
             {
                 tab.id: tab
                 for tab in tab_responses(
-                    db, dormitory_id, [tab for tab, _ in pairs if tab.dormitory_id == dormitory_id]
+                    db,
+                    dormitory_id,
+                    [tab for tab, _ in pairs if tab.dormitory_id == dormitory_id],
+                    lock=False,
                 )
             }
         )
@@ -158,7 +163,7 @@ def list_tabs(
             select(CustomTab).where(CustomTab.dormitory_id == dormitory_id).order_by(CustomTab.id)
         )
     )
-    return tab_responses(db, dormitory_id, tabs)
+    return tab_responses(db, dormitory_id, tabs, lock=False)
 
 
 @router.patch(TAB_PATH + "/{tab_id}", response_model=TabResponse)
