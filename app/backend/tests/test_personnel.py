@@ -4,6 +4,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.models.custom_tab import CustomTabEntry
 from app.models.personnel import Employee, EmployeeMerge, EmployeePlan
 from app.models.resident import Resident
-from app.personnel import event, today
+from app.personnel import event, get_employee, group_ids, today
 from tests.conftest import add_colleague, login, sign_in
 from tests.test_custom_tabs import create_table, tab
 from tests.test_reports import create_dormitory
@@ -633,3 +634,77 @@ def test_existing_merge_uses_missing_primary_fields_without_changing_them_on_und
         next(person for person in people if person["id"] == target["employee_id"])["full_name"]
         is None
     )
+
+
+def make_employee(db: Session, name: str) -> Employee:
+    employee = Employee(full_name=name)
+    db.add(employee)
+    db.flush()
+    return employee
+
+
+def test_root_lookup_follows_transitive_chain_without_reading_the_registry(
+    db_session: Session,
+) -> None:
+    first = make_employee(db_session, "Первый")
+    second = make_employee(db_session, "Второй")
+    third = make_employee(db_session, "Третий")
+    first.merged_into_id = second.id
+    second.merged_into_id = third.id
+    db_session.commit()
+
+    assert get_employee(db_session, first.id).id == third.id
+    assert get_employee(db_session, second.id).id == third.id
+    assert get_employee(db_session, third.id).id == third.id
+    assert group_ids(db_session, first.id) == sorted([first.id, second.id, third.id])
+    assert group_ids(db_session, third.id) == sorted([first.id, second.id, third.id])
+
+
+def test_root_lookup_keeps_not_found_broken_link_and_cycle_refusals(db_session: Session) -> None:
+    with pytest.raises(HTTPException) as missing:
+        get_employee(db_session, "no-such-employee")
+    assert missing.value.status_code == 404
+    assert missing.value.detail == "Карточка сотрудника не найдена"
+
+    broken = make_employee(db_session, "Битая ссылка")
+    broken.merged_into_id = "no-such-employee"
+    db_session.commit()
+    with pytest.raises(HTTPException) as linked:
+        get_employee(db_session, broken.id)
+    assert linked.value.status_code == 409
+    assert linked.value.detail == "Связанная карточка не найдена"
+
+    left = make_employee(db_session, "Цикл левый")
+    right = make_employee(db_session, "Цикл правый")
+    left.merged_into_id = right.id
+    right.merged_into_id = left.id
+    db_session.commit()
+    with pytest.raises(HTTPException) as cycle:
+        get_employee(db_session, left.id)
+    assert cycle.value.status_code == 409
+    assert cycle.value.detail == "Обнаружена некорректная связь карточек"
+
+
+def test_cell_update_does_not_read_all_employees(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    row = create(client, dorm)
+    column = client.post(
+        f"/api/dormitories/{dorm}/tables/residents/columns",
+        json={"name": "Примечание", "kind": "text"},
+    )
+    assert column.status_code == 201, column.text
+
+    def fail(_db: Session) -> None:
+        pytest.fail("PUT ячейки прочитал весь реестр сотрудников через root_map")
+
+    monkeypatch.setattr("app.personnel.root_map", fail)
+    response = client.put(
+        f"/api/dormitories/{dorm}/tables/residents/rows/{row['row_id']}"
+        f"/cells/{column.json()['id']}",
+        json={"value": "проверено"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"value": "проверено"}
