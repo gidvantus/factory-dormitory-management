@@ -98,7 +98,7 @@ def list_columns(
     result = [
         {
             **ColumnResponse.model_validate(column).model_dump(),
-            "type_change_reason": column_type_change_reason(db, column),
+            "type_change_reason": column_type_change_reason(db, column, lock=False),
         }
         for column in columns
     ]

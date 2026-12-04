@@ -24,6 +24,13 @@ def entry_fields(db: Session, dormitory_id: int, columns: list[TableColumn]) -> 
             PersonnelBinding.table_key == "residents",
         )
     )
+    return entry_fields_from(binding, columns)
+
+
+def entry_fields_from(
+    binding: PersonnelBinding | None, columns: list[TableColumn]
+) -> dict[str, int]:
+    """Выбранные поля формы по уже прочитанной связи — без лишнего `SELECT`."""
     if binding is not None:
         return {field: column for field, column in binding.fields.items() if field in ENTRY_ROLES}
     return {

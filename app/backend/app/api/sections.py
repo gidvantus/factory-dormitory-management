@@ -64,7 +64,7 @@ def section_keys(key: str, parents: dict[str, str | None]) -> list[str]:
     return result
 
 
-def metadata(db: Session, dormitory_id: int) -> list[SectionResponse]:
+def metadata(db: Session, dormitory_id: int, *, lock: bool = True) -> list[SectionResponse]:
     dormitory = locked_dormitory(db, dormitory_id)
     parents = section_parents(dormitory)
     tree = all_tabs(db, dormitory_id)
@@ -134,6 +134,7 @@ def metadata(db: Session, dormitory_id: int) -> list[SectionResponse]:
             {f"dorm:{dormitory_id}:{key}" for key in keys}
             | ({f"report:{dormitory_id}"} if "report" in keys else set())
             | ({f"places:{dormitory_id}"} if "places" in keys else set()),
+            lock=lock,
         ):
             reason = "Используется в персонале: " + ", ".join(used)
         result.append(
@@ -156,7 +157,7 @@ def list_sections(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> list[SectionResponse]:
-    return metadata(db, dormitory_id)
+    return metadata(db, dormitory_id, lock=False)
 
 
 @router.patch("/{key}", response_model=list[SectionResponse])
