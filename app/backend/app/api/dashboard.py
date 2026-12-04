@@ -147,6 +147,10 @@ def read_dashboard(
     with stage("reports"):
         if dormitory_id is not None and not any(item.id == dormitory_id for item in dormitories):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Общежитие не найдено")
+        # Строки отчёта читаются одним запросом на все общежития: иначе каждая
+        # итерация ниже — отдельный `get_rows`, и его тайминг попадает в
+        # `slow_sql` отдельной строкой (#283).
+        read_cache.prefetch_report_rows(db, [item.id for item in dormitories])
         for dormitory in dormitories:
             # Один отчёт на общежитие за запрос. Снимок на `snapshot_date`
             # читается из того же отчёта: `read_cache.report` отдаёт

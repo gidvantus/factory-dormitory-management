@@ -32,6 +32,11 @@
 `get_column`, `get_custom_tab`, `select(Hostel)` и `db.get(ReportRow)` ничего не
 пишут, а `after_commit`/`after_rollback` не дают кэшу пережить запись.
 
+Строки отчёта читаются ещё и набором: дашборд обходит общежития по одному, и
+вместо `SELECT` на каждое `prefetch_report_rows` читает их одним запросом и
+раскладывает по кэшу (#283). `get_rows` из `app.api.reports` берёт список
+отсюда, поэтому отчёт внутри цикла в базу за строками уже не ходит.
+
 Справочники `root_map` и `StayData` тоже живут на запрос: блок размещения и
 вложенный отчёт читают их по нескольку раз на одно и то же общежитие, а полное
 чтение `employees` на каждый виджет стоит дорого. `StayData` опирается на
@@ -79,6 +84,7 @@ class _Cache:
     dormitory_hostels: dict[int, list[Hostel]] = field(default_factory=dict)
     tabs: dict[tuple[int, int], CustomTab] = field(default_factory=dict)
     report_rows: dict[tuple[int, int], ReportRow | None] = field(default_factory=dict)
+    report_rows_by_dormitory: dict[int, list[ReportRow]] = field(default_factory=dict)
     employees: "dict[str, Employee] | None" = None
     roots: "dict[str, str] | None" = None
     stay_datas: dict[tuple[int, date], "StayData"] = field(default_factory=dict)
@@ -298,3 +304,45 @@ def report_row(db: Session, dormitory_id: int, row_id: int) -> ReportRow | None:
     if key not in cache.report_rows:
         cache.report_rows[key] = db.get(ReportRow, row_id)
     return cache.report_rows[key]
+
+
+def prefetch_report_rows(db: Session, dormitory_ids: "Iterable[int]") -> None:
+    """Прочитать строки отчёта сразу для набора общежитий — одним `SELECT`.
+
+    Дашборд обходит общежития по одному и для каждого читает строки отчёта
+    (`app.api.reports.get_rows`). Раньше это был отдельный запрос на общежитие:
+    маленькие чтения, но их много, и любая задержка планировщика на одном из
+    них попадала в `slow_sql` как медленный `report_rows`. Здесь они читаются
+    одним запросом и раскладываются по кэшу, поэтому `get_rows` внутри цикла
+    уже не ходит в базу.
+
+    Общежитие без строк кэшируется пустым списком: повторное чтение не должно
+    возвращаться к базе. Списки общие для читателей запроса, менять их нельзя.
+    """
+    cache = _cache(db)
+    missing = [
+        item for item in dict.fromkeys(dormitory_ids) if item not in cache.report_rows_by_dormitory
+    ]
+    if not missing:
+        return
+    grouped: dict[int, list[ReportRow]] = {item: [] for item in missing}
+    rows = db.scalars(
+        select(ReportRow)
+        .where(ReportRow.dormitory_id.in_(missing))
+        .order_by(ReportRow.dormitory_id, ReportRow.position, ReportRow.id)
+    )
+    for row in rows:
+        grouped[row.dormitory_id].append(row)
+    cache.report_rows_by_dormitory.update(grouped)
+
+
+def report_rows(db: Session, dormitory_id: int) -> list[ReportRow]:
+    """Строки отчёта общежития в порядке `position, id` — один раз на запрос.
+
+    Порядок тот же, что у прежнего `get_rows` в `app.api.reports`: по нему
+    строятся отчёт и перемещение строк. Список только для чтения.
+    """
+    cache = _cache(db)
+    if dormitory_id not in cache.report_rows_by_dormitory:
+        prefetch_report_rows(db, (dormitory_id,))
+    return cache.report_rows_by_dormitory[dormitory_id]

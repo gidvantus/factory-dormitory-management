@@ -61,13 +61,14 @@ RowId = Annotated[int, Path(ge=1, le=2147483647)]
 
 
 def get_rows(db: Session, dormitory_id: int) -> list[ReportRow]:
-    return list(
-        db.scalars(
-            select(ReportRow)
-            .where(ReportRow.dormitory_id == dormitory_id)
-            .order_by(ReportRow.position, ReportRow.id)
-        )
-    )
+    """Строки отчёта общежития — из кэша чтения запроса (`read_cache`).
+
+    Запрос один и тот же: `WHERE dormitory_id = … ORDER BY position, id`. Кэш
+    нужен, чтобы дашборд читал строки всех общежитий одним `SELECT` заранее, а
+    отчёт внутри цикла уже не ходил в базу за тем же. Без предварительного
+    чтения функция делает тот же запрос сама.
+    """
+    return read_cache.report_rows(db, dormitory_id)
 
 
 def get_row(db: Session, dormitory_id: int, row_id: int) -> ReportRow:
