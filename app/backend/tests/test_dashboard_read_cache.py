@@ -44,13 +44,14 @@ DASHBOARD_URL = "/api/dashboard?from=2026-10-01&to=2026-10-03"
 # Потолок числа SQL на фикстуре `build_fixture`. Числа — из прогона этой же
 # фикстуры на SQLite: до кэша чтения было 45 SQL, после #242 стало 25, после
 # #281 (один отчёт на общежитие и список столбцов на пару «общежитие, таблица»)
-# — 23. Остаток — чтения, которые в фикстуре не повторяются между блоками, плюс
-# служебные запросы обработчика. Потолок оставлен с запасом в три запроса, чтобы
-# тест не падал от безобидного нового чтения в соседнем шаге дашборда, но и не
+# — 23, после #283 (строки отчёта всех общежитий одним `SELECT`) — 22. Остаток —
+# чтения, которые в фикстуре не повторяются между блоками, плюс служебные
+# запросы обработчика. Потолок оставлен с запасом в три запроса, чтобы тест не
+# падал от безобидного нового чтения в соседнем шаге дашборда, но и не
 # пропускал возврат к прежнему числу.
 SQL_BEFORE = 45
-SQL_AFTER = 23
-SQL_CEILING = 26
+SQL_AFTER = 22
+SQL_CEILING = 25
 
 # Ответ `GET /api/dashboard` на фикстуре `build_fixture`, снятый с прогона после
 # перевода чтений на кэш. Эталон заморожен целиком: смена любого поля, значения
@@ -462,6 +463,42 @@ def test_one_report_calculation_per_dormitory_even_with_a_summary_block(
     response = client.get("/api/dashboard?from=2026-10-01&to=2026-10-20")
     assert response.status_code == 200, response.text
     assert sorted(calls) == sorted(item["dormitory_id"] for item in fixture)
+
+
+def test_report_rows_are_read_in_one_query_for_all_dormitories(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Строки отчёта читаются одним `SELECT` на все общежития, а не по одному.
+
+    Иначе каждая итерация дашборда даёт отдельный `get_rows`, и задержка
+    планировщика на любом из них попадает в `slow_sql` отдельной строкой (#283).
+    """
+    fixture = prepare(client, db_session)
+    calls: list[list[int]] = []
+    original = read_cache.prefetch_report_rows
+
+    def counting(db: Session, dormitory_ids: Any) -> None:
+        ids = list(dormitory_ids)
+        calls.append(ids)
+        original(db, ids)
+
+    monkeypatch.setattr(read_cache, "prefetch_report_rows", counting)
+    response = client.get(DASHBOARD_URL)
+    assert response.status_code == 200, response.text
+    assert len(calls) == 1, f"ожидалось одно чтение, было {len(calls)}"
+    assert sorted(calls[0]) == sorted(item["dormitory_id"] for item in fixture)
+
+
+def test_report_rows_are_cached_for_the_request(client: TestClient, db_session: Session) -> None:
+    """Повторное чтение строк отчёта за запрос не возвращается в базу."""
+    fixture = prepare(client, db_session)
+    dormitory_id = fixture[0]["dormitory_id"]
+    first = read_cache.report_rows(db_session, dormitory_id)
+    second = read_cache.report_rows(db_session, dormitory_id)
+    assert first is second
+    assert first
+    positions = [(row.position, row.id) for row in first]
+    assert positions == sorted(positions)
 
 
 def test_root_map_is_read_once_per_request(
