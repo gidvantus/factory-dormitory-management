@@ -25,6 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import audit, notification_rules, notifications, solutions
+from app.config import get_settings
 from app.models.organization import Organization
 from app.models.solution import Solution
 from app.models.telegram import NOTIFICATION_RULE_KIND, NotificationDelivery
@@ -250,6 +251,44 @@ def test_rule_fires_once_and_the_message_is_exactly_its_name(
     # Повторная правка столбца условия с тем же значением — тоже тишина.
     edit_cell(client, dorm, table_key, row["id"], columns, "ФИО", "Иванов Иван")
     assert len(deliveries(db_session)) == 1
+
+
+def test_disabled_notifications_leave_the_queue_empty(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Флаг выключен: запись строки не пополняет очередь, даже при живом правиле."""
+    user = cabinet_user(client, db_session)
+    connect(db_session, user)
+    dorm = create_dormitory(client)
+    base, table_key, columns = custom_table(client, dorm)
+
+    response = create_rule(
+        client,
+        dorm,
+        name="Документы готовы",
+        table_key=table_key,
+        conditions=[{"column_id": columns["ФИО"]["id"], "operator": "not_empty"}],
+    )
+    assert response.status_code == 201, response.text
+    row = client.post(base + "/rows").json()
+
+    monkeypatch.setenv("TELEGRAM_NOTIFICATIONS_ENABLED", "false")
+    get_settings.cache_clear()
+    try:
+        edit_cell(client, dorm, table_key, row["id"], columns, "ФИО", "Иванов Иван")
+        assert deliveries(db_session) == []
+        queued = notification_rules.queue_rule_events(
+            db_session,
+            dormitory_id=dorm,
+            table_key=table_key,
+            row_id=row["id"],
+            actor_id=user.id,
+        )
+        assert queued == 0
+    finally:
+        get_settings.cache_clear()
+
+    assert deliveries(db_session) == []
 
 
 def test_date_already_filled_does_not_resend_when_full_name_changes(

@@ -26,6 +26,7 @@ from app.config import Settings, get_settings
 from app.models.activation import ActivationToken
 from app.models.telegram import TELEGRAM_TEST_KIND, NotificationDelivery, TelegramLink
 from app.models.user import User
+from app.schemas.telegram import TELEGRAM_NOTIFICATIONS_DISABLED_DETAIL
 from app.solutions import SOLUTION_REQUIRED_DETAIL
 from app.trial import TRIAL_EXPIRED_DETAIL
 from tests.conftest import give_solution, give_tariff, organizations_for, sign_in
@@ -45,15 +46,18 @@ def make_settings(
     service_token: str = SERVICE_TOKEN,
     bot_username: str = BOT_USERNAME,
     proxy: str = "",
+    notifications: bool = True,
 ) -> Settings:
     """Настройки с явными значениями: окружение машины в тестах не участвует.
 
     Именованные аргументы, а не словарь с `**`: так значения проверяет mypy, и
     опечатка в имени настройки не превращается в молчаливый дефолт.
+    `notifications=True` — прежнее поведение; выключенный флаг передаётся явно.
     """
     return Settings(
         database_url="sqlite+pysqlite:///:memory:",
         jwt_secret="unit-test-secret-value-0123456789",
+        telegram_notifications_enabled=notifications,
         telegram_bot_token=bot_token,
         telegram_bot_username=bot_username,
         telegram_service_token=service_token,
@@ -66,6 +70,21 @@ def make_settings(
 @pytest.fixture
 def telegram_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Настроенный Telegram для ручек. Кеш настроек сбрасывается до и после."""
+    monkeypatch.setenv("TELEGRAM_NOTIFICATIONS_ENABLED", "true")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", BOT_TOKEN)
+    monkeypatch.setenv("TELEGRAM_BOT_USERNAME", BOT_USERNAME)
+    monkeypatch.setenv("TELEGRAM_SERVICE_TOKEN", SERVICE_TOKEN)
+    get_settings.cache_clear()
+    try:
+        yield
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.fixture
+def notifications_disabled(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Флаг выключен, а Telegram настроен: 503 даёт именно флаг, а не пустой токен."""
+    monkeypatch.setenv("TELEGRAM_NOTIFICATIONS_ENABLED", "false")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", BOT_TOKEN)
     monkeypatch.setenv("TELEGRAM_BOT_USERNAME", BOT_USERNAME)
     monkeypatch.setenv("TELEGRAM_SERVICE_TOKEN", SERVICE_TOKEN)
@@ -131,6 +150,30 @@ def test_send_message_without_a_token_does_not_touch_the_network() -> None:
 
     assert sent is False
     assert calls == []
+
+
+def test_disabled_notifications_make_no_bot_api_request() -> None:
+    """Выключенный флаг: ни `sendMessage`, ни `getUpdates` не трогают сеть."""
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return ok_response({})
+
+    off = make_settings(notifications=False)
+    with client_with(handler) as client:
+        assert (
+            telegram.send_message(chat_id=CHAT_ID, text="привет", client=client, settings=off)
+            is False
+        )
+        assert telegram.get_updates(offset=None, client=client, settings=off) == []
+
+    assert calls == []
+
+
+def test_notifications_are_disabled_by_default() -> None:
+    """Умолчание настройки — выключено: уведомления не уходят без явного `true`."""
+    assert Settings.model_fields["telegram_notifications_enabled"].default is False
 
 
 def test_network_failure_is_swallowed_and_leaves_no_secrets_in_the_log(
@@ -643,3 +686,58 @@ def test_inactive_cabinet_keeps_the_activation_detail(
         response = client.request(method, path, json=body)
         assert response.status_code == 403, f"{method} {path}: {response.status_code}"
         assert response.json()["detail"] == "Активируйте личный кабинет", f"{method} {path}"
+
+
+# --- Выключенные уведомления (#290) ------------------------------------------
+
+
+def test_disabled_notifications_close_the_routes_that_touch_bot_api(
+    client: TestClient, db_session: Session, notifications_disabled: None
+) -> None:
+    """Ручки, которые ходят в Bot API или ставят доставку, отвечают 503."""
+    user = cabinet_user(client, db_session)
+    detail = {"detail": TELEGRAM_NOTIFICATIONS_DISABLED_DETAIL}
+    assert TELEGRAM_NOTIFICATIONS_DISABLED_DETAIL == "Уведомления в Telegram отключены"
+
+    connect = client.post("/api/telegram/connect")
+    assert (connect.status_code, connect.json()) == (503, detail)
+    test_message = client.post("/api/telegram/test-message")
+    assert (test_message.status_code, test_message.json()) == (503, detail)
+
+    bot_routes = (
+        ("POST", "/api/telegram/chat", {"code": "x", "chat_id": CHAT_ID}),
+        ("GET", f"/api/telegram/feed?chat_id={CHAT_ID}", None),
+        ("GET", "/api/telegram/chats", None),
+        ("POST", "/api/telegram/feed/1/failed", {"error": "x"}),
+    )
+    for method, path, body in bot_routes:
+        response = client.request(method, path, json=body, headers=BOT_HEADERS)
+        assert response.status_code == 503, f"{method} {path}: {response.status_code}"
+        assert response.json() == detail, f"{method} {path}"
+
+    # 503 — это отказ, а не «выполнили и не сказали»: ни кода привязки, ни доставки.
+    codes = select(ActivationToken).where(ActivationToken.user_id == user.id)
+    assert db_session.scalar(codes) is None
+    assert list(db_session.scalars(select(NotificationDelivery))) == []
+
+
+def test_disabled_notifications_keep_authorization_first(
+    client: TestClient, db_session: Session, notifications_disabled: None
+) -> None:
+    """Выключенный флаг не подменяет 401 и 403: сначала авторизация, потом 503."""
+    assert client.get("/api/telegram/chats").status_code == 401
+    cabinet_user(client, db_session, with_solution=False)
+    assert client.post("/api/telegram/connect").status_code == 403
+
+
+def test_status_and_disconnect_work_while_notifications_are_disabled(
+    client: TestClient, db_session: Session, notifications_disabled: None
+) -> None:
+    """Статус и отвязка не ходят в Telegram и не ставят доставок — они открыты."""
+    cabinet_user(client, db_session)
+
+    status = client.get("/api/telegram/status")
+    assert status.status_code == 200
+    assert status.json() == {"connected": False, "username": None, "bot_username": BOT_USERNAME}
+
+    assert client.post("/api/telegram/disconnect").status_code == 200
