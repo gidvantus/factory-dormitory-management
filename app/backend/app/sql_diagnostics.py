@@ -283,6 +283,11 @@ class RequestSql:
     request_id: str
     # `time.perf_counter()` начала запроса: смещения считаются от него.
     started: float
+    # `time.process_time()` начала запроса: сколько процессора (все потоки)
+    # израсходовано к моменту события. Вместе с `duration_ms` отвечает, был ли
+    # запрос CPU-bound: при конкуренции за процессор время SQL по стенным часам
+    # растёт, хотя сама база отвечает быстро (#283).
+    cpu_started: float = field(default_factory=time.process_time)
     count: int = 0
     total_ms: float = 0.0
     templates: dict[str, TemplateStats] = field(default_factory=dict)
@@ -464,6 +469,7 @@ def build_event(
     sql_threshold = slow_sql_threshold_ms()
     slow = [stats for stats in request_sql.templates.values() if stats.max_ms >= sql_threshold]
     slow.sort(key=lambda stats: stats.total_ms, reverse=True)
+    cpu_ms = (time.process_time() - request_sql.cpu_started) * 1000
     return {
         "event": EVENT_NAME,
         "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
@@ -478,6 +484,12 @@ def build_event(
         # Доля SQL во времени запроса: если она мала, причина медленности не в
         # базе, и это видно прямо в событии, без сверки двух графиков.
         "sql_share": round(request_sql.total_ms / duration_ms, 3) if duration_ms > 0 else 0.0,
+        # Сколько процессорного времени (все потоки процесса) ушло на запрос.
+        # `cpu_share` около единицы и выше — запрос упирается в CPU: время SQL по
+        # стенным часам тогда включает ожидание потока планировщиком, а не работу
+        # базы (#283). Заметно меньше единицы — время ушло в ожидание (база, IO).
+        "cpu_ms": round(cpu_ms, 1),
+        "cpu_share": round(cpu_ms / duration_ms, 3) if duration_ms > 0 else 0.0,
         # Время этапов обработчика: остаток «duration_ms минус sql_ms минус этапы»
         # — это то, чего не видит ни SQL-слой, ни разметка (пул соединений,
         # flush/commit, сериализация ответа). Этапы, которые обработчик не
