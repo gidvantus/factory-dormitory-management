@@ -101,7 +101,6 @@ class _Cache:
     light_roots: "dict[str, str] | None" = None
     stay_datas: dict[tuple[int, date], "StayData"] = field(default_factory=dict)
     dormitory_scope: tuple[int, ...] | None = None
-    columns_loaded: set[tuple[int, str]] = field(default_factory=set)
     columns_scope_loaded: set[int] = field(default_factory=set)
     link_counts: dict[
         tuple[int, str, int, int | None, int | None],
@@ -258,9 +257,8 @@ def columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]
                 for item_key, found in columns_for_dormitories(db, missing).items():
                     cache.table_columns.setdefault(item_key, found)
                 cache.columns_scope_loaded.update(missing)
-        elif key not in cache.columns_loaded:
+        else:
             cache.table_columns[key] = columns_for(db, dormitory_id, table_key)
-            cache.columns_loaded.add(key)
         cache.table_columns.setdefault(key, [])
     return cache.table_columns[key]
 

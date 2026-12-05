@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -38,6 +39,7 @@ from app.models.dashboard_block import DashboardBlock
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel, HostelCell
 from app.models.organization import OrganizationMember
+from app.models.personnel import Employee
 from app.models.report import ReportCell, ReportRow
 from app.models.table_column import TableColumn
 from app.schemas.hostel import HostelRow
@@ -542,6 +544,47 @@ def test_dashboard_uses_light_roots_without_root_map(
     assert response.status_code == 200, response.text
     assert root_map_calls == []
     assert len(root_links_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("broken_kind", "detail"),
+    [
+        ("cycle", "Обнаружена некорректная связь карточек"),
+        ("missing", "Связанная карточка не найдена"),
+    ],
+)
+def test_light_roots_reject_broken_merge_links(
+    client: TestClient,
+    db_session: Session,
+    broken_kind: str,
+    detail: str,
+) -> None:
+    """Лёгкие корни дают тот же 409 на цикл и битую ссылку, что и полный `root_map`.
+
+    `StayData` читает корни слияния через `read_cache.roots` → `root_links`, а не
+    полный `root_map`. Задача #291 требовала сохранить отказы лёгкого пути: при
+    цикле `merged_into_id` или ссылке на отсутствующую карточку запрос обязан
+    вернуть 409, а не зациклиться или упасть 500.
+
+    Дашборд ловит отказ строки размещения и отдаёт его как ошибку строки, поэтому
+    проверяется сам источник корней, который строит `StayData`.
+    """
+    prepare(client, db_session)
+    if broken_kind == "cycle":
+        left = Employee(full_name="Цикл левый")
+        right = Employee(full_name="Цикл правый")
+        db_session.add_all([left, right])
+        db_session.flush()
+        left.merged_into_id = right.id
+        right.merged_into_id = left.id
+    else:
+        db_session.add(Employee(full_name="Битая ссылка", merged_into_id="no-such-employee"))
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as refused:
+        read_cache.roots(db_session)
+    assert refused.value.status_code == 409
+    assert refused.value.detail == detail
 
 
 def test_residence_events_are_read_once_for_all_dormitories(

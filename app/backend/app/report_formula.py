@@ -125,10 +125,13 @@ def _formula_step(
         if isinstance(node.op, ast.Div):
 
             def divide(resolve: Callable[[str], Decimal]) -> Decimal:
+                # Делимое считается первым, как в `calculate_formula`: при двух
+                # ошибках в операндах текст остаётся прежним.
+                dividend = left(resolve)
                 divisor = right(resolve)
                 if divisor == 0:
                     raise FormulaError("Деление на ноль")
-                return left(resolve) / divisor
+                return dividend / divisor
 
             return divide
     raise FormulaError("Недопустимая формула")
