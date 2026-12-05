@@ -21,10 +21,11 @@
 время в CI плавает. Строки, которые тест заводит, он же и уносит.
 """
 
+import json
 import os
 import statistics
 import time
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -40,7 +41,9 @@ from app.models.dashboard_block import DashboardBlock, DashboardLayout
 from app.models.dormitory import Dormitory
 from app.models.organization import Organization, OrganizationMember
 from app.models.report import ReportCell, ReportRow
+from app.models.resident import Resident
 from app.models.user import User
+from app.table_data import ensure_columns
 
 DORMITORIES = int(os.environ.get("PERF_DORMITORIES", "9"))
 DAYS = int(os.environ.get("PERF_DAYS", "365"))
@@ -48,6 +51,9 @@ RUNS = int(os.environ.get("PERF_RUNS", "5"))
 FROM_DATE = date(2025, 1, 1)
 TO_DATE = FROM_DATE + timedelta(days=DAYS - 1)
 CHUNK = 500
+# Проживающие для связанных строк отчёта: 16 связей на общежитие смотрят в
+# одну таблицу, а индекс должен строиться по тем же записям.
+RESIDENTS_PER_DORMITORY = 120
 
 # Синтетический стресс: 39 строк на общежитие, каждая третья — формула.
 STRESS_ROWS = int(os.environ.get("PERF_ROWS", "39"))
@@ -132,6 +138,36 @@ def _build_stand(
             db.add(row)
             rows.append(row)
         db.flush()
+        # Связанные строки отчёта — главная стоимость дашборда (#291): 16 строк
+        # на общежитие считаются по одной таблице. Записи заводим сами, чтобы
+        # связь не была пустой и проходила через индекс, а не по нулю строк.
+        residents_columns = {
+            column.builtin_key: column for column in ensure_columns(db, dormitory.id, "residents")
+        }
+        gender_column = residents_columns["gender"]
+        db.add_all(
+            [
+                Resident(
+                    dormitory_id=dormitory.id,
+                    gender="М" if resident_index % 2 else "Ж",
+                    created_at=datetime.combine(
+                        FROM_DATE + timedelta(days=resident_index % DAYS),
+                        datetime.min.time().replace(hour=12),
+                        tzinfo=UTC,
+                    ),
+                )
+                for resident_index in range(RESIDENTS_PER_DORMITORY)
+            ]
+        )
+        db.flush()
+        linked_rows = [row for row in rows if not row.formula and row.metric_key is None][:16]
+        for link_index, row in enumerate(linked_rows):
+            row.link = {
+                "table_key": "residents",
+                "column_id": gender_column.id,
+                "operator": "not_empty" if link_index % 3 == 2 else "equals",
+                "value": "М" if link_index % 2 else "Ж",
+            }
         source_rows.append({"kind": "report", "dormitory_id": dormitory.id, "row_id": rows[0].id})
 
         plain_rows = [row for row in rows if not row.formula]
@@ -221,6 +257,7 @@ def clean_stand(db: Session, user_id: int, organization_id: int) -> None:
     row_ids = select(ReportRow.id).where(ReportRow.dormitory_id.in_(dormitory_ids))
     db.execute(delete(ReportCell).where(ReportCell.row_id.in_(row_ids)))
     db.execute(delete(ReportRow).where(ReportRow.dormitory_id.in_(dormitory_ids)))
+    db.execute(delete(Resident).where(Resident.dormitory_id.in_(dormitory_ids)))
     db.execute(delete(DashboardBlock).where(DashboardBlock.organization_id == organization_id))
     db.execute(delete(DashboardLayout).where(DashboardLayout.organization_id == organization_id))
     db.execute(delete(Dormitory).where(Dormitory.organization_id == organization_id))
@@ -256,7 +293,22 @@ def _measure(
     cells: int,
     dormitories: int,
 ) -> list[tuple[float, sql_diagnostics.RequestSql]]:
-    """Сделать `RUNS` замеров, вакуумируя таблицы перед каждым."""
+    """Сделать `RUNS` замеров, вакуумируя таблицы перед каждым.
+
+    Первый запрос прогревает ленивые импорты и кэши процесса, поэтому он
+    выполняется до счётчика: критерий — тёплый запрос, а холодный выброс
+    (`SQL/IO/конкуренция`) в замер не входит и фиксируется отдельно.
+    """
+    with db_module.SessionLocal() as db:
+        user = db.get(User, user_id)
+        membership = db.scalar(
+            select(OrganizationMember).where(
+                OrganizationMember.organization_id == organization_id,
+                OrganizationMember.user_id == user_id,
+            )
+        )
+        assert user is not None and membership is not None
+        read_dashboard(user, membership, db, FROM_DATE, TO_DATE)
     measured: list[tuple[float, sql_diagnostics.RequestSql]] = []
     for index in range(1, RUNS + 1):
         vacuumed = vacuum_tables(engine)
@@ -278,6 +330,8 @@ def _measure(
                 request_sql = sql_diagnostics.current()
                 sql_diagnostics.finish_request(token)
             assert request_sql is not None
+            # Критерий #291: дашборд укладывается в 40 SQL на форму прода.
+            assert request_sql.count <= 40, f"SQL: {request_sql.count}, предел: 40"
             measured.append((elapsed_ms, request_sql))
             state = "VACUUM" if vacuumed else "без VACUUM"
             print(
@@ -322,6 +376,48 @@ def _print_median(title: str, measured: list[tuple[float, sql_diagnostics.Reques
     )
 
 
+def stand_shape(db: Session, organization_id: int) -> dict[str, int]:
+    """Форма данных замера: без неё нельзя отличить оптимизацию от роста данных."""
+    dormitory_ids = select(Dormitory.id).where(Dormitory.organization_id == organization_id)
+    row_ids = select(ReportRow.id).where(ReportRow.dormitory_id.in_(dormitory_ids))
+    return {
+        "dormitories": db.scalar(
+            select(func.count())
+            .select_from(Dormitory)
+            .where(Dormitory.organization_id == organization_id)
+        )
+        or 0,
+        "blocks": db.scalar(
+            select(func.count())
+            .select_from(DashboardBlock)
+            .where(DashboardBlock.organization_id == organization_id)
+        )
+        or 0,
+        "report_rows": db.scalar(
+            select(func.count())
+            .select_from(ReportRow)
+            .where(ReportRow.dormitory_id.in_(dormitory_ids))
+        )
+        or 0,
+        "report_links": db.scalar(
+            select(func.count())
+            .select_from(ReportRow)
+            .where(ReportRow.dormitory_id.in_(dormitory_ids), ReportRow.link.is_not(None))
+        )
+        or 0,
+        "cells": db.scalar(
+            select(func.count()).select_from(ReportCell).where(ReportCell.row_id.in_(row_ids))
+        )
+        or 0,
+        "residents": db.scalar(
+            select(func.count())
+            .select_from(Resident)
+            .where(Resident.dormitory_id.in_(dormitory_ids))
+        )
+        or 0,
+    }
+
+
 def _run(
     *,
     title: str,
@@ -331,6 +427,8 @@ def _run(
 ) -> None:
     with db_module.SessionLocal() as db:
         user_id, organization_id = build(db)
+        shape = stand_shape(db, organization_id)
+    print(f"  форма данных: {json.dumps(shape, ensure_ascii=False, sort_keys=True)}")
     try:
         measured = _measure(
             db_module.engine,

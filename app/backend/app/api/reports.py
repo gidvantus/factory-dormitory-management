@@ -1,9 +1,9 @@
 """Конструктор отчёта: строки, формулы и автоматически сохраняемые ячейки."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy import delete, func, select, tuple_
@@ -19,9 +19,9 @@ from app.models.report import ReportCell, ReportRow
 from app.report_defaults import REPORT_METRIC_BLOCK_NAMES
 from app.report_formula import (
     FormulaError,
-    calculate_formula,
     compile_formula,
     format_number,
+    formula_calculator,
     validate_row_formulas,
 )
 from app.schemas.report import (
@@ -103,6 +103,16 @@ class ReportPage(ReportResponse):
     total: int
     page: int
     outline: list[ReportRowResponse]
+
+
+class _ReportValue(NamedTuple):
+    """Строка отчёта без ORM-атрибутов в горячем цикле расчёта по дням."""
+
+    id: int
+    has_link: bool
+    calculator: Callable[[Callable[[str], Decimal]], Decimal] | None
+    stored: dict[str, str] | None
+    errors: Mapping[date, str]
 
 
 @router.get("", response_model=ReportResponse | ReportPage, summary="Общий отчёт за период")
@@ -189,8 +199,7 @@ def read_report(
         stored: dict[int, dict[str, str]] = {row.id: {} for row in rows}
         for row_id, report_date, value in cells:
             stored[row_id][iso_by_date[report_date]] = value
-        names = {row.name: row for row in rows}
-        compiled = {row.id: compile_formula(row.formula)[0] for row in rows if row.formula}
+        compiled = {row.id: formula_calculator(row.formula) for row in rows if row.formula}
         computed_rows: list[tuple[ReportRowResponse, str]] = []
         for row, output in zip(rows, result, strict=True):
             if row.formula or row.link:
@@ -233,7 +242,24 @@ def read_report(
                 except (HTTPException, ValueError) as exc:
                     detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
                     link_errors[row.id] = f"Проверьте связь: {detail}"
+    # Значения связей приводятся к Decimal один раз: иначе `Decimal(count)`
+    # вызывался на каждый день каждой связанной строки.
+    linked_values_decimal = {
+        row_id: {day: Decimal(value) for day, value in values.items()}
+        for row_id, values in linked_values.items()
+    }
     with stage("report_days"):
+        infos = {
+            row.name: _ReportValue(
+                id=row.id,
+                has_link=bool(row.link),
+                calculator=compiled.get(row.id),
+                stored=stored.get(row.id),
+                errors=daily_link_errors.get(row.id, {}),
+            )
+            for row in rows
+        }
+        formatted: dict[Decimal, str] = {}
         for day in days:
             iso_day = iso_by_date[day]
             day_cache: dict[str, Decimal] = {}
@@ -247,19 +273,17 @@ def read_report(
             ) -> Decimal:
                 if name in cache:
                     return cache[name]
-                row = names.get(name)
-                if row is None:
+                info = infos.get(name)
+                if info is None:
                     raise FormulaError(f"Строка не найдена: {name}")
-                if row.link:
-                    if error := link_errors.get(row.id) or daily_link_errors.get(row.id, {}).get(
-                        day
-                    ):
+                if info.has_link:
+                    if error := link_errors.get(info.id) or info.errors.get(day):
                         raise FormulaError(error)
-                    value = Decimal(linked_values[row.id].get(day, 0))
-                elif row.formula:
-                    value = calculate_formula(compiled[row.id], value_for)
+                    value = linked_values_decimal[info.id].get(day, Decimal(0))
+                elif info.calculator is not None:
+                    value = info.calculator(value_for)
                 else:
-                    values = stored.get(row.id)
+                    values = info.stored
                     text = values.get(iso_day) if values is not None else None
                     if text is None:
                         value = Decimal(0)
@@ -275,7 +299,11 @@ def read_report(
 
             for output, name in computed_rows:
                 try:
-                    output.values[iso_day] = format_number(value_for(name))
+                    number = value_for(name)
+                    rendered = formatted.get(number)
+                    if rendered is None:
+                        rendered = formatted[number] = format_number(number)
+                    output.values[iso_day] = rendered
                 except (FormulaError, InvalidOperation, OverflowError) as exc:
                     output.errors[iso_day] = str(exc)
 
