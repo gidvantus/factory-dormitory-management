@@ -2,6 +2,7 @@
 
 from bisect import bisect_left
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -84,10 +85,20 @@ class Residence:
             self.snapshots.append(snapshot)
 
 
-def read_residences(
-    db: Session, dormitory_id: int, roots: dict[str, str], today: date
-) -> dict[int, Residence]:
-    residences: dict[int, Residence] = {}
+def read_residence_events(
+    db: Session, dormitory_ids: "Iterable[int]"
+) -> dict[int, list[EmployeeEvent]]:
+    """События проживания сразу по набору общежитий — одним `SELECT` (#291).
+
+    Отменённые заселения отсекаются тем же подзапросом, что и раньше: берётся
+    событие отмены с максимальным `id` для `source_id`. Порядок событий — `id`,
+    как требовал `read_residences`. Общежитие без событий получает пустой
+    список.
+    """
+    ids = list(dict.fromkeys(dormitory_ids))
+    grouped: dict[int, list[EmployeeEvent]] = {item: [] for item in ids}
+    if not ids:
+        return grouped
     cancelled = (
         select(EmployeeEvent.source_id, func.max(EmployeeEvent.id).label("event_id"))
         .where(
@@ -101,13 +112,28 @@ def read_residences(
         select(EmployeeEvent)
         .outerjoin(cancelled, cancelled.c.source_id == EmployeeEvent.source_id)
         .where(
-            EmployeeEvent.dormitory_id == dormitory_id,
+            EmployeeEvent.dormitory_id.in_(ids),
             EmployeeEvent.source_table == "residents",
             EmployeeEvent.source_id.is_not(None),
             or_(cancelled.c.event_id.is_(None), EmployeeEvent.id > cancelled.c.event_id),
         )
         .order_by(EmployeeEvent.id)
     ):
+        if event.dormitory_id is None:
+            continue
+        grouped[event.dormitory_id].append(event)
+    return grouped
+
+
+def read_residences(
+    db: Session,
+    dormitory_id: int,
+    roots: dict[str, str],
+    today: date,
+    events: list[EmployeeEvent],
+) -> dict[int, Residence]:
+    residences: dict[int, Residence] = {}
+    for event in events:
         if "hostel_id" not in event.snapshot or event.source_id is None:
             continue
         entry = residences.setdefault(
@@ -149,8 +175,10 @@ class StayData:
         self.db = db
         self.dormitory_id = dormitory_id
         self.today = today
-        _, self.roots = read_cache.root_map(db)
-        self.residences = read_residences(db, dormitory_id, self.roots, today)
+        self.roots = read_cache.roots(db)
+        self.residences = read_residences(
+            db, dormitory_id, self.roots, today, read_cache.residence_events(db, dormitory_id)
+        )
         self.dates: dict[tuple[int, bool], StayDates] = {}
 
     def date_values(self, column: TableColumn, *, beginning: bool) -> StayDates:

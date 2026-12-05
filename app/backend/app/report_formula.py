@@ -5,13 +5,21 @@ import json
 import re
 from collections.abc import Callable
 from decimal import Decimal
+from functools import lru_cache
 
 
 class FormulaError(ValueError):
     pass
 
 
-def compile_formula(formula: str) -> tuple[ast.Expression, set[str]]:
+@lru_cache(maxsize=2048)
+def compile_formula(formula: str) -> tuple[ast.Expression, frozenset[str]]:
+    """Разобрать формулу один раз на процесс: она одинакова во всех общежитиях.
+
+    Результат неизменяем (`frozenset` ссылок), поэтому общий кэш безопасен:
+    `read_report` компилирует строку на каждое общежитие, и без кэша одна и та
+    же формула разбиралась 9 раз за запрос (#291).
+    """
     if not formula.startswith("=") or len(formula) > 1000:
         raise FormulaError("Формула должна начинаться с = и быть не длиннее 1000 символов")
     source = re.sub(
@@ -51,7 +59,7 @@ def compile_formula(formula: str) -> tuple[ast.Expression, set[str]]:
             raise FormulaError("Можно использовать только числа, +, −, ×, ÷, скобки и [строки]")
 
     check(tree)
-    return tree, references
+    return tree, frozenset(references)
 
 
 def calculate_formula(tree: ast.Expression, resolve: Callable[[str], Decimal]) -> Decimal:
@@ -83,6 +91,59 @@ def calculate_formula(tree: ast.Expression, resolve: Callable[[str], Decimal]) -
         raise FormulaError("Недопустимая формула")
 
     return calculate(tree)
+
+
+def _formula_step(
+    node: ast.AST,
+) -> Callable[[Callable[[str], Decimal]], Decimal]:
+    """Собрать формулу в цепочку замыканий — без разбора AST на каждом дне."""
+    if isinstance(node, ast.Expression):
+        return _formula_step(node.body)
+    if isinstance(node, ast.Constant):
+        constant = Decimal(str(node.value))
+        return lambda _resolve: constant
+    if isinstance(node, ast.Call):
+        argument = node.args[0]
+        if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+            name = argument.value
+            return lambda resolve: resolve(name)
+        raise FormulaError("Недопустимая ссылка на строку")
+    if isinstance(node, ast.UnaryOp):
+        operand = _formula_step(node.operand)
+        if isinstance(node.op, ast.USub):
+            return lambda resolve: -operand(resolve)
+        return operand
+    if isinstance(node, ast.BinOp):
+        left = _formula_step(node.left)
+        right = _formula_step(node.right)
+        if isinstance(node.op, ast.Add):
+            return lambda resolve: left(resolve) + right(resolve)
+        if isinstance(node.op, ast.Sub):
+            return lambda resolve: left(resolve) - right(resolve)
+        if isinstance(node.op, ast.Mult):
+            return lambda resolve: left(resolve) * right(resolve)
+        if isinstance(node.op, ast.Div):
+
+            def divide(resolve: Callable[[str], Decimal]) -> Decimal:
+                divisor = right(resolve)
+                if divisor == 0:
+                    raise FormulaError("Деление на ноль")
+                return left(resolve) / divisor
+
+            return divide
+    raise FormulaError("Недопустимая формула")
+
+
+@lru_cache(maxsize=2048)
+def formula_calculator(formula: str) -> Callable[[Callable[[str], Decimal]], Decimal]:
+    """Формула, готовая к вычислению на каждый день, — одна на все общежития.
+
+    `calculate_formula` разбирает AST на каждом вызове: на дашборде это 365 дней
+    на строку. Здесь AST разбирается один раз, а вычисление — цепочка замыканий
+    без `isinstance` на каждом узле. Разбор и отказы те же, что у
+    `compile_formula`: формула проверяется до сборки (#291).
+    """
+    return _formula_step(compile_formula(formula)[0])
 
 
 def format_number(value: Decimal) -> str:

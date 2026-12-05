@@ -37,10 +37,21 @@
 раскладывает по кэшу (#283). `get_rows` из `app.api.reports` берёт список
 отсюда, поэтому отчёт внутри цикла в базу за строками уже не ходит.
 
-Справочники `root_map` и `StayData` тоже живут на запрос: блок размещения и
+Лёгкие корни (`roots`) и `StayData` тоже живут на запрос: блок размещения и
 вложенный отчёт читают их по нескольку раз на одно и то же общежитие, а полное
 чтение `employees` на каждый виджет стоит дорого. `StayData` опирается на
-`read_cache.records`, то есть на те же прочитанные в этом запросе строки.
+`read_cache.records` и лёгкие `roots`, то есть на строки и проекцию, прочитанные
+в этом запросе один раз.
+
+Дашборд обходит все общежития, поэтому перед циклом он объявляет их набор через
+`set_dormitory_scope`. После этого `records`, `columns` и события проживания
+читаются сразу по всему набору одним `SELECT` и раздаются по общежитиям: иначе
+12 общежитий дают 12 запросов `employee_events` и 36 запросов `table_columns`
+(#291). Вне дашборда каждая функция по-прежнему читает одно общежитие.
+
+Индекс связанных строк отчёта (`linked_counts`) тоже кэшируется: он строится
+одним проходом по записям таблицы на пару (столбец, столбец даты, хостел), а
+связи одного отчёта с разными значениями берут из него готовые счётчики.
 """
 
 from dataclasses import dataclass, field
@@ -61,7 +72,7 @@ if TYPE_CHECKING:
     from app.hostel_rows import PlaceDay
     from app.hostel_stays import StayData
     from app.models.dormitory import Dormitory
-    from app.models.personnel import Employee
+    from app.models.personnel import Employee, EmployeeEvent
     from app.schemas.report import ReportResponse
     from app.table_data import Record
 
@@ -87,7 +98,16 @@ class _Cache:
     report_rows_by_dormitory: dict[int, list[ReportRow]] = field(default_factory=dict)
     employees: "dict[str, Employee] | None" = None
     roots: "dict[str, str] | None" = None
+    light_roots: "dict[str, str] | None" = None
     stay_datas: dict[tuple[int, date], "StayData"] = field(default_factory=dict)
+    dormitory_scope: tuple[int, ...] | None = None
+    columns_loaded: set[tuple[int, str]] = field(default_factory=set)
+    columns_scope_loaded: set[int] = field(default_factory=set)
+    link_counts: dict[
+        tuple[int, str, int, int | None, int | None],
+        tuple[dict[object, dict[date, int]], dict[date, int]],
+    ] = field(default_factory=dict)
+    residence_events: dict[int, "list[EmployeeEvent]"] = field(default_factory=dict)
 
 
 def _cache(db: Session) -> _Cache:
@@ -164,14 +184,34 @@ def report(
     return cache.reports[key]
 
 
+def set_dormitory_scope(db: Session, dormitory_ids: "Iterable[int]") -> None:
+    """Объявить набор общежитий запроса: столько, сколько обходит обработчик.
+
+    Дашборд перечисляет все действующие общежития до чтения отчётов. После
+    этого `records` и `columns` читают данные сразу по всему набору одним
+    `SELECT`, а не по одному на общежитие. Одиночный запрос (экран общежития,
+    отчёт) набор не объявляет и работает как раньше.
+    """
+    _cache(db).dormitory_scope = tuple(dict.fromkeys(dormitory_ids))
+
+
 def records(db: Session, dormitory_id: int, table_key: str) -> "list[Record]":
-    """Строки таблицы общежития — один раз на запрос, в порядке `id`."""
+    """Строки таблицы общежития — один раз на запрос, в порядке `id`.
+
+    При объявленном наборе общежитий читаются строки всего набора одним
+    запросом и раскладываются по кэшу.
+    """
     key = (dormitory_id, table_key)
     cache = _cache(db)
     if key not in cache.records:
-        from app.table_data import records_for
+        from app.table_data import records_for, records_for_dormitories
 
-        cache.records[key] = records_for(db, dormitory_id, table_key)
+        scope = cache.dormitory_scope
+        if scope is not None and len(scope) > 1 and dormitory_id in scope:
+            for item_id, item_rows in records_for_dormitories(db, scope, table_key).items():
+                cache.records[(item_id, table_key)] = item_rows
+        else:
+            cache.records[key] = records_for(db, dormitory_id, table_key)
     return cache.records[key]
 
 
@@ -200,13 +240,28 @@ def columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]
     `columns_for` — чистое чтение. `ensure_columns` по-прежнему не кэшируется:
     он создаёт недостающие столбцы и делает `flush`, поэтому его результат не
     должен пережить запись внутри того же запроса.
+
+    При объявленном наборе общежитий столбцы читаются одним `SELECT` на весь
+    набор и раскладываются по парам (общежитие, таблица): 12 общежитий и 3
+    таблицы давали 36 запросов `table_columns` (#291). Пустой список тоже
+    кэшируется, чтобы отсутствие столбцов не возвращало запрос в базу.
     """
     key = (dormitory_id, table_key)
     cache = _cache(db)
     if key not in cache.table_columns:
-        from app.table_data import columns_for
+        from app.table_data import columns_for, columns_for_dormitories
 
-        cache.table_columns[key] = columns_for(db, dormitory_id, table_key)
+        scope = cache.dormitory_scope
+        if scope is not None and len(scope) > 1 and dormitory_id in scope:
+            missing = [item for item in scope if item not in cache.columns_scope_loaded]
+            if missing:
+                for item_key, found in columns_for_dormitories(db, missing).items():
+                    cache.table_columns.setdefault(item_key, found)
+                cache.columns_scope_loaded.update(missing)
+        elif key not in cache.columns_loaded:
+            cache.table_columns[key] = columns_for(db, dormitory_id, table_key)
+            cache.columns_loaded.add(key)
+        cache.table_columns.setdefault(key, [])
     return cache.table_columns[key]
 
 
@@ -240,12 +295,34 @@ def root_map(db: Session) -> tuple["dict[str, Employee]", "dict[str, str]"]:
     сбрасывают кэш целиком. Объекты общие для читателей: менять их нельзя.
     """
     cache = _cache(db)
-    if cache.roots is None:
+    if cache.employees is None:
         from app.personnel import root_map as read_root_map
 
         cache.employees, cache.roots = read_root_map(db)
     assert cache.employees is not None and cache.roots is not None
     return cache.employees, cache.roots
+
+
+def roots(db: Session) -> "dict[str, str]":
+    """Корень слияния каждого сотрудника — проекция `id, merged_into_id`.
+
+    `StayData` нужны только корни, а не объекты карточек. Полный `root_map`
+    читал все строки `employees` и создавал ORM-объекты на каждую: на проде это
+    5 177 объектов и 57 мс ради словаря строк (#291). Здесь тот же один `SELECT`
+    по узкой проекции и те же отказы 409 на цикл и битую ссылку.
+
+    Если в этом же запросе уже прочитан полный `root_map`, его словарь
+    переиспользуется: второй запрос к `employees` не нужен.
+    """
+    cache = _cache(db)
+    if cache.light_roots is None:
+        if cache.roots is not None:
+            cache.light_roots = cache.roots
+        else:
+            from app.personnel import root_links
+
+            cache.light_roots = root_links(db)
+    return cache.light_roots
 
 
 def stay_data(db: Session, dormitory_id: int, today: date) -> "StayData":
@@ -262,6 +339,56 @@ def stay_data(db: Session, dormitory_id: int, today: date) -> "StayData":
 
         cache.stay_datas[key] = StayData(db, dormitory_id, today)
     return cache.stay_datas[key]
+
+
+def residence_events(db: Session, dormitory_id: int) -> "list[EmployeeEvent]":
+    """События проживания общежития — один `SELECT` на весь набор дашборда.
+
+    При объявленном наборе общежитий читаются события всех общежитий сразу и
+    раскладываются по кэшу: до этого `StayData` на каждое общежитие давал свой
+    запрос `employee_events` (12 запросов на 382 мс, #291).
+    """
+    cache = _cache(db)
+    if dormitory_id not in cache.residence_events:
+        from app.hostel_stays import read_residence_events
+
+        scope = cache.dormitory_scope
+        if scope is not None and len(scope) > 1 and dormitory_id in scope:
+            missing = [item for item in scope if item not in cache.residence_events]
+        else:
+            missing = [dormitory_id]
+        cache.residence_events.update(read_residence_events(db, missing))
+    return cache.residence_events[dormitory_id]
+
+
+def link_count_index(
+    db: Session,
+    dormitory_id: int,
+    table_key: str,
+    column: TableColumn,
+    date_column: TableColumn | None,
+    records: "list[Record]",
+    hostel_id: int | None,
+) -> tuple[dict[object, dict[date, int]], dict[date, int]]:
+    """Индекс связанных строк `report_links` — один проход на набор условий.
+
+    Ключ — пара (столбец значения, столбец даты) и фильтр хостела. Связи одного
+    отчёта с разными значениями (16 строк) берут счётчики из одного прохода,
+    вместо того чтобы перечитывать все записи таблицы на каждую строку.
+
+    Возвращаются две карты: `значение -> {день: count}` и `{день: count}` для
+    непустых значений (`not_empty`). Это чистое чтение; `after_commit`/
+    `after_rollback` сбрасывают индекс вместе с остальным кэшем.
+    """
+    key = (dormitory_id, table_key, column.id, date_column.id if date_column else None, hostel_id)
+    cache = _cache(db)
+    if key not in cache.link_counts:
+        from app.table_data import build_link_count_index
+
+        cache.link_counts[key] = build_link_count_index(
+            db, dormitory_id, column, date_column, records, hostel_id
+        )
+    return cache.link_counts[key]
 
 
 def hostels(db: Session, dormitory_id: int) -> list[Hostel]:

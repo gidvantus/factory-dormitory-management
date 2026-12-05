@@ -21,7 +21,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import hostel_occupancy, personnel, read_cache, report_readiness, sql_diagnostics
+from app import (
+    hostel_occupancy,
+    hostel_stays,
+    personnel,
+    read_cache,
+    report_readiness,
+    sql_diagnostics,
+    table_data,
+)
 from app.api import reports as reports_api
 from app.api.dashboard import read_dashboard
 from app.hostel_rows import DEFAULT_ROWS
@@ -501,29 +509,90 @@ def test_report_rows_are_cached_for_the_request(client: TestClient, db_session: 
     assert positions == sorted(positions)
 
 
-def test_root_map_is_read_once_per_request(
+def test_dashboard_uses_light_roots_without_root_map(
     client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`root_map` читает `employees` один раз на запрос дашборда.
+    """Дашборд читает лёгкие корни и не вызывает `personnel.root_map`.
 
     В фикстуру добавлена строка хостела со связью «проживание»: только она
-    доводит запрос до `read_cache.stay_data`, а значит и до `root_map`. Счётчик
-    стоит на `personnel.root_map`, который кэш вызывает лениво внутри запроса.
+    доводит запрос до `read_cache.stay_data`, а значит и до корней. Полный
+    `root_map` читал бы все объекты `employees`; здесь он обязан остаться
+    нетронутым, а проекция `root_links` — прочитаться один раз (#291).
     """
     fixture = prepare(client, db_session)
     add_stay_row(db_session, fixture)
     monkeypatch.setattr(hostel_occupancy, "occupancy_today", lambda: TODAY)
-    calls: list[int] = []
-    original = personnel.root_map
+    root_map_calls: list[int] = []
+    root_links_calls: list[int] = []
 
-    def counting(db: Session) -> Any:
-        calls.append(1)
-        return original(db)
+    def unexpected_root_map(db: Session) -> Any:
+        root_map_calls.append(1)
+        raise AssertionError("дашборд не должен читать полный root_map")
 
-    monkeypatch.setattr(personnel, "root_map", counting)
+    original_links = personnel.root_links
+
+    def counting_links(db: Session) -> dict[str, str]:
+        root_links_calls.append(1)
+        return original_links(db)
+
+    # `read_cache.roots` импортирует `root_links` из модуля при вызове.
+    monkeypatch.setattr(personnel, "root_map", unexpected_root_map)
+    monkeypatch.setattr(personnel, "root_links", counting_links)
     response = client.get(DASHBOARD_URL)
     assert response.status_code == 200, response.text
-    assert len(calls) == 1
+    assert root_map_calls == []
+    assert len(root_links_calls) == 1
+
+
+def test_residence_events_are_read_once_for_all_dormitories(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """События проживания читаются одним `SELECT` на все общежития дашборда.
+
+    Строка «stay» есть в каждом хостеле фикстуры, поэтому `StayData` строится
+    для всех общежитий. До батча это был отдельный `employee_events` на каждое
+    общежитие (#291).
+    """
+    fixture = prepare(client, db_session)
+    add_stay_row(db_session, fixture)
+    monkeypatch.setattr(hostel_occupancy, "occupancy_today", lambda: TODAY)
+    calls: list[list[int]] = []
+    original = hostel_stays.read_residence_events
+
+    def counting(db: Session, dormitory_ids: Any) -> Any:
+        ids = list(dormitory_ids)
+        calls.append(ids)
+        return original(db, ids)
+
+    monkeypatch.setattr(hostel_stays, "read_residence_events", counting)
+    response = client.get(DASHBOARD_URL)
+    assert response.status_code == 200, response.text
+    assert len(calls) == 1, f"ожидалось одно чтение событий, было {len(calls)}"
+    assert sorted(calls[0]) == sorted(item["dormitory_id"] for item in fixture)
+
+
+def test_columns_are_read_once_for_all_dormitories(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Столбцы всех общежитий читаются одним `SELECT` на дашборд.
+
+    Раньше `columns_for` давал отдельный запрос на пару (общежитие, таблица):
+    12 общежитий × 3 таблицы = 36 запросов `table_columns` (#291).
+    """
+    fixture = prepare(client, db_session)
+    calls: list[list[int]] = []
+    original = table_data.columns_for_dormitories
+
+    def counting(db: Session, dormitory_ids: Any) -> Any:
+        ids = list(dormitory_ids)
+        calls.append(ids)
+        return original(db, ids)
+
+    monkeypatch.setattr(table_data, "columns_for_dormitories", counting)
+    response = client.get(DASHBOARD_URL)
+    assert response.status_code == 200, response.text
+    assert len(calls) == 1, f"ожидалось одно чтение столбцов, было {len(calls)}"
+    assert sorted(calls[0]) == sorted(item["dormitory_id"] for item in fixture)
 
 
 def test_future_to_date_does_not_change_snapshot_blocks(

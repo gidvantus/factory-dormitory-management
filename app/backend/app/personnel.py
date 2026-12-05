@@ -107,6 +107,31 @@ def root_map(db: Session) -> tuple[dict[str, Employee], dict[str, str]]:
     return employees, roots
 
 
+def root_links(db: Session) -> dict[str, str]:
+    """Корень слияния каждого сотрудника — без загрузки ORM-объектов.
+
+    Проекция `id, merged_into_id` нужна там, где объекты карточек не читаются
+    (`StayData`). Отказы те же, что у `root_map`: цикл и битая ссылка — `409`.
+    """
+    links: dict[str, str | None] = {
+        row.id: row.merged_into_id
+        for row in db.execute(select(Employee.id, Employee.merged_into_id))
+    }
+    roots: dict[str, str] = {}
+    for employee_id in links:
+        current = employee_id
+        seen: set[str] = set()
+        while (target := links[current]) is not None:
+            if current in seen:
+                raise HTTPException(409, "Обнаружена некорректная связь карточек")
+            seen.add(current)
+            if target not in links:
+                raise HTTPException(409, "Связанная карточка не найдена")
+            current = target
+        roots[employee_id] = current
+    return roots
+
+
 def resolve_root(db: Session, employee_id: str) -> Employee:
     """Корень слияния карточки — по ссылкам `merged_into_id`, без чтения реестра.
 

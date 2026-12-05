@@ -150,6 +150,7 @@ def read_dashboard(
         # Строки отчёта читаются одним запросом на все общежития: иначе каждая
         # итерация ниже — отдельный `get_rows`, и его тайминг попадает в
         # `slow_sql` отдельной строкой (#283).
+        read_cache.set_dormitory_scope(db, [item.id for item in dormitories])
         read_cache.prefetch_report_rows(db, [item.id for item in dormitories])
         for dormitory in dormitories:
             # Один отчёт на общежитие за запрос. Снимок на `snapshot_date`

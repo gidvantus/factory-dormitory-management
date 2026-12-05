@@ -1,5 +1,6 @@
 """Общая структура таблиц; идентификаторы столбцов не зависят от их названий."""
 
+from collections.abc import Iterable
 from datetime import UTC, date
 from decimal import Decimal, InvalidOperation
 from typing import Any, cast
@@ -168,6 +169,26 @@ def columns_for(db: Session, dormitory_id: int, table_key: str) -> list[TableCol
     )
 
 
+def columns_for_dormitories(
+    db: Session, dormitory_ids: "Iterable[int]"
+) -> dict[tuple[int, str], list[TableColumn]]:
+    """Столбцы сразу всех общежитий набора — одним `SELECT` (#291).
+
+    Порядок внутри пары тот же, что у `columns_for`: `position, id`. Общежитие
+    или таблица без столбцов в результат не попадает; вызывающий кэш кладёт
+    пустой список сам.
+    """
+    ids = list(dict.fromkeys(dormitory_ids))
+    grouped: dict[tuple[int, str], list[TableColumn]] = {}
+    for column in db.scalars(
+        select(TableColumn)
+        .where(TableColumn.dormitory_id.in_(ids))
+        .order_by(TableColumn.dormitory_id, TableColumn.position, TableColumn.id)
+    ):
+        grouped.setdefault((column.dormitory_id, column.table_key), []).append(column)
+    return grouped
+
+
 def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]:
     lock_dormitory(db, dormitory_id)
     if table_key.startswith("custom_"):
@@ -297,6 +318,31 @@ def records_for(db: Session, dormitory_id: int, table_key: str) -> list[Record]:
     if table_key in ("advance", "settlement"):
         query = query.where(PaymentEntry.kind == table_key)
     return list(db.scalars(query.order_by(model.id)))
+
+
+def records_for_dormitories(
+    db: Session, dormitory_ids: "Iterable[int]", table_key: str
+) -> dict[int, list[Record]]:
+    """Строки таблицы сразу всех общежитий набора — одним `SELECT` (#291).
+
+    `records_for` обходит общежития по одному, и дашборд на 12 общежитий давал
+    12 запросов на каждую таблицу. Порядок внутри общежития тот же: `id`.
+    Общежитие без строк присутствует в результате пустым списком, чтобы кэш не
+    возвращался к базе за отсутствующими строками.
+    """
+    ids = list(dict.fromkeys(dormitory_ids))
+    grouped: dict[int, list[Record]] = {item: [] for item in ids}
+    if not ids:
+        return grouped
+    model = CustomTabEntry if table_key.startswith("custom_") else TABLE_MODELS[table_key]
+    query = select(model).where(model.dormitory_id.in_(ids))
+    if table_key.startswith("custom_"):
+        query = query.where(CustomTabEntry.tab_id == int(table_key.removeprefix("custom_")))
+    if table_key in ("advance", "settlement"):
+        query = query.where(PaymentEntry.kind == table_key)
+    for row in cast("list[Record]", list(db.scalars(query.order_by(model.id)))):
+        grouped[row.dormitory_id].append(row)
+    return grouped
 
 
 def column_type_change_reason(db: Session, column: TableColumn, *, lock: bool = True) -> str | None:
@@ -457,6 +503,54 @@ def validate_link(db: Session, dormitory_id: int, link: ReportSourceLink) -> Rep
     return link.model_copy(update={"value": value})
 
 
+def build_link_count_index(
+    db: Session,
+    dormitory_id: int,
+    column: TableColumn,
+    date_column: TableColumn | None,
+    records: list[Record],
+    hostel_id: int | None,
+) -> tuple[dict[object, dict[date, int]], dict[date, int]]:
+    """Один проход по записям таблицы: `значение -> день -> count` (#291).
+
+    День берётся из `date_column`, иначе из `created_at` в московской зоне —
+    ровно как в прежнем `linked_counts`. Параметр `not_empty` получает отдельную
+    карту, потому что пустое значение — не ключ сравнения, а условие.
+
+    `fill` сохраняется: если у столбца значения или даты есть связь заполнения,
+    значения читаются через один `FillResolver`, как раньше на каждый вызов.
+    """
+    from app.cell_fill import FillResolver
+
+    resolver = (
+        FillResolver(db, dormitory_id)
+        if column.fill or (date_column and date_column.fill)
+        else None
+    )
+    index: dict[object, dict[date, int]] = {}
+    present: dict[date, int] = {}
+    for row in records:
+        if hostel_id is not None and (not isinstance(row, Resident) or row.hostel_id != hostel_id):
+            continue
+        source_value = record_value(row, column, resolver)
+        if source_value is None or (isinstance(source_value, str) and not source_value.strip()):
+            continue
+        if date_column:
+            value = record_value(row, date_column, resolver)
+            if not value:
+                continue
+            day = date.fromisoformat(value)
+        else:
+            created = row.created_at
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=UTC)
+            day = created.astimezone(ZoneInfo("Europe/Moscow")).date()
+        bucket = index.setdefault(source_value, {})
+        bucket[day] = bucket.get(day, 0) + 1
+        present[day] = present.get(day, 0) + 1
+    return index, present
+
+
 def linked_counts(
     db: Session,
     dormitory_id: int,
@@ -476,36 +570,11 @@ def linked_counts(
         if link.date_column_id is not None
         else None
     )
-    counts: dict[date, int] = {}
-    from app.cell_fill import FillResolver
-
-    resolver = (
-        FillResolver(db, dormitory_id)
-        if column.fill or (date_column and date_column.fill)
-        else None
+    index, present = read_cache.link_count_index(
+        db, dormitory_id, link.table_key, column, date_column, records, hostel_id
     )
-    for row in records:
-        if hostel_id is not None and (not isinstance(row, Resident) or row.hostel_id != hostel_id):
-            continue
-        source_value = record_value(row, column, resolver)
-        if link.operator == "not_empty":
-            if source_value is None or (isinstance(source_value, str) and not source_value.strip()):
-                continue
-        elif source_value != link.value:
-            continue
-        if date_column:
-            value = record_value(row, date_column, resolver)
-            if not value:
-                continue
-            day = date.fromisoformat(value)
-        else:
-            created = row.created_at
-            if created.tzinfo is None:
-                created = created.replace(tzinfo=UTC)
-            day = created.astimezone(ZoneInfo("Europe/Moscow")).date()
-        if start <= day <= end:
-            counts[day] = counts.get(day, 0) + 1
-    return counts
+    source = present if link.operator == "not_empty" else index.get(link.value, {})
+    return {day: count for day, count in source.items() if start <= day <= end}
 
 
 def linked_place_values(
