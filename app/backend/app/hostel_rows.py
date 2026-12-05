@@ -150,7 +150,7 @@ class PlaceDay:
 
 
 @lru_cache(maxsize=512)
-def compiled_formula(formula: str) -> tuple[ast.Expression, set[str]]:
+def compiled_formula(formula: str) -> tuple[ast.Expression, frozenset[str]]:
     return compile_formula(formula)
 
 
