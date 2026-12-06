@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_db
 from app.models.organization import Organization, OrganizationMember
-from app.models.user import User
+from app.models.user import User, email_condition
 from app.schemas.platform_user import (
     ImpersonationLink,
     PlatformUser,
@@ -253,7 +253,7 @@ def update_user(user_id: int, payload: PlatformUserUpdate, db: DbSession) -> Pla
 
     email = normalize_email(payload.email) if payload.email is not None else None
     if email is not None and email != user.email:
-        taken = db.scalar(select(User.id).where(User.email == email, User.id != user_id))
+        taken = db.scalar(select(User.id).where(email_condition(email), User.id != user_id))
         if taken is not None:
             raise HTTPException(status.HTTP_409_CONFLICT, EMAIL_TAKEN_DETAIL)
 

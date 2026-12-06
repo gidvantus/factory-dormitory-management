@@ -6,12 +6,8 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from app.consent import CONSENT_REQUIRED_DETAIL, TERMS_REQUIRED_DETAIL
+from app.models.user import normalize_email as normalize_email
 from app.schemas.role_permission import ExchangePermissions
-
-
-def normalize_email(email: str) -> str:
-    """Email хранится и сравнивается без учёта регистра."""
-    return email.strip().lower()
 
 
 def normalize_full_name(value: str) -> str:
