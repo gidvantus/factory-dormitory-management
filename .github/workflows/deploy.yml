@@ -57,6 +57,10 @@ jobs:
       # на самом сервере». Адрес сервера и домен сюда не вписаны: хост — из
       # секрета, домен — из SITE_DOMAIN в .env сервера.
       LOOPBACK: 127.0.0.1
+      # Сколько дампов БД держим в S3. Тот же лимит и та же папка
+      # `backup/db`, что у ежедневного backup-db.yml: деплой и cron делят одну
+      # ротацию, поэтому в бакете всегда не больше KEEP объектов.
+      KEEP: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -262,8 +266,12 @@ jobs:
           echo ".env сервера прошёл чек-лист TLS и чек-лист кабинета оператора."
 
       - name: "Сервер: бэкап БД перед обновлением"
+        id: db_backup
         # Единственная страховка от неудачных миграций: alembic upgrade head
-        # выполняется на шаге запуска стека, отката миграций нет.
+        # выполняется на шаге запуска стека, отката миграций нет. Имя дампа
+        # уходит в output: по нему шаг «дамп в S3 и ротация» находит ровно этот
+        # файл, а не «самый новый» в каталоге (там мог оказаться дамп
+        # параллельного ежедневного бэкапа).
         run: |
           set -euo pipefail
           remote() {
@@ -289,17 +297,21 @@ jobs:
           fi
           # POSTGRES_USER/POSTGRES_DB берём из окружения самого контейнера:
           # compose передаёт их из .env, значения в workflow не дублируются.
-          remote "set -e
+          # Имя — UTC и шаблон crm_ГГГГММДД_ЧЧММСС.dump: этот же шаблон проверяет
+          # `app.backup_cli upload`, иначе выгрузка откажет. В stdout печатается
+          # только имя дампа — его ловит output шага, поэтому `ls` уходит в stderr.
+          DUMP_NAME="$(remote "set -e
             cd $REMOTE_DIR
             mkdir -p $REMOTE_DIR/backups
             DB_USER=\$(docker exec $DB_CONTAINER printenv POSTGRES_USER)
             DB_NAME=\$(docker exec $DB_CONTAINER printenv POSTGRES_DB)
-            TS=\$(date +%Y%m%d_%H%M%S)
+            TS=\$(date -u +%Y%m%d_%H%M%S)
             docker exec $DB_CONTAINER pg_dump -U \"\$DB_USER\" -d \"\$DB_NAME\" -Fc -f /tmp/crm_backup.dump
             docker cp $DB_CONTAINER:/tmp/crm_backup.dump $REMOTE_DIR/backups/crm_\$TS.dump
             docker exec $DB_CONTAINER rm -f /tmp/crm_backup.dump
-            ls -lh $REMOTE_DIR/backups/crm_\$TS.dump
-            echo dump-ok"
+            ls -lh $REMOTE_DIR/backups/crm_\$TS.dump >&2
+            echo crm_\$TS.dump" | tail -n 1)"
+          echo "dump=$DUMP_NAME" >> "$GITHUB_OUTPUT"
 
       - name: "Архив: упаковать и передать на сервер"
         run: |
@@ -526,6 +538,56 @@ jobs:
           # незамеченной.
           check_host "маршрут caddy → operator-web" "$OPERATOR_DOMAIN" "/healthz" "ok"
           check_host "цепочка до operator-api" "$OPERATOR_DOMAIN" "/api/health" "*"
+
+      - name: "Сервер: дамп в S3 и ротация"
+        # Выгружаем дамп только после зелёных health-check. До этого он —
+        # локальная страховка от неудачной миграции; если деплой упал раньше,
+        # шаг не выполняется и дамп остаётся в backups/ для отката. Здесь образ
+        # `api` уже новый, поэтому в нём точно есть app.backup_cli.
+        #
+        # Порядок upload → rotate: обратный удалил бы самый старый дамп раньше,
+        # чем появился новый, и при сбое выгрузки в S3 стало бы на копию меньше.
+        # Папка и KEEP те же, что у backup-db.yml, поэтому деплой и cron делят
+        # одну ротацию: в `backup/db` остаётся не больше KEEP дампов.
+        env:
+          DUMP_NAME: ${{ steps.db_backup.outputs.dump }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DUMP_NAME" ]; then
+            echo "Дамп не снимался (первый деплой или база не запущена) — выгрузка в S3 и ротация пропущены."
+            exit 0
+          fi
+          remote() {
+            # shellcheck disable=SC2029
+            ssh "$SSH_TARGET" "$@"
+          }
+          API_CONTAINER="$(remote "cd $REMOTE_DIR && docker compose ps -aq api")"
+          if [ -z "$API_CONTAINER" ]; then
+            echo "::error::Контейнер api не найден через 'docker compose ps -aq api' — дамп $DUMP_NAME не выгружен в S3. Локальная копия осталась в $REMOTE_DIR/backups/."
+            exit 1
+          fi
+          cleanup() {
+            # shellcheck disable=SC2029
+            remote "docker exec $API_CONTAINER rm -f /tmp/$DUMP_NAME" >/dev/null 2>&1 || true
+          }
+          # /tmp контейнера не должен копить дампы ни на ошибке, ни на выходе.
+          trap cleanup EXIT
+          # shellcheck disable=SC2029
+          remote "docker cp $REMOTE_DIR/backups/$DUMP_NAME $API_CONTAINER:/tmp/$DUMP_NAME"
+          # check до выгрузки: отказ на выключенном S3, S3_ENV=test или пустом
+          # боевом префиксе виден одной строкой, а не после заливки файла.
+          # shellcheck disable=SC2029
+          remote "cd $REMOTE_DIR && docker compose exec -T api python -m app.backup_cli check"
+          # shellcheck disable=SC2029
+          remote "cd $REMOTE_DIR && docker compose exec -T api python -m app.backup_cli upload /tmp/$DUMP_NAME $DUMP_NAME"
+          # shellcheck disable=SC2029
+          remote "cd $REMOTE_DIR && docker compose exec -T api python -m app.backup_cli rotate backup/db $KEEP"
+          # Локальная копия удаляется ТОЛЬКО после успешной выгрузки и ротации.
+          # При любом сбое выше `set -e` остановит шаг раньше, и дамп останется
+          # на сервере — его путь печатает сообщение об ошибке.
+          # shellcheck disable=SC2029
+          remote "rm -f $REMOTE_DIR/backups/$DUMP_NAME"
+          echo "Дамп $DUMP_NAME выгружен в S3; в backup/db осталось не больше $KEEP объектов."
 
       - name: "Сервер: вернуть мониторинг"
         # Возвращаем только то, что остановили: на сервере без monitor/.env
