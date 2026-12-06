@@ -576,12 +576,14 @@ jobs:
           remote "docker cp $REMOTE_DIR/backups/$DUMP_NAME $API_CONTAINER:/tmp/$DUMP_NAME"
           # check до выгрузки: отказ на выключенном S3, S3_ENV=test или пустом
           # боевом префиксе виден одной строкой, а не после заливки файла.
+          # `< /dev/null`: `docker compose exec -T` не должен читать stdin
+          # ssh-команды — иначе exec может вычитать остаток скрипта.
           # shellcheck disable=SC2029
-          remote "cd $REMOTE_DIR && docker compose exec -T api python -m app.backup_cli check"
+          remote "cd $REMOTE_DIR && docker compose exec -T api python -m app.backup_cli check < /dev/null"
           # shellcheck disable=SC2029
-          remote "cd $REMOTE_DIR && docker compose exec -T api python -m app.backup_cli upload /tmp/$DUMP_NAME $DUMP_NAME"
+          remote "cd $REMOTE_DIR && docker compose exec -T api python -m app.backup_cli upload /tmp/$DUMP_NAME $DUMP_NAME < /dev/null"
           # shellcheck disable=SC2029
-          remote "cd $REMOTE_DIR && docker compose exec -T api python -m app.backup_cli rotate backup/db $KEEP"
+          remote "cd $REMOTE_DIR && docker compose exec -T api python -m app.backup_cli rotate backup/db $KEEP < /dev/null"
           # Локальная копия удаляется ТОЛЬКО после успешной выгрузки и ротации.
           # При любом сбое выше `set -e` остановит шаг раньше, и дамп останется
           # на сервере — его путь печатает сообщение об ошибке.

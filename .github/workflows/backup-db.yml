@@ -219,8 +219,14 @@ jobs:
           ls -lh "$HOST_DUMP"
 
           docker cp "$HOST_DUMP" "$API_CONTAINER:/tmp/$DUMP"
-          docker compose exec -T api python -m app.backup_cli upload "/tmp/$DUMP" "$DUMP"
-          docker compose exec -T api python -m app.backup_cli rotate backup/db "$KEEP"
+          # `< /dev/null` обязателен: серверный скрипт пришёл в bash через stdin
+          # (heredoc), а `docker compose exec -T` подключает stdin к контейнеру.
+          # Без перенаправления exec вычитывает остаток скрипта, и после upload
+          # строки rotate и удаления локальной копии не выполняются, а шаг
+          # завершается успешно. Так ротация не работала ни разу с 2026-11-03
+          # по 2026-12-06: в S3 копились все дампы.
+          docker compose exec -T api python -m app.backup_cli upload "/tmp/$DUMP" "$DUMP" < /dev/null
+          docker compose exec -T api python -m app.backup_cli rotate backup/db "$KEEP" < /dev/null
 
           docker exec "$API_CONTAINER" rm -f "/tmp/$DUMP"
           # Локальная копия удаляется ТОЛЬКО после успешной выгрузки и ротации.
