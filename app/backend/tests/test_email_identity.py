@@ -88,6 +88,21 @@ def test_login_finds_a_legacy_address_in_another_case(
     assert response.json()["email"].lower() == NORMALIZED_EMAIL
 
 
+def test_login_finds_a_legacy_address_with_surrounding_spaces(
+    client: TestClient, db_session: Session
+) -> None:
+    """Строка `" Legacy@Example.COM "` входит по `legacy@example.com`.
+
+    `email_condition` нормализует хранимое значение так же, как ввод: без
+    `trim` историческая строка с пробелами осталась бы недоступна для входа.
+    """
+    insert_legacy_user(db_session, " Legacy@Example.COM ")
+
+    response = login(client, NORMALIZED_EMAIL)
+
+    assert response.status_code == 200, response.text
+
+
 def test_register_conflicts_with_a_legacy_address_in_another_case(
     client: TestClient, db_session: Session
 ) -> None:
@@ -171,14 +186,17 @@ def test_unique_index_rejects_a_case_variant_of_a_stored_address(db_session: Ses
     """Функциональный индекс модели не даёт завести логический дубль мимо ORM."""
     create_user(db_session, email=NORMALIZED_EMAIL)
 
-    with pytest.raises(IntegrityError):
-        db_session.execute(
-            sa.insert(User).values(
-                email=LEGACY_EMAIL,
-                full_name="Дубль Адреса",
-                password_hash="x",
-                is_active=True,
+    # Ни регистровый, ни пробельный вариант не проходят: индекс считает
+    # `lower(trim(email))`, как и `normalize_email`.
+    for duplicate in (LEGACY_EMAIL, " legacy@example.com "):
+        with pytest.raises(IntegrityError):
+            db_session.execute(
+                sa.insert(User).values(
+                    email=duplicate,
+                    full_name="Дубль Адреса",
+                    password_hash="x",
+                    is_active=True,
+                )
             )
-        )
-        db_session.commit()
-    db_session.rollback()
+            db_session.commit()
+        db_session.rollback()

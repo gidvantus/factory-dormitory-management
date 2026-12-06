@@ -1,4 +1,4 @@
-"""Логическая уникальность `users.email`: индекс по `lower(email)` и нормализация значений.
+"""Логическая уникальность `users.email`: индекс по `lower(trim(email))` и нормализация.
 
 Email в проекте — логин, а обычный уникальный индекс по колонке различает
 регистр: `Legacy@Example.COM` и `legacy@example.com` — две строки для базы, но
@@ -7,10 +7,15 @@ Email в проекте — логин, а обычный уникальный �
 
 Ревизия делает две вещи:
 
-1. приводит уже существующие адреса к нижнему регистру — той форме, в которой
-   их хранят все пути записи приложения;
+1. приводит уже существующие адреса к канонической форме `normalize_email`
+   (`strip().lower()`) — той, в которой их хранят все пути записи приложения;
 2. заводит функциональный уникальный индекс `ux_users_email_lower`
-   на `lower(email)` — тот же, что объявлен в модели (`app/models/user.py`).
+   на `lower(trim(email))` — тот же, что объявлен в модели
+   (`app/models/user.py`).
+
+`trim` в индексе обязателен так же, как `lower`: строка `" Legacy@Example.COM "`
+без него осталась бы нерабочим логином и прошла бы уникальным индексом рядом с
+`legacy@example.com` — та же дыра, только для пробелов.
 
 **Дубли и почему ревизия их не «чинит» сама.** Строки, различающиеся только
 регистром, — это две разные учётные записи с двумя разными паролями. Слить их
@@ -45,16 +50,17 @@ USERS = sa.table(
 
 
 def duplicate_addresses(connection: sa.Connection) -> dict[str, list[tuple[int, str]]]:
-    """Группы адресов, совпадающих без учёта регистра: `lower(email)` → строки.
+    """Группы адресов, совпадающих в канонической форме: `lower(trim(email))` → строки.
 
     Это и есть запрос-проверка из постановки
     (`group by lower(email) having count(*) > 1`), только выполненный через
-    SQLAlchemy: `group_concat`/`string_agg` в SQLite и PostgreSQL называются
-    по-разному, а строк в таблице пользователей немного.
+    SQLAlchemy и с той же нормализацией, что и остальная задача: `strip().lower()`.
+    Без `strip` историческая строка `" Legacy@Example.COM "` не нашлась бы рядом
+    с `legacy@example.com`.
     """
     groups: dict[str, list[tuple[int, str]]] = {}
     for row in connection.execute(sa.select(USERS.c.id, USERS.c.email)):
-        groups.setdefault(row.email.lower(), []).append((row.id, row.email))
+        groups.setdefault(row.email.strip().lower(), []).append((row.id, row.email))
     return {address: rows for address, rows in groups.items() if len(rows) > 1}
 
 
@@ -80,13 +86,12 @@ def upgrade() -> None:
         )
 
     # Только те строки, где нормализация что-то меняет: лишних UPDATE нет.
+    canonical = sa.func.trim(sa.func.lower(USERS.c.email))
     connection.execute(
-        USERS.update()
-        .where(USERS.c.email != sa.func.lower(USERS.c.email))
-        .values(email=sa.func.lower(USERS.c.email))
+        USERS.update().where(USERS.c.email != canonical).values(email=canonical)
     )
 
-    op.create_index(INDEX_NAME, "users", [sa.text("lower(email)")], unique=True)
+    op.create_index(INDEX_NAME, "users", [sa.text("lower(trim(email))")], unique=True)
 
 
 def downgrade() -> None:

@@ -79,6 +79,37 @@ def test_upgrade_normalizes_rows_and_index_rejects_a_case_variant() -> None:
     engine.dispose()
 
 
+def test_upgrade_trims_spaces_and_index_rejects_a_spaced_variant() -> None:
+    """Строка с пробелами по краям приводится к `legacy@example.com`.
+
+    Каноническая форма — `strip().lower()`, поэтому пробелы входят в
+    нормализацию так же, как регистр: без них историческая `" Legacy@Example.COM "`
+    осталась бы нерабочим логином и логическим дублем.
+    """
+    migration = load_migration(MIGRATION_PATH)
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        users = build_users(connection)
+        connection.execute(
+            users.insert(),
+            [{"id": 1, "email": " Legacy@Example.COM ", "full_name": "Наследие Прошлое"}],
+        )
+
+        with_operations(migration, Operations(MigrationContext.configure(connection))).upgrade()
+
+        assert emails(connection, users) == ["legacy@example.com"]
+
+        # Индекс по `lower(trim(email))` не пускает ни регистровый, ни пробельный дубль.
+        for duplicate in ("LEGACY@example.com", "legacy@example.com "):
+            with pytest.raises(IntegrityError):
+                connection.execute(
+                    users.insert(),
+                    [{"id": 2, "email": duplicate, "full_name": "Дубль Адреса"}],
+                )
+
+    engine.dispose()
+
+
 def test_downgrade_removes_only_the_index() -> None:
     migration = load_migration(MIGRATION_PATH)
     engine = sa.create_engine("sqlite://")
@@ -129,6 +160,34 @@ def test_upgrade_refuses_to_guess_when_two_accounts_share_an_address() -> None:
             "Legacy@Example.COM",
             "legacy@example.com",
             "other@example.com",
+        ]
+
+    engine.dispose()
+
+
+def test_upgrade_detects_duplicates_that_differ_only_by_spaces() -> None:
+    """`" Padded@Example.COM "` и `padded@example.com` — одна группа, падение без правок."""
+    migration = load_migration(MIGRATION_PATH)
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        users = build_users(connection)
+        connection.execute(
+            users.insert(),
+            [
+                {"id": 3, "email": " Padded@Example.COM ", "full_name": "Первая Запись"},
+                {"id": 4, "email": "padded@example.com", "full_name": "Вторая Запись"},
+            ],
+        )
+
+        with pytest.raises(RuntimeError) as failure:
+            with_operations(migration, Operations(MigrationContext.configure(connection))).upgrade()
+
+        message = str(failure.value)
+        assert "id=3 ( Padded@Example.COM )" in message
+        assert "id=4 (padded@example.com)" in message
+        assert sorted(emails(connection, users)) == [
+            " Padded@Example.COM ",
+            "padded@example.com",
         ]
 
     engine.dispose()

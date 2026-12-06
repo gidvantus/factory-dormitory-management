@@ -37,13 +37,13 @@ def normalize_email(email: str) -> str:
 def email_condition(email: str) -> ColumnElement[bool]:
     """Условие «пользователь с таким адресом» без учёта регистра.
 
-    Выражение `lower(users.email) = <нормализованный адрес>` — ровно то, по
-    чему построен уникальный индекс `ux_users_email_lower`, поэтому поиск идёт
-    по индексу. Сравнение по `lower` нужно и для строк, записанных в обход
-    нормализации: до этой задачи такие строки могли попасть в базу, и
-    регистрозависимое сравнение их не находило (#277).
+    Выражение `lower(trim(users.email)) = <нормализованный адрес>` — ровно то,
+    по чему построен уникальный индекс `ux_users_email_lower`, поэтому поиск идёт
+    по индексу. `trim` нужен ровно так же, как `lower`: историческая строка вида
+    `" Legacy@Example.COM "` записана в обход нормализации, и сравнение без
+    `trim` её не найдёт (#277).
     """
-    return func.lower(User.email) == normalize_email(email)
+    return func.lower(func.trim(User.email)) == normalize_email(email)
 
 
 class User(Base):
@@ -116,5 +116,5 @@ class User(Base):
 
 
 # Индекс объявлен после класса: у `MappedColumn` нет выражения, а у
-# `InstrumentedAttribute` оно есть, и `lower(users.email)` собирается из него.
-Index(EMAIL_LOWER_INDEX, func.lower(User.email), unique=True)
+# `InstrumentedAttribute` оно есть, и `lower(trim(users.email))` собирается из него.
+Index(EMAIL_LOWER_INDEX, func.lower(func.trim(User.email)), unique=True)
