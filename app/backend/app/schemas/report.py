@@ -98,8 +98,12 @@ class ReportRowResponse(BaseModel):
     position: int
     formula: str | None
     display_percent: bool = False
+    percent_dates: set[str] = Field(default_factory=set)
     values: dict[str, str]
     errors: dict[str, str]
+
+    def shows_percent(self, day: str) -> bool:
+        return self.display_percent or day in self.percent_dates
 
 
 class ReportResponse(BaseModel):

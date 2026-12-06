@@ -120,6 +120,7 @@ class HostelResponse(BaseModel):
     version: int
     values: dict[str, dict[str, int | str]]
     errors: dict[str, dict[str, str]] = Field(default_factory=dict)
+    percent_rows: list[str] = Field(default_factory=list)
 
 
 class HostelMonthResponse(BaseModel):

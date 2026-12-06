@@ -950,7 +950,8 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
                           >
                             {row.errors[day]
                               ? '—'
-                              : row.formula && row.display_percent && row.values[day] != null
+                              : (row.display_percent || row.percent_dates?.includes(day)) &&
+                                  row.values[day] != null
                                 ? formatPercent(row.values[day])
                                 : (row.values[day] ?? '—')}
                           </output>

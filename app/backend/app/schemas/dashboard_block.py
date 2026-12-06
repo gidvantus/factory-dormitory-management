@@ -163,6 +163,7 @@ class WidgetValue(BaseModel):
     label: str
     value: float | None
     is_archived: bool = False
+    display_percent: bool = False
 
 
 class WidgetPoint(BaseModel):
@@ -174,6 +175,8 @@ class WidgetSeries(BaseModel):
     dormitory_id: int
     label: str
     is_archived: bool = False
+    display_percent: bool = False
+    percent_dates: list[date] = Field(default_factory=list)
     daily: list[WidgetPoint]
 
 
@@ -182,6 +185,8 @@ class WidgetResult(BaseModel):
     value: float | None
     items: list[WidgetValue]
     errors: list[str]
+    display_percent: bool = False
+    percent_dates: list[date] = Field(default_factory=list)
     daily: list[WidgetPoint] = Field(default_factory=list)
     series: list[WidgetSeries] = Field(default_factory=list)
     summary: "SummaryResult | None" = None
@@ -194,6 +199,8 @@ class SummaryValue(BaseModel):
     row_name: str | None = None
     aggregate: Literal["sum", "average", "last"]
     value: float | None
+    display_percent: bool = False
+    percent_dates: list[date] = Field(default_factory=list)
     daily: list[WidgetPoint]
 
 

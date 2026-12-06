@@ -19,9 +19,9 @@ const appearance: Record<
   BuiltinMetric,
   { icon: WorkspaceIconName; tone: string; description: string }
 > = {
-  residents: { icon: 'people', tone: 'mint', description: 'Количество проживающих · человек' },
-  turnover: { icon: 'door', tone: 'peach', description: 'На дату среза · человек' },
-  attendance: { icon: 'chart', tone: 'sky', description: 'По каждому клиенту · человек' },
+  residents: { icon: 'people', tone: 'mint', description: 'Количество проживающих' },
+  turnover: { icon: 'door', tone: 'peach', description: 'На дату среза' },
+  attendance: { icon: 'chart', tone: 'sky', description: 'По каждому клиенту' },
 };
 
 export function BuiltinMetricCard({
@@ -83,16 +83,18 @@ export function BuiltinMetricCard({
             id: client.name,
             label: client.name,
             value: client.attendance,
+            display_percent: client.display_percent,
           }))
         : data.dormitories.map((dorm) => ({
             id: dorm.id,
             label: dorm.name,
             value: dorm[metric],
+            display_percent: dorm.percent_metrics?.includes(metric),
             archived: dorm.is_archived,
           }))
       : (result?.items ?? []);
   const { icon, tone, description } = appearance[metric];
-  let subtitle = description;
+  let subtitle = description + (items.some((item) => item.display_percent) ? '' : ' · человек');
   if (mode !== 'overview' && result?.to_date) {
     const end = formatDate(result.to_date);
     subtitle =

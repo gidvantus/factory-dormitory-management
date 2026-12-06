@@ -564,6 +564,7 @@ export interface ReportRow {
   position: number;
   formula: string | null;
   display_percent?: boolean;
+  percent_dates?: string[];
   values: Record<string, string>;
   errors: Record<string, string>;
 }
@@ -619,6 +620,7 @@ export interface HostelPlaces {
       values: Record<string, Record<string, number | string>>;
       rows?: HostelRow[];
       errors?: Record<string, Record<string, string>>;
+      percent_rows?: string[];
     }[];
   }[];
 }
@@ -874,6 +876,8 @@ export interface DashboardResponse {
   widgets?: WidgetResult[];
   report_date?: string;
   snapshot_date: string | null;
+  percent_metrics?: BuiltinMetric[];
+  chart_percent_metrics?: BuiltinMetric[];
   totals: { attendance: number | null; residents: number | null };
   dormitories: {
     id: string;
@@ -883,9 +887,10 @@ export interface DashboardResponse {
     attendance: number | null;
     turnover: number | null;
     vacancies: number | null;
+    percent_metrics?: BuiltinMetric[];
     report_readiness?: DailyReportReadiness;
   }[];
-  clients: { name: string; attendance: number | null }[];
+  clients: { name: string; attendance: number | null; display_percent?: boolean }[];
   daily: {
     date: string;
     attendance: number | null;

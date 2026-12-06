@@ -38,13 +38,15 @@ def test_renamed_report_rows_feed_builtin_blocks_and_independent_dates(
     report = client.get(base + period).json()["rows"]
     assert next(row for row in report if row["id"] == row_id)["metric_block_name"] == "Смены"
     assert client.get("/api/dashboard" + period).json()["clients"] == [
-        {"name": "Клиент", "attendance": 10}
+        {"name": "Клиент", "attendance": 10, "display_percent": False}
     ]
     path = "/api/dashboard/breakdowns/attendance"
     for aggregate, value in [("last", 10), ("average", 5), ("sum", 10)]:
         response = client.get(path + period + "&aggregate=" + aggregate)
         assert response.status_code == 200, response.text
-        assert response.json()["items"] == [{"id": "Клиент", "label": "Клиент", "value": value}]
+        assert response.json()["items"] == [
+            {"id": "Клиент", "label": "Клиент", "value": value, "display_percent": False}
+        ]
     assert client.get(path + "?from=2025-09-01&to=2025-09-01").json()["items"][0]["value"] == 0
 
 
@@ -74,6 +76,30 @@ def dormitory(client: TestClient, name: str, customer: str, values: dict[str, st
     return dormitory_id
 
 
+def test_builtin_report_metric_inherits_percent_in_dormitory_breakdown(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session, email=DASHBOARD_EMAIL)
+    first = dormitory(client, "Северное", "Клиент", {})
+    dormitory(client, "Южное", "Клиент", {})
+    report = f"/api/dormitories/{first}/report"
+    period = "?from=2025-09-01&to=2025-09-02"
+    rows = client.get(report + period).json()["rows"]
+    row_id = next(row["id"] for row in rows if row["metric_key"] == "turnover")
+    saved = client.patch(
+        f"{report}/rows/{row_id}", json={"formula": "=1/4", "display_percent": True}
+    )
+    assert saved.is_success, saved.text
+    dashboard = client.get("/api/dashboard" + period + f"&dormitory_id={first}").json()
+    assert dashboard["percent_metrics"] == []
+    assert dashboard["chart_percent_metrics"] == ["turnover"]
+    breakdown = client.get("/api/dashboard/breakdowns/turnover" + period).json()["items"]
+    assert {item["label"]: (item["value"], item["display_percent"]) for item in breakdown} == {
+        "Северное": (0.25, True),
+        "Южное": (0, False),
+    }
+
+
 def test_dashboard_aggregates_dormitories_clients_and_daily_formulas(
     client: TestClient, db_session: Session
 ) -> None:
@@ -91,7 +117,7 @@ def test_dashboard_aggregates_dormitories_clients_and_daily_formulas(
     data = result.json()
     assert data["snapshot_date"] == "2025-09-02"
     assert data["totals"] == {"attendance": 10, "residents": 30}
-    assert data["clients"] == [{"name": "Клиент А", "attendance": 10}]
+    assert data["clients"] == [{"name": "Клиент А", "attendance": 10, "display_percent": False}]
     assert data["daily"] == [
         {"date": "2025-09-01", "attendance": 0, "residents": 0, "turnover": 0},
         {"date": "2025-09-02", "attendance": 10, "residents": 30, "turnover": 1},
@@ -159,7 +185,7 @@ def test_archived_dormitories_leave_dashboard_and_return_after_restore(
     archived = client.get(url).json()
     assert [row["id"] for row in archived["dormitories"]] == [str(second)]
     assert archived["totals"] == {"attendance": 6, "residents": 20}
-    assert archived["clients"] == [{"name": "Клиент А", "attendance": 6}]
+    assert archived["clients"] == [{"name": "Клиент А", "attendance": 6, "display_percent": False}]
     assert archived["daily"] == [
         {"date": "2025-09-01", "attendance": 0, "residents": 0, "turnover": 0},
         {"date": "2025-09-02", "attendance": 6, "residents": 20, "turnover": 0},

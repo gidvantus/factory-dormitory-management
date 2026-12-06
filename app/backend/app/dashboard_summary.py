@@ -112,14 +112,18 @@ def _calculate_summary(
                 else []
             )
             source_row = candidates[0] if len(candidates) == 1 else None
+            percent_days: list[date] = []
             values: list[Decimal | None] = []
             for day in days:
-                raw = source_row.values.get(day.isoformat()) if source_row else None
+                iso_day = day.isoformat()
+                raw = source_row.values.get(iso_day) if source_row else None
+                if source_row and source_row.shows_percent(iso_day):
+                    percent_days.append(day)
                 try:
                     value = Decimal(raw) if raw is not None else None
                     if value is not None and not value.is_finite():
                         value = None
-                    if source_row and day.isoformat() in source_row.errors:
+                    if source_row and iso_day in source_row.errors:
                         value = None
                 except (InvalidOperation, ValueError):
                     value = None
@@ -147,6 +151,12 @@ def _calculate_summary(
                     row_name=source_row.name if source_row else None,
                     aggregate=metric.aggregate,
                     value=float(total) if total is not None else None,
+                    display_percent=(
+                        end in percent_days
+                        if metric.aggregate == "last"
+                        else len(percent_days) == len(days)
+                    ),
+                    percent_dates=percent_days if len(percent_days) < len(days) else [],
                     daily=[
                         WidgetPoint(date=day, value=float(value) if value is not None else None)
                         for day, value in zip(days, values, strict=True)
