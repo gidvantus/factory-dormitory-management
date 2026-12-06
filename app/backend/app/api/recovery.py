@@ -27,7 +27,7 @@ from app.mail import (
 )
 from app.models.activation import ActivationToken
 from app.models.recovery_request import RecoveryRequest
-from app.models.user import User
+from app.models.user import User, email_condition
 from app.schemas.activation import RecoveryRequestModel, ResendActivationResponse
 from app.schemas.user import ErrorResponse, normalize_email
 from app.security import issue_activation_token
@@ -131,7 +131,7 @@ def request_password_recovery(
     Письмо уходит одно и то же — письмо восстановления пароля, — независимо от
     того, активирован кабинет или нет: запрос пришёл с экрана «Забыли пароль?».
     """
-    user = db.scalar(select(User).where(User.email == normalize_email(payload.email)))
+    user = db.scalar(select(User).where(email_condition(payload.email)))
 
     # Чужой адрес не засоряет счётчик: лимит считаем только для своих пользователей.
     if user is None:

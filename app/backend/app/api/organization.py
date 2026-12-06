@@ -35,7 +35,7 @@ from app.mail import send_invitation_email_task
 from app.models.activation import ActivationToken
 from app.models.organization import Organization, OrganizationMember
 from app.models.tariff import Tariff
-from app.models.user import User
+from app.models.user import User, email_condition
 from app.schemas.organization import (
     INN_FORMAT_MESSAGE,
     InviteMemberRequest,
@@ -547,7 +547,7 @@ def invite_member(
     _ensure_member_limit(db, caller, membership.organization_id)
 
     # Занятый email — 409 до любых вставок: ничего не создаём и письма не шлём.
-    if db.scalar(select(User.id).where(User.email == email)) is not None:
+    if db.scalar(select(User.id).where(email_condition(email))) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, EMAIL_TAKEN_DETAIL)
 
     user = User(

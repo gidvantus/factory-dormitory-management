@@ -2,18 +2,59 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, func, true
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import (
+    Boolean,
+    ColumnElement,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    func,
+    true,
+)
+from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from app.models.base import Base
+
+# Имя функционального уникального индекса. Оно же — в ревизии
+# `0086_users_email_lower_unique`, которая заводит индекс на живой базе.
+EMAIL_LOWER_INDEX = "ux_users_email_lower"
+
+
+def normalize_email(email: str) -> str:
+    """Единая форма адреса: без пробелов по краям и в нижнем регистре.
+
+    Email в проекте — логин, поэтому хранить и сравнивать его в разном регистре
+    нельзя. Функция живёт в модели, а не в схемах: её используют и запись
+    (`User._normalize_email_value`), и поиск (`email_condition`), а модель не
+    может импортировать схемы — те уже импортируют модель через `app.consent`.
+    `app.schemas.user` реэкспортирует её, чтобы прежние импорты не менялись.
+    """
+    return email.strip().lower()
+
+
+def email_condition(email: str) -> ColumnElement[bool]:
+    """Условие «пользователь с таким адресом» без учёта регистра.
+
+    Выражение `lower(trim(users.email)) = <нормализованный адрес>` — ровно то,
+    по чему построен уникальный индекс `ux_users_email_lower`, поэтому поиск идёт
+    по индексу. `trim` нужен ровно так же, как `lower`: историческая строка вида
+    `" Legacy@Example.COM "` записана в обход нормализации, и сравнение без
+    `trim` её не найдёт (#277).
+    """
+    return func.lower(func.trim(User.email)) == normalize_email(email)
 
 
 class User(Base):
     """Учётная запись.
 
-    Email хранится в нормализованном виде (без регистра), поэтому обычный
-    уникальный индекс по колонке запрещает повторную регистрацию на
-    `Ivan@Example.com`, если `ivan@example.com` уже занят.
+    Email хранится в нормализованном виде (без регистра): запись через модель
+    нормализует валидатор `_normalize_email_value`, а логический дубль
+    (`Ivan@Example.com` при занятом `ivan@example.com`) не пускает
+    функциональный уникальный индекс `ux_users_email_lower`. Обычный
+    уникальный индекс по колонке остаётся: он различает регистр и сам по себе
+    такой дубль пропускал.
     """
 
     __tablename__ = "users"
@@ -60,3 +101,20 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+    @validates("email")
+    def _normalize_email_value(self, key: str, value: str) -> str:
+        """Запись адреса только в нормализованном виде — на любом пути записи.
+
+        Валидатор срабатывает при присваивании атрибута, а не при загрузке
+        строки из базы: уже записанное значение в другом регистре он не
+        переписывает. Такие строки находит поиск (`email_condition`) и
+        нормализует миграция `0086_users_email_lower_unique`. `key` не
+        используется, но обязателен по сигнатуре.
+        """
+        return normalize_email(value)
+
+
+# Индекс объявлен после класса: у `MappedColumn` нет выражения, а у
+# `InstrumentedAttribute` оно есть, и `lower(trim(users.email))` собирается из него.
+Index(EMAIL_LOWER_INDEX, func.lower(func.trim(User.email)), unique=True)
