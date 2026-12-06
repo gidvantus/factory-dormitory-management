@@ -100,3 +100,18 @@ scrape_configs:
       # Разбор json-file: promtail берёт из записи время и сам текст, а не
       # отдаёт в Loki служебную обёртку {"log":"…","stream":"stdout"}.
       - docker: {}
+      # Поля самого лога: caddy пишет туда JSON, остальные сервисы — текст.
+      # Не JSON — не ошибка стадии: строка остаётся как есть (drop_malformed
+      # по умолчанию выключен), поэтому nginx-логи web не теряются.
+      - json:
+          expressions:
+            msg: msg
+      # Caddy пишет WARN "aborting with incomplete response", когда браузер
+      # закрывает SSE-поток логов Dozzle раньше времени (duration ~24 мс,
+      # error "reading: context canceled"). Это обрыв клиентом, а не сбой
+      # прокси. Фильтра по тексту у Caddy нет — только exclude целого логгера
+      # http.handlers.reverse_proxy, а он спрятал бы и настоящие ошибки
+      # upstream (dial tcp … refused). Поэтому режем одну строку здесь.
+      - drop:
+          source: msg
+          expression: "^aborting with incomplete response$"
