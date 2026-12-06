@@ -24,6 +24,7 @@ from app.personnel import (
     identity_lock,
     record_changed,
 )
+from app.resident_history import cancel_history
 from app.schemas.inflow import SettlementCancellationImpact, SettlementCancellationPreview
 from app.schemas.payment import PaymentKind
 from app.section_state import locked_dormitory, require_section_writable
@@ -147,6 +148,7 @@ def cancel_settlement(
         db.delete(payment)
     db.flush()
     set_occupancy_day(plan.resident, plan.first_occupancy_day)
+    cancel_history(plan.resident)
     db.delete(plan.resident)
     plan.inflow.processed_as = None
     plan.inflow.processed_row_id = None

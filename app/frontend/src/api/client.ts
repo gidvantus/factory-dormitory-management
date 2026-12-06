@@ -698,6 +698,16 @@ export interface ResidentsResponse {
   hostels: { id: number; name: string }[];
 }
 
+export type ResidentHistoryRow = Pick<
+  Resident,
+  'id' | 'full_name' | 'personnel_number' | 'hostel_name'
+>;
+
+export interface ResidentHistoryPage extends TablePage<ResidentHistoryRow> {
+  since: string;
+  availability: 'available' | 'before_history' | 'future';
+}
+
 export type ResidentField = keyof Omit<
   Resident,
   'id' | 'hostel_name' | 'custom_values' | 'employee_id' | 'arrival_source'
@@ -2072,6 +2082,16 @@ export const api = {
     return request(`/dormitories/${encodeURIComponent(id)}/residents${query}`, {
       signal,
     });
+  },
+
+  residentsOnDay(
+    id: string,
+    day: string,
+    paging: TablePageOptions,
+    signal?: AbortSignal,
+  ): Promise<ResidentHistoryPage> {
+    const query = tableQuery({ day }, paging);
+    return request(`/dormitories/${encodeURIComponent(id)}/residents/history${query}`, { signal });
   },
 
   createResident(id: string): Promise<Resident> {

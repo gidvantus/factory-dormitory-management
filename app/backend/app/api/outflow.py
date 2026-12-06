@@ -14,6 +14,7 @@ from app.models.outflow import PersonnelOutflow
 from app.outflow_eviction import prepare_eviction
 from app.outflow_fields import field_columns, outflow_fields, remember_reason
 from app.personnel import record_changed
+from app.resident_history import set_history_day
 from app.schemas.outflow import (
     OutflowEvictionPreview,
     OutflowEvictionRequest,
@@ -181,6 +182,7 @@ def evict_employee(
     # Удаляем выплаты до проживающих, чтобы сохранить порядок внешних ключей.
     db.flush()
     for resident in plan.residents:
+        set_history_day(resident, plan.row.departure_date)
         db.delete(resident)
     plan.row.evicted_at = datetime.now(UTC)
     record_changed(db, plan.row, _user.id, kind="outflow", title="Сотрудник выселен")

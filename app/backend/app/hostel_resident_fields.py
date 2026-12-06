@@ -15,6 +15,7 @@ from app import hostel_occupancy
 from app.models.hostel import Hostel, HostelOccupancyChange
 from app.models.resident import Resident
 from app.models.table_column import TableColumn
+from app.resident_history import set_history_day
 
 BUILTIN_FIELDS = (
     "gender",
@@ -52,6 +53,7 @@ def resident_fields(builtin: Iterable[Any], custom: dict[str, Any] | None) -> Re
 def set_occupancy_day(resident: Resident, day: date | None) -> None:
     if day is not None:
         inspect(resident).info[_EFFECTIVE_DAY] = day
+        set_history_day(resident, day)
 
 
 @event.listens_for(Session, "before_flush")

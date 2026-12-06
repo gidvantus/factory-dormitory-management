@@ -37,7 +37,7 @@ from app.models.recovery_request import RecoveryRequest
 from app.models.report import ReportCell, ReportRow
 from app.models.report_readiness import ReportReadiness
 from app.models.report_template import ReportTemplate, ReportTemplateRow
-from app.models.resident import Resident
+from app.models.resident import Resident, ResidentHistory
 from app.models.role_permission import RolePermission
 from app.models.solution import OrganizationSolution, Solution
 from app.models.statistics_report import StatisticsReport
@@ -106,6 +106,7 @@ __all__ = [
     "ReportTemplate",
     "ReportTemplateRow",
     "Resident",
+    "ResidentHistory",
     "RolePermission",
     "Solution",
     "StatisticsReport",
