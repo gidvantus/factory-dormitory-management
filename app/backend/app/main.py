@@ -39,6 +39,7 @@ from app.api import (
     payments,
     personnel,
     personnel_builder,
+    personnel_card_columns,
     platform_access_rights,
     platform_company,
     platform_invoices,
@@ -437,6 +438,11 @@ def create_app() -> FastAPI:
     )
     application.include_router(
         personnel_builder.router, prefix=API_PREFIX, dependencies=[Depends(require_section_access)]
+    )
+    application.include_router(
+        personnel_card_columns.router,
+        prefix=API_PREFIX,
+        dependencies=[Depends(require_section_access)],
     )
     application.include_router(
         arrival_plans.router, prefix=API_PREFIX, dependencies=[Depends(require_section_access)]

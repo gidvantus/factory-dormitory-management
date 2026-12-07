@@ -24,6 +24,10 @@ import { BlockDialog, SaveListDialog } from './personnel/Dialogs';
 import type { Mutate } from './personnel/Forms';
 import { PersonnelProfile } from './personnel/PersonnelProfile';
 import type { ProfileTab } from './personnel/PersonnelProfile';
+import {
+  PersonnelSettingsButton,
+  PersonnelSettingsDialog,
+} from './personnel/PersonnelSettingsDialog';
 import { PersonnelWorkspaceBlock } from './personnel/PersonnelWorkspaceBlock';
 import { PersonnelBlockIcon } from './personnel/PersonnelBlockIcon';
 import { EmployeeListFilters } from './personnel/EmployeeListFilterPanel';
@@ -34,7 +38,11 @@ import {
   useEmployeeCounts,
   PAGE_SIZE,
 } from './personnel/serverList';
-import { employeeListFields, sourceInScope } from './personnel/employeeListFilters';
+import {
+  employeeDisplayColumns,
+  employeeListFields,
+  sourceInScope,
+} from './personnel/employeeListFilters';
 import plant from '../assets/plant.svg';
 import resident from '../assets/avatar-rezident.svg';
 import personnel from '../assets/avatar-kadrovik.svg';
@@ -145,6 +153,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   const [configuring, setConfiguring] = useState(false);
   const [blockEditor, setBlockEditor] = useState<Block | 'new' | null>(null);
   const [savingList, setSavingList] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const mutating = useRef(false);
   /**
@@ -336,13 +345,20 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     (field) => field.table && columnFilters.some((rule) => rule.field === field.id),
   );
   const fullCriteria = { ...criteria, dormitory: null, scope: [] };
-  const previewFields = employeeListFields(data, fullCriteria).filter((field) =>
+  const availableFields = employeeListFields(data, fullCriteria);
+  const previewFields = availableFields.filter((field) =>
     extraFields.some((item) => item.id === field.id),
   );
+  const columnIds = data.preferences.employee_list_columns;
   const employee = selectedId ? cardOf(selectedId) : undefined;
   const savePreferences = async (changes: Partial<Preferences>): Promise<void> => {
     await mutate(async () => {
-      await personnelApi.preferences({ ...data.preferences, blocks, ...changes });
+      const preferences = await personnelApi.preferences({
+        ...data.preferences,
+        blocks,
+        ...changes,
+      });
+      setData((current) => (current ? { ...current, preferences } : current));
     });
   };
   const onPerson: OpenPerson = (id, tab = 'overview') => {
@@ -390,23 +406,19 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           <h1>Персонал</h1>
           <p>Проживание, вахты и контакты — в одном месте.</p>
         </div>
-        {(extension || view === 'workspace') && (
-          <div className={s.actions}>
-            {extension?.actions}
-            {view === 'workspace' && !extension?.active && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn--primary btn--compact"
-                  disabled={busy || blocks.length >= 20}
-                  onClick={() => setBlockEditor('new')}
-                >
-                  <PersonnelBlockIcon name="plus" /> Добавить блок
-                </button>
-              </>
-            )}
-          </div>
-        )}
+        <div className={s.actions}>
+          <PersonnelSettingsButton disabled={busy} onClick={() => setSettingsOpen(true)} />
+          {view === 'workspace' && !extension?.active && (
+            <button
+              type="button"
+              className="btn btn--primary btn--compact"
+              disabled={busy || blocks.length >= 20}
+              onClick={() => setBlockEditor('new')}
+            >
+              <PersonnelBlockIcon name="plus" /> Добавить блок
+            </button>
+          )}
+        </div>
       </div>
       <div className={`${s.tabs} ${w.tabs}`} role="tablist" aria-label="Раздел персонала">
         {(
@@ -760,6 +772,11 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                     data={data}
                     criteria={criteria}
                     fields={extraFields}
+                    columns={
+                      columnIds == null
+                        ? undefined
+                        : employeeDisplayColumns(availableFields, columnIds)
+                    }
                     onPerson={onPerson}
                   />
                   <div className={s.pagination} data-testid="personnel-pagination">
@@ -810,6 +827,30 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           onClose={closeProfile}
           mutate={mutate}
           onReload={() => setAttempt((n) => n + 1)}
+          onCardFieldChoice={(field, value) => {
+            // Обновлённая карточка может уйти со страницы после пересчёта фильтра.
+            const current = cards.current.get(employee.id) ?? employee;
+            cards.current.set(employee.id, { ...current, [field]: value });
+          }}
+        />
+      )}
+      {settingsOpen && (
+        <PersonnelSettingsDialog
+          initialPage={
+            view === 'list' && !customActive ? 'columns' : extension?.settings ? 'tabs' : 'cards'
+          }
+          dormitory={dormitory}
+          tabs={extension?.settings?.tabs}
+          columns={{
+            fields: availableFields,
+            initial: columnIds ?? ['residence', ...extraFields.map((field) => field.id)],
+            onSave: (ids) => savePreferences({ employee_list_columns: ids }),
+          }}
+          onClose={() => setSettingsOpen(false)}
+          onCardsSaved={() => {
+            cards.current.clear();
+            setAttempt((value) => value + 1);
+          }}
         />
       )}
       {blockEditor && (

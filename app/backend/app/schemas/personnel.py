@@ -1,7 +1,7 @@
 """Входные данные раздела персонала."""
 
 from datetime import date as CalendarDate
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -61,6 +61,15 @@ class RecordLink(StrictModel):
 
 class EmployeeUpdate(IdentityFields):
     identity_status: Literal["pending", "confirmed"] = "confirmed"
+
+
+CardIdentityField = Literal["full_name", "personnel_number", "phone"]
+
+
+class CardFieldChoice(StrictModel):
+    field: CardIdentityField
+    value: str | None = Field(max_length=255)
+    token: str = Field(min_length=64, max_length=64)
 
 
 class NoteInput(StrictModel):
@@ -296,12 +305,18 @@ class PreferencesInput(StrictModel):
     revision: int = Field(ge=0)
     blocks: list[Block] = Field(max_length=20)
     lists: list[SavedList] = Field(default_factory=list, max_length=50)
+    employee_list_columns: list[Annotated[str, Field(min_length=1, max_length=255)]] | None = Field(
+        default=None, max_length=1000
+    )
 
     @model_validator(mode="after")
     def unique_ids(self) -> "PreferencesInput":
         for values in (self.blocks, self.lists):
             if len({item.id for item in values}) != len(values):
                 raise ValueError("Идентификаторы элементов должны быть уникальны")
+        columns = self.employee_list_columns
+        if columns is not None and len(set(columns)) != len(columns):
+            raise ValueError("Столбцы списка сотрудников не должны повторяться")
         if any(id < 1 for block in self.blocks for id in block.scope) or any(
             id < 1 for item in self.lists for id in item.scope
         ):

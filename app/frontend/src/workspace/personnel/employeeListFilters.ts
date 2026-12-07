@@ -15,6 +15,30 @@ export type EmployeeListField = {
   table?: string;
   columns?: PersonnelSourceColumn[];
 };
+export const RESIDENCE_COLUMN: EmployeeListField = {
+  id: 'residence',
+  label: 'Проживание',
+  kind: 'text',
+};
+
+export function employeeColumnOptions(fields: EmployeeListField[]): EmployeeListField[] {
+  return [
+    RESIDENCE_COLUMN,
+    ...fields.filter((field) => field.id !== 'residence' && field.id !== 'full_name'),
+  ];
+}
+
+export function employeeDisplayColumns(
+  fields: EmployeeListField[],
+  ids: readonly string[],
+): EmployeeListField[] {
+  const options = new Map(employeeColumnOptions(fields).map((field) => [field.id, field]));
+  return [...new Set(ids)].flatMap((id) => {
+    const field = options.get(id);
+    return field ? [field] : [];
+  });
+}
+
 const standardFields: EmployeeListField[] = [
   { id: 'residence_status', label: 'Статус проживания', kind: 'select' },
   { id: 'full_name', label: 'Сотрудник / ФИО', kind: 'text' },
@@ -32,7 +56,7 @@ export const sourceColumnFieldId = (column: PersonnelSourceColumn): string =>
 
 export function sourceInScope(
   source: Pick<Source, 'dormitory_id'>,
-  criteria: ListCriteria,
+  criteria: Pick<ListCriteria, 'dormitory' | 'scope'>,
 ): boolean {
   return (
     (criteria.dormitory == null || source.dormitory_id === criteria.dormitory) &&
@@ -41,7 +65,7 @@ export function sourceInScope(
 }
 export function employeeListFields(
   data: PersonnelData,
-  criteria: ListCriteria,
+  criteria: Pick<ListCriteria, 'dormitory' | 'scope'>,
 ): EmployeeListField[] {
   const sourceFields = new Map<string, EmployeeListField>();
   for (const column of data.source_columns ?? []) {

@@ -80,6 +80,7 @@ export type Preferences = {
   revision: number;
   blocks: Block[] | null;
   lists: SavedList[];
+  employee_list_columns?: string[] | null;
 };
 export type Plan = {
   id: string;
@@ -214,8 +215,15 @@ export type ArrivalPlanningData = Pick<
   PersonnelData,
   'today' | 'dormitories' | 'arrival_plans' | 'arrival_settings'
 > & { from: string; to: string };
+export type CardFieldConflict = {
+  field: keyof IdentityFields;
+  current: string | null;
+  options: { value: string; sources: string[] }[];
+  token: string;
+};
 export type EmployeeDetail = {
   employee_id: string;
+  card_field_conflicts?: CardFieldConflict[];
   events: {
     id: number;
     kind: string;
@@ -243,6 +251,7 @@ export type EmployeeProfileTarget =
   { employeeId: string; fullName?: never } | { employeeId?: never; fullName: string };
 export type EmployeeProfileContext = Pick<PersonnelData, 'dormitories'> & {
   arrival_settings?: Pick<ArrivalConfiguration, 'fields'>;
+  card_field_conflicts?: CardFieldConflict[];
 };
 export type EmployeeProfileData = EmployeeProfileContext & {
   employee: Employee;
@@ -403,6 +412,10 @@ export const personnelApi = {
     id: string,
     values: IdentityFields & { identity_status: 'pending' | 'confirmed' },
   ) => send(`/employees/${id}`, 'PATCH', values),
+  chooseCardField: (
+    id: string,
+    choice: { field: CardFieldConflict['field']; value: string | null; token: string },
+  ) => send(`/employees/${encodeURIComponent(id)}/card-field-choice`, 'POST', choice),
   addNote: (id: string, text: string) => send(`/employees/${id}/notes`, 'POST', { text }),
   createArrival: (values: ArrivalInput) => send<ArrivalPlan>('/arrivals', 'POST', values),
   addEmployeeToArrival: (
