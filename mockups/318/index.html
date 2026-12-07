@@ -1,0 +1,2017 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Макет #318 — архивные общежития отдельным блоком</title>
+    <style>
+      /* ==========================================================================
+         Макет #318. Статичная страница без сборки, без сети, без внешних шрифтов.
+         Токены, каркас кабинета, карточки и кнопки взяты из продукта:
+         app/frontend/src/index.css, Workspace.module.css, Dormitories.module.css.
+         Не относятся к продукту только обёртки кадров (.doc, .frame, .lab):
+         ими макет показывает четыре кадра одного экрана.
+         ========================================================================== */
+
+      /* --- Токены продукта (index.css) --- */
+      :root {
+        --cream-50: #fffdf9;
+        --cream-100: #fbf6ec;
+        --cream-200: #f4ebdc;
+        --cream-300: #e8dcc7;
+        --ink-900: #27313d;
+        --ink-700: #3f4c5c;
+        --ink-500: #4a5a6b;
+        --ink-300: #7b8794;
+        --mint-100: #dceee4;
+        --mint-200: #a9d6c1;
+        --mint-600: #2f7d62;
+        --mint-700: #26654f;
+        --peach-100: #fbe0d2;
+        --peach-200: #f5c0a4;
+        --butter-100: #fcefc7;
+        --butter-200: #f2d793;
+        --sky-100: #dce9f7;
+        --blue-600: #34679e;
+        --clay-700: #97431f;
+
+        --color-bg-page: var(--cream-50);
+        --color-bg-alt: var(--cream-100);
+        --color-bg-surface: #ffffff;
+        --color-bg-tint: var(--cream-200);
+        --color-border: var(--cream-200);
+        --color-border-strong: var(--cream-300);
+        --color-text: var(--ink-900);
+        --color-text-body: var(--ink-500);
+        --color-text-muted: #5c6a78;
+        --color-text-placeholder: var(--ink-300);
+        --color-text-subtle: #9ba3a9;
+        --color-accent: var(--mint-600);
+        --color-accent-hover: var(--mint-700);
+        --color-on-accent: #ffffff;
+        --color-danger: #9c3d24;
+        --color-focus: var(--blue-600);
+        --focus-outline-width: 1px;
+
+        --font-display: 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        --font-body: 'Nunito Sans', 'Nunito', 'Segoe UI', system-ui, sans-serif;
+        --font-mono: ui-monospace, 'Cascadia Code', 'Segoe UI Mono', monospace;
+
+        --text-xs: 0.8125rem;
+        --text-sm: 0.9375rem;
+        --text-h3: 1.125rem;
+
+        --radius-3xs: 8px;
+        --radius-4xs: 9px;
+        --radius-5xs: 10px;
+        --radius-sm: 12px;
+        --radius-md: 18px;
+        --radius-lg: 26px;
+        --radius-pill: 999px;
+
+        --control-h-md: 39px;
+        --control-px-md: 15px;
+
+        --shadow-sm: 0 1px 2px rgba(39, 49, 61, 0.05);
+        --shadow-md: 0 10px 24px -14px rgba(39, 49, 61, 0.22);
+        --shadow-lg: 0 26px 60px -30px rgba(39, 49, 61, 0.32);
+
+        --gap-12: 12px;
+        --gap-16: 16px;
+        --space-4: 1rem;
+        --space-6: 1.5rem;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+      html {
+        background: #efe9dd;
+      }
+      body {
+        margin: 0;
+        background: var(--color-bg-surface);
+        color: var(--color-text);
+        font-family: var(--font-body);
+        font-size: 15px;
+        line-height: 1.55;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      input,
+      textarea,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1,
+      h2,
+      h3 {
+        font-family: var(--font-display);
+      }
+      a {
+        color: inherit;
+      }
+      :focus-visible {
+        outline: var(--focus-outline-width) solid var(--blue-600);
+        outline-offset: 3px;
+      }
+      .icon {
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      /* --- Каркас кабинета (Workspace.module.css) --- */
+      .screen {
+        display: grid;
+        grid-template-columns: 248px minmax(0, 1fr);
+        background: var(--color-bg-surface);
+      }
+      .sidebar {
+        display: flex;
+        flex-direction: column;
+        padding: 26px 18px 20px;
+        background: var(--color-bg-alt);
+        border-right: 1px solid var(--color-border);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        width: fit-content;
+        padding: 0 12px;
+        text-decoration: none;
+      }
+      .brand-mark {
+        width: 40px;
+        height: 40px;
+        flex: none;
+      }
+      .brand-name {
+        font: 900 24px/1.15 var(--font-display);
+        letter-spacing: -0.6px;
+      }
+      .nav-label {
+        margin: 30px 12px 10px;
+        color: var(--color-text-muted);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+      }
+      .nav-list {
+        display: grid;
+        gap: 2px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .nav-link {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        width: 100%;
+        min-height: 44px;
+        padding: 8px 13px;
+        border: 1px solid transparent;
+        border-radius: 12px;
+        color: var(--color-text-body);
+        font-size: 14px;
+        text-align: left;
+        text-decoration: none;
+      }
+      .nav-link[aria-current='page'] {
+        background: var(--color-bg-surface);
+        border-color: var(--color-border);
+        box-shadow: var(--shadow-sm);
+        color: var(--color-text);
+        font-weight: 800;
+      }
+      .nav-link[aria-current='page'] .icon {
+        color: var(--mint-700);
+      }
+      .sidebar-bottom {
+        margin-top: auto;
+        padding-top: 20px;
+      }
+      .sidebar-tariff {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 12px 14px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--color-bg-surface);
+        font-size: 13px;
+        line-height: 1.4;
+      }
+      .sidebar-tariff-overline {
+        color: var(--color-text-muted);
+        font: 700 11px/1.2 var(--font-body);
+      }
+      .sidebar-tariff-name {
+        font: 900 16px/1.2 var(--font-display);
+      }
+      .sidebar-tariff-term {
+        color: var(--color-text-muted);
+        font-size: 11px;
+      }
+      .sidebar-tariff-link {
+        margin-top: 6px;
+        color: var(--mint-700);
+        font-size: 12px;
+        font-weight: 700;
+        text-decoration: none;
+      }
+      .account-nav {
+        margin-top: 16px;
+        padding-top: 10px;
+        border-top: 1px solid var(--color-border-strong);
+      }
+      .account {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 4px;
+        padding: 10px 10px 2px;
+        border-top: 1px solid var(--color-border);
+        line-height: 1.3;
+      }
+      .account-avatar {
+        display: grid;
+        place-items: center;
+        width: 34px;
+        height: 34px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--mint-100);
+        color: var(--mint-700);
+        font: 900 13px var(--font-display);
+      }
+      .account-info {
+        flex: 1;
+        min-width: 0;
+      }
+      .account-name {
+        font-size: 13px;
+        font-weight: 700;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .account-email {
+        color: var(--color-text-muted);
+        font-size: 11px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .logout {
+        display: grid;
+        place-items: center;
+        padding: 5px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--color-text-muted);
+        cursor: pointer;
+      }
+      .workspace {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        height: 76px;
+        flex: none;
+        padding: 0 40px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg-page);
+      }
+      .menu-toggle {
+        display: none;
+        padding: 9px;
+        border: 1px solid var(--color-border);
+        border-radius: 10px;
+        background: var(--color-bg-surface);
+        cursor: pointer;
+      }
+      .breadcrumbs {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        color: var(--color-text-muted);
+        font-size: 13px;
+      }
+      .breadcrumbs .icon {
+        width: 14px;
+        height: 14px;
+        color: var(--color-text-subtle);
+      }
+      .breadcrumbs strong {
+        color: var(--color-text);
+        font-weight: 700;
+      }
+      main {
+        width: 100%;
+        min-width: 0;
+        padding: 36px 40px 48px;
+      }
+
+      /* --- Страница (index.css) --- */
+      .page-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        margin-bottom: 28px;
+      }
+      .eyebrow {
+        margin-bottom: 6px;
+        color: var(--color-text-muted);
+        font-size: 12px;
+      }
+      h1 {
+        font-size: clamp(23px, 2.2vw, 30px);
+        font-weight: 800;
+        letter-spacing: -0.6px;
+        line-height: 1.25;
+      }
+      .subtitle {
+        margin-top: 7px;
+        color: var(--color-text-body);
+        font-size: 14px;
+      }
+
+      /* --- Кнопки (index.css) --- */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        min-height: 48px;
+        padding: 0.75rem 1.5rem;
+        flex: none;
+        border: 2px solid transparent;
+        border-radius: var(--radius-pill);
+        background: none;
+        font-family: var(--font-display);
+        font-size: var(--text-sm);
+        font-weight: 800;
+        white-space: nowrap;
+        text-decoration: none;
+        cursor: pointer;
+        transition:
+          background-color 180ms ease,
+          color 180ms ease,
+          border-color 180ms ease,
+          box-shadow 180ms ease;
+      }
+      .btn--primary {
+        background: var(--color-accent);
+        color: var(--color-on-accent);
+        box-shadow: var(--shadow-md);
+      }
+      .btn--primary:hover {
+        background: var(--color-accent-hover);
+      }
+      .btn--outline {
+        border-color: var(--color-border-strong);
+        background: transparent;
+        color: var(--color-text);
+      }
+      .btn--outline:hover {
+        border-color: var(--ink-900);
+        background: var(--color-bg-surface);
+      }
+      .btn--ghost {
+        border-color: var(--color-border-strong);
+        background: var(--color-bg-surface);
+        color: var(--color-text);
+      }
+      .btn--ghost:hover {
+        border-color: var(--ink-900);
+        background: var(--color-bg-alt);
+      }
+      .btn--compact {
+        min-height: var(--control-h-md);
+        padding: 8px var(--control-px-md);
+        border-radius: var(--radius-4xs);
+        font-size: var(--text-xs);
+        line-height: 1.25;
+      }
+
+      /* --- Сетка общежитий (Dormitories.module.css) --- */
+      .page {
+        min-width: 0;
+      }
+      .page .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
+        gap: 20px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .page .grid > li {
+        min-width: 0;
+      }
+      .dormitoryItem {
+        display: flex;
+        flex-direction: column;
+      }
+      .page .dormitoryCard {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 16px;
+        height: 100%;
+        min-height: 142px;
+        padding: 24px;
+        border: 1px solid var(--color-border);
+        border-radius: 18px;
+        background: var(--cream-100);
+        color: var(--ink-900);
+        text-decoration: none;
+        transition:
+          border-color 150ms ease,
+          box-shadow 150ms ease;
+      }
+      .page .dormitoryCard[data-archived='true'] {
+        background: var(--cream-50);
+        opacity: 0.65;
+      }
+      .page .dormitoryCard:hover {
+        border-color: var(--mint-200);
+        box-shadow: var(--shadow-sm);
+      }
+      .cardLink {
+        display: flex;
+        flex: 1;
+        align-items: flex-start;
+        gap: 16px;
+        min-width: 0;
+        color: inherit;
+        text-decoration: none;
+      }
+      .page .cardIcon {
+        display: grid;
+        place-items: center;
+        width: 42px;
+        height: 42px;
+        flex: none;
+        border-radius: 13px;
+        background: var(--mint-100);
+        color: var(--mint-700);
+      }
+      .page .cardCopy {
+        display: grid;
+        gap: 7px;
+        flex: 1;
+        min-width: 0;
+        padding-top: 1px;
+      }
+      .page .clientName {
+        font: 800 18px/1.35 var(--font-display);
+        overflow-wrap: anywhere;
+      }
+      .page .dormitoryName {
+        color: var(--color-text-body);
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      .archiveBadge {
+        display: inline-block;
+        width: fit-content;
+        padding: 3px 8px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: 6px;
+        background: var(--cream-100);
+        color: var(--color-text-body);
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .page .cardArrow {
+        align-self: center;
+        color: var(--color-text-muted);
+      }
+      .page .cardArrow .icon {
+        width: 16px;
+        height: 16px;
+      }
+      .dormitoryActions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .dormitoryCard .dormitoryActions {
+        margin-top: 0;
+        padding-top: 12px;
+        border-top: 1px solid var(--color-border);
+      }
+      .dormitoryActions button {
+        padding: 7px 11px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: 8px;
+        background: var(--color-bg-surface);
+        color: var(--color-text-body);
+        font-family: var(--font-body);
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .dormitoryActions button:hover {
+        border-color: var(--mint-600);
+        color: var(--mint-700);
+      }
+
+      /* --- Статусы страницы --- */
+      .page .status {
+        margin-top: 24px;
+        color: var(--color-text-muted);
+        font-size: 14px;
+      }
+      .page .success {
+        margin-bottom: 20px;
+        padding: 12px 16px;
+        border: 1px solid var(--mint-200);
+        border-radius: 12px;
+        background: var(--mint-100);
+        color: var(--mint-700);
+        font-size: 13px;
+      }
+      .page .error {
+        margin-top: 20px;
+        padding: 16px;
+        border-radius: 12px;
+        background: var(--peach-100);
+        color: var(--color-danger);
+        font-size: 14px;
+      }
+      .page .retryButton {
+        margin-top: 10px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        font-weight: 700;
+        text-decoration: underline;
+        cursor: pointer;
+      }
+      .empty-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        min-height: 260px;
+        padding: 32px 24px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-page);
+        text-align: center;
+      }
+      .empty-state-icon {
+        display: grid;
+        place-items: center;
+        width: 48px;
+        height: 48px;
+        margin-bottom: 6px;
+        border-radius: 14px;
+        background: var(--mint-100);
+        color: var(--mint-700);
+      }
+      .empty-state h2 {
+        font-size: 18px;
+      }
+      .empty-state p {
+        color: var(--color-text-muted);
+        font-size: 13px;
+      }
+
+      /* --- Шаблоны отчётов (Dormitories.module.css) --- */
+      .templateSection {
+        margin-top: 32px;
+        padding: 20px;
+        border: 1px solid var(--color-border);
+        border-radius: 16px;
+        background: var(--cream-50);
+      }
+      .templateSection h2 {
+        margin-bottom: 6px;
+        font-size: 18px;
+      }
+      .templateSection p {
+        color: var(--color-text-muted);
+        font-size: 12px;
+      }
+      .templateList {
+        display: grid;
+        gap: 8px;
+        margin: 15px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      .templateList li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 12px;
+        border: 1px solid var(--color-border);
+        border-radius: 10px;
+        background: var(--color-bg-surface);
+      }
+      .templateList strong {
+        font-size: 13px;
+      }
+      .templateList span {
+        color: var(--color-text-muted);
+        font-size: 12px;
+      }
+      .templateList .templateOpen {
+        flex: 1;
+        min-width: 0;
+        padding: 7px 4px;
+        border: 0;
+        background: transparent;
+        color: var(--color-text);
+        font-family: var(--font-body);
+        text-align: left;
+        cursor: pointer;
+      }
+      .templateList .templateOpen:hover strong {
+        color: var(--mint-700);
+      }
+
+      /* ==========================================================================
+         НОВОЕ (#318). Архивные общежития отдельным блоком под основной сеткой.
+         Блок — нативный <details>, свёрнутый по умолчанию. Строка <summary>
+         отделена от сетки тонкой линией и не выглядит ещё одной карточкой:
+         приглушённая подпись и шеврон, без рамки, фона и тени.
+         ========================================================================== */
+      .archive {
+        margin-top: 30px;
+        border-top: 1px solid var(--color-border-strong);
+      }
+      .archive > summary {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 58px;
+        padding: 0 4px;
+        color: var(--color-text);
+        font: 800 15px/1.35 var(--font-display);
+        cursor: pointer;
+        list-style: none;
+      }
+      .archive > summary::-webkit-details-marker {
+        display: none;
+      }
+      .archive > summary::marker {
+        content: '';
+      }
+      .archive > summary .icon {
+        width: 16px;
+        height: 16px;
+        color: var(--color-text-muted);
+        transition:
+          transform 160ms ease,
+          color 160ms ease;
+      }
+      .archive > summary:hover,
+      .archive > summary:hover .icon {
+        color: var(--mint-700);
+      }
+      .archive > summary:focus-visible {
+        border-radius: var(--radius-4xs);
+        outline: var(--focus-outline-width) solid var(--blue-600);
+        outline-offset: 2px;
+      }
+      .archive[open] > summary,
+      .archive[open] > summary .icon {
+        color: var(--mint-700);
+      }
+      .archive[open] > summary .icon {
+        transform: rotate(90deg);
+      }
+      .archiveBody {
+        padding: 4px 0 6px;
+      }
+      /* Состояние «активных нет, все в архиве»: строка на месте сетки.
+         Это не пустое состояние — архив ниже раскрыт по умолчанию. */
+      .archiveZero {
+        margin: 0;
+        color: var(--color-text-body);
+        font-size: 15px;
+        line-height: 1.5;
+      }
+
+      /* --- Диалог (index.css) --- */
+      .modal__panel {
+        width: min(30rem, 100%);
+        padding: var(--space-6);
+        border-radius: var(--radius-lg);
+        background: var(--color-bg-surface);
+        box-shadow: var(--shadow-lg);
+      }
+      .modal__head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: var(--space-4);
+        margin-bottom: var(--space-4);
+      }
+      .modal__title {
+        font-size: var(--text-h3);
+      }
+      .modal__close {
+        width: 2.25rem;
+        height: 2.25rem;
+        flex: none;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-pill);
+        background: var(--color-bg-alt);
+        color: var(--color-text);
+        font-size: var(--text-body);
+        line-height: 1;
+        cursor: pointer;
+      }
+      .modal__body {
+        display: grid;
+        gap: var(--space-4);
+      }
+      .modal__body p {
+        color: var(--color-text-body);
+        font-size: 14px;
+        line-height: 1.55;
+      }
+      .dialog-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 10px;
+      }
+
+      /* ==========================================================================
+         Обёртки макета: кадры, подписи, лаборатория состояний.
+         В продукт не переносятся.
+         ========================================================================== */
+      .doc {
+        max-width: 1440px;
+        margin: 0 auto;
+        background: var(--color-bg-surface);
+      }
+      .frame {
+        margin: 0;
+      }
+      .frame + .frame {
+        border-top: 1px solid var(--cream-300);
+      }
+      .frame__caption {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 6px 14px;
+        padding: 14px 40px;
+        border-bottom: 1px solid var(--cream-300);
+        background: var(--cream-200);
+      }
+      .frame__num {
+        color: var(--ink-300);
+        font: 800 11px/1.4 var(--font-display);
+        letter-spacing: 0.08em;
+      }
+      .frame__caption strong {
+        font: 800 14px/1.4 var(--font-display);
+      }
+      .frame__caption span {
+        color: var(--color-text-muted);
+        font-size: 12px;
+      }
+      .lab {
+        padding: 32px 40px 40px;
+      }
+      .lab__grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+        gap: 28px;
+        align-items: start;
+      }
+      .lab__block {
+        display: grid;
+        gap: 14px;
+        align-content: start;
+      }
+      .lab__label {
+        display: inline-block;
+        justify-self: start;
+        padding: 3px 8px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: 6px;
+        background: var(--color-bg-alt);
+        color: var(--color-text-muted);
+        font-size: 11px;
+        font-weight: 700;
+      }
+      .lab__dialog {
+        display: grid;
+        justify-items: center;
+        padding: 36px 24px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-page);
+      }
+      .lab__dialog .modal__panel {
+        width: min(30rem, 100%);
+      }
+
+      /* --- Брейкпоинты продукта --- */
+      @media (max-width: 1100px) {
+        .screen {
+          grid-template-columns: 220px minmax(0, 1fr);
+        }
+        .sidebar {
+          padding-inline: 12px;
+        }
+        .brand-name {
+          font-size: 22px;
+        }
+        .topbar {
+          padding-inline: 28px;
+        }
+        main {
+          padding: 28px;
+        }
+      }
+      @media (max-width: 760px) {
+        .screen {
+          display: block;
+        }
+        .sidebar {
+          display: none;
+        }
+        .topbar {
+          height: 68px;
+          padding-inline: 20px;
+          gap: 12px;
+        }
+        .menu-toggle {
+          display: grid;
+        }
+        .breadcrumbs {
+          margin-right: auto;
+          gap: 8px;
+        }
+        .breadcrumbs .breadcrumbs__section {
+          display: none;
+        }
+        .breadcrumbs .icon {
+          display: none;
+        }
+        main {
+          padding: 26px 20px 36px;
+        }
+        .page-head {
+          align-items: flex-start;
+          flex-wrap: wrap;
+          gap: 14px;
+          margin-bottom: 23px;
+        }
+        h1 {
+          font-size: 25px;
+        }
+        .subtitle {
+          font-size: 13px;
+        }
+        .page .grid {
+          gap: 16px;
+        }
+        .page .dormitoryCard {
+          min-height: 128px;
+          padding: 20px;
+        }
+        .page .clientName {
+          font-size: 17px;
+        }
+        .archive > summary {
+          min-height: 54px;
+        }
+        .frame__caption {
+          padding: 12px 20px;
+        }
+        .lab {
+          padding: 24px 20px 32px;
+        }
+      }
+      @media (max-width: 560px) {
+        .page-head > .btn {
+          width: 100%;
+        }
+        .templateSection {
+          margin-top: 24px;
+          padding: 18px;
+        }
+        .dialog-actions > * {
+          flex: 1;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .archive > summary .icon,
+        .page .dormitoryCard,
+        .btn {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="doc">
+      <!-- ================= КАДР 01: основная сетка и свёрнутый архив ================= -->
+      <figure class="frame">
+        <figcaption class="frame__caption">
+          <b class="frame__num">01</b>
+          <strong>Основная сетка и свёрнутый архив</strong>
+          <span>Три активных общежития, под ними одна строка архива. Шаблоны отчётов остаются ниже.</span>
+        </figcaption>
+        <div class="screen">
+          <aside class="sidebar" aria-label="Боковая панель">
+            <a class="brand" href="#" aria-label="Домовой — главная">
+              <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+                <rect width="40" height="40" rx="12" fill="#DCEEE4" />
+                <g fill="none" stroke="#27313D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                </g>
+              </svg>
+              <span class="brand-name">Домовой</span>
+            </a>
+            <nav aria-label="Основные разделы">
+              <p class="nav-label">Рабочее пространство</p>
+              <ul class="nav-list">
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="3" y="3" width="8" height="8" rx="2" />
+                      <rect x="13" y="3" width="8" height="5" rx="2" />
+                      <rect x="13" y="10" width="8" height="11" rx="2" />
+                      <rect x="3" y="13" width="8" height="8" rx="2" />
+                    </svg>
+                    Обзор
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#" aria-current="page">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                    </svg>
+                    Общежития
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M6 3h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+                      <path d="M14 3v5h5M9 13h6M9 17h6" />
+                    </svg>
+                    Документы
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                    </svg>
+                    Персонал
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 3v18h18" />
+                      <rect x="6" y="12" width="3.2" height="6" rx="1" />
+                      <rect x="11" y="8" width="3.2" height="10" rx="1" />
+                      <rect x="16" y="14" width="3.2" height="4" rx="1" />
+                    </svg>
+                    Статистика
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M12 11v6M12 7h.01" />
+                    </svg>
+                    Магазин улучшений
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                    </svg>
+                    Уведомления
+                  </a>
+                </li>
+              </ul>
+            </nav>
+            <div class="sidebar-bottom">
+              <div class="sidebar-tariff">
+                <span class="sidebar-tariff-overline">Тариф</span>
+                <span class="sidebar-tariff-name">Расширенный</span>
+                <span class="sidebar-tariff-term">Оплачен до 12.03.2027</span>
+                <a class="sidebar-tariff-link" href="#">Продлить</a>
+              </div>
+              <nav class="account-nav" aria-label="Учётная запись">
+                <ul class="nav-list">
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h3a1 1 0 0 1 1 1v11M2 21h20" />
+                        <path d="M8 7h1M8 11h1M8 15h1M12 7h1M12 11h1M12 15h1" />
+                      </svg>
+                      Организация
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                      </svg>
+                      Сотрудники
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="8" r="4" />
+                        <path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2" />
+                      </svg>
+                      Личные данные
+                    </a>
+                  </li>
+                </ul>
+              </nav>
+              <div class="account">
+                <span class="account-avatar" aria-hidden="true">АК</span>
+                <div class="account-info">
+                  <p class="account-name">Анна Кузнецова</p>
+                  <p class="account-email">a.kuznetsova@trubny-zavod.ru</p>
+                </div>
+                <button class="logout" type="button" aria-label="Выйти" title="Выйти">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          <div class="workspace">
+            <header class="topbar">
+              <button class="menu-toggle" type="button" aria-label="Открыть меню">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+              </button>
+              <div class="breadcrumbs">
+                <span class="breadcrumbs__section">Рабочее пространство</span>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                <strong>Общежития</strong>
+              </div>
+            </header>
+
+            <main>
+              <section class="page" data-testid="dormitories-page" aria-labelledby="dormitories-title-01">
+                <div class="page-head">
+                  <div>
+                    <p class="eyebrow">Рабочее пространство</p>
+                    <h1 id="dormitories-title-01">Общежития</h1>
+                    <p class="subtitle">Список общежитий</p>
+                  </div>
+                  <button class="btn btn--primary" type="button" data-testid="create-dormitory-button">
+                    <span aria-hidden="true">＋</span>Создать общежитие
+                  </button>
+                </div>
+
+                <ul class="grid" aria-label="Список общежитий">
+                  <li class="dormitoryItem" data-testid="dormitory-item-31">
+                    <div class="dormitoryCard" data-testid="dormitory-card-31" data-archived="false">
+                      <a class="cardLink" href="#">
+                        <span class="cardIcon">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                          </svg>
+                        </span>
+                        <div class="cardCopy">
+                          <h2 class="clientName">ООО «Северный трубный завод»</h2>
+                          <p class="dormitoryName">Общежитие №1 · ул. Заводская, 12</p>
+                        </div>
+                        <span class="cardArrow">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                        </span>
+                      </a>
+                      <div class="dormitoryActions" aria-label="Действия: Общежитие №1">
+                        <button type="button">Редактировать</button>
+                        <button type="button">В архив</button>
+                      </div>
+                    </div>
+                  </li>
+                  <li class="dormitoryItem" data-testid="dormitory-item-32">
+                    <div class="dormitoryCard" data-testid="dormitory-card-32" data-archived="false">
+                      <a class="cardLink" href="#">
+                        <span class="cardIcon">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                          </svg>
+                        </span>
+                        <div class="cardCopy">
+                          <h2 class="clientName">ООО «Северный трубный завод»</h2>
+                          <p class="dormitoryName">Общежитие №2 · ул. Заводская, 14</p>
+                        </div>
+                        <span class="cardArrow">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                        </span>
+                      </a>
+                      <div class="dormitoryActions" aria-label="Действия: Общежитие №2">
+                        <button type="button">Редактировать</button>
+                        <button type="button">В архив</button>
+                      </div>
+                    </div>
+                  </li>
+                  <li class="dormitoryItem" data-testid="dormitory-item-33">
+                    <div class="dormitoryCard" data-testid="dormitory-card-33" data-archived="false">
+                      <a class="cardLink" href="#">
+                        <span class="cardIcon">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                          </svg>
+                        </span>
+                        <div class="cardCopy">
+                          <h2 class="clientName">АО «Волга-Строй»</h2>
+                          <p class="dormitoryName">Общежитие «Металлург» · ул. Победы, 3</p>
+                        </div>
+                        <span class="cardArrow">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                        </span>
+                      </a>
+                      <div class="dormitoryActions" aria-label="Действия: Общежитие «Металлург»">
+                        <button type="button">Редактировать</button>
+                        <button type="button">В архив</button>
+                      </div>
+                    </div>
+                  </li>
+                </ul>
+
+                <details class="archive" data-testid="dormitory-archive-section">
+                  <summary data-testid="dormitory-archive-summary">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>Архивные общежития (4)
+                  </summary>
+                  <div class="archiveBody">
+                    <ul class="grid" aria-label="Архивные общежития">
+                      <li class="dormitoryItem" data-testid="dormitory-item-34">
+                        <div class="dormitoryCard" data-testid="dormitory-card-34" data-archived="true">
+                          <a class="cardLink" href="#">
+                            <span class="cardIcon">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                              </svg>
+                            </span>
+                            <div class="cardCopy">
+                              <h2 class="clientName">ООО «Стройтехмонтаж»</h2>
+                              <p class="dormitoryName">Общежитие №3 · ул. Кузнечная, 8</p>
+                              <span class="archiveBadge">Архив</span>
+                            </div>
+                            <span class="cardArrow">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                            </span>
+                          </a>
+                          <div class="dormitoryActions" aria-label="Действия: Общежитие №3">
+                            <button type="button">Редактировать</button>
+                            <button type="button">Восстановить</button>
+                          </div>
+                        </div>
+                      </li>
+                      <li class="dormitoryItem" data-testid="dormitory-item-35">
+                        <div class="dormitoryCard" data-testid="dormitory-card-35" data-archived="true">
+                          <a class="cardLink" href="#">
+                            <span class="cardIcon">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                              </svg>
+                            </span>
+                            <div class="cardCopy">
+                              <h2 class="clientName">ООО «Стройтехмонтаж»</h2>
+                              <p class="dormitoryName">Общежитие №4 · ул. Кузнечная, 10</p>
+                              <span class="archiveBadge">Архив</span>
+                            </div>
+                            <span class="cardArrow">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                            </span>
+                          </a>
+                          <div class="dormitoryActions" aria-label="Действия: Общежитие №4">
+                            <button type="button">Редактировать</button>
+                            <button type="button">Восстановить</button>
+                          </div>
+                        </div>
+                      </li>
+                      <li class="dormitoryItem" data-testid="dormitory-item-36">
+                        <div class="dormitoryCard" data-testid="dormitory-card-36" data-archived="true">
+                          <a class="cardLink" href="#">
+                            <span class="cardIcon">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                              </svg>
+                            </span>
+                            <div class="cardCopy">
+                              <h2 class="clientName">АО «Волга-Строй»</h2>
+                              <p class="dormitoryName">Общежитие «Восход» · пр. Мира, 45</p>
+                              <span class="archiveBadge">Архив</span>
+                            </div>
+                            <span class="cardArrow">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                            </span>
+                          </a>
+                          <div class="dormitoryActions" aria-label="Действия: Общежитие «Восход»">
+                            <button type="button">Редактировать</button>
+                            <button type="button">Восстановить</button>
+                          </div>
+                        </div>
+                      </li>
+                      <li class="dormitoryItem" data-testid="dormitory-item-37">
+                        <div class="dormitoryCard" data-testid="dormitory-card-37" data-archived="true">
+                          <a class="cardLink" href="#">
+                            <span class="cardIcon">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                              </svg>
+                            </span>
+                            <div class="cardCopy">
+                              <h2 class="clientName">ООО «Спецпром»</h2>
+                              <p class="dormitoryName">Общежитие №7 · ул. Трудовая, 2</p>
+                              <span class="archiveBadge">Архив</span>
+                            </div>
+                            <span class="cardArrow">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                            </span>
+                          </a>
+                          <div class="dormitoryActions" aria-label="Действия: Общежитие №7">
+                            <button type="button">Редактировать</button>
+                            <button type="button">Восстановить</button>
+                          </div>
+                        </div>
+                      </li>
+                    </ul>
+                  </div>
+                </details>
+
+                <section class="templateSection" aria-label="Шаблоны отчётов">
+                  <h2>Шаблоны отчётов</h2>
+                  <p>Сохраните шаблон из общего отчёта, затем выберите его при создании общежития.</p>
+                  <ul class="templateList">
+                    <li>
+                      <button class="templateOpen" type="button">
+                        <strong>Табель за месяц</strong> <span>· 12 строк</span>
+                      </button>
+                      <button class="btn btn--ghost btn--compact" type="button">Удалить</button>
+                    </li>
+                    <li>
+                      <button class="templateOpen" type="button">
+                        <strong>Отчёт по проживанию</strong> <span>· 8 строк</span>
+                      </button>
+                      <button class="btn btn--ghost btn--compact" type="button">Удалить</button>
+                    </li>
+                  </ul>
+                </section>
+              </section>
+            </main>
+          </div>
+        </div>
+      </figure>
+
+      <!-- ================= КАДР 02: архив раскрыт ================= -->
+      <figure class="frame">
+        <figcaption class="frame__caption">
+          <b class="frame__num">02</b>
+          <strong>Архив раскрыт</strong>
+          <span>Повторное нажатие на строку разворачивает те же карточки: приглушённые, с «Восстановить».</span>
+        </figcaption>
+        <div class="screen">
+          <aside class="sidebar" aria-label="Боковая панель">
+            <a class="brand" href="#" aria-label="Домовой — главная">
+              <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+                <rect width="40" height="40" rx="12" fill="#DCEEE4" />
+                <g fill="none" stroke="#27313D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                </g>
+              </svg>
+              <span class="brand-name">Домовой</span>
+            </a>
+            <nav aria-label="Основные разделы">
+              <p class="nav-label">Рабочее пространство</p>
+              <ul class="nav-list">
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="3" y="3" width="8" height="8" rx="2" />
+                      <rect x="13" y="3" width="8" height="5" rx="2" />
+                      <rect x="13" y="10" width="8" height="11" rx="2" />
+                      <rect x="3" y="13" width="8" height="8" rx="2" />
+                    </svg>
+                    Обзор
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#" aria-current="page">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                    </svg>
+                    Общежития
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M6 3h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+                      <path d="M14 3v5h5M9 13h6M9 17h6" />
+                    </svg>
+                    Документы
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                    </svg>
+                    Персонал
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 3v18h18" />
+                      <rect x="6" y="12" width="3.2" height="6" rx="1" />
+                      <rect x="11" y="8" width="3.2" height="10" rx="1" />
+                      <rect x="16" y="14" width="3.2" height="4" rx="1" />
+                    </svg>
+                    Статистика
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M12 11v6M12 7h.01" />
+                    </svg>
+                    Магазин улучшений
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                    </svg>
+                    Уведомления
+                  </a>
+                </li>
+              </ul>
+            </nav>
+            <div class="sidebar-bottom">
+              <div class="sidebar-tariff">
+                <span class="sidebar-tariff-overline">Тариф</span>
+                <span class="sidebar-tariff-name">Расширенный</span>
+                <span class="sidebar-tariff-term">Оплачен до 12.03.2027</span>
+                <a class="sidebar-tariff-link" href="#">Продлить</a>
+              </div>
+              <nav class="account-nav" aria-label="Учётная запись">
+                <ul class="nav-list">
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h3a1 1 0 0 1 1 1v11M2 21h20" />
+                        <path d="M8 7h1M8 11h1M8 15h1M12 7h1M12 11h1M12 15h1" />
+                      </svg>
+                      Организация
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                      </svg>
+                      Сотрудники
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="8" r="4" />
+                        <path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2" />
+                      </svg>
+                      Личные данные
+                    </a>
+                  </li>
+                </ul>
+              </nav>
+              <div class="account">
+                <span class="account-avatar" aria-hidden="true">АК</span>
+                <div class="account-info">
+                  <p class="account-name">Анна Кузнецова</p>
+                  <p class="account-email">a.kuznetsova@trubny-zavod.ru</p>
+                </div>
+                <button class="logout" type="button" aria-label="Выйти" title="Выйти">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          <div class="workspace">
+            <header class="topbar">
+              <button class="menu-toggle" type="button" aria-label="Открыть меню">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+              </button>
+              <div class="breadcrumbs">
+                <span class="breadcrumbs__section">Рабочее пространство</span>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                <strong>Общежития</strong>
+              </div>
+            </header>
+
+            <main>
+              <section class="page" aria-labelledby="dormitories-title-02">
+                <div class="page-head">
+                  <div>
+                    <p class="eyebrow">Рабочее пространство</p>
+                    <h1 id="dormitories-title-02">Общежития</h1>
+                    <p class="subtitle">Список общежитий</p>
+                  </div>
+                  <button class="btn btn--primary" type="button">
+                    <span aria-hidden="true">＋</span>Создать общежитие
+                  </button>
+                </div>
+
+                <ul class="grid" aria-label="Список общежитий">
+                  <li class="dormitoryItem">
+                    <div class="dormitoryCard" data-archived="false">
+                      <a class="cardLink" href="#">
+                        <span class="cardIcon">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                          </svg>
+                        </span>
+                        <div class="cardCopy">
+                          <h2 class="clientName">ООО «Северный трубный завод»</h2>
+                          <p class="dormitoryName">Общежитие №1 · ул. Заводская, 12</p>
+                        </div>
+                        <span class="cardArrow">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                        </span>
+                      </a>
+                      <div class="dormitoryActions" aria-label="Действия: Общежитие №1">
+                        <button type="button">Редактировать</button>
+                        <button type="button">В архив</button>
+                      </div>
+                    </div>
+                  </li>
+                  <li class="dormitoryItem">
+                    <div class="dormitoryCard" data-archived="false">
+                      <a class="cardLink" href="#">
+                        <span class="cardIcon">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                          </svg>
+                        </span>
+                        <div class="cardCopy">
+                          <h2 class="clientName">ООО «Северный трубный завод»</h2>
+                          <p class="dormitoryName">Общежитие №2 · ул. Заводская, 14</p>
+                        </div>
+                        <span class="cardArrow">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                        </span>
+                      </a>
+                      <div class="dormitoryActions" aria-label="Действия: Общежитие №2">
+                        <button type="button">Редактировать</button>
+                        <button type="button">В архив</button>
+                      </div>
+                    </div>
+                  </li>
+                  <li class="dormitoryItem">
+                    <div class="dormitoryCard" data-archived="false">
+                      <a class="cardLink" href="#">
+                        <span class="cardIcon">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                          </svg>
+                        </span>
+                        <div class="cardCopy">
+                          <h2 class="clientName">АО «Волга-Строй»</h2>
+                          <p class="dormitoryName">Общежитие «Металлург» · ул. Победы, 3</p>
+                        </div>
+                        <span class="cardArrow">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                        </span>
+                      </a>
+                      <div class="dormitoryActions" aria-label="Действия: Общежитие «Металлург»">
+                        <button type="button">Редактировать</button>
+                        <button type="button">В архив</button>
+                      </div>
+                    </div>
+                  </li>
+                </ul>
+
+                <details class="archive" open data-testid="dormitory-archive-section">
+                  <summary data-testid="dormitory-archive-summary">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>Архивные общежития (4)
+                  </summary>
+                  <div class="archiveBody">
+                    <ul class="grid" aria-label="Архивные общежития">
+                      <li class="dormitoryItem">
+                        <div class="dormitoryCard" data-archived="true">
+                          <a class="cardLink" href="#">
+                            <span class="cardIcon">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                              </svg>
+                            </span>
+                            <div class="cardCopy">
+                              <h2 class="clientName">ООО «Стройтехмонтаж»</h2>
+                              <p class="dormitoryName">Общежитие №3 · ул. Кузнечная, 8</p>
+                              <span class="archiveBadge">Архив</span>
+                            </div>
+                            <span class="cardArrow">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                            </span>
+                          </a>
+                          <div class="dormitoryActions" aria-label="Действия: Общежитие №3">
+                            <button type="button">Редактировать</button>
+                            <button type="button">Восстановить</button>
+                          </div>
+                        </div>
+                      </li>
+                      <li class="dormitoryItem">
+                        <div class="dormitoryCard" data-archived="true">
+                          <a class="cardLink" href="#">
+                            <span class="cardIcon">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                              </svg>
+                            </span>
+                            <div class="cardCopy">
+                              <h2 class="clientName">ООО «Стройтехмонтаж»</h2>
+                              <p class="dormitoryName">Общежитие №4 · ул. Кузнечная, 10</p>
+                              <span class="archiveBadge">Архив</span>
+                            </div>
+                            <span class="cardArrow">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                            </span>
+                          </a>
+                          <div class="dormitoryActions" aria-label="Действия: Общежитие №4">
+                            <button type="button">Редактировать</button>
+                            <button type="button">Восстановить</button>
+                          </div>
+                        </div>
+                      </li>
+                      <li class="dormitoryItem">
+                        <div class="dormitoryCard" data-archived="true">
+                          <a class="cardLink" href="#">
+                            <span class="cardIcon">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                              </svg>
+                            </span>
+                            <div class="cardCopy">
+                              <h2 class="clientName">АО «Волга-Строй»</h2>
+                              <p class="dormitoryName">Общежитие «Восход» · пр. Мира, 45</p>
+                              <span class="archiveBadge">Архив</span>
+                            </div>
+                            <span class="cardArrow">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                            </span>
+                          </a>
+                          <div class="dormitoryActions" aria-label="Действия: Общежитие «Восход»">
+                            <button type="button">Редактировать</button>
+                            <button type="button">Восстановить</button>
+                          </div>
+                        </div>
+                      </li>
+                      <li class="dormitoryItem">
+                        <div class="dormitoryCard" data-archived="true">
+                          <a class="cardLink" href="#">
+                            <span class="cardIcon">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                              </svg>
+                            </span>
+                            <div class="cardCopy">
+                              <h2 class="clientName">ООО «Спецпром»</h2>
+                              <p class="dormitoryName">Общежитие №7 · ул. Трудовая, 2</p>
+                              <span class="archiveBadge">Архив</span>
+                            </div>
+                            <span class="cardArrow">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                            </span>
+                          </a>
+                          <div class="dormitoryActions" aria-label="Действия: Общежитие №7">
+                            <button type="button">Редактировать</button>
+                            <button type="button">Восстановить</button>
+                          </div>
+                        </div>
+                      </li>
+                    </ul>
+                  </div>
+                </details>
+
+                <section class="templateSection" aria-label="Шаблоны отчётов">
+                  <h2>Шаблоны отчётов</h2>
+                  <p>Сохраните шаблон из общего отчёта, затем выберите его при создании общежития.</p>
+                  <p>Сохранённых шаблонов пока нет.</p>
+                </section>
+              </section>
+            </main>
+          </div>
+        </div>
+      </figure>
+
+      <!-- ================= КАДР 03: все общежития в архиве ================= -->
+      <figure class="frame">
+        <figcaption class="frame__caption">
+          <b class="frame__num">03</b>
+          <strong>Все общежития в архиве</strong>
+          <span>Вместо пустого состояния — строка о том, что активных нет; архив раскрыт по умолчанию.</span>
+        </figcaption>
+        <div class="screen">
+          <aside class="sidebar" aria-label="Боковая панель">
+            <a class="brand" href="#" aria-label="Домовой — главная">
+              <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+                <rect width="40" height="40" rx="12" fill="#DCEEE4" />
+                <g fill="none" stroke="#27313D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                </g>
+              </svg>
+              <span class="brand-name">Домовой</span>
+            </a>
+            <nav aria-label="Основные разделы">
+              <p class="nav-label">Рабочее пространство</p>
+              <ul class="nav-list">
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="3" y="3" width="8" height="8" rx="2" />
+                      <rect x="13" y="3" width="8" height="5" rx="2" />
+                      <rect x="13" y="10" width="8" height="11" rx="2" />
+                      <rect x="3" y="13" width="8" height="8" rx="2" />
+                    </svg>
+                    Обзор
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#" aria-current="page">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                    </svg>
+                    Общежития
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M6 3h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+                      <path d="M14 3v5h5M9 13h6M9 17h6" />
+                    </svg>
+                    Документы
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                    </svg>
+                    Персонал
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 3v18h18" />
+                      <rect x="6" y="12" width="3.2" height="6" rx="1" />
+                      <rect x="11" y="8" width="3.2" height="10" rx="1" />
+                      <rect x="16" y="14" width="3.2" height="4" rx="1" />
+                    </svg>
+                    Статистика
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M12 11v6M12 7h.01" />
+                    </svg>
+                    Магазин улучшений
+                  </a>
+                </li>
+                <li>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                    </svg>
+                    Уведомления
+                  </a>
+                </li>
+              </ul>
+            </nav>
+            <div class="sidebar-bottom">
+              <div class="sidebar-tariff">
+                <span class="sidebar-tariff-overline">Тариф</span>
+                <span class="sidebar-tariff-name">Расширенный</span>
+                <span class="sidebar-tariff-term">Оплачен до 12.03.2027</span>
+                <a class="sidebar-tariff-link" href="#">Продлить</a>
+              </div>
+              <nav class="account-nav" aria-label="Учётная запись">
+                <ul class="nav-list">
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h3a1 1 0 0 1 1 1v11M2 21h20" />
+                        <path d="M8 7h1M8 11h1M8 15h1M12 7h1M12 11h1M12 15h1" />
+                      </svg>
+                      Организация
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                      </svg>
+                      Сотрудники
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="8" r="4" />
+                        <path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2" />
+                      </svg>
+                      Личные данные
+                    </a>
+                  </li>
+                </ul>
+              </nav>
+              <div class="account">
+                <span class="account-avatar" aria-hidden="true">АК</span>
+                <div class="account-info">
+                  <p class="account-name">Анна Кузнецова</p>
+                  <p class="account-email">a.kuznetsova@trubny-zavod.ru</p>
+                </div>
+                <button class="logout" type="button" aria-label="Выйти" title="Выйти">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          <div class="workspace">
+            <header class="topbar">
+              <button class="menu-toggle" type="button" aria-label="Открыть меню">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+              </button>
+              <div class="breadcrumbs">
+                <span class="breadcrumbs__section">Рабочее пространство</span>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                <strong>Общежития</strong>
+              </div>
+            </header>
+
+            <main>
+              <section class="page" aria-labelledby="dormitories-title-03">
+                <div class="page-head">
+                  <div>
+                    <p class="eyebrow">Рабочее пространство</p>
+                    <h1 id="dormitories-title-03">Общежития</h1>
+                    <p class="subtitle">Список общежитий</p>
+                  </div>
+                  <button class="btn btn--primary" type="button">
+                    <span aria-hidden="true">＋</span>Создать общежитие
+                  </button>
+                </div>
+
+                <p class="archiveZero">Активных общежитий нет — все в архиве.</p>
+
+                <details class="archive" open data-testid="dormitory-archive-section">
+                  <summary data-testid="dormitory-archive-summary">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>Архивные общежития (4)
+                  </summary>
+                  <div class="archiveBody">
+                    <ul class="grid" aria-label="Архивные общежития">
+                      <li class="dormitoryItem">
+                        <div class="dormitoryCard" data-archived="true">
+                          <a class="cardLink" href="#">
+                            <span class="cardIcon">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                              </svg>
+                            </span>
+                            <div class="cardCopy">
+                              <h2 class="clientName">ООО «Стройтехмонтаж»</h2>
+                              <p class="dormitoryName">Общежитие №3 · ул. Кузнечная, 8</p>
+                              <span class="archiveBadge">Архив</span>
+                            </div>
+                            <span class="cardArrow">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                            </span>
+                          </a>
+                          <div class="dormitoryActions" aria-label="Действия: Общежитие №3">
+                            <button type="button">Редактировать</button>
+                            <button type="button">Восстановить</button>
+                          </div>
+                        </div>
+                      </li>
+                      <li class="dormitoryItem">
+                        <div class="dormitoryCard" data-archived="true">
+                          <a class="cardLink" href="#">
+                            <span class="cardIcon">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                              </svg>
+                            </span>
+                            <div class="cardCopy">
+                              <h2 class="clientName">ООО «Стройтехмонтаж»</h2>
+                              <p class="dormitoryName">Общежитие №4 · ул. Кузнечная, 10</p>
+                              <span class="archiveBadge">Архив</span>
+                            </div>
+                            <span class="cardArrow">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                            </span>
+                          </a>
+                          <div class="dormitoryActions" aria-label="Действия: Общежитие №4">
+                            <button type="button">Редактировать</button>
+                            <button type="button">Восстановить</button>
+                          </div>
+                        </div>
+                      </li>
+                      <li class="dormitoryItem">
+                        <div class="dormitoryCard" data-archived="true">
+                          <a class="cardLink" href="#">
+                            <span class="cardIcon">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                              </svg>
+                            </span>
+                            <div class="cardCopy">
+                              <h2 class="clientName">АО «Волга-Строй»</h2>
+                              <p class="dormitoryName">Общежитие «Восход» · пр. Мира, 45</p>
+                              <span class="archiveBadge">Архив</span>
+                            </div>
+                            <span class="cardArrow">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                            </span>
+                          </a>
+                          <div class="dormitoryActions" aria-label="Действия: Общежитие «Восход»">
+                            <button type="button">Редактировать</button>
+                            <button type="button">Восстановить</button>
+                          </div>
+                        </div>
+                      </li>
+                      <li class="dormitoryItem">
+                        <div class="dormitoryCard" data-archived="true">
+                          <a class="cardLink" href="#">
+                            <span class="cardIcon">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                              </svg>
+                            </span>
+                            <div class="cardCopy">
+                              <h2 class="clientName">ООО «Спецпром»</h2>
+                              <p class="dormitoryName">Общежитие №7 · ул. Трудовая, 2</p>
+                              <span class="archiveBadge">Архив</span>
+                            </div>
+                            <span class="cardArrow">
+                              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                            </span>
+                          </a>
+                          <div class="dormitoryActions" aria-label="Действия: Общежитие №7">
+                            <button type="button">Редактировать</button>
+                            <button type="button">Восстановить</button>
+                          </div>
+                        </div>
+                      </li>
+                    </ul>
+                  </div>
+                </details>
+              </section>
+            </main>
+          </div>
+        </div>
+      </figure>
+
+      <!-- ================= КАДР 04: состояния и подтверждение архивации ================= -->
+      <figure class="frame">
+        <figcaption class="frame__caption">
+          <b class="frame__num">04</b>
+          <strong>Состояния и подтверждение</strong>
+          <span>Загрузка, пустой список, ошибка загрузки и диалог архивации с новым текстом.</span>
+        </figcaption>
+        <div class="screen">
+          <div class="workspace" style="grid-column: 1 / -1">
+            <main>
+              <div class="lab">
+                <div class="lab__grid">
+                  <div class="lab__block">
+                    <span class="lab__label">Загрузка</span>
+                    <section class="page">
+                      <p class="status" role="status">Загружаем общежития…</p>
+                    </section>
+                  </div>
+                  <div class="lab__block">
+                    <span class="lab__label">Общежитий нет совсем</span>
+                    <section class="page">
+                      <div class="empty-state">
+                        <span class="empty-state-icon">
+                          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                          </svg>
+                        </span>
+                        <h2>Здесь появятся общежития</h2>
+                        <p>Создайте первое общежитие с помощью кнопки выше.</p>
+                      </div>
+                    </section>
+                  </div>
+                  <div class="lab__block">
+                    <span class="lab__label">Ошибка загрузки</span>
+                    <section class="page">
+                      <div class="error" role="alert">
+                        <p>Не удалось загрузить список общежитий.</p>
+                        <button class="retryButton" type="button">Повторить</button>
+                      </div>
+                    </section>
+                  </div>
+                </div>
+
+                <div class="lab__block">
+                  <span class="lab__label">Подтверждение архивации — новый текст</span>
+                  <div class="lab__dialog">
+                    <div class="modal__panel" role="dialog" aria-labelledby="archive-dialog-title">
+                      <div class="modal__head">
+                        <h2 class="modal__title" id="archive-dialog-title">Перенести «Общежитие №3» в архив?</h2>
+                        <button class="modal__close" type="button" aria-label="Закрыть окно">✕</button>
+                      </div>
+                      <div class="modal__body">
+                        <p>
+                          Общежитие уйдёт из основного списка в раздел «Архивные общежития». Все данные
+                          сохранятся и продолжат учитываться на дашборде. Восстановить можно в любой момент.
+                        </p>
+                        <div class="dialog-actions">
+                          <button class="btn btn--outline" type="button">Отмена</button>
+                          <button class="btn btn--primary" type="button">Перенести в архив</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </main>
+          </div>
+        </div>
+      </figure>
+    </div>
+  </body>
+</html>
