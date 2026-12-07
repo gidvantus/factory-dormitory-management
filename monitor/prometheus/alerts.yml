@@ -61,6 +61,34 @@ groups:
           summary: "Высокая память: {{ $labels.service }}"
           description: "Контейнер {{ $labels.service }} занял {{ $value | humanizePercentage }} лимита памяти."
 
+      # Память хоста: та же формула, что на панели «Память сервера» в
+      # дашборде crm-containers. MemAvailable уже учитывает кеши и буферы,
+      # поэтому обычный рост page cache алерт не будит. Порог 90 % — оранжевая
+      # зона панели: видно, что память кончается, но паники ещё нет.
+      - alert: HostHighMemory
+        expr: |
+          (1 - node_memory_MemAvailable_bytes{job="node-exporter"}
+           / node_memory_MemTotal_bytes{job="node-exporter"}) * 100 > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Память сервера занята на {{ printf \"%.1f\" $value }} %"
+          description: "Хост держит больше 90 % RAM уже 10 минут: проверьте контейнеры и OOM-риск, детали — панель «Память сервера» в Grafana."
+
+      # Почти вся память занята: OOM-killer уже рядом, и первым он снимет
+      # процесс с наибольшим RSS — обычно PostgreSQL или api. Красная зона.
+      - alert: HostMemoryCritical
+        expr: |
+          (1 - node_memory_MemAvailable_bytes{job="node-exporter"}
+           / node_memory_MemTotal_bytes{job="node-exporter"}) * 100 > 97
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Память сервера занята на {{ printf \"%.1f\" $value }} %"
+          description: "Свободной RAM почти нет: возможен OOM-killer и падение PostgreSQL/api. Разберитесь с потреблением контейнеров сейчас."
+
       # Свободное место на корневом разделе < 15 %: при заполнении диска
       # первым падает PostgreSQL, а не мониторинг.
       - alert: DiskLow

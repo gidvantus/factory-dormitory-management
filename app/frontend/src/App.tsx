@@ -4,6 +4,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { MetrikaGate } from './analytics/MetrikaGate';
 import { RequireAuth } from './auth/RequireAuth';
 import { CookieConsent } from './components/CookieConsent';
+import { RouteSeo } from './seo/RouteSeo';
 import { Activate } from './pages/Activate';
 import { Cabinet } from './pages/Cabinet';
 import { Document } from './pages/Document';
@@ -156,6 +157,9 @@ export function App(): JSX.Element {
       {/* Гейт Метрики стоит рядом с плашкой и по той же причине: согласие живёт
           вне маршрутов, поэтому счётчик не перезапускается при переходах в кабинете. */}
       <MetrikaGate />
+      {/* Title/description/canonical/robots по адресу: SPA меняет их без
+          перезагрузки, серверные значения описывают только первую загрузку. */}
+      <RouteSeo />
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route
