@@ -384,10 +384,16 @@ def require_column_type_change(db: Session, column: TableColumn, kind: str) -> N
 
 def get_record(db: Session, dormitory_id: int, table_key: str, row_id: int) -> Record:
     model = CustomTabEntry if table_key.startswith("custom_") else TABLE_MODELS[table_key]
-    row = cast(Record | None, db.scalar(select(model).where(model.id == row_id).with_for_update()))
+    row = cast(
+        Record | None,
+        db.scalar(
+            select(model)
+            .where(model.dormitory_id == dormitory_id, model.id == row_id)
+            .with_for_update()
+        ),
+    )
     if (
         row is None
-        or row.dormitory_id != dormitory_id
         or (isinstance(row, PaymentEntry) and row.kind != table_key)
         or (isinstance(row, CustomTabEntry) and table_key != f"custom_{row.tab_id}")
     ):

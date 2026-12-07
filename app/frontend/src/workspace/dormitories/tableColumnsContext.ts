@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useLayoutEffect } from 'react';
 import type {
   CellFillRow,
   CellValue,
@@ -15,6 +15,9 @@ export interface TableColumnsContext {
   columns: TableColumn[];
   loading: boolean;
   error: string;
+  deleteEmptyRowEnabled?: boolean;
+  dirtyCells?: ReadonlySet<string>;
+  markCellDirty?: (key: string, dirty: boolean) => void;
   reload: () => void;
   edit: (dialog: ColumnsDialog) => void;
   values: Record<string, CellValue>;
@@ -38,4 +41,13 @@ export function useColumns(): TableColumnsContext {
 
 export function useTableSaves(): Pick<TableColumnsContext, 'trackSave' | 'waitForRowSaves'> {
   return useColumns();
+}
+
+export function useTableCellDraft(key: string, dirty: boolean): void {
+  const { markCellDirty } = useColumns();
+  useLayoutEffect(() => {
+    if (!dirty || !markCellDirty) return;
+    markCellDirty(key, true);
+    return () => markCellDirty(key, false);
+  }, [dirty, key, markCellDirty]);
 }

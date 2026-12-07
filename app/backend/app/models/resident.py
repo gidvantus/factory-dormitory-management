@@ -21,6 +21,8 @@ from app.models.table_column import CustomValuesMixin
 
 class Resident(CustomValuesMixin, Base):
     __tablename__ = "residents"
+    # Как в PostgreSQL, закрытый период сохраняет свой ID в истории после удаления строки.
+    __table_args__ = ({"sqlite_autoincrement": True},)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     employee_id: Mapped[str | None] = mapped_column(ForeignKey("employees.id"), index=True)

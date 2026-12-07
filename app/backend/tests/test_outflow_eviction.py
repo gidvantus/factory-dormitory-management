@@ -161,6 +161,19 @@ def test_finished_shifts_show_confirmed_evictions_in_period_and_keep_notes(
     }
     assert client.get(path + "?from=2026-10-20&to=2026-10-20").json()["total"] == 0
     assert client.get(f"/api/personnel/employees/{employee_id}/profile").status_code == 200
+
+    dormitory = f"/api/dormitories/{dorm}"
+    archived = client.patch(dormitory, json={"is_archived": True})
+    assert archived.status_code == 200, archived.text
+    for url in (path + period, path + period + f"&dormitory={dorm}"):
+        hidden = client.get(url)
+        assert hidden.status_code == 200, hidden.text
+        assert hidden.json() == {"rows": [], "total": 0, "page": 1}
+    assert client.get(f"/api/personnel/employees/{employee_id}/profile").status_code == 200
+    restored = client.patch(dormitory, json={"is_archived": False})
+    assert restored.status_code == 200, restored.text
+    assert client.get(path + period).json()["total"] == 2
+
     sign_in(client, db_session, email="foreign-finished-shifts@example.com")
     assert client.get(path + period).json()["total"] == 0
     assert client.get(path + period + f"&dormitory={dorm}").status_code == 404

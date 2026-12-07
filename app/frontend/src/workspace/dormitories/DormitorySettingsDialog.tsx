@@ -16,7 +16,12 @@ import type {
 } from '../../api/client';
 import { CustomTabOptionsEditor } from './CustomTabOptionsEditor';
 import { defaultTabOptions } from './customTabOptions';
-import { standardAddRowTables, standardClearListDefaults } from './tabStructure';
+import {
+  deleteEmptyRowSetting,
+  standardAddRowTables,
+  standardClearListDefaults,
+  standardDeleteEmptyRowTables,
+} from './tabStructure';
 import { Modal } from '../../components/Modal';
 import { columnKinds } from './columnKinds';
 import { RowDialog } from './ReportTable';
@@ -49,6 +54,7 @@ interface Node {
   exchange?: ExchangeOptions;
   clearList?: boolean;
   addRow?: boolean;
+  deleteEmptyRow?: boolean;
   periodFilter?: StandardPeriodFilterView;
   dateColumnName?: string | null;
 }
@@ -103,6 +109,13 @@ function standardSettingsGroups(
       description: 'Показывает кнопку для ручного добавления строки.',
       checked: node.addRow,
       onChange: (addRow) => updateNode({ addRow }),
+    });
+  }
+  if (node.deleteEmptyRow !== undefined) {
+    actions.push({
+      ...deleteEmptyRowSetting,
+      checked: node.deleteEmptyRow,
+      onChange: (deleteEmptyRow) => updateNode({ deleteEmptyRow }),
     });
   }
   if (node.clearList !== undefined) {
@@ -203,6 +216,9 @@ export function DormitorySettingsDialog({
         clearList: data.standard_clear_list?.[item.key] ?? standardClearListDefaults[item.key],
         addRow: standardAddRowTables.has(item.key)
           ? (data.standard_add_row?.[item.key] ?? true)
+          : undefined,
+        deleteEmptyRow: standardDeleteEmptyRowTables.has(item.key)
+          ? (data.standard_delete_empty_row?.[item.key] ?? false)
           : undefined,
         periodFilter: data.standard_period_filters?.[item.key],
         reason: item.delete_block_reason,
@@ -420,6 +436,14 @@ export function DormitorySettingsDialog({
             item.addRow !== undefined &&
             item.addRow !== (snapshot.standard_add_row?.[item.key] ?? true)
               ? [[item.key, item.addRow]]
+              : [],
+          ),
+        ),
+        standard_delete_empty_row: Object.fromEntries(
+          nodes.flatMap((item) =>
+            item.deleteEmptyRow !== undefined &&
+            item.deleteEmptyRow !== (snapshot.standard_delete_empty_row?.[item.key] ?? false)
+              ? [[item.key, item.deleteEmptyRow]]
               : [],
           ),
         ),

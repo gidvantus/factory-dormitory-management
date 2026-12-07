@@ -235,6 +235,7 @@ ACTION_TITLES: dict[str, str] = {
     "post_dormitories_outflow": "Добавить строку оттока",
     "post_dormitories_payments": "Добавить строку выплаты",
     "delete_dormitories_payments": "Очистить весь список аванса или расчёта",
+    "delete_dormitories_tables_rows_empty": "Удалить пустую строку таблицы общежития",
     "post_dormitories_sections_clear": "Очистить список вкладки общежития",
     "post_dormitories_report_rows": "Добавить строку отчёта",
     "patch_dormitories_report_rows": "Изменить строку отчёта",

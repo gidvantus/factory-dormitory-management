@@ -110,13 +110,17 @@ router = APIRouter(prefix="/personnel", tags=["personnel"], responses=EXCHANGE_U
 DbSession = Annotated[Session, Depends(get_db)]
 
 
-def dormitory_scope(db: Session, membership: Membership) -> list[int]:
+def dormitory_scope(db: Session, membership: Membership, *, active_only: bool = False) -> list[int]:
     """`id` общежитий организации — область для выборок «по всем общежитиям».
 
     Само правило принадлежности живёт в `app.access.scoped_dormitories`; здесь
     только его проекция на `id` для функций домена, которым нужен список.
     """
-    return [item.id for item in scoped_dormitories(db, membership.organization_id)]
+    return [
+        item.id
+        for item in scoped_dormitories(db, membership.organization_id)
+        if not active_only or not item.is_archived
+    ]
 
 
 def json_response(payload: Any) -> Response:
@@ -228,7 +232,7 @@ def employees_page(
     Срез страницы — в Python по уже отсортированному списку `id`: `LIMIT` в SQL не
     идёт, потому что рядом нужен `total` по тому же отбору.
     """
-    ids = dormitory_scope(db, membership)
+    ids = dormitory_scope(db, membership, active_only=True)
     with stage("context"):
         context = workspace_context(db, ids)
     dormitories = dormitory_list(context)
@@ -287,11 +291,11 @@ def list_finished_shifts(
     query: Annotated[str, Query(max_length=255)] = "",
 ) -> TablePage[FinishedShift]:
     period_bounds(start, end)
-    ids = (
-        [own_dormitory(db, dormitory, membership).id]
-        if dormitory is not None
-        else dormitory_scope(db, membership)
-    )
+    if dormitory is None:
+        ids = dormitory_scope(db, membership, active_only=True)
+    else:
+        selected = own_dormitory(db, dormitory, membership)
+        ids = [] if selected.is_archived else [selected.id]
     return finished_shifts(db, ids, start, end, PageRequest(page=page, q=query))
 
 
