@@ -8,6 +8,7 @@ import { SiteHeader } from '../components/SiteHeader';
 import { SiteFooter } from '../components/landing/SiteFooter';
 import { siteNav } from '../components/siteNav';
 import { useAuthDialog } from '../components/useAuthDialog';
+import { applyPageMeta } from '../seo/usePageMeta';
 
 const GENERIC_ERROR = 'Не удалось загрузить документ, попробуйте ещё раз';
 
@@ -81,7 +82,15 @@ export function Document(): JSX.Element {
   useEffect(() => {
     if (!doc) return;
     const previousTitle = window.document.title;
-    window.document.title = `${doc.title} — Домовой`;
+    // Заголовок и описание документа приходят данными, поэтому их ставит сама
+    // страница, а не статическая карта маршрутов. canonical — текущий адрес:
+    // юридические документы индексируются.
+    applyPageMeta({
+      title: `${doc.title} — Домовой`,
+      description: `${doc.title} — документ сервиса «Домовой».`,
+      canonicalPath: `/documents/${doc.code}`,
+      robots: 'index, follow',
+    });
     return () => {
       window.document.title = previousTitle;
     };

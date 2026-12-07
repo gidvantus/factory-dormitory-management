@@ -8,6 +8,51 @@
       name="description"
       content="Домовой — CRM для учёта рабочих, проживающих в общежитиях: реестр проживающих, комнаты и места, заселение и выселение, отчёты по занятости."
     />
+    <!--
+      Абсолютные адреса в оболочке подставляет nginx (`sub_filter`), поэтому домен
+      в репозитории не хранится. Заглушки не должны попасть в отдаваемую страницу —
+      это проверяет приёмка curl-ом.
+    -->
+    <link rel="canonical" href="__SITE_ORIGIN____SITE_PATH__" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Домовой" />
+    <meta property="og:locale" content="ru_RU" />
+    <meta property="og:title" content="Домовой — CRM учёта проживающих в общежитиях" />
+    <meta
+      property="og:description"
+      content="Домовой — CRM для учёта рабочих, проживающих в общежитиях: реестр проживающих, комнаты и места, заселение и выселение, отчёты по занятости."
+    />
+    <meta property="og:url" content="__SITE_ORIGIN____SITE_PATH__" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Домовой — CRM учёта проживающих в общежитиях" />
+    <meta
+      name="twitter:description"
+      content="Домовой — CRM для учёта рабочих, проживающих в общежитиях: реестр проживающих, комнаты и места, заселение и выселение, отчёты по занятости."
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "__SITE_ORIGIN__/#organization",
+            "name": "Домовой",
+            "url": "__SITE_ORIGIN__/",
+            "description": "Сервис учёта рабочих, проживающих в общежитиях: реестр проживающих, комнаты и места, заселение и выселение, отчёты по занятости."
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "Домовой",
+            "url": "__SITE_ORIGIN__/",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web",
+            "inLanguage": "ru-RU",
+            "description": "CRM для учёта рабочих, проживающих в общежитиях: реестр проживающих, комнаты и места, заселение и выселение, отчёты по занятости.",
+            "publisher": { "@id": "__SITE_ORIGIN__/#organization" }
+          }
+        ]
+      }
+    </script>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23DCEEE4'/%3E%3Cpath d='M7 15 16 7l9 8' fill='none' stroke='%2327313D' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M10 15v10h12V15' fill='none' stroke='%2327313D' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
