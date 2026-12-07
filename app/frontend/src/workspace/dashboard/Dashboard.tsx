@@ -41,6 +41,7 @@ export function Dashboard({
     range: DateRange;
     dormitoryId: string;
     rows: DailyMetrics[];
+    percentMetrics?: Metric[];
     status: 'loading' | 'ready' | 'error';
   } | null>(null);
 
@@ -79,6 +80,7 @@ export function Dashboard({
             range,
             dormitoryId: chartDormitoryId,
             rows: data.daily,
+            percentMetrics: data.chartPercentMetrics ?? data.percentMetrics,
             status: 'ready',
           });
       })
@@ -103,6 +105,7 @@ export function Dashboard({
     loading || (!!chartDormitoryId && (!scopedChart || scopedChart.status === 'loading'));
   const chartError = !!chartDormitoryId && scopedChart?.status === 'error';
   const chartRows = chartDormitoryId ? (scopedChart?.rows ?? []) : data.daily;
+  const chartPercentMetrics = chartDormitoryId ? scopedChart?.percentMetrics : data.percentMetrics;
 
   function applyPeriod(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -236,6 +239,7 @@ export function Dashboard({
       )}
       <DashboardChart
         rows={chartLoading ? [] : chartRows}
+        percentMetrics={chartPercentMetrics}
         loading={chartLoading}
         failed={chartError || result.status === 'error'}
         range={range}

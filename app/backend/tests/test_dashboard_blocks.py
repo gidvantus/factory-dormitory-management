@@ -161,7 +161,9 @@ def test_custom_hidden_tables_group_by_labels_and_filter_by_date(
     payload = config([first, second], display="list", grouping="value")
     result = preview(client, payload)
     assert result["value"] == 7.7
-    assert result["items"] == [{"label": "Сбежал", "value": 7.7, "is_archived": False}]
+    assert result["items"] == [
+        {"label": "Сбежал", "value": 7.7, "is_archived": False, "display_percent": False}
+    ]
     assert result["errors"] == []
     assert preview(client, {**payload, "operation": "count"})["value"] == 3
     assert preview(client, {**payload, "period": "snapshot"})["value"] == 107.7
@@ -253,6 +255,34 @@ def test_report_and_places_snapshot_range_and_missing_data(
     assert missing["value"] is None and missing["errors"]
     future = client.post("/api/dashboard/preview?from=2099-01-01&to=2099-01-02", json=report).json()
     assert future["value"] is None
+
+
+def test_report_percent_flows_to_number_list_and_chart(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = Dormitory(name="Северное", client_name="Клиент")
+    db_session.add(dorm)
+    db_session.flush()
+    row = ReportRow(
+        dormitory_id=dorm.id,
+        name="Укомплектованность",
+        position=1,
+        formula="=3/4",
+        display_percent=True,
+    )
+    db_session.add(row)
+    db_session.commit()
+    config_for_row = config(
+        [{"kind": "report", "dormitory_id": dorm.id, "row_id": row.id}], period="snapshot"
+    )
+    number = preview(client, config_for_row)
+    assert (number["value"], number["display_percent"]) == (0.75, True)
+    item = preview(client, {**config_for_row, "display": "list"})["items"][0]
+    assert (item["value"], item["display_percent"]) == (0.75, True)
+    chart = preview(client, {**config_for_row, "display": "chart", "chart_mode": "dormitories"})
+    assert chart["display_percent"] and chart["series"][0]["display_percent"]
+    assert [point["value"] for point in chart["series"][0]["daily"]] == [0.75, 0.75]
 
 
 def test_chart_tables_daily_cumulative_filters_and_date_local_errors(
@@ -360,7 +390,9 @@ def test_archived_sources_leave_widgets_and_catalog_without_losing_settings(
             [north] if chart_mode == "dormitories" else []
         )
     else:
-        assert result["items"] == [{"label": "Северное", "value": 3, "is_archived": False}]
+        assert result["items"] == [
+            {"label": "Северное", "value": 3, "is_archived": False, "display_percent": False}
+        ]
     assert [item["id"] for item in client.get("/api/dashboard/sources").json()] == [north]
     dashboard = client.get("/api/dashboard?from=2026-10-01&to=2026-10-02").json()
     assert {**dashboard["widgets"][0], "id": 0} == result

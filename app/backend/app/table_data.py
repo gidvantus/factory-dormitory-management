@@ -579,19 +579,14 @@ def linked_counts(
 
 def linked_place_values(
     db: Session, dormitory_id: int, link: PlaceReportLink, start: date, end: date
-) -> tuple[dict[date, Decimal], dict[date, str]]:
+) -> tuple[dict[date, Decimal], dict[date, str], set[date]]:
+    from app.hostel_rows import aggregate_place_metric
+
     validate_link(db, dormitory_id, link)
     hostels = read_cache.hostels(db, dormitory_id)
     if link.hostel_id is not None:
         hostels = [hostel for hostel in hostels if hostel.id == link.hostel_id]
-    result: dict[date, Decimal] = {}
-    errors: dict[date, str] = {}
-    for (_, day), entry in read_cache.place_days(db, hostels, start, end).items():
-        if error := entry.errors.get(link.metric):
-            errors[day] = error
-        if link.metric in entry.values:
-            result[day] = result.get(day, Decimal(0)) + entry.values[link.metric]
-    return result, errors
+    return aggregate_place_metric(read_cache.place_days(db, hostels, start, end), link.metric)
 
 
 def column_dependencies(

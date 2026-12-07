@@ -57,6 +57,34 @@ it('включает прокрутку только после 31 дня и с�
   expect(screen.getByTestId('summary-report')).toHaveAttribute('data-scroll', 'true');
   expect(screen.getByRole('region')).toHaveAttribute('tabindex', '0');
 });
+it('наследует формат строк для дней, итогов и мобильных карточек', () => {
+  const data = result(2);
+  const row = data.summary!.rows[0];
+  row.display_percent = true;
+  row.value = 0.7534;
+  row.daily[0].value = 0;
+  row.daily[1].value = 0.7534;
+  data.summary!.rows.push({
+    ...row,
+    metric: 'Численность',
+    value: 75,
+    display_percent: false,
+    daily: [{ ...row.daily[0], value: 75 }, row.daily[1]],
+  });
+  const { rerender } = render(<SummaryReport config={config} result={data} />);
+  const summary = screen.getByTestId('summary-report');
+  expect(within(summary).getAllByText('75,34 %')).toHaveLength(4);
+  expect(within(summary).getAllByText('0 %')).toHaveLength(2);
+  expect(within(summary).getAllByText('75')).toHaveLength(4);
+  expect(within(summary).getByTitle(/^02\.10: 75,34\s%$/)).toBeInTheDocument();
+  rerender(
+    <SummaryReport
+      config={{ ...config, summary: { ...config.summary!, view: 'totals' } }}
+      result={data}
+    />,
+  );
+  expect(within(summary).getAllByText('75,34 %')).toHaveLength(1);
+});
 it('показывает клиента одной ячейкой и названия выбранных строк во втором столбце', () => {
   const data = result(31);
   const row = data.summary!.rows[0];

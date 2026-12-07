@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app import read_cache
 from app.arrival_plans import report_arrivals
 from app.dashboard_summary import calculate_summary, validate_summary
+from app.hostel_rows import aggregate_place_metric
 from app.models.custom_tab import CustomTab
 from app.models.dashboard_block import DEFAULT_DASHBOARD_ORDER, DashboardBlock, DashboardLayout
 from app.models.dormitory import Dormitory
@@ -373,31 +374,25 @@ def table_daily_groups(
     return daily, errors
 
 
-def place_value(db: Session, source: PlaceWidgetSource, days: list[date]) -> Decimal:
-    values, errors = place_daily_values(db, source, days)
+def place_value(db: Session, source: PlaceWidgetSource, days: list[date]) -> tuple[Decimal, bool]:
+    values, errors, percent_days = place_daily_values(db, source, days)
     if errors:
         day, message = next(iter(errors.items()))
         raise HTTPException(422, f"{message} за {day.strftime('%d.%m.%Y')}")
-    return sum(values.values(), Decimal(0))
+    return sum(values.values(), Decimal(0)), len(percent_days) == len(days)
 
 
 def place_daily_values(
     db: Session, source: PlaceWidgetSource, days: list[date]
-) -> tuple[dict[date, Decimal], dict[date, str]]:
+) -> tuple[dict[date, Decimal], dict[date, str], set[date]]:
     hostels = read_cache.hostels(db, source.dormitory_id)
     if source.hostel_id is not None:
         hostels = [hostel for hostel in hostels if hostel.id == source.hostel_id]
     calculated = read_cache.place_days(db, hostels, days[0], days[-1])
-    daily: dict[date, Decimal] = dict.fromkeys(days, Decimal(0))
-    errors: dict[date, str] = {}
-    for (_, day), entry in calculated.items():
-        if day not in daily:
-            continue
-        if source.metric in entry.values:
-            daily[day] += entry.values[source.metric]
-        else:
-            errors[day] = entry.errors.get(source.metric, "Нет показателя «Размещение персонала»")
-    return daily, errors
+    values, errors, percent_days = aggregate_place_metric(
+        calculated, source.metric, require_value=True
+    )
+    return {day: values.get(day, Decimal(0)) for day in days}, errors, percent_days
 
 
 def widget_sources(config: WidgetConfig, dormitories: list[Dormitory]) -> dict[int, WidgetSource]:
@@ -428,9 +423,11 @@ def calculate_chart(
     errors: list[str] = []
     sources = widget_sources(config, included)
     series: list[WidgetSeries] = []
+    total_percent_days = set(days) if included else set()
     for dorm in sorted(included, key=lambda item: item.id):
         values: dict[date, Decimal] = {}
         invalid: dict[date, str] = {}
+        percent_days: set[date] = set()
         try:
             source = sources.get(dorm.id)
             if source is None:
@@ -442,6 +439,8 @@ def calculate_chart(
                     row = next(item for item in report.rows if item.id == source.row_id)
                     for day in days:
                         iso_day = day.isoformat()
+                        if row.shows_percent(iso_day):
+                            percent_days.add(day)
                         cell = row.values.get(iso_day)
                         if cell is None or iso_day in row.errors:
                             invalid[day] = f"Строка «{row.name}» не заполнена или содержит ошибку"
@@ -449,7 +448,7 @@ def calculate_chart(
                             values[day] = Decimal(cell)
             elif isinstance(source, PlaceWidgetSource):
                 with stage("widget_place"):
-                    values, invalid = place_daily_values(db, source, days)
+                    values, invalid, percent_days = place_daily_values(db, source, days)
             elif isinstance(source, ArrivalPlanWidgetSource):
                 with stage("widget_report"):
                     values = {
@@ -480,6 +479,7 @@ def calculate_chart(
                 else "Некорректное значение источника"
             )
             invalid = dict.fromkeys(days, message)
+        total_percent_days.intersection_update(percent_days)
         if config.chart_mode == "dormitories":
             with stage("widget_series"):
                 series.append(
@@ -487,6 +487,8 @@ def calculate_chart(
                         dormitory_id=dorm.id,
                         label=dorm.name,
                         is_archived=dorm.is_archived,
+                        display_percent=len(percent_days) == len(days),
+                        percent_dates=sorted(percent_days) if len(percent_days) < len(days) else [],
                         daily=[
                             WidgetPoint(
                                 date=day,
@@ -521,7 +523,14 @@ def calculate_chart(
             for day, value in totals.items()
         ]
     return WidgetResult(
-        id=block.id, value=daily[-1].value, items=[], errors=errors, daily=daily, series=series
+        id=block.id,
+        value=daily[-1].value,
+        items=[],
+        errors=errors,
+        daily=daily,
+        series=series,
+        display_percent=len(total_percent_days) == len(days),
+        percent_dates=sorted(total_percent_days) if len(total_percent_days) < len(days) else [],
     )
 
 
@@ -563,6 +572,7 @@ def calculate_widget(
     for dorm in included:
         source = sources.get(dorm.id)
         value: Decimal | None = None
+        display_percent = False
         try:
             if source is None:
                 raise HTTPException(422, "Не выбран источник. Откройте настройки блока.")
@@ -572,6 +582,7 @@ def calculate_widget(
                     report = read_cache.report(db, dorm.id, dorm, start, end)
                     row = next(item for item in report.rows if item.id == source.row_id)
                     day_values = [(day, day.isoformat()) for day in days]
+                    display_percent = all(row.shows_percent(iso_day) for _, iso_day in day_values)
                     cells = [row.values.get(iso_day) for _, iso_day in day_values]
                     if any(
                         cell is None or iso_day in row.errors
@@ -584,7 +595,7 @@ def calculate_widget(
                     value = sum((Decimal(cell) for cell in cells if cell is not None), Decimal(0))
             elif isinstance(source, PlaceWidgetSource):
                 with stage("widget_place"):
-                    value = place_value(db, source, days)
+                    value, display_percent = place_value(db, source, days)
             elif isinstance(source, ArrivalPlanWidgetSource):
                 with stage("widget_report"):
                     value = Decimal(sum(report_arrivals(db, dorm.id, days[0], days[-1]).values()))
@@ -609,6 +620,7 @@ def calculate_widget(
                 label=dorm.name,
                 value=float(value) if value is not None else None,
                 is_archived=dorm.is_archived,
+                display_percent=display_percent,
             )
         )
     if not included:
@@ -619,5 +631,9 @@ def calculate_widget(
             for label, value in sorted(groups.items())
         ]
     return WidgetResult(
-        id=block.id, value=None if errors else float(total), items=items, errors=errors
+        id=block.id,
+        value=None if errors else float(total),
+        items=items,
+        errors=errors,
+        display_percent=bool(items) and all(item.display_percent for item in items),
     )

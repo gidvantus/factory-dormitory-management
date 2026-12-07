@@ -945,7 +945,7 @@ export function WidgetDialog({
                   ? 'Предпросмотр сводного отчёта'
                   : config.display === 'chart'
                     ? 'Предпросмотр графика'
-                    : 'Предпросмотр: ' + formatCount(preview.value)}
+                    : 'Предпросмотр: ' + formatCount(preview.value, preview.display_percent)}
               </strong>
               {config.display === 'summary' && <SummaryReport result={preview} config={config} />}
               {config.display === 'chart' && (
@@ -954,7 +954,7 @@ export function WidgetDialog({
               {config.display === 'list' &&
                 preview.items.map((item) => (
                   <p key={item.label}>
-                    {item.label}: {formatCount(item.value)}
+                    {item.label}: {formatCount(item.value, item.display_percent)}
                   </p>
                 ))}
               {preview.errors.map((message) => (

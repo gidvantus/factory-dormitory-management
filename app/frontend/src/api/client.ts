@@ -564,6 +564,7 @@ export interface ReportRow {
   position: number;
   formula: string | null;
   display_percent?: boolean;
+  percent_dates?: string[];
   values: Record<string, string>;
   errors: Record<string, string>;
 }
@@ -619,6 +620,7 @@ export interface HostelPlaces {
       values: Record<string, Record<string, number | string>>;
       rows?: HostelRow[];
       errors?: Record<string, Record<string, string>>;
+      percent_rows?: string[];
     }[];
   }[];
 }
@@ -696,6 +698,16 @@ export interface Resident {
 export interface ResidentsResponse {
   residents: Resident[];
   hostels: { id: number; name: string }[];
+}
+
+export type ResidentHistoryRow = Pick<
+  Resident,
+  'id' | 'full_name' | 'personnel_number' | 'hostel_name'
+>;
+
+export interface ResidentHistoryPage extends TablePage<ResidentHistoryRow> {
+  since: string;
+  availability: 'available' | 'before_history' | 'future';
 }
 
 export type ResidentField = keyof Omit<
@@ -864,6 +876,8 @@ export interface DashboardResponse {
   widgets?: WidgetResult[];
   report_date?: string;
   snapshot_date: string | null;
+  percent_metrics?: BuiltinMetric[];
+  chart_percent_metrics?: BuiltinMetric[];
   totals: { attendance: number | null; residents: number | null };
   dormitories: {
     id: string;
@@ -873,9 +887,10 @@ export interface DashboardResponse {
     attendance: number | null;
     turnover: number | null;
     vacancies: number | null;
+    percent_metrics?: BuiltinMetric[];
     report_readiness?: DailyReportReadiness;
   }[];
-  clients: { name: string; attendance: number | null }[];
+  clients: { name: string; attendance: number | null; display_percent?: boolean }[];
   daily: {
     date: string;
     attendance: number | null;
@@ -2072,6 +2087,16 @@ export const api = {
     return request(`/dormitories/${encodeURIComponent(id)}/residents${query}`, {
       signal,
     });
+  },
+
+  residentsOnDay(
+    id: string,
+    day: string,
+    paging: TablePageOptions,
+    signal?: AbortSignal,
+  ): Promise<ResidentHistoryPage> {
+    const query = tableQuery({ day }, paging);
+    return request(`/dormitories/${encodeURIComponent(id)}/residents/history${query}`, { signal });
   },
 
   createResident(id: string): Promise<Resident> {

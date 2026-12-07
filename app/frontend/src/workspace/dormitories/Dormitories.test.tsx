@@ -6,7 +6,7 @@ import { api } from '../../api/client';
 import type { Dormitory, DormitorySettings, Resident, SettingsInput } from '../../api/client';
 import { defaultTabChoices, mockTableFetch as mockFetch } from '../../test/tableColumns';
 import { renderApp } from '../../test/renderApp';
-import { currentMonth } from '../dashboard/dates';
+import { currentMonth, todayDate } from '../dashboard/dates';
 
 const DORMITORY: Dormitory = {
   id: 7,
@@ -56,6 +56,56 @@ async function fillDialog(user: ReturnType<typeof userEvent.setup>): Promise<voi
 }
 
 describe('общежития', () => {
+  it('показывает поимённый состав за прошлый день через обычный фильтр', async () => {
+    const past = '2026-01-11';
+    const requests: URL[] = [];
+    mockFetch((url) => {
+      if (url.endsWith('/api/me')) return { status: 200, body: USER };
+      if (url.endsWith('/api/dormitories/7')) return { status: 200, body: DORMITORY };
+      const request = new URL(url, 'http://localhost');
+      if (request.pathname === '/api/dormitories/7/residents/history') {
+        requests.push(request);
+        return {
+          status: 200,
+          body: {
+            since: '2026-01-10',
+            availability: 'available',
+            rows: [{ id: 8, full_name: 'Петров Пётр', personnel_number: '0138', hostel_name: 'А' }],
+            total: 1,
+            page: 1,
+          },
+        };
+      }
+      if (request.pathname === '/api/dormitories/7/residents') {
+        requests.push(request);
+        return { status: 200, body: { residents: [], hostels: [] } };
+      }
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+    renderApp('/cabinet/dormitories/7/residents');
+    await screen.findByRole('button', { name: '+ Добавить строку' });
+    async function applyDay(day: string): Promise<void> {
+      fireEvent.change(screen.getByTestId('dormitory-period-from'), { target: { value: day } });
+      fireEvent.change(screen.getByTestId('dormitory-period-to'), { target: { value: day } });
+      await user.click(screen.getByRole('button', { name: 'Применить' }));
+    }
+
+    await applyDay(past);
+    expect(await screen.findByRole('table', { name: 'Проживающие на дату' })).toHaveTextContent(
+      'Петров Пётр',
+    );
+    expect(screen.getByText('1 чел. · Только просмотр')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+ Добавить строку' })).not.toBeInTheDocument();
+    expect(requests.at(-1)?.searchParams.get('day')).toBe(past);
+    expect(requests.at(-1)?.searchParams.get('page')).toBe('1');
+
+    await applyDay(todayDate());
+    expect(await screen.findByRole('button', { name: '+ Добавить строку' })).toBeInTheDocument();
+    await waitFor(() => expect(requests.at(-1)?.pathname).toBe('/api/dormitories/7/residents'));
+    expect(requests.at(-1)?.searchParams.has('from')).toBe(false);
+  });
+
   it('выключает и возвращает добавление строк только в выбранной вкладке', async () => {
     const snapshot: DormitorySettings = {
       revision: 'a'.repeat(64),

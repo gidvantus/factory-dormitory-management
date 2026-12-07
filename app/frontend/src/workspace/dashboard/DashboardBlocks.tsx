@@ -297,7 +297,9 @@ export function DashboardBlocks({
                       ) : block.config.display === 'chart' ? (
                         <WidgetChart result={result} range={range} name={block.config.name} />
                       ) : block.config.display === 'number' ? (
-                        <p className={styles.widgetNumber}>{formatCount(result.value)}</p>
+                        <p className={styles.widgetNumber}>
+                          {formatCount(result.value, result.display_percent)}
+                        </p>
                       ) : result.items.length ? (
                         <ul className={styles.metricList}>
                           {result.items.map((item) => (
@@ -309,7 +311,7 @@ export function DashboardBlocks({
                                 {item.label}
                                 {item.is_archived ? ' (Архив)' : ''}
                               </span>
-                              <strong>{formatCount(item.value)}</strong>
+                              <strong>{formatCount(item.value, item.display_percent)}</strong>
                             </li>
                           ))}
                         </ul>

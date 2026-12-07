@@ -558,7 +558,8 @@ export function HostelPlaces({
                               label: row.name,
                               editable: !row.formula && !row.link,
                               formula: row.formula,
-                              displayPercent: row.display_percent,
+                              displayPercent:
+                                hostel.percent_rows?.includes(row.key) ?? row.display_percent,
                               link: row.link,
                             }))
                         : rows.map((row) => ({
@@ -607,7 +608,7 @@ export function HostelPlaces({
                                   >
                                     {error
                                       ? '—'
-                                      : row.formula && row.displayPercent && value != null
+                                      : row.displayPercent && value != null
                                         ? formatPercent(value)
                                         : (value ?? '—')}
                                   </output>

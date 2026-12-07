@@ -92,7 +92,7 @@ def row_response(row: ReportRow) -> ReportRowResponse:
         metric_key=row.metric_key,
         position=row.position,
         formula=row.formula,
-        display_percent=row.display_percent,
+        display_percent=bool(row.formula) and row.display_percent,
         link=row.link,
         values={},
         errors={},
@@ -162,7 +162,10 @@ def report_with_block_names(
         rows=page.rows,
         total=page.total,
         page=page.page,
-        outline=[row.model_copy(update={"values": {}, "errors": {}}) for row in report.rows],
+        outline=[
+            row.model_copy(update={"values": {}, "errors": {}, "percent_dates": set()})
+            for row in report.rows
+        ],
     )
 
 
@@ -211,7 +214,7 @@ def read_report(
     daily_link_errors: dict[int, dict[date, str]] = {}
     source_records: dict[str, list[Record]] = {}
     with stage("report_links"):
-        for row in rows:
+        for row, output in zip(rows, result, strict=True):
             if row.link:
                 try:
                     link = report_link_adapter.validate_python(row.link)
@@ -223,9 +226,12 @@ def read_report(
                     if isinstance(link, PlaceReportLink):
                         if exclude_places:
                             raise FormulaError("Строка отчёта зависит от размещения персонала")
-                        linked_values[row.id], daily_link_errors[row.id] = linked_place_values(
+                        values, errors, percent_days = linked_place_values(
                             db, dormitory_id, link, from_date, to_date
                         )
+                        linked_values[row.id] = values
+                        daily_link_errors[row.id] = errors
+                        output.percent_dates = {day.isoformat() for day in percent_days}
                         continue
                     if link.table_key not in source_records:
                         source_records[link.table_key] = read_cache.records(

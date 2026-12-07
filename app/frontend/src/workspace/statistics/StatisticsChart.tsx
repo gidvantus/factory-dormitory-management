@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { StatisticsBlock, StatisticsResult } from '../../api/statistics';
+import { showsPercentOnDate } from '../dashboard/data';
 import { dateNumber, formatDate } from '../dashboard/dates';
 import type { DateRange } from '../dashboard/dates';
 import { formatValue, operations } from './helpers';
@@ -26,7 +27,7 @@ function DormitoryValues({
             {item.label}
             {item.is_archived && ' (Архив)'}
           </span>
-          <strong>{formatValue(item.value)}</strong>
+          <strong>{formatValue(item.value, item.display_percent)}</strong>
         </li>
       ))}
     </ul>
@@ -68,7 +69,7 @@ export function StatisticsChart({
   if (block.display === 'number')
     return (
       <div className={styles.numberResult}>
-        <strong>{formatValue(result.value)}</strong>
+        <strong>{formatValue(result.value, result.display_percent)}</strong>
         <span>{operations[block.aggregation]}</span>
         <p className={styles.chartFootnote}>
           {formatDate(range.from)} — {formatDate(range.to)}
@@ -94,11 +95,10 @@ export function StatisticsChart({
             </thead>
             <tbody>
               {result.items.map((item) => {
-                const values = new Map(
-                  result.series
-                    ?.find((series) => series.dormitory_id === item.dormitory_id)
-                    ?.daily.map((point) => [point.date, point.value]),
+                const series = result.series?.find(
+                  (series) => series.dormitory_id === item.dormitory_id,
                 );
+                const values = new Map(series?.daily.map((point) => [point.date, point.value]));
                 return (
                   <tr key={item.dormitory_id}>
                     <th scope="row">
@@ -107,10 +107,15 @@ export function StatisticsChart({
                     </th>
                     {dates.map((date) => (
                       <td key={date} className={values.get(date) == null ? styles.future : ''}>
-                        {formatValue(values.get(date))}
+                        {formatValue(
+                          values.get(date),
+                          !!series && showsPercentOnDate(series, date),
+                        )}
                       </td>
                     ))}
-                    <td className={styles.totalCell}>{formatValue(item.value)}</td>
+                    <td className={styles.totalCell}>
+                      {formatValue(item.value, item.display_percent)}
+                    </td>
                   </tr>
                 );
               })}
@@ -120,10 +125,13 @@ export function StatisticsChart({
                 <th scope="row">Все выбранные</th>
                 {dates.map((date) => (
                   <td key={date}>
-                    {formatValue(result.daily?.find((point) => point.date === date)?.value)}
+                    {formatValue(
+                      result.daily?.find((point) => point.date === date)?.value,
+                      showsPercentOnDate(result, date),
+                    )}
                   </td>
                 ))}
-                <td>{formatValue(result.value)}</td>
+                <td>{formatValue(result.value, result.display_percent)}</td>
               </tr>
             </tfoot>
           </table>
@@ -140,7 +148,10 @@ export function StatisticsChart({
       result.items.length > 0 &&
       result.items.every((item) => item.value !== null && item.value >= 0);
     const total = result.items.reduce((sum, item) => sum + (item.value ?? 0), 0);
-    const totalLabel = formatValue(total);
+    const totalLabel = formatValue(
+      total,
+      result.items.every((item) => item.display_percent),
+    );
     let offset = 0;
     return (
       <div className={styles.donutWrap}>
@@ -165,7 +176,7 @@ export function StatisticsChart({
                   transform="rotate(-90 110 110)"
                 >
                   <title>
-                    {item.label}: {formatValue(item.value)}
+                    {item.label}: {formatValue(item.value, item.display_percent)}
                   </title>
                 </circle>
               );
@@ -197,17 +208,23 @@ export function StatisticsChart({
   }
   const byDorm = block.breakdown === 'dormitory';
   const points = byDorm
-    ? result.items.map((item) => ({ label: item.label, value: item.value }))
+    ? result.items
     : dates.map((date) => ({
         label: formatDate(date, false),
         value: result.daily?.find((point) => point.date === date)?.value ?? null,
+        display_percent: showsPercentOnDate(result, date),
       }));
   const values = points.flatMap((point) => (point.value === null ? [] : [point.value]));
+  const percentAxis =
+    values.length > 0 && points.every((point) => point.value === null || point.display_percent);
   const min = Math.min(0, ...values),
     max = Math.max(1, ...values),
     ceiling = max + (max - min) * 0.1;
   const ticks = [0, 1, 2, 3, 4].map((tick) => min + ((ceiling - min) * tick) / 4);
-  const left = Math.max(60, ...ticks.map((value) => formatValue(value).length * 7 + 18));
+  const left = Math.max(
+    60,
+    ...ticks.map((value) => formatValue(value, percentAxis).length * 7 + 18),
+  );
   const minWidth = left + (byDorm ? Math.max(1, points.length) * 140 : 250) + 30;
   const chartWidth = Math.max(viewportWidth, minWidth);
   const chartHeight = viewportWidth < 620 ? 240 : 340;
@@ -259,7 +276,7 @@ export function StatisticsChart({
                     className={styles.gridLine}
                   />
                   <text x={left - 9} y={y(value) + 4} textAnchor="end" className={styles.axisLabel}>
-                    {formatValue(value)}
+                    {formatValue(value, percentAxis)}
                   </text>
                 </g>
               );
@@ -278,7 +295,7 @@ export function StatisticsChart({
                       fill={byDorm ? colors[index % colors.length] : colors[0]}
                     >
                       <title>
-                        {point.label}: {formatValue(point.value)}
+                        {point.label}: {formatValue(point.value, point.display_percent)}
                       </title>
                     </rect>
                   ),
@@ -306,7 +323,7 @@ export function StatisticsChart({
                 point.value === null ? null : (
                   <circle key={index} cx={x(index)} cy={y(point.value)} r="3" fill={colors[0]}>
                     <title>
-                      {point.label}: {formatValue(point.value)}
+                      {point.label}: {formatValue(point.value, point.display_percent)}
                     </title>
                   </circle>
                 ),
@@ -365,7 +382,7 @@ export function StatisticsChart({
                 {points.map((point, index) => (
                   <tr key={index}>
                     <th scope="row">{point.label}</th>
-                    <td>{formatValue(point.value)}</td>
+                    <td>{formatValue(point.value, point.display_percent)}</td>
                   </tr>
                 ))}
               </tbody>

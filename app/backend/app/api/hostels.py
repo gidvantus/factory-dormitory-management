@@ -245,6 +245,7 @@ def read_places(
                     rows=rows,
                     version=hostel.layout_version,
                     errors=errors,
+                    percent_rows=sorted(calculated[hostel.id, start].percent_rows),
                 )
             )
         months.append(HostelMonthResponse(month=month, days=days, hostels=visible))

@@ -17,12 +17,14 @@ function Sparkline({
   metric,
   label,
   color,
+  displayPercent,
 }: {
   rows: DailyMetrics[];
   range: DateRange;
   metric: Metric;
   label: string;
   color: string;
+  displayPercent: boolean;
 }): JSX.Element {
   const id = useId();
   const days = filteredDays(rows, range);
@@ -62,7 +64,9 @@ function Sparkline({
         {label} по всем общежитиям: с {formatDate(range.from)} по {formatDate(range.to)}.{' '}
         {days
           .filter((day) => day[metric] !== null)
-          .map((day) => `${formatDate(day.date, false)}: ${formatCount(day[metric])}`)
+          .map(
+            (day) => `${formatDate(day.date, false)}: ${formatCount(day[metric], displayPercent)}`,
+          )
           .join('; ')}
       </title>
       {paths.map((path, i) => (
@@ -136,6 +140,7 @@ export function DashboardSummary({
   const trendRange = { ...range, to: range.to < snapshot ? range.to : snapshot };
   const turnover = totalTurnover(data.dormitories);
   const reportDate = data.reportDate ?? todayDate();
+  const percent = (metric: Metric): boolean => data.percentMetrics?.includes(metric) ?? false;
   return (
     <section className={s.hero} aria-label="Общие данные" aria-busy={loading}>
       <div className={s.intro}>
@@ -147,11 +152,15 @@ export function DashboardSummary({
         <p className={s.residentsLabel}>Всего проживающих</p>
         <div className={s.residents}>
           <strong data-testid="dashboard-total-residents">
-            {formatCount(data.totals.residents)}
+            {formatCount(data.totals.residents, percent('residents'))}
           </strong>
           <span>
-            человек
-            <br />
+            {!percent('residents') && (
+              <>
+                человек
+                <br />
+              </>
+            )}
             проживают сейчас
           </span>
         </div>
@@ -167,8 +176,8 @@ export function DashboardSummary({
           <WorkspaceIcon name="chart" />
           <h3>Общий выход на работу</h3>
           <p className={s.value} data-testid="dashboard-total-attendance">
-            {formatCount(data.totals.attendance)}
-            <span>чел.</span>
+            {formatCount(data.totals.attendance, percent('attendance'))}
+            {!percent('attendance') && <span>чел.</span>}
           </p>
           <Sparkline
             rows={loading ? [] : data.daily}
@@ -176,14 +185,15 @@ export function DashboardSummary({
             metric="attendance"
             label="Выход на работу"
             color="#a7d8ee"
+            displayPercent={percent('attendance')}
           />
         </article>
         <article className={s.cell}>
           <WorkspaceIcon name="door" />
           <h3>Текучка</h3>
           <p className={s.value} data-testid="dashboard-total-turnover">
-            {formatCount(turnover)}
-            <span>чел.</span>
+            {formatCount(turnover, percent('turnover'))}
+            {!percent('turnover') && <span>чел.</span>}
           </p>
           <Sparkline
             rows={loading ? [] : data.daily}
@@ -191,6 +201,7 @@ export function DashboardSummary({
             metric="turnover"
             label="Текучка"
             color="#f5c99f"
+            displayPercent={percent('turnover')}
           />
         </article>
         <article className={`${s.cell} ${s.reportCell}`}>

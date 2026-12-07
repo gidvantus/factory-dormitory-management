@@ -464,6 +464,7 @@ def record_changed(
                 "id",
                 "dormitory_id",
                 "created_at",
+                "history_started_on",
                 "dormitory_name",
                 "client_name",
                 "tab_id",
