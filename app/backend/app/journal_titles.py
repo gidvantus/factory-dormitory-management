@@ -79,6 +79,8 @@ FIELD_TITLES: dict[str, str] = {
     "layout_version": "Версия планировки",
     "occupancy_since": "Размещение с",
     "resident_fields_since": "Поля проживающих с",
+    "resident_history_since": "История проживающих с",
+    "history_started_on": "История с",
     "hostel_id": "Хостел",
     "report_date": "Дата отчёта",
     "field": "Поле",

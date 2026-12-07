@@ -1,5 +1,7 @@
 import type { CSSProperties } from 'react';
 import type { WidgetConfig, WidgetResult } from '../../api/dashboardBlocks';
+import { formatPercent } from '../../components/formatPercent';
+import { showsPercentOnDate } from './data';
 import { SUMMARY_AGGREGATES } from './summaryModel';
 import styles from './SummaryReport.module.css';
 
@@ -8,7 +10,11 @@ const compactNumber = new Intl.NumberFormat('ru-RU', {
   maximumFractionDigits: 2,
   useGrouping: false,
 });
-const format = (value: number | null): string => (value === null ? '—' : number.format(value));
+function format(value: number | null, displayPercent = false, grouped = true): string {
+  if (value === null) return '—';
+  if (displayPercent) return formatPercent(value);
+  return (grouped ? number : compactNumber).format(value);
+}
 const shortDate = (day: string): string => day.slice(8, 10) + '.' + day.slice(5, 7);
 
 export function SummaryReport({
@@ -94,13 +100,19 @@ export function SummaryReport({
                   )}
                   {showMetrics && <th scope="row">{row.row_name ?? row.metric}</th>}
                   {daily &&
-                    row.daily.map((cell) => (
-                      <td key={cell.date} title={shortDate(cell.date) + ': ' + format(cell.value)}>
-                        {cell.value === null ? '—' : compactNumber.format(cell.value)}
-                      </td>
-                    ))}
+                    row.daily.map((cell) => {
+                      const percent = showsPercentOnDate(row, cell.date);
+                      return (
+                        <td
+                          key={cell.date}
+                          title={shortDate(cell.date) + ': ' + format(cell.value, percent)}
+                        >
+                          {format(cell.value, percent, false)}
+                        </td>
+                      );
+                    })}
                   <td className={styles.total} title={SUMMARY_AGGREGATES[row.aggregate]}>
-                    {format(row.value)}
+                    {format(row.value, row.display_percent)}
                   </td>
                 </tr>
               ))}
@@ -120,12 +132,12 @@ export function SummaryReport({
                     {row.daily.map((cell) => (
                       <div key={cell.date}>
                         <dt>{shortDate(cell.date)}</dt>
-                        <dd>{format(cell.value)}</dd>
+                        <dd>{format(cell.value, showsPercentOnDate(row, cell.date))}</dd>
                       </div>
                     ))}
                   </dl>
                   <p>
-                    Итог: <strong>{format(row.value)}</strong>
+                    Итог: <strong>{format(row.value, row.display_percent)}</strong>
                   </p>
                 </div>
               ))}

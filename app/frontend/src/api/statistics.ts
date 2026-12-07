@@ -29,7 +29,13 @@ export interface StatisticsReport {
 export type ReportInput = Pick<StatisticsReport, 'name' | 'description' | 'visibility' | 'blocks'>;
 export interface StatisticsResult extends Omit<WidgetResult, 'id' | 'items'> {
   id: string;
-  items: { dormitory_id: number; label: string; is_archived: boolean; value: number | null }[];
+  items: {
+    dormitory_id: number;
+    label: string;
+    is_archived: boolean;
+    value: number | null;
+    display_percent?: boolean;
+  }[];
 }
 export interface StatisticsData {
   revision: number;

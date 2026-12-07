@@ -64,7 +64,7 @@ export interface BuiltinBlockConfig {
 
 export interface DashboardBreakdown {
   to_date: string | null;
-  items: { id: string; label: string; value: number | null }[];
+  items: { id: string; label: string; value: number | null; display_percent?: boolean }[];
 }
 
 export interface DashboardLayout {
@@ -77,7 +77,9 @@ export interface DashboardLayout {
 export interface WidgetResult {
   id: number;
   value: number | null;
-  items: { label: string; value: number | null; is_archived: boolean }[];
+  display_percent?: boolean;
+  percent_dates?: string[];
+  items: { label: string; value: number | null; is_archived: boolean; display_percent?: boolean }[];
   errors: string[];
   summary?: {
     dates: string[];
@@ -88,6 +90,8 @@ export interface WidgetResult {
       row_name?: string | null;
       aggregate: SummaryMetric['aggregate'];
       value: number | null;
+      display_percent?: boolean;
+      percent_dates?: string[];
       daily: { date: string; value: number | null }[];
     }[];
   } | null;
@@ -96,6 +100,8 @@ export interface WidgetResult {
     dormitory_id: number;
     label: string;
     is_archived: boolean;
+    display_percent?: boolean;
+    percent_dates?: string[];
     daily: { date: string; value: number | null }[];
   }[];
 }

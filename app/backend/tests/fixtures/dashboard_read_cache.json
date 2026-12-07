@@ -142,18 +142,22 @@
                 {
                     "label": "Северное",
                     "value": 93.0,
-                    "is_archived": false
+                    "is_archived": false,
+                    "display_percent": false
                 },
                 {
                     "label": "Южное",
                     "value": 87.0,
-                    "is_archived": false
+                    "is_archived": false,
+                    "display_percent": false
                 }
             ],
             "errors": [],
             "daily": [],
             "series": [],
-            "summary": null
+            "summary": null,
+            "display_percent": false,
+            "percent_dates": []
         },
         {
             "id": 2,
@@ -175,7 +179,9 @@
                 }
             ],
             "series": [],
-            "summary": null
+            "summary": null,
+            "display_percent": false,
+            "percent_dates": []
         },
         {
             "id": 3,
@@ -184,18 +190,22 @@
                 {
                     "label": "Северное",
                     "value": 9.0,
-                    "is_archived": false
+                    "is_archived": false,
+                    "display_percent": false
                 },
                 {
                     "label": "Южное",
                     "value": 12.0,
-                    "is_archived": false
+                    "is_archived": false,
+                    "display_percent": false
                 }
             ],
             "errors": [],
             "daily": [],
             "series": [],
-            "summary": null
+            "summary": null,
+            "display_percent": false,
+            "percent_dates": []
         },
         {
             "id": 4,
@@ -204,18 +214,22 @@
                 {
                     "label": "Северное",
                     "value": 93.0,
-                    "is_archived": false
+                    "is_archived": false,
+                    "display_percent": false
                 },
                 {
                     "label": "Южное",
                     "value": 87.0,
-                    "is_archived": false
+                    "is_archived": false,
+                    "display_percent": false
                 }
             ],
             "errors": [],
             "daily": [],
             "series": [],
-            "summary": null
+            "summary": null,
+            "display_percent": false,
+            "percent_dates": []
         }
     ],
     "report_date": "2026-10-09",
@@ -238,7 +252,8 @@
                 "is_ready": false,
                 "confirmed_at": null,
                 "confirmed_by": null
-            }
+            },
+            "percent_metrics": []
         },
         {
             "id": "2",
@@ -253,13 +268,15 @@
                 "is_ready": false,
                 "confirmed_at": null,
                 "confirmed_by": null
-            }
+            },
+            "percent_metrics": []
         }
     ],
     "clients": [
         {
             "name": "Клиент",
-            "attendance": 36.0
+            "attendance": 36.0,
+            "display_percent": false
         }
     ],
     "daily": [
@@ -281,5 +298,7 @@
             "residents": 36.0,
             "turnover": 36.0
         }
-    ]
+    ],
+    "percent_metrics": [],
+    "chart_percent_metrics": []
 }

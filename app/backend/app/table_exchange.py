@@ -332,7 +332,7 @@ def export_rows(
                 value = report_row.values.get(date_key)
                 if date_key in report_row.errors:
                     cells.append(report_row.errors[date_key])
-                elif report_row.formula and report_row.display_percent and value is not None:
+                elif report_row.shows_percent(date_key) and value is not None:
                     cells.append(PercentCell(Decimal(value)))
                 else:
                     cells.append(value)
@@ -349,12 +349,10 @@ def export_rows(
         ]
         calculated = read_place_days(db, hostels, start, end)
 
-        def cell(
-            hostel_id: int, day: date, key: str, percent: bool
-        ) -> int | float | str | PercentCell | None:
+        def cell(hostel_id: int, day: date, key: str) -> int | float | str | PercentCell | None:
             entry = calculated[hostel_id, day]
             if key in entry.values:
-                if percent:
+                if key in entry.percent_rows:
                     return PercentCell(entry.values[key])
                 value = display_number(entry.values[key])
                 return float(value) if isinstance(value, str) else value
@@ -364,10 +362,7 @@ def export_rows(
             [
                 hostel.name,
                 row.name,
-                *[
-                    cell(hostel.id, day, row.key, bool(row.formula) and row.display_percent)
-                    for day in days
-                ],
+                *[cell(hostel.id, day, row.key) for day in days],
             ]
             for hostel in hostels
             for row in rows_for(hostel, start)

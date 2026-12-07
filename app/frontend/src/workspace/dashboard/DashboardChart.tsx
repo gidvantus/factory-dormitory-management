@@ -10,6 +10,7 @@ import styles from './Dashboard.module.css';
 
 interface Props {
   rows: DailyMetrics[];
+  percentMetrics?: Metric[];
   range: DateRange;
   selected: Metric[];
   onToggle: (metric: Metric) => void;
@@ -22,6 +23,7 @@ interface Props {
 
 export function DashboardChart({
   rows,
+  percentMetrics = [],
   range,
   selected,
   onToggle,
@@ -52,10 +54,10 @@ export function DashboardChart({
     series.flatMap((metric) => (day[metric.key] === null ? [] : [day[metric.key] as number])),
   );
   const hasData = values.length > 0;
-  const max = Math.max(
-    4,
-    Math.ceil(values.reduce((largest, value) => Math.max(largest, value), 0) / 4) * 4,
-  );
+  const percentAxis = series.every((metric) => percentMetrics.includes(metric.key));
+  const step = percentAxis ? 0.04 : 4;
+  const largest = values.reduce((max, value) => Math.max(max, value), 0);
+  const max = Math.max(step, Math.ceil(largest / step) * step);
 
   return (
     <section className={styles.card} aria-labelledby="dynamics-title" aria-busy={loading}>
@@ -155,7 +157,7 @@ export function DashboardChart({
                     className={styles.gridLine}
                   />
                   <text x={CHART.left - 14} y={y + 4} textAnchor="end" className={styles.axisText}>
-                    {hasData ? formatCount(value) : '—'}
+                    {hasData ? formatCount(value, percentAxis) : '—'}
                   </text>
                 </g>
               );
@@ -207,7 +209,8 @@ export function DashboardChart({
                       strokeWidth="1.5"
                     >
                       <title>
-                        {formatDate(day.date)} · {metric.label}: {formatCount(day[metric.key])}
+                        {formatDate(day.date)} · {metric.label}:{' '}
+                        {formatCount(day[metric.key], percentMetrics.includes(metric.key))}
                       </title>
                     </circle>
                   ))}
@@ -266,7 +269,9 @@ export function DashboardChart({
                   <tr key={day.date}>
                     <th scope="row">{formatDate(day.date)}</th>
                     {series.map((metric) => (
-                      <td key={metric.key}>{formatCount(day[metric.key])}</td>
+                      <td key={metric.key}>
+                        {formatCount(day[metric.key], percentMetrics.includes(metric.key))}
+                      </td>
                     ))}
                   </tr>
                 ))}

@@ -147,6 +147,26 @@ def validate_rows(db: Session, dormitory_id: int, rows: list[HostelRow]) -> list
 class PlaceDay:
     values: dict[str, Decimal] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
+    percent_rows: frozenset[str] = frozenset()
+
+
+def aggregate_place_metric(
+    entries: dict[tuple[int, date], PlaceDay], metric: str, *, require_value: bool = False
+) -> tuple[dict[date, Decimal], dict[date, str], set[date]]:
+    values: dict[date, Decimal] = {}
+    errors: dict[date, str] = {}
+    percent_days: set[date] = set()
+    numeric_days: set[date] = set()
+    for (_, day), entry in entries.items():
+        if metric in entry.values:
+            values[day] = values.get(day, Decimal(0)) + entry.values[metric]
+            formats = percent_days if metric in entry.percent_rows else numeric_days
+            formats.add(day)
+        if metric in entry.errors:
+            errors[day] = entry.errors[metric]
+        elif require_value and metric not in entry.values:
+            errors[day] = "Нет показателя «Размещение персонала»"
+    return values, errors, percent_days - numeric_days
 
 
 @lru_cache(maxsize=512)
@@ -177,6 +197,10 @@ def read_place_days(
         for month in {day.replace(day=1) for day in days}
         for hostel in selected.values()
         if active_in_month(hostel, month)
+    }
+    percent_rows = {
+        key: frozenset(row.key for row in rows if row.formula and row.display_percent)
+        for key, rows in layouts.items()
     }
     tracked: set[int] = set()
     filters: dict[tuple[int, str], tuple[str, str | None]] = {}
@@ -241,7 +265,7 @@ def read_place_days(
     @lru_cache
     def source_values(
         dormitory_id: int, config: str, hostel_id: int | None
-    ) -> tuple[dict[date, Decimal], dict[date, str], str | None]:
+    ) -> tuple[dict[date, Decimal], dict[date, str], str | None, bool]:
         try:
             link = adapter.validate_python(json.loads(config))
             if isinstance(link, HostelReportLink):
@@ -258,7 +282,7 @@ def read_place_days(
                         values[date.fromisoformat(day)] = number
                     except (DecimalException, FormulaError):
                         errors[date.fromisoformat(day)] = "В строке отчёта должно быть число"
-                return values, errors, None
+                return values, errors, None, row.display_percent
             counts = (
                 report_arrivals(db, dormitory_id, start, end)
                 if isinstance(link, ArrivalPlanReportLink)
@@ -272,17 +296,18 @@ def read_place_days(
                     hostel_id=hostel_id,
                 )
             )
-            return {day: Decimal(value) for day, value in counts.items()}, {}, None
+            return {day: Decimal(value) for day, value in counts.items()}, {}, None, False
         except (HTTPException, ValueError) as exc:
-            return {}, {}, str(exc.detail if isinstance(exc, HTTPException) else exc)
+            return {}, {}, str(exc.detail if isinstance(exc, HTTPException) else exc), False
 
     result: dict[tuple[int, date], PlaceDay] = {}
     for day in days:
         for hostel in selected.values():
-            rows = layouts.get((hostel.id, day.replace(day=1)))
+            layout_key = hostel.id, day.replace(day=1)
+            rows = layouts.get(layout_key)
             if rows is None:
                 continue
-            entry = result[(hostel.id, day)] = PlaceDay()
+            entry = result[(hostel.id, day)] = PlaceDay(percent_rows=percent_rows[layout_key])
             stored = cell_values.get((hostel.id, day), {})
             inputs: dict[str, Decimal | None] = {}
             for row in rows:
@@ -338,13 +363,15 @@ def read_place_days(
                         else:
                             inputs[row.key] = Decimal(stay_counts.get((hostel.id, day), 0))
                 elif link:
-                    values, errors, error = source_values(
+                    values, errors, error, display_percent = source_values(
                         hostel.dormitory_id,
                         link.model_dump_json(),
                         hostel.id
                         if isinstance(link, HostelTableLink) and link.scope == "hostel"
                         else None,
                     )
+                    if display_percent:
+                        entry.percent_rows |= {row.key}
                     if problem := error or errors.get(day):
                         entry.errors[row.key] = problem
                     inputs[row.key] = values.get(

@@ -5,6 +5,7 @@ import type {
   StatisticsDisplay,
   StatisticsAggregation,
 } from '../../api/statistics';
+import { formatPercent } from '../../components/formatPercent';
 
 export const displayNames: Record<StatisticsDisplay, string> = {
   number: 'Число',
@@ -31,8 +32,11 @@ export const metrics: Record<PlaceMetric, string> = {
   free_m: 'Свободно мест М',
   free_f: 'Свободно мест Ж',
 };
-export const formatValue = (value: number | null | undefined): string =>
-  value == null ? '—' : new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(value);
+const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
+export function formatValue(value: number | null | undefined, displayPercent = false): string {
+  if (value == null) return '—';
+  return displayPercent ? formatPercent(value) : number.format(value);
+}
 export const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : 'Не удалось выполнить запрос. Повторите попытку.';
 export function metadata(

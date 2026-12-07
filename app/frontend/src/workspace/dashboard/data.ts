@@ -1,9 +1,10 @@
 import { api } from '../../api/client';
 import type { DailyReportReadiness } from '../../api/client';
-import type { DashboardLayout, WidgetResult } from '../../api/dashboardBlocks';
+import type { BuiltinMetric, DashboardLayout, WidgetResult } from '../../api/dashboardBlocks';
+import { formatPercent } from '../../components/formatPercent';
 import type { DateRange } from './dates';
 
-export type Metric = 'attendance' | 'residents' | 'turnover';
+export type Metric = BuiltinMetric;
 
 export interface DailyMetrics {
   /** Календарный день YYYY-MM-DD; одна запись на день по всем общежитиям. */
@@ -24,6 +25,7 @@ export interface DormitoryMetrics {
   /** Значение строки «Текучка Итого» на дату среза. */
   turnover: number | null;
   vacancies: number | null;
+  percent_metrics?: Metric[];
 }
 
 export interface DashboardData {
@@ -32,9 +34,11 @@ export interface DashboardData {
   reportDate?: string;
   /** Дата среза численности и выхода; null, если среза ещё нет. */
   snapshotDate: string | null;
+  percentMetrics?: Metric[];
+  chartPercentMetrics?: Metric[];
   totals: { attendance: number | null; residents: number | null };
   dormitories: DormitoryMetrics[];
-  clients: { name: string; attendance: number | null }[];
+  clients: { name: string; attendance: number | null; display_percent?: boolean }[];
   daily: DailyMetrics[];
 }
 
@@ -59,6 +63,8 @@ export const loadDashboard: DashboardLoader = async (range, signal, dormitoryId)
     widgets: response.widgets,
     reportDate: response.report_date,
     snapshotDate: response.snapshot_date,
+    percentMetrics: response.percent_metrics,
+    chartPercentMetrics: response.chart_percent_metrics,
     totals: response.totals,
     dormitories: response.dormitories,
     clients: response.clients,
@@ -72,6 +78,16 @@ export const METRICS: { key: Metric; label: string; color: string }[] = [
   { key: 'turnover', label: 'Текучка', color: '#9b6544' },
 ];
 
-export function formatCount(value: number | null): string {
-  return value === null ? '—' : value.toLocaleString('ru-RU');
+export function formatCount(value: number | null, displayPercent = false): string {
+  if (value === null) return '—';
+  return displayPercent ? formatPercent(value) : value.toLocaleString('ru-RU');
+}
+
+export function showsPercentOnDate(
+  source: Pick<WidgetResult, 'display_percent' | 'percent_dates'>,
+  date: string,
+): boolean {
+  return source.percent_dates?.length
+    ? source.percent_dates.includes(date)
+    : !!source.display_percent;
 }

@@ -299,6 +299,73 @@ def test_excel_uses_custom_manual_rows_and_exports_calculated_values(
     assert sheet is not None and sheet["C4"].number_format == "0.00%"
 
 
+def test_linked_report_and_hostel_rows_keep_percent_format_across_months(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm_id = create_dormitory(client)
+    base = f"/api/dormitories/{dorm_id}"
+    october, november = "2025-10-31", "2025-11-01"
+    query = f"?from={october}&to={november}"
+    source = client.post(
+        base + "/report/rows",
+        json={
+            "name": "Укомплектованность",
+            "formula": "=3/4",
+            "display_percent": True,
+        },
+    )
+    assert source.is_success, source.text
+    hostel = client.post(
+        base + "/hostels",
+        json={
+            "name": "Корпус",
+            "month": "2025-10-01",
+            "rows": [
+                {
+                    "key": "free_total",
+                    "name": "Показатель",
+                    "link": {
+                        "table_key": "report",
+                        "row_id": source.json()["id"],
+                    },
+                }
+            ],
+        },
+    )
+    assert hostel.is_success, hostel.text
+    hostel_id = hostel.json()["id"]
+    changed = client.put(
+        f"{base}/hostels/{hostel_id}/settings",
+        json={
+            "name": "Корпус",
+            "month": november,
+            "version": 0,
+            "rows": [{"key": "free_total", "name": "Показатель", "formula": "=5"}],
+        },
+    )
+    assert changed.is_success, changed.text
+    copied = client.post(
+        base + "/report/rows",
+        json={
+            "name": "Показатель из размещения",
+            "link": {
+                "table_key": "places",
+                "hostel_id": hostel_id,
+                "metric": "free_total",
+            },
+        },
+    )
+    assert copied.is_success, copied.text
+    places = client.get(base + "/hostels" + query).json()["months"]
+    assert places[0]["hostels"][0]["percent_rows"] == ["free_total"]
+    assert places[1]["hostels"][0]["percent_rows"] == []
+    report = client.get(base + "/report" + query).json()["rows"]
+    linked = next(row for row in report if row["id"] == copied.json()["id"])
+    assert linked["percent_dates"] == [october]
+    assert linked["values"] == {october: "0.75", november: "5"}
+
+
 def test_snapshot_uses_configured_gender_and_custom_options(
     client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:

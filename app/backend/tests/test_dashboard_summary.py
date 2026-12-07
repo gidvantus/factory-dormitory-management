@@ -107,6 +107,37 @@ def test_summary_no_partial_totals_and_full_31_or_32_dates(
         assert result["rows"][0]["daily"][1]["value"] is None
 
 
+def test_saved_summary_inherits_report_format_after_source_change(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    name = "Укомплектованность"
+    dorm, row = setup_report(db_session, "Северное", name, [])
+    other, _ = setup_report(db_session, "Южное", name, ["4", "6"])
+    source_url = f"/api/dormitories/{dorm}/report/rows/{row}"
+    assert client.patch(source_url, json={"formula": "=3/4", "display_percent": True}).is_success
+    config = payload(dorm, row)
+    config["summary"]["metrics"][0].update(name=name, aggregate="average")
+    period = "?from=2026-10-01&to=2026-10-02"
+    response = client.post("/api/dashboard/preview" + period, json=config)
+    assert response.is_success, response.text
+    expected = [(dorm, 0.75, True), (other, 5, False)]
+
+    def values(rows: list[dict[str, Any]]) -> list[tuple[int, float, bool]]:
+        return [(item["dormitory_id"], item["value"], item["display_percent"]) for item in rows]
+
+    assert values(response.json()["summary"]["rows"]) == expected
+    assert client.post("/api/dashboard/blocks", json={"revision": 0, "config": config}).is_success
+    url = "/api/dashboard" + period
+    assert values(client.get(url).json()["widgets"][0]["summary"]["rows"]) == expected
+
+    assert client.patch(source_url, json={"display_percent": False}).is_success
+    assert values(client.get(url).json()["widgets"][0]["summary"]["rows"]) == [
+        (dorm, 0.75, False),
+        (other, 5, False),
+    ]
+
+
 def test_summary_persists_metric_order_and_independent_colors(
     client: TestClient, db_session: Session
 ) -> None:

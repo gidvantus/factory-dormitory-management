@@ -73,11 +73,13 @@ def read_breakdown(
     days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
     items = []
     clients: dict[str, list[Decimal | None]] = defaultdict(list)
+    numeric_clients: set[str] = set()
     for dorm in scoped_dormitories(db, membership.organization_id):
         if dorm.is_archived:
             continue
         report = read_report(dorm.id, user, db, start, end, dorm)
         row = next((row for row in report.rows if row.metric_key == metric_key), None)
+        display_percent = row is not None and row.display_percent
         values = [metric(row, day) for day in days]
         value = None
         if all(day_value is not None for day_value in values):
@@ -86,12 +88,24 @@ def read_breakdown(
                 value /= len(days)
         if metric_key == ATTENDANCE:
             clients[dorm.client_name].append(value)
+            if not display_percent:
+                numeric_clients.add(dorm.client_name)
         else:
             items.append(
-                DashboardBreakdownItem(id=str(dorm.id), label=dorm.name, value=as_float(value))
+                DashboardBreakdownItem(
+                    id=str(dorm.id),
+                    label=dorm.name,
+                    value=as_float(value),
+                    display_percent=display_percent,
+                )
             )
     items.extend(
-        DashboardBreakdownItem(id=name, label=name, value=sum_complete(values))
+        DashboardBreakdownItem(
+            id=name,
+            label=name,
+            value=sum_complete(values),
+            display_percent=name not in numeric_clients,
+        )
         for name, values in clients.items()
     )
     return DashboardBreakdown(to_date=end, items=items)
@@ -128,10 +142,13 @@ def read_dashboard(
         day: {key: [] for key in REPORT_METRIC_NAMES} for day in days
     }
     by_client: dict[str, list[Decimal | None]] = defaultdict(list)
+    numeric_clients: set[str] = set()
     dormitory_results: list[DashboardDormitory] = []
     dormitories = [
         item for item in scoped_dormitories(db, membership.organization_id) if not item.is_archived
     ]
+    percent_metrics = set(REPORT_METRIC_NAMES) if dormitories else set()
+    chart_percent_metrics = percent_metrics.copy()
 
     # Раскладка нужна раньше отчётов: только сводный блок читает период до
     # `to_date`, остальным достаточно снимка. Широкий отчёт считается один раз
@@ -162,6 +179,12 @@ def read_dashboard(
                 else None
             )
             rows = {row.metric_key: row for row in report.rows if row.metric_key} if report else {}
+            dorm_percents = {name for name, row in rows.items() if row.display_percent}
+            percent_metrics.intersection_update(dorm_percents)
+            if dormitory_id is None or dormitory.id == dormitory_id:
+                chart_percent_metrics.intersection_update(dorm_percents)
+            if ATTENDANCE not in dorm_percents:
+                numeric_clients.add(dormitory.client_name)
 
             for day in days:
                 for name in REPORT_METRIC_NAMES:
@@ -186,6 +209,7 @@ def read_dashboard(
                     residents=as_float(snapshot[RESIDENTS]),
                     attendance=as_float(snapshot[ATTENDANCE]),
                     turnover=as_float(snapshot[TURNOVER]),
+                    percent_metrics=sorted(dorm_percents),
                 )
             )
 
@@ -222,13 +246,19 @@ def read_dashboard(
         widgets=widgets,
         report_date=today,
         snapshot_date=snapshot_date,
+        percent_metrics=sorted(percent_metrics),
+        chart_percent_metrics=sorted(chart_percent_metrics),
         totals=DashboardTotals(
             attendance=sum_complete(snapshot_totals[ATTENDANCE]) if snapshot_totals else None,
             residents=sum_complete(snapshot_totals[RESIDENTS]) if snapshot_totals else None,
         ),
         dormitories=dormitory_results,
         clients=[
-            DashboardClient(name=name, attendance=sum_complete(values))
+            DashboardClient(
+                name=name,
+                attendance=sum_complete(values),
+                display_percent=name not in numeric_clients,
+            )
             for name, values in by_client.items()
         ],
         daily=daily,
