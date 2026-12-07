@@ -16,6 +16,61 @@
   display: flex;
   flex-direction: column;
 }
+.archive {
+  margin-top: 30px;
+  border-top: 1px solid var(--color-border-strong);
+}
+.archiveSummary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 0 4px;
+  color: var(--color-text);
+  font: 800 15px/1.35 var(--font-display);
+  cursor: pointer;
+  list-style: none;
+}
+.archiveSummary::-webkit-details-marker {
+  display: none;
+}
+.archiveSummary::marker {
+  content: '';
+}
+.archiveSummary svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-muted);
+  transition:
+    transform 160ms ease,
+    color 160ms ease;
+}
+.archiveSummary:hover,
+.archiveSummary:hover svg {
+  color: var(--mint-700);
+}
+.archiveSummary:focus-visible {
+  border-radius: 9px;
+  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--blue-600);
+}
+.archive[open] > .archiveSummary,
+.archive[open] > .archiveSummary svg {
+  color: var(--mint-700);
+}
+.archive[open] > .archiveSummary svg {
+  transform: rotate(90deg);
+}
+.archiveBody {
+  padding: 4px 0 6px;
+}
+.archiveZero {
+  margin: 0;
+  color: var(--color-text-body);
+  font-size: 15px;
+  line-height: 1.5;
+}
 .page .dormitoryCard[data-archived='true'] {
   background: var(--cream-50);
   opacity: 0.65;
@@ -459,6 +514,9 @@
   font-weight: 700;
 }
 @media (max-width: 760px) {
+  .archiveSummary {
+    min-height: 54px;
+  }
   .periodForm {
     justify-items: stretch;
     width: 100%;
@@ -488,6 +546,9 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .page .dormitoryCard {
+    transition: none;
+  }
+  .archiveSummary svg {
     transition: none;
   }
 }
