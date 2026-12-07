@@ -1,9 +1,9 @@
-"""Notifier: алерты Alertmanager → Telegram и вечерняя сводка за сутки.
+"""Notifier: алерты Alertmanager → Telegram и почта, плюс вечерняя сводка.
 
 Один процесс, три входа:
 
 * ``POST /alert`` — webhook Alertmanager: приходит JSON, уходит сообщение в
-  Telegram (или строка в лог, если токен не задан);
+  настроенные каналы (или строка в лог, если не настроен ни один);
 * ``POST /digest`` — собрать и отправить сводку немедленно: так её проверяют
   руками, не дожидаясь ``DIGEST_HOUR``;
 * фоновый поток — та же сводка раз в сутки в ``DIGEST_HOUR`` по
@@ -13,11 +13,16 @@
 notifier ничего не хранит и приложение не опрашивает. Если Prometheus молчит,
 сводка всё равно уходит — в ней честно написано «нет данных», а не нули.
 
-Сеть наружу — только Bot API. Пустой ``MONITOR_TELEGRAM_BOT_TOKEN`` —
-рабочее состояние: сообщение попадает в лог (в том числе строка со словом
-``АЛЕРТ``), процесс не падает. Если у сервера нет прямого выхода в Telegram,
-``MONITOR_TELEGRAM_PROXY_URL`` уводит в прокси только отправку в Bot API:
-запросы к Prometheus остаются прямыми (issue #232).
+Сеть наружу — Bot API и SMTP. Каждый канал включается своими переменными и
+работает независимо: пустой токен Telegram — не ошибка, достаточно почты (и
+наоборот). Если не настроен ни один канал, сообщение попадает в лог (в том
+числе строка со словом ``АЛЕРТ``), процесс не падает. Если у сервера нет
+прямого выхода в Telegram, ``MONITOR_TELEGRAM_PROXY_URL`` уводит в прокси
+только отправку в Bot API: запросы к Prometheus остаются прямыми (issue #232).
+
+Почта — стандартный ``smtplib``: без внешних зависимостей. Отправка идёт в оба
+канала сразу, и сбой одного не мешает другому; ``send`` возвращает True, если
+доставил хотя бы один.
 
 ``parse_mode`` не используется: в тексте алертов и сводки встречаются ``<``,
 ``_`` и ``*``, а экранировать их в каждом сообщении — источник ошибок.
@@ -32,6 +37,7 @@ import json
 import logging
 import math
 import os
+import smtplib
 import threading
 import time
 import urllib.error
@@ -40,6 +46,7 @@ import urllib.request
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone, tzinfo
+from email.message import EmailMessage
 from typing import Any
 
 from fastapi import FastAPI
@@ -58,6 +65,31 @@ CHAT_ID = os.environ.get("MONITOR_TELEGRAM_CHAT_ID", "")
 # не ходят запросы к Prometheus: они идут по внутренней сети compose, и прокси
 # там только мешал бы. Значение содержит логин и пароль — в лог оно не попадает.
 TELEGRAM_PROXY_URL = os.environ.get("MONITOR_TELEGRAM_PROXY_URL", "").strip()
+
+# Почта — второй, независимый канал. Включён только когда заданы хост, адресат
+# и отправитель: иначе ``send`` просто не трогает SMTP. Пароль в лог не попадает.
+SMTP_HOST = os.environ.get("MONITOR_SMTP_HOST", "").strip()
+try:
+    SMTP_PORT = int(os.environ.get("MONITOR_SMTP_PORT", "") or "465")
+except ValueError:  # опечатка в .env не должна ронять notifier: молча уходим на 465
+    SMTP_PORT = 465
+# auto — SSL на 465, STARTTLS на остальных портах; ssl/starttls/none — явно.
+# Неизвестное значение (опечатка) — это auto, а не «без шифрования»: молча
+# отправить пароль открытым текстом хуже, чем не отправить совсем.
+SMTP_SECURITY = (os.environ.get("MONITOR_SMTP_SECURITY", "") or "auto").strip().lower()
+if SMTP_SECURITY not in ("auto", "ssl", "starttls", "none"):
+    SMTP_SECURITY = "auto"
+SMTP_USER = os.environ.get("MONITOR_SMTP_USER", "").strip()
+SMTP_PASSWORD = os.environ.get("MONITOR_SMTP_PASSWORD", "")
+SMTP_FROM = os.environ.get("MONITOR_SMTP_FROM", "").strip() or SMTP_USER
+EMAIL_TO = [
+    address.strip()
+    for address in os.environ.get("MONITOR_EMAIL_TO", "").split(",")
+    if address.strip()
+]
+TELEGRAM_ENABLED = bool(BOT_TOKEN and CHAT_ID)
+EMAIL_ENABLED = bool(SMTP_HOST and EMAIL_TO and SMTP_FROM)
+
 PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", "http://prometheus:9090")
 
 # Час вечерней сводки и её часовой пояс. Часовой пояс — отдельной переменной:
@@ -290,15 +322,15 @@ def digest_text(moment: datetime | None = None) -> str:
     )
 
 
-def send(text: str, kind: str) -> bool:
-    """Отправить сообщение в Telegram. Не настроен токен — только лог.
+def alert_subject(payload: Webhook) -> str:
+    """Тема письма по алертам: имена без повторов, чтобы не рвать строку."""
+    names = list(dict.fromkeys(item.labels.get("alertname", "?") for item in payload.alerts))
+    prefix = "АЛЕРТ" if payload.status == "firing" else "Восстановлено"
+    return f"[CRM Dormitory] {prefix}: {', '.join(names)}"
 
-    ``kind`` попадает в лог как есть: для алертов это ``АЛЕРТ``, поэтому строка
-    в логе находится поиском по слову. Токен в лог не попадает.
-    """
-    if not BOT_TOKEN or not CHAT_ID:
-        logger.info("%s (Telegram не настроен — сообщение только в лог):\n%s", kind, text)
-        return False
+
+def _send_telegram(text: str, kind: str) -> bool:
+    """Отправить сообщение в Telegram."""
     data = urllib.parse.urlencode(
         {
             "chat_id": CHAT_ID,
@@ -316,6 +348,50 @@ def send(text: str, kind: str) -> bool:
     return True
 
 
+def _send_email(text: str, kind: str, subject: str) -> bool:
+    """Отправить сообщение на почту через SMTP."""
+    message = EmailMessage()
+    message["From"] = SMTP_FROM
+    message["To"] = ", ".join(EMAIL_TO)
+    message["Subject"] = subject
+    message.set_content(text)
+    use_ssl = SMTP_SECURITY == "ssl" or (SMTP_SECURITY == "auto" and SMTP_PORT == 465)
+    try:
+        if use_ssl:
+            client = smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=HTTP_TIMEOUT_SECONDS)
+        else:
+            client = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=HTTP_TIMEOUT_SECONDS)
+        with client:
+            if not use_ssl and SMTP_SECURITY in ("auto", "starttls"):
+                client.starttls()
+            if SMTP_USER:
+                client.login(SMTP_USER, SMTP_PASSWORD)
+            client.send_message(message)
+    except Exception as error:  # SMTP не должен ронять процесс и не печатает адрес
+        logger.warning("Почта не приняла сообщение (%s): %s", kind, type(error).__name__)
+        return False
+    logger.info("%s отправлен на почту", kind)
+    return True
+
+
+def send(text: str, kind: str, subject: str = "") -> bool:
+    """Отправить сообщение во все настроенные каналы.
+
+    ``kind`` попадает в лог как есть: для алертов это ``АЛЕРТ``, поэтому строка
+    в логе находится поиском по слову. Ни токен, ни пароль SMTP в лог не
+    попадают. True — если доставил хотя бы один канал.
+    """
+    if not TELEGRAM_ENABLED and not EMAIL_ENABLED:
+        logger.info("%s (каналы не настроены — сообщение только в лог):\n%s", kind, text)
+        return False
+    delivered = False
+    if TELEGRAM_ENABLED:
+        delivered = _send_telegram(text, kind) or delivered
+    if EMAIL_ENABLED:
+        delivered = _send_email(text, kind, subject or f"[CRM Dormitory] {kind}") or delivered
+    return delivered
+
+
 def _digest_loop() -> None:
     """Фон: раз в сутки в DIGEST_HOUR отправить сводку. Ошибка не убивает поток."""
     last_sent: date | None = None
@@ -324,7 +400,11 @@ def _digest_loop() -> None:
             moment = datetime.now(_timezone())
             if moment.hour == DIGEST_HOUR and last_sent != moment.date():
                 last_sent = moment.date()
-                send(digest_text(moment), "СВОДКА")
+                send(
+                    digest_text(moment),
+                    "СВОДКА",
+                    "[CRM Dormitory] Сводка за сутки",
+                )
         except Exception:  # поток обязан пережить любой сбой сводки
             logger.exception("Сводка не собрана")
         time.sleep(DIGEST_CHECK_INTERVAL_SECONDS)
@@ -334,10 +414,11 @@ def _digest_loop() -> None:
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Поднять поток сводки на время жизни процесса."""
     logger.info(
-        "Notifier запущен: сводка в %02d:00 (%s), Telegram %s",
+        "Notifier запущен: сводка в %02d:00 (%s), Telegram %s, почта %s",
         DIGEST_HOUR,
         DIGEST_TIMEZONE,
-        "настроен" if BOT_TOKEN and CHAT_ID else "не настроен — только лог",
+        "настроен" if TELEGRAM_ENABLED else "не настроен",
+        f"настроена ({len(EMAIL_TO)} адр.)" if EMAIL_ENABLED else "не настроена",
     )
     threading.Thread(target=_digest_loop, name="digest", daemon=True).start()
     yield
@@ -354,14 +435,17 @@ app = FastAPI(
 @app.post("/alert")
 def alert(webhook: Webhook) -> dict[str, bool]:
     """Webhook Alertmanager. Отвечает 200 всегда: иначе Alertmanager повторяет."""
-    send(alert_text(webhook), "АЛЕРТ")
+    send(alert_text(webhook), "АЛЕРТ", alert_subject(webhook))
     return {"ok": True}
 
 
 @app.post("/digest")
 def digest() -> dict[str, bool]:
     """Собрать и отправить сводку сейчас (ручная проверка, не только по часам)."""
-    return {"ok": True, "sent": send(digest_text(), "СВОДКА")}
+    return {
+        "ok": True,
+        "sent": send(digest_text(), "СВОДКА", "[CRM Dormitory] Сводка за сутки"),
+    }
 
 
 @app.get("/health")
