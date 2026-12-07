@@ -189,6 +189,21 @@ def columns_for_dormitories(
     return grouped
 
 
+def required_missing(table_key: str, columns: list[TableColumn]) -> set[str]:
+    """Обязательные builtin-ключи, которых у таблицы нет (#310).
+
+    Единственное правило готовности таблицы: его использует `ensure_columns`,
+    который досоздаёт недостающее, и `_needs_ensure`, который решает, нужен ли
+    вызов `ensure_columns` вовсе. Новое обязательное условие добавляется здесь.
+    """
+    present = {column.builtin_key for column in columns}
+    if table_key == "inflow":
+        return set(INFLOW_REQUIRED_ACTIONS - present)
+    if table_key == "residents":
+        return set() if "action_settlement" in present else {"action_settlement"}
+    return set()
+
+
 def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]:
     lock_dormitory(db, dormitory_id)
     if table_key.startswith("custom_"):
@@ -197,40 +212,35 @@ def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[Table
     require_section(db, dormitory_id, table_key)
     columns = columns_for(db, dormitory_id, table_key)
     if columns:
-        if table_key == "inflow":
+        missing_keys = required_missing(table_key, columns)
+        if table_key == "inflow" and missing_keys:
             missing = [
-                (key, name)
-                for key, name, _kind in DEFAULT_COLUMNS["inflow"]
-                if key in INFLOW_REQUIRED_ACTIONS
-                and not any(col.builtin_key == key for col in columns)
+                (key, name) for key, name, _kind in DEFAULT_COLUMNS["inflow"] if key in missing_keys
             ]
-            if missing:
-                delete = next((col for col in columns if col.builtin_key == "action_delete"), None)
-                position = delete.position if delete else max(col.position for col in columns) + 1
-                for col in columns:
-                    if col.position >= position:
-                        col.position += len(missing)
-                for offset, (key, name) in enumerate(missing):
-                    db.add(
-                        TableColumn(
-                            dormitory_id=dormitory_id,
-                            table_key="inflow",
-                            builtin_key=key,
-                            name=name,
-                            kind="action",
-                            position=position + offset,
-                            archived=any(
-                                not col.archived and col.name.casefold() == name.casefold()
-                                for col in columns
-                            ),
-                            options=[],
-                        )
+            delete = next((col for col in columns if col.builtin_key == "action_delete"), None)
+            position = delete.position if delete else max(col.position for col in columns) + 1
+            for col in columns:
+                if col.position >= position:
+                    col.position += len(missing)
+            for offset, (key, name) in enumerate(missing):
+                db.add(
+                    TableColumn(
+                        dormitory_id=dormitory_id,
+                        table_key="inflow",
+                        builtin_key=key,
+                        name=name,
+                        kind="action",
+                        position=position + offset,
+                        archived=any(
+                            not col.archived and col.name.casefold() == name.casefold()
+                            for col in columns
+                        ),
+                        options=[],
                     )
-                db.flush()
-                return columns_for(db, dormitory_id, table_key)
-        if table_key == "residents" and not any(
-            col.builtin_key == "action_settlement" for col in columns
-        ):
+                )
+            db.flush()
+            return columns_for(db, dormitory_id, table_key)
+        if table_key == "residents" and missing_keys:
             advance = next((col for col in columns if col.builtin_key == "action_advance"), None)
             position = advance.position + 1 if advance else max(col.position for col in columns) + 1
             for col in columns:
@@ -287,6 +297,34 @@ def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[Table
     return columns_for(db, dormitory_id, table_key)
 
 
+def _needs_ensure(table_key: str, columns: list[TableColumn]) -> bool:
+    return not columns or bool(required_missing(table_key, columns))
+
+
+def ensure_columns_bulk(
+    db: Session, dormitory_id: int, table_keys: Iterable[str]
+) -> dict[str, list[TableColumn]]:
+    """Гарантировать стандартные столбцы нескольких таблиц одним чтением.
+
+    Снимок настроек вызывает `ensure_columns` для каждой стандартной таблицы.
+    Обычно столбцы уже есть, и каждый вызов — лишний `SELECT` и блокировка
+    общежития; здесь столбцы читаются одним запросом, а `ensure_columns` идёт
+    только туда, где действительно не хватает строк (#310).
+    """
+    keys = list(dict.fromkeys(table_keys))
+    grouped: dict[str, list[TableColumn]] = {}
+    for (_, table_key), columns in columns_for_dormitories(db, [dormitory_id]).items():
+        grouped[table_key] = columns
+    missing = [key for key in keys if _needs_ensure(key, grouped.get(key, []))]
+    for key in missing:
+        ensure_columns(db, dormitory_id, key)
+    if missing:
+        grouped = {}
+        for (_, table_key), columns in columns_for_dormitories(db, [dormitory_id]).items():
+            grouped[table_key] = columns
+    return {key: grouped.get(key, []) for key in keys}
+
+
 def read_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]:
     """Чтение готовых столбцов не ждёт блокировку, которую держит импорт."""
     if table_key.startswith("custom_"):
@@ -294,11 +332,7 @@ def read_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableCo
         return columns_for(db, dormitory_id, table_key)
     require_section(db, dormitory_id, table_key)
     columns = columns_for(db, dormitory_id, table_key)
-    required = {
-        "inflow": INFLOW_REQUIRED_ACTIONS,
-        "residents": {"action_settlement"},
-    }.get(table_key, set())
-    if columns and required <= {column.builtin_key for column in columns}:
+    if columns and not required_missing(table_key, columns):
         return columns
     return ensure_columns(db, dormitory_id, table_key)
 
@@ -345,31 +379,31 @@ def records_for_dormitories(
     return grouped
 
 
-def column_type_change_reason(db: Session, column: TableColumn, *, lock: bool = True) -> str | None:
+def column_type_change_reason(
+    db: Session,
+    column: TableColumn,
+    *,
+    lock: bool = True,
+    dependencies: list[str] | None = None,
+) -> str | None:
     if column.builtin_key:
         return "Тип стандартного столбца связан с работой системы"
     if column.fill:
         return "Сначала отключите связь заполнения ячеек"
-    if column_dependencies(db, column, lock=lock):
+    # `used_by` снимка уже посчитал зависимости этого столбца: второй расчёт по
+    # тем же коллекциям не нужен (#310).
+    used = dependencies if dependencies is not None else column_dependencies(db, column, lock=lock)
+    if used:
         return "Столбец используется в формулах, связях или настройках"
-    from app.models.personnel import PersonnelBinding
-
-    binding = db.scalar(
-        select(PersonnelBinding).where(
-            PersonnelBinding.dormitory_id == column.dormitory_id,
-            PersonnelBinding.table_key == column.table_key,
-        )
-    )
+    binding = read_cache.personnel_bindings(db, column.dormitory_id).get(column.table_key)
     if binding and column.id in binding.fields.values():
         return "Столбец связан с карточкой сотрудника"
     if column.table_key.startswith("custom_"):
         tab = db.get(CustomTab, int(column.table_key.removeprefix("custom_")))
         if tab and tab.options.get("date_column_id") == column.id:
             return "Столбец используется для фильтрации по периоду"
-    for row in records_for(db, column.dormitory_id, column.table_key):
-        value = row.custom_values.get(str(column.id))
-        if value is not None and value != "":
-            return "Тип можно изменить только у полностью пустого столбца"
+    if column.id in read_cache.nonempty_columns(db, column.dormitory_id, column.table_key):
+        return "Тип можно изменить только у полностью пустого столбца"
     return None
 
 
@@ -595,15 +629,23 @@ def linked_place_values(
     return aggregate_place_metric(read_cache.place_days(db, hostels, start, end), link.metric)
 
 
-def column_dependencies(
-    db: Session, column: TableColumn, *, include_fill: bool = True, lock: bool = True
+def _column_dependencies(
+    db: Session, column: TableColumn, *, include_fill: bool, lock: bool
 ) -> list[str]:
     from app.cell_fill import fill_dependencies
     from app.personnel_builder_dependencies import builder_dependencies
 
+    columns = sorted(
+        (
+            item
+            for table_columns in read_cache.columns_by_table(db, column.dormitory_id).values()
+            for item in table_columns
+        ),
+        key=lambda item: item.id,
+    )
     hostel_dependencies = {
         f"Размещение персонала · {hostel.name} · {row['name']}"
-        for hostel in db.scalars(select(Hostel).where(Hostel.dormitory_id == column.dormitory_id))
+        for hostel in read_cache.hostels(db, column.dormitory_id)
         for rows in hostel.layouts.values()
         for row in rows
         if not row.get("archived")
@@ -626,16 +668,30 @@ def column_dependencies(
             field=str(column.id),
             lock=lock,
         )
-        + (fill_dependencies(db, column) if include_fill else [])
+        + (fill_dependencies(db, column, columns=columns) if include_fill else [])
         + [
             row.name
-            for row in db.scalars(
-                select(ReportRow).where(
-                    ReportRow.dormitory_id == column.dormitory_id,
-                )
-            )
+            for row in read_cache.report_rows_natural(db, column.dormitory_id)
             if row.link and column.id in (row.link.get("column_id"), row.link.get("date_column_id"))
         ]
+    )
+
+
+def column_dependencies(
+    db: Session, column: TableColumn, *, include_fill: bool = True, lock: bool = True
+) -> list[str]:
+    """Зависимости столбца по коллекциям, прочитанным один раз на запрос.
+
+    Хостелы, все столбцы общежития, строки отчёта и конструктор персонала
+    берутся из `read_cache`; результат кэшируется по `(id, include_fill, lock)`,
+    чтобы `used_by` и `type_change_reason` не считали одно и то же дважды (#310).
+    """
+    return read_cache.column_dependencies(
+        db,
+        column.id,
+        include_fill=include_fill,
+        lock=lock,
+        compute=lambda: _column_dependencies(db, column, include_fill=include_fill, lock=lock),
     )
 
 

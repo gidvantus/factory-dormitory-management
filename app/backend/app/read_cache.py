@@ -10,7 +10,9 @@
 сессия одна на запрос (`app.db.get_db`), поэтому она не делится между потоками
 и блокировка не нужна. В юнит-прогоне одна сессия переживает несколько
 запросов, поэтому `after_commit`/`after_rollback` сбрасывают кэш: запись и
-следующий за ней `commit` обязаны сделать прежнее чтение невидимым.
+следующий за ней `commit` обязаны сделать прежнее чтение невидимым. `before_flush`
+сбрасывает его ещё раньше — снимок настроек строится до и после правок в одной
+транзакции, и проверка после `flush` не должна видеть связи из кэша (#310).
 
 Объекты в кэше общие для всех читателей запроса. Менять их нельзя: изменение
 увидят все, кто прочитал тот же ключ. Если нужна своя копия —
@@ -63,11 +65,13 @@ from sqlalchemy.orm import Session
 
 from app.models.custom_tab import CustomTab
 from app.models.hostel import Hostel
+from app.models.personnel import PersonnelBinding
+from app.models.personnel_builder import PersonnelBuilder
 from app.models.report import ReportRow
 from app.models.table_column import TableColumn
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from app.hostel_rows import PlaceDay
     from app.hostel_stays import StayData
@@ -96,6 +100,7 @@ class _Cache:
     tabs: dict[tuple[int, int], CustomTab] = field(default_factory=dict)
     report_rows: dict[tuple[int, int], ReportRow | None] = field(default_factory=dict)
     report_rows_by_dormitory: dict[int, list[ReportRow]] = field(default_factory=dict)
+    report_rows_natural: dict[int, list[ReportRow]] = field(default_factory=dict)
     employees: "dict[str, Employee] | None" = None
     roots: "dict[str, str] | None" = None
     light_roots: "dict[str, str] | None" = None
@@ -107,6 +112,14 @@ class _Cache:
         tuple[dict[object, dict[date, int]], dict[date, int]],
     ] = field(default_factory=dict)
     residence_events: dict[int, "list[EmployeeEvent]"] = field(default_factory=dict)
+    all_table_columns: dict[int, dict[str, list[TableColumn]]] = field(default_factory=dict)
+    dormitory_tabs: dict[int, list[CustomTab]] = field(default_factory=dict)
+    builder_configs: dict[int, "PersonnelBuilder | None"] = field(default_factory=dict)
+    locked_organizations: set[int] = field(default_factory=set)
+    bindings: dict[int, dict[str, PersonnelBinding]] = field(default_factory=dict)
+    nonempty_columns: dict[tuple[int, str], frozenset[int]] = field(default_factory=dict)
+    populated_tabs: dict[int, frozenset[int]] = field(default_factory=dict)
+    dependencies: dict[tuple[int, bool, bool], list[str]] = field(default_factory=dict)
 
 
 def _cache(db: Session) -> _Cache:
@@ -130,6 +143,17 @@ def clear(db: Session) -> None:
 @event.listens_for(Session, "after_rollback")
 def _clear_after_write(session: Session) -> None:
     """Сбросить кэш после записи: следующие чтения обязаны увидеть новые данные."""
+    clear(session)
+
+
+@event.listens_for(Session, "before_flush")
+def _clear_before_flush(session: Session, _context: object, _instances: object) -> None:
+    """Сбросить кэш перед отправкой изменений в базу.
+
+    Снимок настроек строится в той же транзакции до и после правок: связи,
+    которые кэш прочитал до `flush`, больше не должны быть видны проверке типа
+    столбца и следующему снимку.
+    """
     clear(session)
 
 
@@ -261,6 +285,133 @@ def columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]
             cache.table_columns[key] = columns_for(db, dormitory_id, table_key)
         cache.table_columns.setdefault(key, [])
     return cache.table_columns[key]
+
+
+def columns_by_table(db: Session, dormitory_id: int) -> dict[str, list[TableColumn]]:
+    """Столбцы всего общежития, разложенные по таблицам, — один `SELECT`.
+
+    Снимок настроек обходит все таблицы и считает зависимости каждого столбца;
+    без этой коллекции `columns_for` делал отдельный запрос на таблицу, а
+    `fill_dependencies` — ещё один на каждый столбец. Порядок внутри таблицы тот
+    же, что у `columns_for`: `position, id`. Таблица без столбцов в словарь не
+    попадает, вызывающий читает `.get(key, [])`.
+    """
+    cache = _cache(db)
+    if dormitory_id not in cache.all_table_columns:
+        from app.table_data import columns_for_dormitories
+
+        grouped: dict[str, list[TableColumn]] = {}
+        for (_, table_key), columns in columns_for_dormitories(db, [dormitory_id]).items():
+            grouped[table_key] = columns
+        cache.all_table_columns[dormitory_id] = grouped
+    return cache.all_table_columns[dormitory_id]
+
+
+def tabs(db: Session, dormitory_id: int) -> list[CustomTab]:
+    """Все вкладки общежития — один `SELECT` на запрос, в порядке `id`."""
+    cache = _cache(db)
+    if dormitory_id not in cache.dormitory_tabs:
+        from app.tab_tree import all_tabs
+
+        cache.dormitory_tabs[dormitory_id] = all_tabs(db, dormitory_id)
+    return cache.dormitory_tabs[dormitory_id]
+
+
+def populated_tabs(db: Session, dormitory_id: int) -> frozenset[int]:
+    """`tab_id`, у которых есть хотя бы одна запись, — один `SELECT` на запрос."""
+    cache = _cache(db)
+    if dormitory_id not in cache.populated_tabs:
+        from app.models.custom_tab import CustomTabEntry
+
+        cache.populated_tabs[dormitory_id] = frozenset(
+            db.scalars(
+                select(CustomTabEntry.tab_id)
+                .where(CustomTabEntry.dormitory_id == dormitory_id)
+                .distinct()
+            )
+        )
+    return cache.populated_tabs[dormitory_id]
+
+
+def nonempty_columns(db: Session, dormitory_id: int, table_key: str) -> frozenset[int]:
+    """Идентификаторы столбцов таблицы, у которых есть непустое значение.
+
+    `column_type_change_reason` проверяет пустоту столбца. Раньше он читал все
+    строки таблицы на каждый столбец; здесь строки читаются один раз на пару
+    (общежитие, таблица), а проверка всех столбцов идёт одним проходом.
+    """
+    key = (dormitory_id, table_key)
+    cache = _cache(db)
+    if key not in cache.nonempty_columns:
+        filled: set[int] = set()
+        for row in records(db, dormitory_id, table_key):
+            for field, value in row.custom_values.items():
+                if value is None or value == "":
+                    continue
+                try:
+                    filled.add(int(field))
+                except ValueError:
+                    continue
+        cache.nonempty_columns[key] = frozenset(filled)
+    return cache.nonempty_columns[key]
+
+
+def personnel_bindings(db: Session, dormitory_id: int) -> dict[str, PersonnelBinding]:
+    """Связи с карточкой сотрудника по таблицам общежития — один `SELECT`."""
+    cache = _cache(db)
+    if dormitory_id not in cache.bindings:
+        cache.bindings[dormitory_id] = {
+            binding.table_key: binding
+            for binding in db.scalars(
+                select(PersonnelBinding).where(PersonnelBinding.dormitory_id == dormitory_id)
+            )
+        }
+    return cache.bindings[dormitory_id]
+
+
+def personnel_builder(
+    db: Session, organization_id: int, *, lock: bool = True
+) -> "PersonnelBuilder | None":
+    """Конфигурация конструктора персонала организации и её блокировка.
+
+    `SELECT ... FOR UPDATE` по организации берётся один раз на транзакцию: все
+    столбцы одного снимка проверяют одну и ту же конфигурацию, и повторять
+    блокировку на каждый столбец незачем. `lock=False` — только чтение.
+    """
+    from app.models.organization import Organization
+
+    cache = _cache(db)
+    if lock and organization_id not in cache.locked_organizations:
+        db.scalar(select(Organization).where(Organization.id == organization_id).with_for_update())
+        cache.locked_organizations.add(organization_id)
+    if organization_id not in cache.builder_configs:
+        cache.builder_configs[organization_id] = db.scalar(
+            select(PersonnelBuilder)
+            .where(PersonnelBuilder.organization_id == organization_id)
+            .execution_options(populate_existing=True)
+        )
+    return cache.builder_configs[organization_id]
+
+
+def column_dependencies(
+    db: Session,
+    column_id: int,
+    *,
+    include_fill: bool,
+    lock: bool,
+    compute: "Callable[[], list[str]]",
+) -> list[str]:
+    """Зависимости столбца — один расчёт на столбец и набор условий в запросе.
+
+    `used_by` и `type_change_reason` смотрят на одни и те же связи; без кэша
+    проверка типа вызывала `column_dependencies` повторно. Ключ — `id` столбца,
+    `include_fill` и `lock`. Кэш живёт до ближайшего `flush`/`commit`.
+    """
+    key = (column_id, include_fill, lock)
+    cache = _cache(db)
+    if key not in cache.dependencies:
+        cache.dependencies[key] = compute()
+    return cache.dependencies[key]
 
 
 def column(db: Session, dormitory_id: int, table_key: str, column_id: int) -> TableColumn:
@@ -459,6 +610,21 @@ def prefetch_report_rows(db: Session, dormitory_ids: "Iterable[int]") -> None:
     for row in rows:
         grouped[row.dormitory_id].append(row)
     cache.report_rows_by_dormitory.update(grouped)
+
+
+def report_rows_natural(db: Session, dormitory_id: int) -> list[ReportRow]:
+    """Строки отчёта в порядке, который вернула база, — один раз на запрос.
+
+    Проверки удаления вкладок и разделов собирают названия строк в текст отказа.
+    Порядок названий — часть ответа, поэтому здесь нет `order_by`: запрос тот же,
+    что и до кэша, но повторные снимки настроек не читают строки заново (#310).
+    """
+    cache = _cache(db)
+    if dormitory_id not in cache.report_rows_natural:
+        cache.report_rows_natural[dormitory_id] = list(
+            db.scalars(select(ReportRow).where(ReportRow.dormitory_id == dormitory_id))
+        )
+    return cache.report_rows_natural[dormitory_id]
 
 
 def report_rows(db: Session, dormitory_id: int) -> list[ReportRow]:
