@@ -414,10 +414,20 @@ def table_fill_dependencies(db: Session, dormitory_id: int, keys: set[str]) -> l
     """
     from app import read_cache
 
+    # `columns_by_table` отдаёт столбцы блоками по таблицам в порядке `position,
+    # id`. Имена попадают в `delete_block_reason`, поэтому порядок должен быть
+    # прежним — порядком вставки (`id`), как было у выборки без `ORDER BY`.
+    candidates = sorted(
+        (
+            col
+            for columns in read_cache.columns_by_table(db, dormitory_id).values()
+            for col in columns
+        ),
+        key=lambda col: col.id,
+    )
     return [
         col.name
-        for columns in read_cache.columns_by_table(db, dormitory_id).values()
-        for col in columns
+        for col in candidates
         if not col.archived
         and col.fill
         and col.fill.get("source") in keys

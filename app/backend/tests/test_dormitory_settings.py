@@ -454,3 +454,54 @@ def test_used_by_lists_dependent_columns_in_insertion_order(
         if column["id"] == source_column["id"]
     )
     assert source_settings["used_by"] == ["Ячейки «Первый»", "Ячейки «Второй»"]
+
+
+def test_table_fill_dependencies_lists_columns_in_insertion_order(
+    client: TestClient, db_session: Session
+) -> None:
+    """`delete_block_reason` заполнения не зависит от порядка на экране (#310, Б1).
+
+    `table_fill_dependencies` собирает имена зависимых столбцов в текст
+    `delete_block_reason` вкладки-источника. Раньше их давал один `SELECT` без
+    `ORDER BY` (порядок вставки); снимок читает столбцы блоками по таблицам в
+    порядке `position, id`. Перестановка столбцов на экране не должна менять
+    текст: имена перечисляются по `id`.
+    """
+    sign_in(client, db_session)
+    dormitory_id = create_dormitory(client)
+    base = f"/api/dormitories/{dormitory_id}"
+    source = custom(client, dormitory_id, "Источник")
+    created = client.post(
+        f"{base}/tabs/{source['id']}/table",
+        json={"columns": [{"name": "Ключ", "kind": "text"}]},
+    )
+    assert created.status_code == 201, created.text
+    source_column = client.get(f"{base}/tables/{source['table_key']}/columns").json()[0]
+
+    fill = {
+        "mode": "pick",
+        "source": source["table_key"],
+        "field": str(source_column["id"]),
+    }
+    targets = []
+    for name in ("Первый", "Второй"):
+        target = custom(client, dormitory_id, name)
+        created = client.post(
+            f"{base}/tabs/{target['id']}/table",
+            json={"columns": [{"name": name, "kind": "text", "fill": fill}]},
+        )
+        assert created.status_code == 201, created.text
+        column = client.get(f"{base}/tables/{target['table_key']}/columns").json()[0]
+        targets.append((name, column))
+    # «Второй» создан позже, значит у него больший `id`; ставим его первым на экране.
+    for name, column in targets:
+        db_session.execute(
+            update(TableColumn)
+            .where(TableColumn.id == column["id"])
+            .values(position=0 if name == "Второй" else 10)
+        )
+    db_session.commit()
+
+    metadata = client.get(f"{base}/tabs").json()
+    reason = next(item for item in metadata if item["id"] == source["id"])["delete_block_reason"]
+    assert reason == "Вкладка используется для заполнения ячеек: Первый, Второй"
