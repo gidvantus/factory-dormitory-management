@@ -20,6 +20,7 @@ from app.access import (
 from app.api.organization import Membership
 from app.arrival_settings import settings_response
 from app.db import get_db
+from app.employee_card_columns import employee_card_conflicts, resolve_card_field
 from app.employee_profile import load_profile
 from app.finished_shifts import finished_shifts
 from app.models.custom_tab import CustomTabEntry
@@ -73,6 +74,7 @@ from app.schemas.inflow import UpdateInflowRequest
 from app.schemas.outflow import UpdateOutflowRequest
 from app.schemas.personnel import (
     BindingInput,
+    CardFieldChoice,
     EmployeeColumnFilter,
     EmployeePage,
     EmployeeProfileLookup,
@@ -181,21 +183,25 @@ def get_workspace(
     приходит из панели персонала. Умолчание `full` оставлено прежним, чтобы переход
     был пошаговым.
     """
-    result = workspace(
-        db,
-        user,
-        dormitory_scope(db, membership),
-        include_employees=employees == "full",
-        include_previews=employees == "none",
-        preview_dormitory=dormitory,
-        days=days,
-        period=period_bounds(period_from, period_to),
-    )
-    # Настройки заездов — отдельный этап (#237): он читает свои таблицы, но
-    # ответ отдаётся одной ручкой, и в событии это разные строки разбивки.
-    with stage("settings"):
-        result["arrival_settings"] = settings_response(db, membership.organization_id)
-    return json_response(result)
+    # Всё тело ручки — один этап `handler` (#309): `duration_ms - handler` — это
+    # время вне обработчика (middleware, зависимости, ответ), а внутри видны
+    # `context`, `settings`, `serialize` и более мелкие шаги домена.
+    with stage("handler"):
+        result = workspace(
+            db,
+            user,
+            dormitory_scope(db, membership),
+            include_employees=employees == "full",
+            include_previews=employees == "none",
+            preview_dormitory=dormitory,
+            days=days,
+            period=period_bounds(period_from, period_to),
+        )
+        # Настройки заездов — отдельный этап (#237): он читает свои таблицы, но
+        # ответ отдаётся одной ручкой, и в событии это разные строки разбивки.
+        with stage("settings"):
+            result["arrival_settings"] = settings_response(db, membership.organization_id)
+        return json_response(result)
 
 
 @router.get("/employees", response_model=EmployeePage)
@@ -223,7 +229,8 @@ def employees_page(
     идёт, потому что рядом нужен `total` по тому же отбору.
     """
     ids = dormitory_scope(db, membership)
-    context = workspace_context(db, ids)
+    with stage("context"):
+        context = workspace_context(db, ids)
     dormitories = dormitory_list(context)
     columns = source_columns_response(db, context) if column_filters.strip() else []
     criteria = personnel_page.ListCriteria(
@@ -457,7 +464,7 @@ def create_record(
         write_entry_identity(db, row, {"full_name", "phone"}, entry_columns)
     db.add(row)
     db.flush()
-    record_changed(db, row, user.id)
+    record_changed(db, row, user.id, new_employee=payload.identity.mode != "existing")
     if isinstance(row, Resident):
         fulfill_arrival(db, row, user.id)
     event(
@@ -520,7 +527,14 @@ def link_record(
     for entry in previous:
         entry.employee_id = employee.id
     row.employee_id = employee.id
-    record_changed(db, row, user.id, kind="identity", title="Запись связана с карточкой сотрудника")
+    record_changed(
+        db,
+        row,
+        user.id,
+        kind="identity",
+        title="Запись связана с карточкой сотрудника",
+        new_employee=payload.identity.mode != "existing",
+    )
     event(
         db,
         employee.id,
@@ -569,8 +583,29 @@ def detail(
     membership: Membership,
     db: DbSession,
 ) -> dict[str, Any]:
-    employee_in_scope(db, str(employee_id), dormitory_scope(db, membership))
-    return employee_detail(db, str(employee_id))
+    dormitories = scoped_dormitories(db, membership.organization_id)
+    employee = employee_in_scope(db, str(employee_id), [dorm.id for dorm in dormitories])
+    data = employee_detail(db, employee.id)
+    conflicts = employee_card_conflicts(db, membership.organization_id, employee, dormitories)
+    if conflicts:
+        data["card_field_conflicts"] = conflicts
+    return data
+
+
+@router.post("/employees/{employee_id}/card-field-choice")
+def choose_card_field(
+    employee_id: UUID,
+    payload: CardFieldChoice,
+    user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> dict[str, bool]:
+    identity_lock(db)
+    dormitories = scoped_dormitories(db, membership.organization_id)
+    employee = employee_in_scope(db, str(employee_id), [dorm.id for dorm in dormitories])
+    resolve_card_field(db, membership.organization_id, dormitories, employee, payload, user.id)
+    db.commit()
+    return {"ok": True}
 
 
 @router.patch("/employees/{employee_id}")
@@ -765,7 +800,16 @@ def preferences(payload: PreferencesInput, user: SubscribedUser, db: DbSession) 
     if not item:
         item = PersonnelPreferences(user_id=user.id, revision=0)
         db.add(item)
-    item.settings = payload.model_dump(mode="json", by_alias=True, exclude={"revision"})
+    settings = payload.model_dump(
+        mode="json", by_alias=True, exclude={"revision", "employee_list_columns"}
+    )
+    columns = payload.employee_list_columns
+    # Старые клиенты сохраняют блоки и списки отдельно от настройки столбцов.
+    if "employee_list_columns" not in payload.model_fields_set:
+        columns = (item.settings or {}).get("employee_list_columns")
+    if columns is not None:
+        settings["employee_list_columns"] = columns
+    item.settings = settings
     item.revision += 1
     db.commit()
     return {"revision": item.revision, **item.settings}

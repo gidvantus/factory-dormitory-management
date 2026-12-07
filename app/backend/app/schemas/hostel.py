@@ -75,12 +75,10 @@ def normalize_month(value: date) -> date:
     return value
 
 
-class CreateHostelRequest(BaseModel):
+class HostelNameRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=120)
-    month: date
-    rows: list[HostelRow] | None = Field(default=None, min_length=1, max_length=100)
 
     @field_validator("name")
     @classmethod
@@ -89,6 +87,15 @@ class CreateHostelRequest(BaseModel):
         if not name or "\x00" in name:
             raise ValueError("Укажите название хостела")
         return name
+
+
+class RenameHostelRequest(HostelNameRequest):
+    version: int = Field(ge=0)
+
+
+class CreateHostelRequest(HostelNameRequest):
+    month: date
+    rows: list[HostelRow] | None = Field(default=None, min_length=1, max_length=100)
 
     @field_validator("month")
     @classmethod

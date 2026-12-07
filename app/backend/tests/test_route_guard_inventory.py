@@ -25,6 +25,9 @@ from app.main import app
 BODY_GUARDED: dict[tuple[str, str], str] = {
     ("post", "/api/personnel/records"): "own_dormitory(db, payload.dormitory_id, membership)",
     ("post", "/api/personnel/link"): "own_dormitory(db, payload.dormitory_id, membership)",
+    ("put", "/api/personnel/card-columns"): (
+        "весь набор общежитий проверяется по scoped_dormitories до блокировок и записи"
+    ),
     ("post", "/api/personnel/arrivals"): (
         "writable_dormitory → own_dormitory(db, payload.dormitory_id, membership)"
     ),

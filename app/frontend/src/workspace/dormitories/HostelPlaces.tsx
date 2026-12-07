@@ -8,12 +8,12 @@ import { api, ApiError } from '../../api/client';
 import { useExchangePermissions } from '../../auth/exchangePermissions';
 import type { HostelPlaces } from '../../api/client';
 import { Modal, ModalCancelButton } from '../../components/Modal';
-import { formatDate } from '../dashboard/dates';
+import { formatDate, isCalendarDate } from '../dashboard/dates';
 import { ImportPlacesDialog } from './ImportPlacesDialog';
 import { DormitoryTableFrame } from './DormitoryTableFrame';
 import { useDormitoryPages } from './useDormitoryPages';
 import styles from './HostelPlaces.module.css';
-import { HostelRuleMark } from './HostelSettings';
+import { HostelRuleMark, HostelStartMonthField } from './HostelSettings';
 import { useSettingsNavigation } from './settingsContext';
 
 interface Props {
@@ -179,9 +179,10 @@ function AddHostelDialog({
   dormitoryId: string;
   month: string;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (startsOn: string) => void;
 }): JSX.Element {
   const [name, setName] = useState('');
+  const [startMonth, setStartMonth] = useState(month.slice(0, 7));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -192,11 +193,16 @@ function AddHostelDialog({
       setError('Укажите название хостела.');
       return;
     }
+    const startsOn = `${startMonth}-01`;
+    if (!isCalendarDate(startsOn)) {
+      setError('Укажите месяц и год начала.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
-      await api.createHostel(dormitoryId, normalized, month);
-      onCreated();
+      await api.createHostel(dormitoryId, normalized, startsOn);
+      onCreated(startsOn);
       onClose();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Не удалось добавить хостел.');
@@ -213,7 +219,6 @@ function AddHostelDialog({
       closeDisabled={saving}
     >
       <form className={styles.dialogForm} onSubmit={(event) => void submit(event)} noValidate>
-        <p>Хостел появится за весь {monthTitle(month)} и сохранится в следующих месяцах.</p>
         <label>
           Название хостела
           <input
@@ -223,6 +228,7 @@ function AddHostelDialog({
             disabled={saving}
           />
         </label>
+        <HostelStartMonthField value={startMonth} onChange={setStartMonth} disabled={saving} />
         {error && (
           <p role="alert" className={styles.error}>
             {error}
@@ -335,6 +341,7 @@ export function HostelPlaces({
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
   const [saveError, setSaveError] = useState('');
+  const [createNotice, setCreateNotice] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [addingMonth, setAddingMonth] = useState<string | null>(null);
   const [importingMonth, setImportingMonth] = useState<string | null>(null);
@@ -414,6 +421,7 @@ export function HostelPlaces({
           className="btn btn--primary btn--compact"
           disabled={status !== 'ready' || loadedRange.current !== rangeKey || settings?.readOnly}
           onClick={() => {
+            setCreateNotice('');
             if (settings) settings.open('places', 'structure', true);
             else setAddingMonth(range.from);
           }}
@@ -454,6 +462,7 @@ export function HostelPlaces({
       }
     >
       {status === 'loading' && <p role="status">Загружаем размещение персонала…</p>}
+      {createNotice && <p role="status">{createNotice}</p>}
       {status === 'error' && (
         <p role="alert">
           {error}{' '}
@@ -630,7 +639,10 @@ export function HostelPlaces({
           dormitoryId={dormitoryId}
           month={addingMonth}
           onClose={() => setAddingMonth(null)}
-          onCreated={refresh}
+          onCreated={(startsOn) => {
+            setCreateNotice(`Хостел добавлен с ${formatDate(startsOn)}.`);
+            refresh();
+          }}
         />
       )}
       {removing && (

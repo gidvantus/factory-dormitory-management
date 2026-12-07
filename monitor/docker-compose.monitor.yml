@@ -1,6 +1,6 @@
 # =====================================================================
 # Мониторинг боевого CRM Dormitory: метрики приложения, ресурсы сервера и
-# контейнеров, алерты в Telegram и вечерняя сводка за сутки.
+# контейнеров, алерты в Telegram и на почту, вечерняя сводка за сутки.
 #
 #   docker compose -f monitor/docker-compose.monitor.yml \
 #       --env-file monitor/.env up -d --build
@@ -107,7 +107,7 @@ services:
       - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager-data:/alertmanager
 
-  # ---------- Alertmanager → Telegram и вечерняя сводка ----------
+  # ---------- Alertmanager → Telegram/почта и вечерняя сводка ----------
   # Свой мини-сервис, а не сторонний образ: он же собирает сводку за сутки из
   # Prometheus (monitor/notifier/app.py, docs/monitoring.md).
   notifier:
@@ -122,6 +122,15 @@ services:
       # запросы к Prometheus (issue #232, docs/monitoring.md).
       MONITOR_TELEGRAM_PROXY_URL: ${MONITOR_TELEGRAM_PROXY_URL:-}
       TELEGRAM_API_BASE_URL: ${TELEGRAM_API_BASE_URL:-https://api.telegram.org}
+      # Почта — второй канал. Выключена, пока не заданы хост, адресат и
+      # отправитель; пустые значения не ошибка.
+      MONITOR_SMTP_HOST: ${MONITOR_SMTP_HOST:-}
+      MONITOR_SMTP_PORT: ${MONITOR_SMTP_PORT:-465}
+      MONITOR_SMTP_SECURITY: ${MONITOR_SMTP_SECURITY:-auto}
+      MONITOR_SMTP_USER: ${MONITOR_SMTP_USER:-}
+      MONITOR_SMTP_PASSWORD: ${MONITOR_SMTP_PASSWORD:-}
+      MONITOR_SMTP_FROM: ${MONITOR_SMTP_FROM:-}
+      MONITOR_EMAIL_TO: ${MONITOR_EMAIL_TO:-}
       PROMETHEUS_URL: ${PROMETHEUS_URL:-http://prometheus:9090}
       DIGEST_HOUR: ${DIGEST_HOUR:-18}
       DIGEST_TIMEZONE: ${DIGEST_TIMEZONE:-Europe/Moscow}

@@ -4,9 +4,19 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import type { Employee, PersonnelData } from '../../api/personnel';
 import resident from '../../assets/avatar-rezident.svg';
 import { dateLabel, dayDiff, dormName, personName, value } from './helpers';
-import { employeeFieldValues } from './employeeListFilters';
+import { employeeFieldValues, RESIDENCE_COLUMN } from './employeeListFilters';
 import type { EmployeeListField, ListCriteria } from './employeeListFilters';
 import f from './PersonnelFocus.module.css';
+
+function EmployeeResidence({ person, data }: { person: Employee; data: PersonnelData }) {
+  if (!person.current.length) return <span className={f.muted}>Сейчас не проживает</span>;
+  return person.current.map((source) => (
+    <div key={`${source.table_key}:${source.row_id}`}>
+      {dormName(data, source.dormitory_id)}
+      <small>{value(source, 'hostel_name') || 'Место не указано'}</small>
+    </div>
+  ));
+}
 
 export function PersonnelEmployeeFocus({
   people,
@@ -16,6 +26,7 @@ export function PersonnelEmployeeFocus({
   data,
   criteria,
   fields,
+  columns,
   onPerson,
 }: {
   people: Employee[];
@@ -25,6 +36,7 @@ export function PersonnelEmployeeFocus({
   data: PersonnelData;
   criteria: ListCriteria;
   fields: EmployeeListField[];
+  columns?: EmployeeListField[];
   onPerson: (id: string) => void;
 }): JSX.Element {
   const environment = useContext(BuilderEnvironmentContext);
@@ -36,6 +48,7 @@ export function PersonnelEmployeeFocus({
   }, [listKey]);
   const focused = people.find((person) => person.id === focusedId) ?? people[0];
   const selectedCount = rows.filter((person) => selected.includes(person.id)).length;
+  const displayedColumns = columns ?? [RESIDENCE_COLUMN, ...fields];
   return (
     <div className={f.focusLayout}>
       <div className={f.employeeList}>
@@ -71,8 +84,7 @@ export function PersonnelEmployeeFocus({
                   />
                 </th>
                 <th>Сотрудник</th>
-                <th>Проживание</th>
-                {fields.map((field) => (
+                {displayedColumns.map((field) => (
                   <th key={field.id}>{field.label}</th>
                 ))}
               </tr>
@@ -114,21 +126,15 @@ export function PersonnelEmployeeFocus({
                       </span>
                     </button>
                   </td>
-                  <td data-label="Проживание">
-                    {person.current.length ? (
-                      person.current.map((source) => (
-                        <div key={`${source.table_key}:${source.row_id}`}>
-                          {dormName(data, source.dormitory_id)}
-                          <small>{value(source, 'hostel_name') || 'Место не указано'}</small>
-                        </div>
-                      ))
-                    ) : (
-                      <span className={f.muted}>Сейчас не проживает</span>
-                    )}
-                  </td>
-                  {fields.map((field) => (
+                  {displayedColumns.map((field) => (
                     <td key={field.id} data-label={field.label}>
-                      {employeeFieldValues(person, field, data, criteria).join(' · ') || '—'}
+                      {field.id === 'residence' ? (
+                        <EmployeeResidence person={person} data={data} />
+                      ) : field.id === 'phone' ? (
+                        person.phone?.trim() || '—'
+                      ) : (
+                        employeeFieldValues(person, field, data, criteria).join(' · ') || '—'
+                      )}
                     </td>
                   ))}
                 </tr>
