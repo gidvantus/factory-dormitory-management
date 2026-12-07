@@ -80,8 +80,23 @@ export function Document(): JSX.Element {
   }, [code]);
 
   useEffect(() => {
-    if (!doc) return;
     const previousTitle = window.document.title;
+    // Несуществующий документ — soft-404: экран «Документ не найден», но сервер
+    // отдаёт его со статусом 200 и `X-Robots-Tag: all` для любого `/documents/*`.
+    // Такую страницу индексировать нельзя, canonical уводим на главную.
+    if (status === 'missing') {
+      applyPageMeta({
+        title: 'Документ не найден — Домовой',
+        description: null,
+        canonicalPath: '/',
+        robots: 'noindex, nofollow',
+      });
+      return () => {
+        window.document.title = previousTitle;
+      };
+    }
+
+    if (!doc) return undefined;
     // Заголовок и описание документа приходят данными, поэтому их ставит сама
     // страница, а не статическая карта маршрутов. canonical — текущий адрес:
     // юридические документы индексируются.
@@ -94,7 +109,7 @@ export function Document(): JSX.Element {
     return () => {
       window.document.title = previousTitle;
     };
-  }, [doc]);
+  }, [doc, status]);
 
   return (
     <div className="app" data-testid="document-page">

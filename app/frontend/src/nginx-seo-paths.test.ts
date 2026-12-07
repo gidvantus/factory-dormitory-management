@@ -66,17 +66,29 @@ describe('canonical и X-Robots-Tag подставляет сервер', () => 
     expect(NGINX_CONFIG).toMatch(/map\s+\$request_uri\s+\$canonical_path\s*\{[^}]*\$request_uri/);
   });
 
+  it('canonical срезает хвостовой слэш и прячет токен одноразового входа', () => {
+    const map = /map\s+\$request_uri\s+\$canonical_path\s*\{([^}]*)\}/.exec(NGINX_CONFIG);
+    expect(map).not.toBeNull();
+    const body = map?.[1] ?? '';
+    // `/pricing/` не должен объявлять себя каноническим отдельно от `/pricing`.
+    expect(body).toContain('~^(?<trimmed>.+?)/+');
+    // `/su/:token` и `/activate/:token` не попадают в canonical и `og:url`.
+    expect(body).toContain('~^/(?:su|activate)(?:[/?]|$)');
+  });
+
   it('карта noindex объявлена и различает служебные пути', () => {
     const map = /map\s+\$request_uri\s+\$robots_tag\s*\{([^}]*)\}/.exec(NGINX_CONFIG);
     expect(map).not.toBeNull();
     const body = map?.[1] ?? '';
     expect(body).toMatch(/\^\/preview\/\s+"noindex, nofollow"/);
-    expect(body).toMatch(/\^\/cabinet\(\?:\/\|\$\)\s+"noindex, nofollow"/);
-    expect(body).toMatch(/\^\/su\(\?:\/\|\$\)\s+"noindex, nofollow"/);
-    expect(body).toMatch(/\^\/activate\(\?:\/\|\$\)\s+"noindex, nofollow"/);
-    expect(body).toMatch(/\^\/forgot-password\(\?:\/\|\$\)\s+"noindex, nofollow"/);
-    expect(body).toMatch(/\^\/login\(\?:\/\|\$\)\s+"noindex, follow"/);
-    expect(body).toMatch(/\^\/register\(\?:\/\|\$\)\s+"noindex, follow"/);
+    expect(body).toMatch(/\^\/cabinet\(\?:\[\/\?\]\|\$\)\s+"noindex, nofollow"/);
+    expect(body).toMatch(/\^\/su\(\?:\[\/\?\]\|\$\)\s+"noindex, nofollow"/);
+    expect(body).toMatch(/\^\/activate\(\?:\[\/\?\]\|\$\)\s+"noindex, nofollow"/);
+    expect(body).toMatch(/\^\/forgot-password\(\?:\[\/\?\]\|\$\)\s+"noindex, nofollow"/);
+    expect(body).toMatch(/\^\/login\(\?:\[\/\?\]\|\$\)\s+"noindex, follow"/);
+    expect(body).toMatch(/\^\/register\(\?:\[\/\?\]\|\$\)\s+"noindex, follow"/);
+    // Граница пути — `?` тоже: `/login?next=/cabinet` обязан остаться noindex.
+    expect(body).toContain('[/?]');
   });
 
   it('оболочка получает canonical и robots-заголовок', () => {
