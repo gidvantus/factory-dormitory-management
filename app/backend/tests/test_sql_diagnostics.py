@@ -184,6 +184,7 @@ def test_event_fields_are_the_documented_contract(
         "sql_share",
         "cpu_ms",
         "cpu_share",
+        "first_sql_ms",
         "stages_ms",
         "thresholds",
         "slow_sql",
@@ -218,6 +219,9 @@ def test_sql_count_and_time_are_counted_per_request(
     assert 0 < event["sql_share"] <= 1
     assert event["cpu_ms"] >= 0
     assert event["cpu_share"] >= 0
+    # Первый SQL случился уже внутри ручки, но не позже её конца (#309).
+    assert event["first_sql_ms"] is not None
+    assert 0 <= event["first_sql_ms"] <= event["duration_ms"]
 
 
 def test_fast_request_is_not_logged(
@@ -296,6 +300,8 @@ def test_context_is_reset_and_does_not_leak_into_the_next_request(
     assert first["sql_count"] == 3
     assert second["sql_count"] == 0
     assert second["sql_ms"] == 0
+    # SQL не было — смещения до базы тоже нет (#309).
+    assert second["first_sql_ms"] is None
     assert first["request_id"] != second["request_id"]
 
 
@@ -565,6 +571,78 @@ def test_stage_time_of_the_request_lands_in_the_event(
     # В событие время уходит с одним знаком после запятой.
     for value in stages.values():
         assert value == round(value, 1)
+
+
+def test_first_sql_ms_is_set_by_the_first_statement_and_does_not_grow(
+    engine: Engine,
+) -> None:
+    """Смещение до базы записывается один раз: повторный SQL его не сдвигает (#309)."""
+    token = sql_diagnostics.start_request("probe")
+    try:
+        with Session(engine) as session:
+            session.execute(text("SELECT 1"))
+            request = sql_diagnostics.current()
+            assert request is not None
+            assert request.count == 1
+            first = request.first_sql_ms
+            assert first is not None
+            assert first >= 0
+
+            time.sleep(0.02)
+            session.execute(text("SELECT 2"))
+            assert request.count == 2
+            assert request.first_sql_ms == first
+    finally:
+        sql_diagnostics.finish_request(token)
+
+
+def test_first_sql_ms_is_null_without_sql(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Ручка без единого SQL даёт `first_sql_ms: null`, а не ноль (#309)."""
+    always_slow(monkeypatch)
+
+    with stand(engine) as client:
+        assert client.get("/api/empty").status_code == 200
+
+    [event] = events(capsys)
+    assert event["sql_count"] == 0
+    assert event["first_sql_ms"] is None
+
+
+def test_personnel_reports_handler_context_and_access_stages(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`GET /api/personnel` размечивает обработчик, контекст и проверки доступа.
+
+    Этапы проверок доступа выполняются до тела ручки: без меток их время молча
+    уходило в остаток `duration_ms - stages_ms` (#309).
+    """
+    sign_in(client, db_session)
+    always_slow(monkeypatch)
+    # Вход и подготовка не должны попасть в разбор: чистим накопленный stdout.
+    capsys.readouterr()
+
+    assert client.get("/api/personnel").status_code == 200
+
+    [event] = events(capsys)
+    stages = event["stages_ms"]
+    assert {
+        "handler",
+        "context",
+        "auth_user",
+        "auth_subscription",
+        "auth_membership",
+    } <= set(stages)
+    # `handler` включает `context` и `serialize`, поэтому не короче их.
+    assert stages["handler"] >= stages["context"]
+    for name in ("auth_user", "auth_subscription", "auth_membership"):
+        assert stages[name] >= 0
+    # Время до первого SQL тоже видно в том же событии.
+    assert event["first_sql_ms"] is not None
 
 
 def test_stages_breakdown_keeps_the_slowest_in_descending_order() -> None:

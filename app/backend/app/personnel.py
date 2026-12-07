@@ -1188,7 +1188,10 @@ def workspace(
     массиву карточек: при `?employees=none` карточки не собираются вообще, а
     счётчик блока равен `total` списка с теми же условиями.
     """
-    context = workspace_context(db, dormitory_ids)
+    # Полный `root_map` и `group_identities` — отдельный этап (#309): по нему
+    # видно, сколько стоит контекст поверхности до карточек и блоков.
+    with stage("context"):
+        context = workspace_context(db, dormitory_ids)
     cards = employee_cards(db, context) if include_employees else []
 
     def person(id: str) -> str:

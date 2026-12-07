@@ -27,6 +27,7 @@ from app.db import get_db
 from app.models.activation import ActivationToken
 from app.models.user import User
 from app.schemas.user import ErrorResponse
+from app.sql_diagnostics import stage
 
 # Длина открытого токена активации: 32 байта энтропии подобрать нельзя.
 ACTIVATION_TOKEN_BYTES = 32
@@ -299,13 +300,21 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
 def require_active_user(user: CurrentUser) -> User:
-    """Тот же пользователь, но с активированным кабинетом. Иначе — 403."""
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=ACTIVATION_REQUIRED_DETAIL,
-        )
-    return user
+    """Тот же пользователь, но с активированным кабинетом. Иначе — 403.
+
+    Этап `auth_user` (#309) измеряет проверку целиком: она идёт до тела ручки, и
+    без метки её время попадало в «прочее». Зависимость `CurrentUser` (чтение
+    сессии и пользователя) выполняется до вызова этой функции, поэтому в этап
+    входит только сама проверка — вместе с ожиданием соединения, если оно тут
+    нужно.
+    """
+    with stage("auth_user"):
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=ACTIVATION_REQUIRED_DETAIL,
+            )
+        return user
 
 
 ActiveUser = Annotated[User, Depends(require_active_user)]
