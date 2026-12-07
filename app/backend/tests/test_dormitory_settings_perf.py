@@ -37,6 +37,11 @@ TABS = 6
 COLUMNS_PER_TAB = 16
 # Предел из постановки: было 1087 SQL, должно стать не больше 100.
 SQL_LIMIT = 100
+# У сохранения с удалениями есть пол одного снимка свежести (~27 SQL сверх
+# базовых ~96): он проверяет, что удаляемые вкладки не заняты. Предел выше,
+# чем `SQL_LIMIT`, но всё ещё ниже, чем снимок на каждый удаляемый ключ
+# (тогда каждая вкладка даёт +~27 и тест падает) — страж второго источника N+1.
+DELETE_SQL_LIMIT = SQL_LIMIT + 40
 READ_SQL_LIMIT = 60
 DURATION_LIMIT_MS = 1000
 
@@ -51,8 +56,14 @@ class SqlCounter:
         self.count += 1
 
 
-def _settings_payload(snapshot: dict[str, Any]) -> dict[str, Any]:
-    """Тело `PUT /settings` по снимку: все таблицы и вкладки без изменений."""
+def _settings_payload(snapshot: dict[str, Any], deleted: list[str] | None = None) -> dict[str, Any]:
+    """Тело `PUT /settings` по снимку: все таблицы и вкладки без изменений.
+
+    `deleted` — ключи вкладок, которые запрос удаляет: из `tables`/`tabs` они
+    исключаются, иначе запрос попытался бы обновить удаляемую вкладку (#310).
+    """
+    deleted = deleted or []
+    deleted_set = set(deleted)
     tables = [
         {
             "key": key,
@@ -69,6 +80,7 @@ def _settings_payload(snapshot: dict[str, Any]) -> dict[str, Any]:
             ],
         }
         for key, columns in snapshot["tables"].items()
+        if key not in deleted_set
     ]
     tabs = [
         {
@@ -82,8 +94,14 @@ def _settings_payload(snapshot: dict[str, Any]) -> dict[str, Any]:
             "date_column_name": None,
         }
         for tab in snapshot["tabs"]
+        if tab["table_key"] not in deleted_set
     ]
-    return {"revision": snapshot["revision"], "tables": tables, "tabs": tabs}
+    return {
+        "revision": snapshot["revision"],
+        "tables": tables,
+        "tabs": tabs,
+        "deleted": deleted,
+    }
 
 
 def _build_stand(db: Session) -> tuple[int, int, int]:
@@ -137,6 +155,23 @@ def _build_stand(db: Session) -> tuple[int, int, int]:
     return user.id, organization.id, dormitory.id
 
 
+def _add_empty_tabs(db: Session, dormitory_id: int, count: int) -> list[str]:
+    """Пользовательские вкладки без столбцов и записей — их можно удалить."""
+    keys: list[str] = []
+    for index in range(count):
+        tab = CustomTab(
+            dormitory_id=dormitory_id,
+            name=f"Пустая вкладка {index + 1}",
+            table_created=True,
+            options={},
+        )
+        db.add(tab)
+        db.flush()
+        keys.append(tab.table_key)
+    db.commit()
+    return keys
+
+
 def _clean_stand(db: Session, user_id: int, organization_id: int) -> None:
     dormitory_ids = select(Dormitory.id).where(Dormitory.organization_id == organization_id)
     db.execute(delete(TableColumn).where(TableColumn.dormitory_id.in_(dormitory_ids)))
@@ -185,6 +220,59 @@ def _measure(db: Session, user_id: int, organization_id: int, dormitory_id: int)
         "read_sql": read_counter.count,
         "revision": after["revision"],
     }
+
+
+def _measure_delete(
+    db: Session, user_id: int, dormitory_id: int, delete_keys: list[str]
+) -> dict[str, Any]:
+    dormitory = db.get(Dormitory, dormitory_id)
+    user = db.get(User, user_id)
+    assert dormitory is not None and user is not None
+
+    before = settings_snapshot(db, dormitory_id)
+    payload = SaveSettings.model_validate(_settings_payload(before, delete_keys))
+    db.commit()
+
+    counter = SqlCounter()
+    event.listen(db_module.engine, "before_cursor_execute", counter)
+    started = time.perf_counter()
+    try:
+        after = write_settings(dormitory_id, payload, user, db, dormitory)
+    finally:
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        event.remove(db_module.engine, "before_cursor_execute", counter)
+
+    removed = set(delete_keys)
+    expected_tabs = {tab["table_key"] for tab in before["tabs"]} - removed
+    assert {tab["table_key"] for tab in after["tabs"]} == expected_tabs, (
+        "удалились не ровно указанные вкладки"
+    )
+    expected_tables = set(before["tables"]) - removed
+    assert set(after["tables"]) == expected_tables, "список таблиц после удаления не совпал"
+    return {"sql": counter.count, "duration_ms": elapsed_ms, "revision": after["revision"]}
+
+
+@pytest.mark.dbtest
+def test_settings_delete_counts_sql_and_removes_tabs() -> None:
+    with db_module.SessionLocal() as db:
+        user_id, organization_id, dormitory_id = _build_stand(db)
+        delete_keys = _add_empty_tabs(db, dormitory_id, 3)
+    try:
+        with db_module.SessionLocal() as db:
+            measured = _measure_delete(db, user_id, dormitory_id, delete_keys)
+        print(
+            f"\n  удаление вкладок: PUT SQL {measured['sql']} | "
+            f"duration {measured['duration_ms']:.0f} мс | revision {measured['revision'][:12]}…"
+        )
+        assert measured["sql"] <= DELETE_SQL_LIMIT, (
+            f"SQL: {measured['sql']}, предел: {DELETE_SQL_LIMIT}"
+        )
+        assert measured["duration_ms"] < DURATION_LIMIT_MS, (
+            f"duration: {measured['duration_ms']:.0f} мс, предел: {DURATION_LIMIT_MS}"
+        )
+    finally:
+        with db_module.SessionLocal() as db:
+            _clean_stand(db, user_id, organization_id)
 
 
 @pytest.mark.dbtest

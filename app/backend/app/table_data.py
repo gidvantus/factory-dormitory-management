@@ -189,6 +189,21 @@ def columns_for_dormitories(
     return grouped
 
 
+def required_missing(table_key: str, columns: list[TableColumn]) -> set[str]:
+    """Обязательные builtin-ключи, которых у таблицы нет (#310).
+
+    Единственное правило готовности таблицы: его использует `ensure_columns`,
+    который досоздаёт недостающее, и `_needs_ensure`, который решает, нужен ли
+    вызов `ensure_columns` вовсе. Новое обязательное условие добавляется здесь.
+    """
+    present = {column.builtin_key for column in columns}
+    if table_key == "inflow":
+        return set(INFLOW_REQUIRED_ACTIONS - present)
+    if table_key == "residents":
+        return set() if "action_settlement" in present else {"action_settlement"}
+    return set()
+
+
 def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]:
     lock_dormitory(db, dormitory_id)
     if table_key.startswith("custom_"):
@@ -197,40 +212,35 @@ def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[Table
     require_section(db, dormitory_id, table_key)
     columns = columns_for(db, dormitory_id, table_key)
     if columns:
-        if table_key == "inflow":
+        missing_keys = required_missing(table_key, columns)
+        if table_key == "inflow" and missing_keys:
             missing = [
-                (key, name)
-                for key, name, _kind in DEFAULT_COLUMNS["inflow"]
-                if key in INFLOW_REQUIRED_ACTIONS
-                and not any(col.builtin_key == key for col in columns)
+                (key, name) for key, name, _kind in DEFAULT_COLUMNS["inflow"] if key in missing_keys
             ]
-            if missing:
-                delete = next((col for col in columns if col.builtin_key == "action_delete"), None)
-                position = delete.position if delete else max(col.position for col in columns) + 1
-                for col in columns:
-                    if col.position >= position:
-                        col.position += len(missing)
-                for offset, (key, name) in enumerate(missing):
-                    db.add(
-                        TableColumn(
-                            dormitory_id=dormitory_id,
-                            table_key="inflow",
-                            builtin_key=key,
-                            name=name,
-                            kind="action",
-                            position=position + offset,
-                            archived=any(
-                                not col.archived and col.name.casefold() == name.casefold()
-                                for col in columns
-                            ),
-                            options=[],
-                        )
+            delete = next((col for col in columns if col.builtin_key == "action_delete"), None)
+            position = delete.position if delete else max(col.position for col in columns) + 1
+            for col in columns:
+                if col.position >= position:
+                    col.position += len(missing)
+            for offset, (key, name) in enumerate(missing):
+                db.add(
+                    TableColumn(
+                        dormitory_id=dormitory_id,
+                        table_key="inflow",
+                        builtin_key=key,
+                        name=name,
+                        kind="action",
+                        position=position + offset,
+                        archived=any(
+                            not col.archived and col.name.casefold() == name.casefold()
+                            for col in columns
+                        ),
+                        options=[],
                     )
-                db.flush()
-                return columns_for(db, dormitory_id, table_key)
-        if table_key == "residents" and not any(
-            col.builtin_key == "action_settlement" for col in columns
-        ):
+                )
+            db.flush()
+            return columns_for(db, dormitory_id, table_key)
+        if table_key == "residents" and missing_keys:
             advance = next((col for col in columns if col.builtin_key == "action_advance"), None)
             position = advance.position + 1 if advance else max(col.position for col in columns) + 1
             for col in columns:
@@ -288,15 +298,7 @@ def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[Table
 
 
 def _needs_ensure(table_key: str, columns: list[TableColumn]) -> bool:
-    if not columns:
-        return True
-    if table_key == "inflow":
-        present = {column.builtin_key for column in columns}
-        if INFLOW_REQUIRED_ACTIONS - present:
-            return True
-    return table_key == "residents" and not any(
-        column.builtin_key == "action_settlement" for column in columns
-    )
+    return not columns or bool(required_missing(table_key, columns))
 
 
 def ensure_columns_bulk(

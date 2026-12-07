@@ -522,42 +522,44 @@ def write_settings(
             names.add(pair)
         # Снимок для проверки удалений считается один раз до цикла: внутри
         # цикла он повторялся на каждую удаляемую вкладку (#310).
-        fresh = settings_snapshot(db, dormitory_id, dorm=dorm) if payload.deleted else None
-        for key in payload.deleted:
-            if fresh is None:
-                break
-            if key in SECTIONS:
-                section = next(item for item in fresh["sections"] if item["key"] == key)
-                if section["delete_block_reason"]:
-                    raise HTTPException(409, section["delete_block_reason"])
-                keys = section_keys(key, parents)
-                delete_tabs(
-                    db,
-                    descendants(
-                        all_tabs(db, dormitory_id),
-                        {
-                            tab.id
-                            for tab in all_tabs(db, dormitory_id)
-                            if tab.parent_section in keys
-                        },
-                    ),
-                )
-                for column in db.scalars(
-                    select(TableColumn).where(
-                        TableColumn.dormitory_id == dormitory_id, TableColumn.table_key.in_(keys)
+        if payload.deleted:
+            fresh = settings_snapshot(db, dormitory_id, dorm=dorm)
+            for key in payload.deleted:
+                if key in SECTIONS:
+                    section = next(item for item in fresh["sections"] if item["key"] == key)
+                    if section["delete_block_reason"]:
+                        raise HTTPException(409, section["delete_block_reason"])
+                    keys = section_keys(key, parents)
+                    delete_tabs(
+                        db,
+                        descendants(
+                            all_tabs(db, dormitory_id),
+                            {
+                                tab.id
+                                for tab in all_tabs(db, dormitory_id)
+                                if tab.parent_section in keys
+                            },
+                        ),
                     )
-                ):
-                    db.delete(column)
-                dorm.section_states = {**dorm.section_states, **dict.fromkeys(keys, "deleted")}
-            elif key in by_key:
-                deleted_tab = next((tab for tab in fresh["tabs"] if tab["table_key"] == key), None)
-                if deleted_tab is None:
-                    continue
-                if deleted_tab["delete_block_reason"]:
-                    raise HTTPException(409, deleted_tab["delete_block_reason"])
-                delete_tabs(db, descendants(all_tabs(db, dormitory_id), {by_key[key].id}))
-            else:
-                raise HTTPException(404, "Удаляемая вкладка не найдена")
+                    for column in db.scalars(
+                        select(TableColumn).where(
+                            TableColumn.dormitory_id == dormitory_id,
+                            TableColumn.table_key.in_(keys),
+                        )
+                    ):
+                        db.delete(column)
+                    dorm.section_states = {**dorm.section_states, **dict.fromkeys(keys, "deleted")}
+                elif key in by_key:
+                    deleted_tab = next(
+                        (tab for tab in fresh["tabs"] if tab["table_key"] == key), None
+                    )
+                    if deleted_tab is None:
+                        continue
+                    if deleted_tab["delete_block_reason"]:
+                        raise HTTPException(409, deleted_tab["delete_block_reason"])
+                    delete_tabs(db, descendants(all_tabs(db, dormitory_id), {by_key[key].id}))
+                else:
+                    raise HTTPException(404, "Удаляемая вкладка не найдена")
         db.flush()
         result = settings_snapshot(db, dormitory_id, dorm=dorm)
         db.commit()
