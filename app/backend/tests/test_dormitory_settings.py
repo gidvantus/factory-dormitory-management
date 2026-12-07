@@ -4,8 +4,10 @@ from copy import deepcopy
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from app.models.table_column import TableColumn
 from tests.conftest import sign_in
 from tests.test_dormitory_structure import custom, table
 from tests.test_reports import create_dormitory
@@ -395,3 +397,60 @@ def test_partial_template_detaches_subtab_and_rejects_missing_link_source_atomic
     response = client.post("/api/dormitories", json=payload)
     assert response.status_code == 422 and "Документы оформлены" in response.text
     assert client.get("/api/dormitories").json() == before
+
+
+def test_used_by_lists_dependent_columns_in_insertion_order(
+    client: TestClient, db_session: Session
+) -> None:
+    """`used_by` не зависит от порядка столбцов на экране (#310, Б3).
+
+    Снимок читает столбцы общежития одним запросом в порядке `position, id`, а
+    раньше `fill_dependencies` шёл по порядку вставки. Порядок названий в
+    `used_by` входит в `revision`, поэтому перестановка столбцов на экране не
+    должна его менять: зависимые столбцы перечисляются по `id`, как в прежней
+    выборке без `ORDER BY`.
+    """
+    sign_in(client, db_session)
+    dormitory_id = create_dormitory(client)
+    base = f"/api/dormitories/{dormitory_id}"
+    source = custom(client, dormitory_id, "Источник")
+    created = client.post(
+        f"{base}/tabs/{source['id']}/table",
+        json={"columns": [{"name": "Ключ", "kind": "text"}]},
+    )
+    assert created.status_code == 201, created.text
+    source_column = client.get(f"{base}/tables/{source['table_key']}/columns").json()[0]
+
+    target = custom(client, dormitory_id, "Приёмник")
+    fill = {
+        "mode": "pick",
+        "source": source["table_key"],
+        "field": str(source_column["id"]),
+    }
+    created = client.post(
+        f"{base}/tabs/{target['id']}/table",
+        json={
+            "columns": [
+                {"name": "Первый", "kind": "text", "fill": fill},
+                {"name": "Второй", "kind": "text", "fill": fill},
+            ]
+        },
+    )
+    assert created.status_code == 201, created.text
+    columns = client.get(f"{base}/tables/{target['table_key']}/columns").json()
+    first = next(column for column in columns if column["name"] == "Первый")
+    second = next(column for column in columns if column["name"] == "Второй")
+    # «Второй» создан позже, значит у него больший `id`; ставим его первым на экране.
+    for column, position in ((first, 1), (second, 0)):
+        db_session.execute(
+            update(TableColumn).where(TableColumn.id == column["id"]).values(position=position)
+        )
+    db_session.commit()
+
+    settings = client.get(f"{base}/settings").json()
+    source_settings = next(
+        column
+        for column in settings["tables"][source["table_key"]]
+        if column["id"] == source_column["id"]
+    )
+    assert source_settings["used_by"] == ["Ячейки «Первый»", "Ячейки «Второй»"]

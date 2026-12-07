@@ -332,11 +332,7 @@ def read_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableCo
         return columns_for(db, dormitory_id, table_key)
     require_section(db, dormitory_id, table_key)
     columns = columns_for(db, dormitory_id, table_key)
-    required = {
-        "inflow": INFLOW_REQUIRED_ACTIONS,
-        "residents": {"action_settlement"},
-    }.get(table_key, set())
-    if columns and required <= {column.builtin_key for column in columns}:
+    if columns and not required_missing(table_key, columns):
         return columns
     return ensure_columns(db, dormitory_id, table_key)
 
@@ -633,11 +629,14 @@ def _column_dependencies(
     from app.cell_fill import fill_dependencies
     from app.personnel_builder_dependencies import builder_dependencies
 
-    columns = [
-        item
-        for table_columns in read_cache.columns_by_table(db, column.dormitory_id).values()
-        for item in table_columns
-    ]
+    columns = sorted(
+        (
+            item
+            for table_columns in read_cache.columns_by_table(db, column.dormitory_id).values()
+            for item in table_columns
+        ),
+        key=lambda item: item.id,
+    )
     hostel_dependencies = {
         f"Размещение персонала · {hostel.name} · {row['name']}"
         for hostel in read_cache.hostels(db, column.dormitory_id)
