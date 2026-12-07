@@ -1,11 +1,9 @@
 """Защита внешних источников, используемых подвкладками персонала."""
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import read_cache
 from app.models.dormitory import Dormitory
-from app.models.organization import Organization
-from app.models.personnel_builder import PersonnelBuilder
 
 
 def builder_dependencies(
@@ -20,17 +18,11 @@ def builder_dependencies(
     dorm = db.get(Dormitory, dormitory_id)
     if dorm is None:
         return []
-    if lock:
-        # Та же блокировка, что при сохранении конструктора, закрывает гонку с удалением источника.
-        # На чтении (`lock=False`) она не нужна: ответ не меняет связей, а ждёт её вся запись.
-        db.scalar(
-            select(Organization).where(Organization.id == dorm.organization_id).with_for_update()
-        )
-    config = db.scalar(
-        select(PersonnelBuilder)
-        .where(PersonnelBuilder.organization_id == dorm.organization_id)
-        .execution_options(populate_existing=True)
-    )
+    # Блокировка организации и конфигурация конструктора берутся один раз на
+    # запрос: снимок настроек проверяет по ним каждый столбец, и повторять
+    # `SELECT ... FOR UPDATE` на столбец (`#310`) незачем. `lock=False` —
+    # только чтение: ответ не меняет связей, а ждёт её вся запись.
+    config = read_cache.personnel_builder(db, dorm.organization_id, lock=lock)
     result = []
     for tab in config.state.get("tabs", []) if config else []:
         if tab.get("archived") or tab.get("isGroup") or tab.get("kind") != "table":

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import notification_rules
+from app import notification_rules, read_cache
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser, own_dormitory
 from app.api.organization import Membership
 from app.api.table_columns import prepare_options
@@ -24,7 +24,6 @@ from app.db import get_db
 from app.dormitory_arrivals import arrival_rows, source_fields
 from app.models.custom_tab import CustomTab, CustomTabEntry
 from app.models.dormitory import Dormitory
-from app.models.report import ReportRow
 from app.models.table_column import TableColumn
 from app.personnel import record_changed
 from app.personnel_builder_dependencies import builder_dependencies
@@ -69,18 +68,12 @@ def tab_responses(
     db: Session, dormitory_id: int, tabs: list[CustomTab], *, lock: bool = True
 ) -> list[TabResponse]:
     # Look across the whole table, without filtering by date or visible columns.
-    populated = set(
-        db.scalars(
-            select(CustomTabEntry.tab_id)
-            .where(CustomTabEntry.dormitory_id == dormitory_id)
-            .distinct()
-        )
-    )
+    populated = set(read_cache.populated_tabs(db, dormitory_id))
     dependencies: dict[str, list[str]] = {}
-    for row in db.scalars(select(ReportRow).where(ReportRow.dormitory_id == dormitory_id)):
+    for row in read_cache.report_rows_natural(db, dormitory_id):
         if row.link:
             dependencies.setdefault(row.link["table_key"], []).append(row.name)
-    tree = all_tabs(db, dormitory_id)
+    tree = read_cache.tabs(db, dormitory_id)
     result = []
     for tab in tabs:
         children = descendants(tree, {tab.id})
