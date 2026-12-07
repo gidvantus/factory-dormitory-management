@@ -5,10 +5,11 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
+from functools import cached_property
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app import read_cache
@@ -19,7 +20,7 @@ from app.models.outflow import PersonnelOutflow
 from app.models.personnel import EmployeeEvent
 from app.models.resident import Resident
 from app.models.table_column import ArchiveEntry, TableColumn
-from app.personnel import CANCELLED_SETTLEMENT_EVENT
+from app.personnel import CANCELLED_SETTLEMENT_EVENT, RESIDENT_OUTFLOW_TITLE
 from app.schemas.hostel import HostelTableLink, StayDateSource
 from app.section_state import require_section
 from app.table_data import record_value
@@ -88,7 +89,7 @@ class Residence:
 def read_residence_events(
     db: Session, dormitory_ids: "Iterable[int]"
 ) -> dict[int, list[EmployeeEvent]]:
-    """События проживания сразу по набору общежитий — одним `SELECT` (#291).
+    """События проживания и удаления оттока по набору общежитий одним `SELECT`.
 
     Отменённые заселения отсекаются тем же подзапросом, что и раньше: берётся
     событие отмены с максимальным `id` для `source_id`. Порядок событий — `id`,
@@ -113,9 +114,17 @@ def read_residence_events(
         .outerjoin(cancelled, cancelled.c.source_id == EmployeeEvent.source_id)
         .where(
             EmployeeEvent.dormitory_id.in_(ids),
-            EmployeeEvent.source_table == "residents",
             EmployeeEvent.source_id.is_not(None),
-            or_(cancelled.c.event_id.is_(None), EmployeeEvent.id > cancelled.c.event_id),
+            or_(
+                and_(
+                    EmployeeEvent.source_table == "residents",
+                    or_(cancelled.c.event_id.is_(None), EmployeeEvent.id > cancelled.c.event_id),
+                ),
+                and_(
+                    EmployeeEvent.source_table == "outflow",
+                    EmployeeEvent.kind.in_(("outflow", "deleted")),
+                ),
+            ),
         )
         .order_by(EmployeeEvent.id)
     ):
@@ -123,6 +132,33 @@ def read_residence_events(
             continue
         grouped[event.dormitory_id].append(event)
     return grouped
+
+
+def outflow_links(events: list[EmployeeEvent]) -> dict[int, int]:
+    """Связь созданной переносом строки оттока с исходным проживанием."""
+    transfers: dict[int, EmployeeEvent] = {}
+    residence_by_outflow: dict[int, int] = {}
+    for event in events:
+        if event.source_id is None:
+            continue
+        if event.source_table == "residents" and event.kind == "outflow":
+            if event.title == RESIDENT_OUTFLOW_TITLE:
+                transfers[event.id] = event
+        elif event.source_table == "outflow" and event.kind == "outflow":
+            resident_id = event.snapshot.get("source_resident_id")
+            if isinstance(resident_id, int):
+                residence_by_outflow[event.source_id] = resident_id
+            elif (
+                (transfer := transfers.get(event.id - 1)) is not None
+                and transfer.source_id is not None
+                and transfer.dormitory_id == event.dormitory_id
+                and transfer.employee_id == event.employee_id
+                and transfer.actor_id == event.actor_id
+                and transfer.created_at == event.created_at
+            ):
+                # У старых переносов два последовательных события одной транзакции.
+                residence_by_outflow[event.source_id] = transfer.source_id
+    return residence_by_outflow
 
 
 def read_residences(
@@ -134,7 +170,11 @@ def read_residences(
 ) -> dict[int, Residence]:
     residences: dict[int, Residence] = {}
     for event in events:
-        if "hostel_id" not in event.snapshot or event.source_id is None:
+        if (
+            event.source_table != "residents"
+            or "hostel_id" not in event.snapshot
+            or event.source_id is None
+        ):
             continue
         entry = residences.setdefault(
             event.source_id,
@@ -176,10 +216,21 @@ class StayData:
         self.dormitory_id = dormitory_id
         self.today = today
         self.roots = read_cache.roots(db)
-        self.residences = read_residences(
-            db, dormitory_id, self.roots, today, read_cache.residence_events(db, dormitory_id)
-        )
+        self.events = read_cache.residence_events(db, dormitory_id)
+        self.residences = read_residences(db, dormitory_id, self.roots, today, self.events)
         self.dates: dict[tuple[int, bool], StayDates] = {}
+
+    @cached_property
+    def deleted_outflows(self) -> dict[int, dict[str, Any]]:
+        links = outflow_links(self.events)
+        return {
+            links[event.source_id]: event.snapshot
+            for event in self.events
+            if event.source_table == "outflow"
+            and event.kind == "deleted"
+            and event.source_id is not None
+            and event.source_id in links
+        }
 
     def date_values(self, column: TableColumn, *, beginning: bool) -> StayDates:
         key = column.id, beginning
@@ -218,6 +269,15 @@ class StayData:
                     continue
                 employee = self.roots.get(row.employee_id, row.employee_id)
                 dates.by_employee[employee].add(day)
+            if column.table_key == "outflow" and not beginning:
+                for resident_id, snapshot in self.deleted_outflows.items():
+                    value = (
+                        snapshot.get(column.builtin_key)
+                        if column.builtin_key
+                        else (snapshot.get("custom_values") or {}).get(str(column.id))
+                    )
+                    if day := as_date(value):
+                        dates.by_residence[resident_id] = day
         self.dates[key] = dates
         return dates
 

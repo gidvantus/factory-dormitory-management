@@ -66,6 +66,22 @@ type View = 'workspace' | 'list' | 'planning';
 type OpenPerson = (id: string, tab?: ProfileTab) => void;
 type Criteria = Omit<SavedList, 'id' | 'name'>;
 
+function directoryCard(person: Employee, archived: ReadonlySet<number>): Employee | null {
+  if (!archived.size) return person;
+  const current = person.current.filter((item) => !archived.has(item.dormitory_id));
+  const sources = person.sources.filter((item) => !archived.has(item.dormitory_id));
+  const history = person.history_dormitory_ids.filter((id) => !archived.has(id));
+  if (
+    current.length === person.current.length &&
+    sources.length === person.sources.length &&
+    history.length === person.history_dormitory_ids.length
+  )
+    return person;
+  return current.length || sources.length || history.length
+    ? { ...person, current, sources, history_dormitory_ids: history }
+    : null;
+}
+
 export function Personnel({ extension }: { extension?: PersonnelPageExtension } = {}): JSX.Element {
   const [params] = useSearchParams();
   return params.get('view') === 'planning' && !extension?.active ? (
@@ -119,6 +135,18 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     const id = Number(params.get('dormitory'));
     return Number.isSafeInteger(id) && id > 0 ? id : null;
   });
+  const directoryView = view === 'list' && !customActive;
+  const archivedSelection =
+    directoryView && data?.dormitories.some((item) => item.id === dormitory && item.is_archived);
+  const dormitoryFilter = archivedSelection ? null : dormitory;
+  useEffect(() => {
+    if (!archivedSelection) return;
+    setDormitory(null);
+    if (params.get('dormitory') !== String(dormitory)) return;
+    const next = new URLSearchParams(params);
+    next.delete('dormitory');
+    setParams(next, { replace: true });
+  }, [archivedSelection, dormitory, params, setParams]);
   const [selectedPeriod, setSelectedPeriod] = useState<DateRange | null>(null);
   const today = data?.today;
   const monthPeriod = useMemo(
@@ -164,6 +192,9 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
    */
   const refresh = usePageRefresh({ timer: false });
   const frameRefresh = useFrameRefresh();
+  // Список перечитывается после архивации или восстановления общежитий.
+  const archivedDormitoryKey = useRef<string | null>(null);
+  const [directoryRevision, setDirectoryRevision] = useState(0);
   /**
    * Условия, по которым реально идёт запрос: поиск и условия столбцов применяются
    * после паузы в наборе (#247). Каждый запрос сервер собирает карточки всей
@@ -178,9 +209,20 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     }
     const controller = new AbortController();
     void personnelApi
-      .workspace(controller.signal, { employees: 'none', dormitory, days, period })
+      .workspace(controller.signal, { employees: 'none', dormitory: dormitoryFilter, days, period })
       .then((result) => {
         if (!controller.signal.aborted) {
+          const nextArchived = result.dormitories
+            .filter((item) => item.is_archived)
+            .map((item) => item.id)
+            .sort((left, right) => left - right)
+            .join(',');
+          if (
+            archivedDormitoryKey.current !== null &&
+            archivedDormitoryKey.current !== nextArchived
+          )
+            setDirectoryRevision((value) => value + 1);
+          archivedDormitoryKey.current = nextArchived;
           setData(result);
           setLoading(false);
           setError('');
@@ -193,17 +235,17 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
         }
       });
     return () => controller.abort();
-  }, [attempt, refresh, frameRefresh, user?.is_active, dormitory, days, period]);
+  }, [attempt, refresh, frameRefresh, user?.is_active, dormitoryFilter, days, period]);
   const criteria: Criteria = {
     filter,
-    dormitory,
+    dormitory: dormitoryFilter,
     days,
     period,
     query: debouncedQuery,
     scope,
     column_filters: debouncedColumnFilters,
   };
-  const revision = attempt + refresh;
+  const revision = attempt + refresh + directoryRevision;
   /**
    * Условия для полей ввода и сохранения списка: показывают набранное сразу, тогда
    * как запросы идут по условиям после паузы. Иначе строка фильтра появлялась бы
@@ -256,7 +298,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   }, [data]);
   useEffect(() => {
     setPage(0);
-  }, [listMode, debouncedQuery, dormitory, period, scope, debouncedColumnFilters]);
+  }, [listMode, debouncedQuery, dormitoryFilter, period, scope, debouncedColumnFilters]);
   const modalOpen = !!selectedId || !!blockEditor || savingList || selectedList !== null;
   useEffect(() => {
     if (!modalOpen) return;
@@ -326,7 +368,14 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     cards.current.get(id) ??
     data.employees.find((person) => person.id === id || person.member_ids.includes(id)) ??
     [...cards.current.values()].find((person) => person.member_ids.includes(id));
-  const rows = list.result?.items ?? [];
+  const archived = new Set(
+    data.dormitories.filter((item) => item.is_archived).map((item) => item.id),
+  );
+  const rows = (list.result?.items ?? []).flatMap((person) => {
+    const card = directoryCard(person, archived);
+    if (!card || (filter !== 'all' && person.current.length && !card.current.length)) return [];
+    return [card];
+  });
   const total = list.result?.total ?? 0;
   const pages = Math.max(1, list.result?.pages ?? 1);
   /**
@@ -338,14 +387,25 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     ...person,
     current: person.current.filter((source) => sourceInScope(source, criteria)),
   }));
-  const selectedRows = selected.flatMap((id) => (cardOf(id) ? [cardOf(id)!] : []));
+  const directorySelection = (ids: string[]): Employee[] =>
+    ids.flatMap((id) => {
+      const person = cardOf(id);
+      return person ? (directoryCard(person, archived) ?? []) : [];
+    });
+  const selectedRows = directorySelection(selected);
   const selectedInRows = rows.filter((person) => selected.includes(person.id));
-  const listFields = employeeListFields(data, criteria);
+  const listData = archived.size
+    ? {
+        ...data,
+        source_columns: data.source_columns?.filter((item) => !archived.has(item.dormitory_id)),
+      }
+    : data;
+  const listFields = employeeListFields(listData, criteria);
   const extraFields = listFields.filter(
     (field) => field.table && columnFilters.some((rule) => rule.field === field.id),
   );
   const fullCriteria = { ...criteria, dormitory: null, scope: [] };
-  const availableFields = employeeListFields(data, fullCriteria);
+  const availableFields = employeeListFields(listData, fullCriteria);
   const previewFields = availableFields.filter((field) =>
     extraFields.some((item) => item.id === field.id),
   );
@@ -390,7 +450,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
    * фильтра — `total` показанной страницы, у второго статуса — его счётчик (#247).
    */
   const listSummary = (id: Filter): number | null => {
-    if (sameAsSummary) return summary(id);
+    if (sameAsSummary) return data.directory_counts?.[id] ?? summary(id);
     if (id === filter && list.result) return list.result.total;
     return listCounts[id] ?? null;
   };
@@ -484,7 +544,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                 Общежитие
                 <select
                   aria-label="Общежитие на странице"
-                  value={dormitory ?? 'all'}
+                  value={dormitoryFilter ?? 'all'}
                   onChange={(event) => {
                     setDormitory(event.target.value === 'all' ? null : Number(event.target.value));
                     setScope([]);
@@ -492,7 +552,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                 >
                   <option value="all">Все общежития</option>
                   {data.dormitories
-                    .filter((dorm) => view !== 'planning' || !dorm.is_archived)
+                    .filter((dorm) => view === 'workspace' || !dorm.is_archived)
                     .map((dorm) => (
                       <option key={dorm.id} value={dorm.id}>
                         {dorm.name}
@@ -697,9 +757,9 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
               </div>
               {finished ? (
                 <FinishedShifts
-                  key={JSON.stringify([dormitory, period.from, period.to, debouncedQuery])}
+                  key={JSON.stringify([dormitoryFilter, period.from, period.to, debouncedQuery])}
                   data={data}
-                  dormitory={dormitory}
+                  dormitory={dormitoryFilter}
                   period={period}
                   query={debouncedQuery}
                   revision={revision}
@@ -715,7 +775,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                     </p>
                   )}
                   <EmployeeListFilters
-                    data={data}
+                    data={listData}
                     criteria={shownCriteria}
                     fields={listFields}
                     onChange={setColumnFilters}
@@ -778,22 +838,33 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                         : employeeDisplayColumns(availableFields, columnIds)
                     }
                     onPerson={onPerson}
+                    pagination={
+                      <nav
+                        className={`${s.pagination} ${s.listPagination}`}
+                        aria-label="Страницы списка сотрудников"
+                        data-testid="personnel-pagination"
+                      >
+                        <span>
+                          {total ? shownPage * PAGE_SIZE + 1 : 0}–
+                          {Math.min(total, (shownPage + 1) * PAGE_SIZE)} из {total}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={shownPage === 0}
+                          onClick={() => setPage(shownPage - 1)}
+                        >
+                          Назад
+                        </button>
+                        <button
+                          type="button"
+                          disabled={shownPage >= pages - 1}
+                          onClick={() => setPage(shownPage + 1)}
+                        >
+                          Далее
+                        </button>
+                      </nav>
+                    }
                   />
-                  <div className={s.pagination} data-testid="personnel-pagination">
-                    <span>
-                      {total ? shownPage * PAGE_SIZE + 1 : 0}–
-                      {Math.min(total, (shownPage + 1) * PAGE_SIZE)} из {total}
-                    </span>
-                    <button disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)}>
-                      Назад
-                    </button>
-                    <button
-                      disabled={shownPage >= pages - 1}
-                      onClick={() => setPage(shownPage + 1)}
-                    >
-                      Далее
-                    </button>
-                  </div>
                 </>
               )}
             </section>
@@ -810,8 +881,8 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
       )}
       {selectedList !== null && (
         <SelectedEmployeesDialog
-          people={selectedList.flatMap((id) => (cardOf(id) ? [cardOf(id)!] : []))}
-          data={data}
+          people={directorySelection(selectedList)}
+          data={listData}
           criteria={fullCriteria}
           fields={previewFields}
           onPerson={onPerson}

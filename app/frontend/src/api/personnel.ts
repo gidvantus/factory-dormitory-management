@@ -210,6 +210,7 @@ export type PersonnelData = {
    * всему массиву карточек. Срок вахты задаётся `days` того же запроса.
    */
   counts?: Partial<Record<Filter, number>>;
+  directory_counts?: Partial<Record<Filter, number>>;
 };
 export type ArrivalPlanningData = Pick<
   PersonnelData,

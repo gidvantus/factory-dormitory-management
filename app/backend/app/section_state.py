@@ -34,6 +34,9 @@ STANDARD_CLEAR_LIST_DEFAULTS = {
 STANDARD_ADD_ROW_SECTIONS = frozenset(
     {"report", "residents", "inflow", "outflow", "advance", "settlement", "archive"}
 )
+STANDARD_DELETE_EMPTY_ROW_SECTIONS = frozenset(
+    {"residents", "inflow", "outflow", "advance", "settlement", "archive"}
+)
 
 
 def locked_dormitory(db: Session, dormitory_id: int) -> Dormitory:

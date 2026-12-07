@@ -6,20 +6,24 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app import notification_rules
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
 from app.cell_fill import assign_fill, checked_fill_changes
+from app.custom_tab_options import options_for
 from app.db import get_db
+from app.models.arrival_plan import ArrivalVisit
 from app.models.custom_tab import CustomTabEntry
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
-from app.models.resident import Resident
+from app.models.payment import PaymentEntry
+from app.models.resident import Resident, ResidentHistory
 from app.models.table_column import ArchiveEntry, TableColumn
 from app.outflow_fields import sync_outflow_cell
 from app.personnel import record_changed
+from app.personnel_builder_dependencies import builder_dependencies
 from app.schemas.table_column import CellRequest, ColumnRequest, ColumnResponse, TableKey
 from app.section_state import require_standard_add_row
 from app.standard_period_filters import filter_period
@@ -28,6 +32,7 @@ from app.table_data import (
     column_type_change_reason,
     ensure_columns,
     get_column,
+    get_custom_tab,
     get_record,
     lock_dormitory,
     normalize_value,
@@ -45,6 +50,9 @@ router = APIRouter(
 DbSession = Annotated[Session, Depends(get_db)]
 DormitoryId = Annotated[int, Path(ge=1, le=2147483647)]
 ColumnId = Annotated[int, Path(ge=1, le=2147483647)]
+ROW_METADATA = frozenset(
+    {"id", "dormitory_id", "tab_id", "kind", "created_at", "history_started_on"}
+)
 
 
 def prepare_options(payload: ColumnRequest, existing: TableColumn | None) -> list[dict[str, Any]]:
@@ -188,7 +196,6 @@ def delete_column(
             "Столбец используется в связях: " + ", ".join(names) + ". Сначала измените их связь.",
         )
     if table_key.startswith("custom_"):
-        from app.custom_tab_options import options_for
         from app.models.custom_tab import CustomTab
 
         tab = db.get(CustomTab, int(table_key.removeprefix("custom_")))
@@ -253,6 +260,73 @@ def save_custom_cell(
         db, dormitory_id=dormitory_id, table_key=table_key, row_id=row_id, actor_id=_user.id
     )
     return CellRequest(value=value)
+
+
+def has_stored_value(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(has_stored_value(item) for item in value.values())
+    return value is not None
+
+
+@router.delete("/{table_key}/rows/{row_id}/empty", status_code=204, summary="Удалить пустую строку")
+def delete_empty_row(
+    dormitory_id: DormitoryId,
+    table_key: TableKey,
+    row_id: ColumnId,
+    _user: SubscribedUser,
+    db: DbSession,
+    dormitory: OwnDormitory,
+) -> None:
+    lock_dormitory(db, dormitory_id)
+    custom = table_key.startswith("custom_")
+    if custom:
+        tab = get_custom_tab(
+            db,
+            dormitory_id,
+            int(table_key.removeprefix("custom_")),
+            require_table=True,
+            require_active=True,
+        )
+        enabled = options_for(tab).delete_empty_row
+    else:
+        require_writable_table(db, dormitory_id, table_key, data=True)
+        enabled = (dormitory.standard_delete_empty_row or {}).get(table_key, False)
+    if not enabled:
+        raise HTTPException(409, "Удаление пустых строк отключено в настройках таблицы")
+
+    row = get_record(db, dormitory_id, table_key, row_id)
+    if any(
+        has_stored_value(getattr(row, column.key))
+        for column in row.__table__.columns
+        if column.key not in ROW_METADATA
+    ):
+        raise HTTPException(409, "В строке уже есть данные. Обновите список перед удалением")
+    if isinstance(row, Resident) and db.scalar(
+        select(
+            or_(
+                select(PaymentEntry.id).where(PaymentEntry.source_resident_id == row.id).exists(),
+                select(ArrivalVisit.id).where(ArrivalVisit.resident_id == row.id).exists(),
+                select(ResidentHistory.id).where(ResidentHistory.resident_id == row.id).exists(),
+                select(PersonnelInflow.id)
+                .where(
+                    PersonnelInflow.processed_as == "residents",
+                    PersonnelInflow.processed_row_id == row.id,
+                )
+                .exists(),
+            )
+        )
+    ):
+        raise HTTPException(409, "Со строкой связаны другие записи")
+    if custom and (
+        used := builder_dependencies(
+            db, dormitory_id, {f"dorm:{dormitory_id}:{table_key}"}, row_id=str(row_id)
+        )
+    ):
+        raise HTTPException(409, "Строка используется в персонале: " + ", ".join(used))
+    db.delete(row)
+    db.commit()
 
 
 class ArchiveResponse(BaseModel):

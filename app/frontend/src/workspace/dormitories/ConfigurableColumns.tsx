@@ -1,8 +1,11 @@
 import {
   Children,
+  createContext,
   Fragment,
   cloneElement,
   isValidElement,
+  useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -31,7 +34,7 @@ import type { SourceTable } from '../../api/personnel';
 import { EmployeeNameCell } from './EmployeeNameCell';
 import { personnelCellFields } from './personnelCellFields';
 import styles from './ConfigurableColumns.module.css';
-import { ColumnsContext, useColumns } from './tableColumnsContext';
+import { ColumnsContext, useColumns, useTableCellDraft } from './tableColumnsContext';
 import type { ColumnsDialog, TableColumnsContext } from './tableColumnsContext';
 import { columnKinds as kinds } from './columnKinds';
 import { useSettingsNavigation } from './settingsContext';
@@ -45,6 +48,8 @@ import { ColumnArchiveTabs } from '../../components/ColumnArchiveTabs';
 import { WorkingTable } from '../../components/WorkingTable';
 import type { PagedTableRows } from '../../components/WorkingTable';
 import { useWorkingColumns } from '../../components/workingTableContext';
+import { TableLayoutContext } from './tableLayoutContext';
+import { EmptyRowDeleteButton } from './EmptyRowDeleteButton';
 
 export function TableColumnsProvider({
   dormitoryId,
@@ -53,6 +58,7 @@ export function TableColumnsProvider({
   showActions = true,
   showDates = true,
   pageScoped = false,
+  deleteEmptyRowEnabled,
 }: {
   dormitoryId: string;
   table: TableKey;
@@ -60,9 +66,15 @@ export function TableColumnsProvider({
   showActions?: boolean;
   showDates?: boolean;
   pageScoped?: boolean;
+  deleteEmptyRowEnabled?: boolean;
 }): JSX.Element {
   const [columns, setColumns] = useState<TableColumn[]>([]);
   const settings = useSettingsNavigation();
+  const layout = useContext(TableLayoutContext);
+  const canDeleteEmptyRow =
+    (deleteEmptyRowEnabled ?? layout.deleteEmptyRowEnabled) &&
+    !settings?.readOnly &&
+    !layout.readOnly;
   const revision = settings?.revision;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -79,6 +91,16 @@ export function TableColumnsProvider({
   const pendingSaves = useRef(new Map<Promise<unknown>, string>());
   const failedSaves = useRef(new Set<string>());
   const [saveStatus, setSaveStatus] = useState({ pending: 0, failed: 0, touched: false });
+  const [dirtyCells, setDirtyCells] = useState<ReadonlySet<string>>(new Set());
+  const markCellDirty = useCallback((key: string, dirty: boolean) => {
+    setDirtyCells((current) => {
+      if (current.has(key) === dirty) return current;
+      const next = new Set(current);
+      if (dirty) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
   function updateSaveStatus(): void {
     setSaveStatus({
       pending: pendingSaves.current.size,
@@ -205,6 +227,9 @@ export function TableColumnsProvider({
   const context: TableColumnsContext = {
     dormitoryId,
     table,
+    deleteEmptyRowEnabled: canDeleteEmptyRow,
+    dirtyCells,
+    markCellDirty: canDeleteEmptyRow ? markCellDirty : undefined,
     columns: columns.filter(
       (column) => (showActions || !isRowAction(column)) && (showDates || column.kind !== 'date'),
     ),
@@ -684,58 +709,72 @@ function isRowAction(column: TableColumn): boolean {
   return column.kind === 'action' && !!column.builtin_key?.startsWith('action_');
 }
 
+const emptyRowColumn = {
+  id: 'empty-row-delete',
+  label: 'Удаление пустых строк',
+  compact: true,
+  sortable: false,
+};
+const EmptyRowDeletion = createContext<((id: number) => void) | null>(null);
+
 export function ConfiguredTable({
   className,
   children,
   trailingColumns = 0,
   trailing,
   pagedRows,
+  onEmptyRowDeleted,
 }: {
   className: string;
   children: ReactNode;
   trailingColumns?: number;
   trailing?: { id: string; label: string; sortable?: boolean }[];
   pagedRows?: PagedTableRows;
+  onEmptyRowDeleted?: (id: number) => void;
 }): JSX.Element {
-  const { columns, dormitoryId, table } = useColumns();
+  const { columns, dormitoryId, table, deleteEmptyRowEnabled } = useColumns();
   const settings = useSettingsNavigation();
   const visible = columns.filter(
     (column) => !column.archived && (!settings || !isRowAction(column)),
   );
   const actions = !!settings && columns.some((column) => !column.archived && isRowAction(column));
+  const deleteEmptyRow = deleteEmptyRowEnabled ? (onEmptyRowDeleted ?? null) : null;
   return (
-    <WorkingTable
-      className={className}
-      configured
-      pasteCells
-      pagedRows={pagedRows}
-      readOnly={settings?.readOnly}
-      viewKey={
-        location.pathname.startsWith('/preview/')
-          ? undefined
-          : `dormitories/${dormitoryId}/table-views/${table}`
-      }
-      revisionKey={columns
-        .map((column) => `${column.id}:${column.position}:${column.archived}`)
-        .join('|')}
-      columns={[
-        ...visible.map((column) => ({
-          id: String(column.id),
-          label: column.name,
-          kind: column.kind,
-        })),
-        ...(actions ? [{ id: 'actions', label: 'Действия' }] : []),
-        ...(
-          trailing ??
-          Array.from({ length: trailingColumns }, (_, index) => ({
-            id: `day-${index}`,
-            label: `День ${index + 1}`,
-          }))
-        ).map((column) => ({ ...column, compact: true })),
-      ]}
-    >
-      {children}
-    </WorkingTable>
+    <EmptyRowDeletion.Provider value={deleteEmptyRow}>
+      <WorkingTable
+        className={className}
+        configured
+        pasteCells
+        pagedRows={pagedRows}
+        readOnly={settings?.readOnly}
+        viewKey={
+          location.pathname.startsWith('/preview/')
+            ? undefined
+            : `dormitories/${dormitoryId}/table-views/${table}`
+        }
+        revisionKey={columns
+          .map((column) => `${column.id}:${column.position}:${column.archived}`)
+          .join('|')}
+        columns={[
+          ...(deleteEmptyRow ? [emptyRowColumn] : []),
+          ...visible.map((column) => ({
+            id: String(column.id),
+            label: column.name,
+            kind: column.kind,
+          })),
+          ...(actions ? [{ id: 'actions', label: 'Действия' }] : []),
+          ...(
+            trailing ??
+            Array.from({ length: trailingColumns }, (_, index) => ({
+              id: `day-${index}`,
+              label: `День ${index + 1}`,
+            }))
+          ).map((column) => ({ ...column, compact: true })),
+        ]}
+      >
+        {children}
+      </WorkingTable>
+    </EmptyRowDeletion.Provider>
   );
 }
 
@@ -770,14 +809,19 @@ export function ConfiguredHeaders({ extra = [] }: { extra?: ExtraCell[] } = {}):
   const context = useColumns();
   const columns = useWorkingColumns(context.columns);
   const settings = useSettingsNavigation();
+  const deleteEmptyRow = useContext(EmptyRowDeletion);
   const ids = columns
     .filter((column) => !column.archived && (!settings || !isRowAction(column)))
     .map((column) => String(column.id));
   if (settings && columns.some((column) => !column.archived && isRowAction(column)))
     ids.push('actions');
+  if (deleteEmptyRow) ids.unshift(emptyRowColumn.id);
   return (
     <OrderedTableCells ids={ids} extras={extra}>
       <>
+        {deleteEmptyRow && (
+          <th scope="col" className={styles.emptyRowAction} aria-label={emptyRowColumn.label} />
+        )}
         {columns
           .filter((column) => !column.archived && (!settings || !isRowAction(column)))
           .map((column) => (
@@ -815,6 +859,8 @@ export function ConfiguredCells({
   readOnly = false,
   onPersonnelLinked,
   actionResult,
+  emptyRowDraft,
+  emptyRowDisabled = false,
   extra = [],
 }: {
   fields: string[];
@@ -823,11 +869,14 @@ export function ConfiguredCells({
   readOnly?: boolean;
   onPersonnelLinked?: (id: string) => void;
   actionResult?: string | undefined;
+  emptyRowDraft?: object;
+  emptyRowDisabled?: boolean;
   extra?: ExtraCell[];
 }): JSX.Element {
   const context = useColumns();
   const columns = useWorkingColumns(context.columns);
   const settings = useSettingsNavigation();
+  const deleteEmptyRow = useContext(EmptyRowDeletion);
   const cells = Children.toArray(children);
   const actionColumns = columns.filter((column) => !column.archived && isRowAction(column));
   const actionsReadOnly = readOnly || !!settings?.readOnly;
@@ -853,9 +902,22 @@ export function ConfiguredCells({
     .filter((column) => !column.archived && (!settings || !isRowAction(column)))
     .map((column) => String(column.id));
   if (settings && actionColumns.length) ids.push('actions');
+  if (deleteEmptyRow) ids.unshift(emptyRowColumn.id);
   return (
     <OrderedTableCells ids={ids} extras={extra}>
       <>
+        {deleteEmptyRow && (
+          <td className={styles.emptyRowAction}>
+            {!actionsReadOnly && (
+              <EmptyRowDeleteButton
+                row={row}
+                draft={emptyRowDraft}
+                disabled={emptyRowDisabled}
+                onDeleted={deleteEmptyRow}
+              />
+            )}
+          </td>
+        )}
         {columns
           .filter((column) => !column.archived && (!settings || !isRowAction(column)))
           .map((column) =>
@@ -957,6 +1019,7 @@ function CustomCell({
   const initial = key in values ? values[key] : (row.custom_values?.[column.id] ?? null);
   const [draft, setDraft] = useState<CellValue>(initial);
   const [committed, setCommitted] = useState<CellValue>(initial);
+  useTableCellDraft(key, draft !== committed);
   useUnsavedChanges(draft !== committed);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');

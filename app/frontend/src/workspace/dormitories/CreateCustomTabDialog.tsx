@@ -92,7 +92,7 @@ export function CreateCustomTabDialog({
               [],
               parentId,
               parentSection,
-              { ...options, import_enabled: false },
+              { ...options, delete_empty_row: false, import_enabled: false },
               'archive',
             )
           : await api.createCustomTab(

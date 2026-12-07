@@ -433,6 +433,10 @@
   margin-top: 16px;
   font-size: 12px;
 }
+.listPagination {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
 /* Локальное объявление `--font-body` убрано: первым в цепочке и здесь, и в
    `:root` стоит один и тот же `'Nunito Sans'`, поэтому отрисовка не меняется,
    а владелец токена снова один — `index.css`. */

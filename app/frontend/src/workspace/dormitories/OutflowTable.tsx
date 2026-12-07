@@ -133,6 +133,8 @@ function OutflowEntry({
     <tr data-testid={`outflow-row-${row.id}`}>
       <ConfiguredCells
         row={row}
+        emptyRowDraft={draft}
+        emptyRowDisabled={saving}
         actionResult={row.evicted_at ? 'Выселен' : undefined}
         fields={[
           'departure_date',
@@ -357,7 +359,14 @@ function OutflowContent({
       )}
       {hasLoaded && (
         <div className={styles.tableScroll}>
-          <ConfiguredTable className={styles.table} {...pager.tableProps}>
+          <ConfiguredTable
+            className={styles.table}
+            {...pager.tableProps}
+            onEmptyRowDeleted={(id) => {
+              setRows((current) => current.filter((item) => item.id !== id));
+              setAttempt((value) => value + 1);
+            }}
+          >
             <thead>
               <tr>
                 <ConfiguredHeaders />

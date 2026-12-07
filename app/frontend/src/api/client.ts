@@ -102,6 +102,7 @@ export interface Dormitory {
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
   standard_add_row?: Record<string, boolean>;
+  standard_delete_empty_row?: Record<string, boolean>;
   period_filters?: Record<string, StandardPeriodFilterView>;
   created_at: string;
 }
@@ -791,7 +792,7 @@ export interface SettlementCancellationPreview {
   preview_token: string;
   deletes: {
     dormitory_name: string;
-    table: 'residents' | 'advance' | 'settlement';
+    table: 'residents' | 'outflow' | 'advance' | 'settlement';
     count: number;
   }[];
 }
@@ -1124,6 +1125,7 @@ export interface CustomTabOptions extends ExchangeOptions {
   period_mode: 'none' | 'range' | 'month';
   date_column_id: number | null;
   add_row: boolean;
+  delete_empty_row?: boolean;
   clear_list: boolean;
   row_actions: boolean;
   show_dates: boolean;
@@ -1200,6 +1202,7 @@ export interface DormitorySettings {
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
   standard_add_row?: Record<string, boolean>;
+  standard_delete_empty_row?: Record<string, boolean>;
   standard_period_filters?: Record<string, StandardPeriodFilterView>;
   revision: string;
   tables: Record<string, SettingsColumn[]>;
@@ -1211,6 +1214,7 @@ export interface SettingsInput {
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
   standard_add_row?: Record<string, boolean>;
+  standard_delete_empty_row?: Record<string, boolean>;
   standard_period_filters?: Record<string, StandardPeriodFilter>;
   revision: string;
   tables: { key: string; columns: (ColumnInput & { id?: number; archived: boolean })[] }[];
@@ -1391,6 +1395,12 @@ export const api = {
     return request(`/dormitories/${encodeURIComponent(id)}/sections/${key}/clear`, {
       method: 'POST',
     });
+  },
+  deleteEmptyRow(dormitoryId: string, tableKey: TableKey, rowId: number): Promise<void> {
+    return request(
+      `/dormitories/${encodeURIComponent(dormitoryId)}/tables/${encodeURIComponent(tableKey)}/rows/${rowId}/empty`,
+      { method: 'DELETE' },
+    );
   },
   structureTemplates(signal?: AbortSignal): Promise<StructureTemplate[]> {
     return request('/dormitory-templates', { signal });

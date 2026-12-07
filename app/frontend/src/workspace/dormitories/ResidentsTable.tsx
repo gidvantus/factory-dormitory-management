@@ -315,6 +315,8 @@ function ResidentRow({
     <tr data-testid={`resident-${resident.id}`} hidden={hidden}>
       <ConfiguredCells
         row={resident}
+        emptyRowDraft={draft}
+        emptyRowDisabled={saving}
         fields={[
           'row_number',
           'gender',
@@ -751,7 +753,17 @@ function ResidentsContent({
       )}
       {hasLoaded && (
         <div className={styles.tableScroll}>
-          <ConfiguredTable className={styles.table} {...pager.tableProps}>
+          <ConfiguredTable
+            className={styles.table}
+            {...pager.tableProps}
+            onEmptyRowDeleted={(id) => {
+              setData((current) => ({
+                ...current,
+                residents: current.residents.filter((item) => item.id !== id),
+              }));
+              setAttempt((value) => value + 1);
+            }}
+          >
             <thead>
               <tr>
                 <ConfiguredHeaders />

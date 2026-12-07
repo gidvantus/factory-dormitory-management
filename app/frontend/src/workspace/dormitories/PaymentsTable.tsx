@@ -74,6 +74,8 @@ function PaymentEntry({
     <tr data-testid={`${kind}-row-${row.id}`}>
       <ConfiguredCells
         row={row}
+        emptyRowDraft={{ ...draft, advance_amount: amountText }}
+        emptyRowDisabled={saving}
         fields={[
           'personnel_number',
           'full_name',
@@ -311,7 +313,14 @@ function PaymentsContent({
       )}
       {hasLoaded && (
         <div className={styles.tableScroll}>
-          <ConfiguredTable className={styles.table} {...pager.tableProps}>
+          <ConfiguredTable
+            className={styles.table}
+            {...pager.tableProps}
+            onEmptyRowDeleted={(id) => {
+              setRows((current) => current.filter((item) => item.id !== id));
+              setAttempt((value) => value + 1);
+            }}
+          >
             <thead>
               <tr>
                 <ConfiguredHeaders />

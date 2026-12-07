@@ -46,6 +46,9 @@ class Dormitory(Base):
     standard_add_row: Mapped[dict[str, bool]] = mapped_column(
         JSON, default=dict, server_default=text("'{}'")
     )
+    standard_delete_empty_row: Mapped[dict[str, bool]] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'")
+    )
     standard_period_filters: Mapped[dict[str, dict[str, int | str | bool | None]]] = mapped_column(
         JSON, default=dict, server_default=text("'{}'")
     )
