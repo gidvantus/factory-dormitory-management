@@ -183,21 +183,25 @@ def get_workspace(
     приходит из панели персонала. Умолчание `full` оставлено прежним, чтобы переход
     был пошаговым.
     """
-    result = workspace(
-        db,
-        user,
-        dormitory_scope(db, membership),
-        include_employees=employees == "full",
-        include_previews=employees == "none",
-        preview_dormitory=dormitory,
-        days=days,
-        period=period_bounds(period_from, period_to),
-    )
-    # Настройки заездов — отдельный этап (#237): он читает свои таблицы, но
-    # ответ отдаётся одной ручкой, и в событии это разные строки разбивки.
-    with stage("settings"):
-        result["arrival_settings"] = settings_response(db, membership.organization_id)
-    return json_response(result)
+    # Всё тело ручки — один этап `handler` (#309): `duration_ms - handler` — это
+    # время вне обработчика (middleware, зависимости, ответ), а внутри видны
+    # `context`, `settings`, `serialize` и более мелкие шаги домена.
+    with stage("handler"):
+        result = workspace(
+            db,
+            user,
+            dormitory_scope(db, membership),
+            include_employees=employees == "full",
+            include_previews=employees == "none",
+            preview_dormitory=dormitory,
+            days=days,
+            period=period_bounds(period_from, period_to),
+        )
+        # Настройки заездов — отдельный этап (#237): он читает свои таблицы, но
+        # ответ отдаётся одной ручкой, и в событии это разные строки разбивки.
+        with stage("settings"):
+            result["arrival_settings"] = settings_response(db, membership.organization_id)
+        return json_response(result)
 
 
 @router.get("/employees", response_model=EmployeePage)
@@ -225,7 +229,8 @@ def employees_page(
     идёт, потому что рядом нужен `total` по тому же отбору.
     """
     ids = dormitory_scope(db, membership)
-    context = workspace_context(db, ids)
+    with stage("context"):
+        context = workspace_context(db, ids)
     dormitories = dormitory_list(context)
     columns = source_columns_response(db, context) if column_filters.strip() else []
     criteria = personnel_page.ListCriteria(

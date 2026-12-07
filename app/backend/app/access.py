@@ -33,6 +33,7 @@ from app.models.organization import OrganizationMember
 from app.models.user import User
 from app.schemas.user import ErrorResponse
 from app.security import ACTIVATION_REQUIRED_DETAIL, ActiveUser
+from app.sql_diagnostics import stage
 from app.trial import TRIAL_EXPIRED_DETAIL, trial_state
 
 DbSession = Annotated[Session, Depends(get_db)]
@@ -47,13 +48,17 @@ def require_subscribed_user(user: ActiveUser, db: DbSession) -> User:
     Порядок проверок важен: неактивированный получает **свой** текст
     «Активируйте личный кабинет» (`require_active_user` идёт первым), и только
     активированный, но закрытый кабинет — текст про выбор тарифа.
+
+    Этап `auth_subscription` (#309) включает `trial_state` целиком — вместе с
+    ожиданием соединения из пула, если оно случается внутри проверки.
     """
-    if trial_state(db, user).locked:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=TRIAL_EXPIRED_DETAIL,
-        )
-    return user
+    with stage("auth_subscription"):
+        if trial_state(db, user).locked:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=TRIAL_EXPIRED_DETAIL,
+            )
+        return user
 
 
 SubscribedUser = Annotated[User, Depends(require_subscribed_user)]
