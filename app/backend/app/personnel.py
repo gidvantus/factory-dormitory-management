@@ -18,6 +18,7 @@ from sqlalchemy import Date, DateTime, func, select, text
 from sqlalchemy.orm import Session
 
 from app.arrival_plans import active_arrivals
+from app.employee_card_columns import explicitly_empty_fields, row_card_fields
 from app.models.custom_tab import CustomTab, CustomTabEntry
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel
@@ -423,19 +424,22 @@ def record_changed(
     kind: str | None = None,
     title: str | None = None,
     happened_on: date | None = None,
+    new_employee: bool = False,
 ) -> None:
     """Вызывается в той же транзакции, что исходное изменение, до удаления строки."""
     identity_lock(db)
     db.flush()
     values = row_values(db, row)
+    key = source_key(row)
+    mapped_fields = row_card_fields(db, row, key)
+    identity_values = {**values, **mapped_fields}
     valid_identity = {
-        field: values.get(field)
-        if len(str(values.get(field) or ""))
+        field: identity_values.get(field)
+        if len(str(identity_values.get(field) or ""))
         <= {"full_name": 255, "personnel_number": 40, "phone": 30}[field]
         else None
         for field in IDENTITY_FIELDS
     }
-    key = source_key(row)
     tab = db.get(CustomTab, row.tab_id) if isinstance(row, CustomTabEntry) else None
     label = tab.name if tab else SOURCE_NAMES.get(key, key)
     values["source_name"] = label
@@ -453,7 +457,7 @@ def record_changed(
     )
     if not row.employee_id:
         if isinstance(row, (CustomTabEntry, ArchiveEntry)) and not any(
-            values.get(field) for field in IDENTITY_FIELDS
+            valid_identity.get(field) for field in IDENTITY_FIELDS
         ):
             return
         business = {
@@ -478,6 +482,13 @@ def record_changed(
         db.flush()
         row.employee_id = employee.id
     employee, ids = employee_group(db, row.employee_id)
+    kept_empty: set[tuple[str, str]] = set()
+    if not new_employee and any(
+        value and not getattr(employee, field) for field, value in mapped_fields.items()
+    ):
+        dormitory = db.get(Dormitory, row.dormitory_id)
+        if dormitory is not None:
+            kept_empty = explicitly_empty_fields(db, [employee.id], dormitory.organization_id)
     sole_source = (
         employee.id == row.employee_id
         and len(ids) == 1
@@ -491,6 +502,21 @@ def record_changed(
         == 1
     )
     for field in IDENTITY_FIELDS:
+        if field in mapped_fields:
+            value = mapped_fields[field]
+            if (
+                value
+                and (employee.id, field) not in kept_empty
+                and (new_employee or not getattr(employee, field))
+            ):
+                # Пустое поле основной карточки может заполняться из присоединённой.
+                column = getattr(Employee, field)
+                has_merged_value = len(ids) > 1 and db.scalar(
+                    select(column).where(Employee.id.in_(ids), column != "").limit(1)
+                )
+                if not has_merged_value:
+                    setattr(employee, field, value)
+            continue
         if (
             employee.id == row.employee_id
             and not getattr(employee, field)
@@ -502,7 +528,7 @@ def record_changed(
             and getattr(employee, field) == previous.snapshot.get(field)
         ):
             setattr(employee, field, valid_identity[field])
-    add_aliases(db, row.employee_id, values)
+    add_aliases(db, row.employee_id, identity_values)
     if not kind and previous and previous.snapshot == values:
         return
     first = previous is None

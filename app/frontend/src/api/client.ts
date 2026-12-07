@@ -607,6 +607,7 @@ export interface HostelRow {
 export interface HostelSettings {
   defaults: HostelRow[];
   hostels: { id: number; name: string; version: number; rows: HostelRow[]; until: string | null }[];
+  removed_hostels?: { id: number; name: string; version: number; removed_from_month: string }[];
   templates: { id: number; name: string }[];
 }
 
@@ -2491,6 +2492,20 @@ export const api = {
     const query = new URLSearchParams({ month });
     return request<void>(`/dormitories/${encodeURIComponent(id)}/hostels/${hostelId}?${query}`, {
       method: 'DELETE',
+    });
+  },
+
+  renameHostel(id: string, hostelId: number, name: string, version: number): Promise<void> {
+    return request(`/dormitories/${encodeURIComponent(id)}/hostels/${hostelId}/name`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name, version }),
+    });
+  },
+
+  restoreHostel(id: string, hostelId: number, version: number): Promise<void> {
+    const query = new URLSearchParams({ version: String(version) });
+    return request(`/dormitories/${encodeURIComponent(id)}/hostels/${hostelId}/restore?${query}`, {
+      method: 'POST',
     });
   },
 

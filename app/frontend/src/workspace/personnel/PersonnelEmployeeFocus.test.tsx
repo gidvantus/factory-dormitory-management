@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { Employee, PersonnelData } from '../../api/personnel';
 import { PersonnelEmployeeFocus } from './PersonnelEmployeeFocus';
+import { employeeDisplayColumns, employeeListFields } from './employeeListFilters';
 
 const people: Employee[] = ['Анна Иванова', 'Пётр Соколов'].map((name, index) => ({
   id: String(index),
@@ -68,4 +69,49 @@ it('показывает выбранного человека независи�
   rerender(<PersonnelEmployeeFocus {...props} people={[]} rows={[]} />);
   expect(detail).toHaveTextContent('Здесь появится карточка сотрудника');
   expect(within(detail).queryByRole('button')).not.toBeInTheDocument();
+});
+
+it('показывает сохранённые столбцы по порядку и берёт телефон из карточки', () => {
+  const employees = [
+    { ...people[0], phone: '+7 900 000-00-01', variants: { phone: ['Старый телефон'] } },
+    { ...people[1], variants: { phone: ['Телефон из источника'] } },
+  ];
+  const fields = employeeListFields(data, criteria);
+  const props = {
+    people: employees,
+    rows: employees,
+    selected: [],
+    onSelection: vi.fn(),
+    onPerson: vi.fn(),
+    data,
+    criteria,
+    fields: [],
+  };
+  const { rerender } = render(
+    <PersonnelEmployeeFocus
+      {...props}
+      columns={employeeDisplayColumns(fields, ['phone', 'residence'])}
+    />,
+  );
+  const table = within(screen.getByRole('table', { name: 'Список сотрудников' }));
+  expect(
+    table
+      .getAllByRole('columnheader')
+      .slice(1)
+      .map((header) => header.textContent),
+  ).toEqual(['Сотрудник', 'Телефон', 'Проживание']);
+  const [, anna, petr] = table.getAllByRole('row');
+  expect(within(anna).getByRole('cell', { name: '+7 900 000-00-01' })).toBeVisible();
+  expect(within(petr).getByRole('cell', { name: '—' })).toBeVisible();
+  expect(table.queryByText('Старый телефон')).not.toBeInTheDocument();
+  expect(table.queryByText('Телефон из источника')).not.toBeInTheDocument();
+
+  rerender(<PersonnelEmployeeFocus {...props} columns={[]} />);
+  expect(
+    table
+      .getAllByRole('columnheader')
+      .slice(1)
+      .map((header) => header.textContent),
+  ).toEqual(['Сотрудник']);
+  expect(table.getByRole('button', { name: /^Анна Иванова/ })).toHaveTextContent('Т/н 100');
 });

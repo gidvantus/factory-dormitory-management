@@ -6,7 +6,7 @@ import type { PersonnelData } from '../../api/personnel';
 export type PersonnelPageExtension = {
   onData?: (data: PersonnelData) => void;
   active: boolean;
-  actions: ReactNode;
+  settings?: { tabs: (closeSettings: () => void) => ReactNode };
   tabs: ReactNode;
   content: (controls: {
     onPerson: (id: string) => void;

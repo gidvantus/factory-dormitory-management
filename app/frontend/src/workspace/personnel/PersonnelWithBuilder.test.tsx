@@ -8,6 +8,7 @@ import { personnelApi } from '../../api/personnel';
 import { personnelBuilderApi } from '../../api/personnelBuilder';
 import type { BuilderDocument } from '../../api/personnelBuilder';
 import { UnsavedChangesProvider } from '../../components/UnsavedChanges';
+import { todayDate } from '../dashboard/dates';
 import { PersonnelWithBuilder } from './PersonnelWithBuilder';
 import {
   emptyBuilderState,
@@ -108,6 +109,11 @@ const amount = () =>
 
 describe('Рабочий конструктор организации', () => {
   it('не загружает примеры из localStorage, использует серверный расчёт и сохраняет только свои вкладки', async () => {
+    vi.mocked(personnelApi.workspace).mockResolvedValue({
+      ...seedData(),
+      today: todayDate(),
+      employees: [],
+    });
     const storage = vi.spyOn(Storage.prototype, 'getItem');
     const view = open();
     await screen.findByRole('table', { name: 'Рабочая таблица' });
@@ -258,16 +264,20 @@ describe('Рабочий конструктор организации', () => {
     });
     const user = userEvent.setup();
     open('');
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '+ Добавить подвкладку' })).toBeEnabled(),
-    );
+    const settingsButton = await screen.findByRole('button', { name: 'Настройки' });
+    await waitFor(() => expect(settingsButton).toBeEnabled());
+    await user.click(settingsButton);
+    const settings = screen.getByRole('dialog', { name: 'Настройки персонала' });
+    const addTab = within(settings).getByRole('button', { name: '+ Добавить подвкладку' });
+    await waitFor(() => expect(addTab).toBeEnabled());
     expect(
       within(screen.getByRole('tablist', { name: 'Раздел персонала' })).getAllByRole('tab'),
     ).toHaveLength(3);
-    await user.click(screen.getByRole('button', { name: '+ Добавить подвкладку' }));
+    await user.click(addTab);
     fireEvent.change(await screen.findByLabelText('Название подвкладки'), {
       target: { value: 'Проверить документы' },
     });
+    expect(settings).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Создать подвкладку' }));
     await waitFor(() =>
       expect(screen.getByRole('tab', { name: 'Проверить документы' })).toHaveAttribute(
@@ -277,5 +287,24 @@ describe('Рабочий конструктор организации', () => {
     );
     await waitFor(() => expect(personnelBuilderApi.save).toHaveBeenCalled());
     expect(personnelBuilderApi.sources).toHaveBeenCalled();
+  });
+  it('сохраняет изменения из общей настройки и снова читает версию после её закрытия', async () => {
+    const user = userEvent.setup();
+    open();
+    await screen.findByRole('table', { name: 'Рабочая таблица' });
+    await user.click(screen.getByRole('button', { name: 'Настройки' }));
+    const settings = within(screen.getByRole('dialog', { name: 'Настройки персонала' }));
+    const before = vi.mocked(personnelBuilderApi.read).mock.calls.length;
+    fireEvent.focus(window);
+    await act(async () => Promise.resolve());
+    expect(personnelBuilderApi.read).toHaveBeenCalledTimes(before);
+
+    await user.click(settings.getByRole('button', { name: 'В архив подвкладку Рабочая таблица' }));
+    await waitFor(() => expect(personnelBuilderApi.save).toHaveBeenCalled());
+    const sent = vi.mocked(personnelBuilderApi.save).mock.calls[0][0];
+    expect(sent.state.tabs.find((tab) => tab.id === 'real-work')?.archived).toBe(true);
+    await user.click(settings.getByRole('button', { name: 'Закрыть окно' }));
+    fireEvent.focus(window);
+    await waitFor(() => expect(personnelBuilderApi.read).toHaveBeenCalledTimes(before + 1));
   });
 });

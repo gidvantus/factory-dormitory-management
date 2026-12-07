@@ -86,3 +86,32 @@ def test_saved_list_keeps_column_conditions_and_validates_them(
     payload["lists"][0]["column_filters"] = rules * 6
     assert client.put(API + "/preferences", json=payload).status_code == 422
     assert workspace(client)["preferences"]["lists"][0]["column_filters"] == rules
+
+
+def test_employee_list_columns_preserve_omission_and_distinguish_empty_from_default(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    path = API + "/preferences"
+    prefs: dict[str, Any] = {"revision": 0, "blocks": [], "lists": []}
+    columns = ["phone", "source:residents:где проживает:text", "residence"]
+    invalid = client.put(path, json={**prefs, "employee_list_columns": columns * 2})
+    assert invalid.status_code == 422, invalid.text
+    response = client.put(path, json={**prefs, "employee_list_columns": columns})
+    assert response.status_code == 200, response.text
+    assert response.json()["employee_list_columns"] == columns
+
+    older_client = client.put(path, json={**prefs, "revision": 1})
+    assert older_client.status_code == 200, older_client.text
+    assert older_client.json()["employee_list_columns"] == columns
+    assert workspace(client)["preferences"]["employee_list_columns"] == columns
+
+    empty = client.put(path, json={**prefs, "revision": 2, "employee_list_columns": []})
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["employee_list_columns"] == []
+    assert workspace(client)["preferences"]["employee_list_columns"] == []
+
+    reset = client.put(path, json={**prefs, "revision": 3, "employee_list_columns": None})
+    assert reset.status_code == 200, reset.text
+    assert "employee_list_columns" not in reset.json()
+    assert "employee_list_columns" not in workspace(client)["preferences"]

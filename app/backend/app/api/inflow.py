@@ -241,7 +241,7 @@ def create_entry(
     )
     db.add(row)
     db.flush()
-    record_changed(db, row, user.id)
+    record_changed(db, row, user.id, new_employee=payload.identity.mode != "existing")
     event(
         db,
         employee.id,

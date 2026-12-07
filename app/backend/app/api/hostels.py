@@ -60,6 +60,7 @@ from app.schemas.hostel import (
     HostelResponse,
     HostelTemplateRequest,
     PlacesResponse,
+    RenameHostelRequest,
     SaveHostelCellRequest,
     UpdateHostelRequest,
 )
@@ -130,6 +131,28 @@ def get_hostel(db: Session, dormitory_id: int, hostel_id: int) -> Hostel:
     if hostel is None or hostel.dormitory_id != dormitory_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Хостел не найден")
     return hostel
+
+
+def hostel_name_in_use(db: Session, hostel: Hostel, name: str, until: date | None) -> bool:
+    if until == hostel.active_from_month:
+        return False
+    others = db.scalars(
+        select(Hostel).where(Hostel.dormitory_id == hostel.dormitory_id, Hostel.id != hostel.id)
+    )
+    return any(
+        other.name.casefold() == name.casefold()
+        and (
+            other.active_until_month is None
+            or other.active_until_month > max(other.active_from_month, hostel.active_from_month)
+        )
+        and (until is None or until > other.active_from_month)
+        for other in others
+    )
+
+
+def check_hostel_version(hostel: Hostel, version: int) -> None:
+    if version != hostel.layout_version:
+        raise HTTPException(409, "Настройки уже изменились. Откройте их заново")
 
 
 @router.get("/sources", summary="Все хостелы для настройки связи отчёта")
@@ -266,6 +289,7 @@ def create_hostel(
     _dormitory: OwnDormitory,
 ) -> dict[str, int | str]:
     require_section_writable(db, dormitory_id, "places")
+    lock_dormitory(db, dormitory_id)
     existing = db.scalars(select(Hostel).where(Hostel.dormitory_id == dormitory_id))
     if any(
         hostel.name.casefold() == payload.name.casefold()
@@ -295,8 +319,8 @@ def hostel_settings(
 ) -> dict[str, Any]:
     if month.day != 1:
         raise HTTPException(422, NOT_FIRST_DAY_DETAIL)
-    hostels = db.scalars(
-        select(Hostel).where(Hostel.dormitory_id == dormitory_id).order_by(Hostel.id)
+    hostels = list(
+        db.scalars(select(Hostel).where(Hostel.dormitory_id == dormitory_id).order_by(Hostel.id))
     )
     templates = db.scalars(
         select(HostelTemplate)
@@ -317,6 +341,16 @@ def hostel_settings(
             }
             for hostel in hostels
             if active_in_month(hostel, month)
+        ],
+        "removed_hostels": [
+            {
+                "id": hostel.id,
+                "name": hostel.name,
+                "version": hostel.layout_version,
+                "removed_from_month": hostel.active_until_month,
+            }
+            for hostel in hostels
+            if hostel.active_until_month is not None
         ],
         "templates": [{"id": item.id, "name": item.name} for item in templates],
     }
@@ -372,26 +406,13 @@ def update_hostel_settings(
     _dormitory: OwnDormitory,
 ) -> None:
     require_section_writable(db, dormitory_id, "places")
+    lock_dormitory(db, dormitory_id)
     hostel = get_hostel(db, dormitory_id, hostel_id)
     if not active_in_month(hostel, payload.month):
         raise HTTPException(409, "Хостел не действует в этом месяце")
-    if payload.version != hostel.layout_version:
-        raise HTTPException(409, "Настройки уже изменились. Откройте их заново")
-    for other in db.scalars(
-        select(Hostel).where(Hostel.dormitory_id == dormitory_id, Hostel.id != hostel_id)
-    ):
-        if (
-            other.name.casefold() == payload.name.casefold()
-            and (
-                other.active_until_month is None
-                or other.active_until_month > hostel.active_from_month
-            )
-            and (
-                hostel.active_until_month is None
-                or hostel.active_until_month > other.active_from_month
-            )
-        ):
-            raise HTTPException(409, "В этот период уже есть хостел с таким названием")
+    check_hostel_version(hostel, payload.version)
+    if hostel_name_in_use(db, hostel, payload.name, hostel.active_until_month):
+        raise HTTPException(409, "В этот период уже есть хостел с таким названием")
     supplied = {row.key for row in payload.rows}
     rows = validate_rows(
         db,
@@ -414,6 +435,51 @@ def update_hostel_settings(
     db.commit()
 
 
+@router.patch("/{hostel_id}/name", status_code=204, summary="Переименовать хостел")
+def rename_hostel(
+    dormitory_id: DormitoryId,
+    hostel_id: HostelId,
+    payload: RenameHostelRequest,
+    _user: SubscribedUser,
+    db: DbSession,
+    _dormitory: OwnDormitory,
+) -> None:
+    require_section_writable(db, dormitory_id, "places")
+    lock_dormitory(db, dormitory_id)
+    hostel = get_hostel(db, dormitory_id, hostel_id)
+    check_hostel_version(hostel, payload.version)
+    if hostel_name_in_use(db, hostel, payload.name, hostel.active_until_month):
+        raise HTTPException(409, "В этот период уже есть хостел с таким названием")
+    hostel.name = payload.name
+    hostel.layout_version += 1
+    db.commit()
+
+
+@router.post("/{hostel_id}/restore", status_code=204, summary="Восстановить хостел")
+def restore_hostel(
+    dormitory_id: DormitoryId,
+    hostel_id: HostelId,
+    version: Annotated[int, Query(ge=0)],
+    _user: SubscribedUser,
+    db: DbSession,
+    _dormitory: OwnDormitory,
+) -> None:
+    require_section_writable(db, dormitory_id, "places")
+    lock_dormitory(db, dormitory_id)
+    hostel = get_hostel(db, dormitory_id, hostel_id)
+    if hostel.active_until_month is None:
+        return
+    check_hostel_version(hostel, version)
+    if hostel_name_in_use(db, hostel, hostel.name, None):
+        raise HTTPException(
+            409,
+            "Это название уже занято. Переименуйте убранный хостел и повторите восстановление.",
+        )
+    hostel.active_until_month = None
+    hostel.layout_version += 1
+    db.commit()
+
+
 @router.delete(
     "/{hostel_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Убрать хостел с месяца"
 )
@@ -428,6 +494,7 @@ def remove_hostel(
     require_section_writable(db, dormitory_id, "places")
     if month.day != 1:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Укажите первый день месяца")
+    lock_dormitory(db, dormitory_id)
     hostel = get_hostel(db, dormitory_id, hostel_id)
     if month < hostel.active_from_month:
         raise HTTPException(
@@ -436,6 +503,7 @@ def remove_hostel(
     if hostel.active_until_month is not None and hostel.active_until_month <= month:
         raise HTTPException(status.HTTP_409_CONFLICT, "Хостел уже убран с этого месяца")
     hostel.active_until_month = month
+    hostel.layout_version += 1
     db.commit()
 
 
