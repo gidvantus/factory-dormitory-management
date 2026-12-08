@@ -92,6 +92,10 @@ scrape_configs:
       - source_labels: ["__meta_docker_container_label_com_docker_compose_project"]
         target_label: project
       # Файл логов контейнера: путь собирается из его идентификатора.
+      # Ротация (max-size/max-file в compose, issue #327) переименовывает
+      # активный файл в <id>-json.log.1 и создаёт новый под прежним именем.
+      # Проверено на стенде: promtail переоткрывает файл по имени и читает
+      # дальше без пропусков, поэтому точный путь оставлен осознанно.
       - source_labels: ["__meta_docker_container_id"]
         target_label: __path__
         replacement: /var/lib/docker/containers/$1/$1-json.log
