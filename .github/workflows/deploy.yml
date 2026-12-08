@@ -2,7 +2,7 @@ name: Деплой на боевой сервер
 
 # Ручной деплой CRMDormitory на боевой сервер по SSH.
 # Образец — .github/workflows/deploy.yml проекта Vahta; здесь он переписан под
-# этот стек: db + api + web + bot (+ caddy по профилю tls).
+# этот стек: db + api + web (+ caddy по профилю tls, плюс кабинет оператора).
 #
 # Деплой выполняется ТОЛЬКО отсюда: Actions → «Деплой на боевой сервер» →
 # «Run workflow» из ветки main. Каждый шаг назван по стадии работы, чтобы
@@ -191,11 +191,7 @@ jobs:
             printf '%s' "$value"
           }
           missing=""
-          # TELEGRAM_BOT_TOKEN/TELEGRAM_SERVICE_TOKEN обязательны: без них
-          # app/bot/__init__.py пишет ошибку и выходит, контейнер bot уходит в
-          # рестарт по кругу (restart: unless-stopped), и шаг запуска стека
-          # падает на --wait. Проверяем их здесь, чтобы падение назвало ключ.
-          # OPERATOR_* обязательны по той же причине: без OPERATOR_PASSWORD
+          # OPERATOR_* обязательны: без OPERATOR_PASSWORD
           # operator-api уходит в рестарт, без OPERATOR_TOKEN_SECRET нечем
           # подписать сессию кабинета, и шаг запуска стека краснеет без имени
           # причины. Чек-лист кабинета оператора — docs/deploy.md.
@@ -203,13 +199,13 @@ jobs:
           # ниже он проверяется на заглушку: длина заглушки из .env.example
           # проходит минимум кода (app/backend/app/config.py:19 — 16 символов),
           # поэтому код её не отличит от боевого секрета.
-          for key in SITE_DOMAIN ACME_EMAIL CADDY_ACME_CA FRONTEND_PORT API_PORT FRONTEND_BASE_URL JWT_SECRET TELEGRAM_BOT_TOKEN TELEGRAM_SERVICE_TOKEN OPERATOR_USERNAME OPERATOR_PASSWORD OPERATOR_TOKEN_SECRET; do
+          for key in SITE_DOMAIN ACME_EMAIL CADDY_ACME_CA FRONTEND_PORT API_PORT FRONTEND_BASE_URL JWT_SECRET OPERATOR_USERNAME OPERATOR_PASSWORD OPERATOR_TOKEN_SECRET; do
             if [ -z "$(env_get "$key")" ]; then
               missing="$missing $key"
             fi
           done
           if [ -n "$missing" ]; then
-            echo "::error::В $REMOTE_DIR/.env не заданы или пусты:$missing. Чек-лист переменных основного кабинета — docs/ssl.md, чек-лист кабинета оператора и токенов бота — docs/deploy.md, порядок подготовки сервера — docs/deploy.md."
+            echo "::error::В $REMOTE_DIR/.env не заданы или пусты:$missing. Чек-лист переменных основного кабинета — docs/ssl.md, чек-лист кабинета оператора — docs/deploy.md, порядок подготовки сервера — docs/deploy.md."
             exit 1
           fi
           for key in FRONTEND_PORT API_PORT OPERATOR_API_PORT OPERATOR_FRONTEND_PORT; do
@@ -398,9 +394,8 @@ jobs:
           # --wait проверяет db, caddy, operator-api, operator-web и api: у api
           # теперь есть healthcheck (docker-compose.yml), поэтому упавшая
           # миграция краснит ЭТОТ шаг, а не превращается в 502 на проверке
-          # HTTPS. У web и bot healthcheck'ов нет: web — статика nginx за
-          # живым api, bot живёт по своему циклу опроса. Настоящие проверки —
-          # шаги /healthz и /api/health ниже.
+          # HTTPS. У web healthcheck'а нет: web — статика nginx за живым api.
+          # Настоящие проверки — шаги /healthz и /api/health ниже.
           # --wait-timeout 300: у api start_period 120 с (миграции на чистом
           # сервере идут дольше старта приложения) плюс до пяти retry по 15 с.
           # shellcheck disable=SC2029
