@@ -409,9 +409,13 @@ def _measure(
                 f"widgets: {stages.get('widgets', 0):.0f} мс | "
                 f"SQL: {request_sql.total_ms:.0f} мс / {request_sql.count}"
             )
-            # Критерий #320: SQL не больше, чем на форме прода (58 запросов).
+            # Критерий #320: на форме прода SQL не больше 58 запросов, на
+            # синтетическом стрессе — не больше прежних 40 (штатно там 17).
             if os.environ.get("PERF_LEGACY_CODE") != "1":
-                assert request_sql.count <= 58, f"SQL: {request_sql.count}, предел: 58"
+                sql_limit = 58 if expect_link_stages else 40
+                assert request_sql.count <= sql_limit, (
+                    f"SQL: {request_sql.count}, предел: {sql_limit}"
+                )
             assert len(data.dormitories) == dormitories
             assert len(data.widgets) == 3
             assert set(request_sql.stages_ms) >= {

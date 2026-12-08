@@ -235,11 +235,20 @@ def read_report(
                 parsed_links[row.id] = output, link
 
         with stage("link_arrivals"):
-            for row_id, (_, link) in parsed_links.items():
-                if isinstance(link, ArrivalPlanReportLink):
-                    linked_values[row_id] = read_cache.arrival_counts(
-                        db, dormitory_id, from_date, to_date
-                    )
+            # Ошибка строки заездов не должна ронять весь дашборд: раньше цикл
+            # строк был под общим `try/except`, и битая связь давала ошибку
+            # только своей строке.
+            try:
+                for row_id, (_, link) in parsed_links.items():
+                    if isinstance(link, ArrivalPlanReportLink):
+                        linked_values[row_id] = read_cache.arrival_counts(
+                            db, dormitory_id, from_date, to_date
+                        )
+            except (HTTPException, ValueError) as exc:
+                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                for row_id, (_, link) in parsed_links.items():
+                    if isinstance(link, ArrivalPlanReportLink):
+                        link_errors[row_id] = f"Проверьте связь: {detail}"
 
         place_links = {
             row_id: link
@@ -254,15 +263,25 @@ def read_report(
                             "Проверьте связь: Строка отчёта зависит от размещения персонала"
                         )
                 else:
-                    place_values = linked_place_values_bulk(
-                        db, dormitory_id, place_links, from_date, to_date
-                    )
-                    for row_id in place_links:
-                        output = parsed_links[row_id][0]
-                        values, errors, percent_days = place_values[row_id]
-                        linked_values[row_id] = values
-                        daily_link_errors[row_id] = errors
-                        output.percent_dates = {day.isoformat() for day in percent_days}
+                    # Ошибка чтения размещения (легаси/частичные данные хостела
+                    # в `place_days`, `ValidationError` — это `ValueError`)
+                    # деградирует строки группы в `link_errors`, как раньше
+                    # делал по-строчный цикл, а не роняет весь дашборд.
+                    try:
+                        place_values = linked_place_values_bulk(
+                            db, dormitory_id, place_links, from_date, to_date
+                        )
+                    except (HTTPException, ValueError) as exc:
+                        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                        for row_id in place_links:
+                            link_errors[row_id] = f"Проверьте связь: {detail}"
+                    else:
+                        for row_id in place_links:
+                            output = parsed_links[row_id][0]
+                            values, errors, percent_days = place_values[row_id]
+                            linked_values[row_id] = values
+                            daily_link_errors[row_id] = errors
+                            output.percent_dates = {day.isoformat() for day in percent_days}
 
         with stage("link_counts"):
             for row_id, (_, link) in parsed_links.items():

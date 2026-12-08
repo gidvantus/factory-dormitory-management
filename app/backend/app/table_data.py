@@ -648,13 +648,6 @@ def linked_counts_validated(
     return {day: count for day, count in source.items() if start <= day <= end}
 
 
-def linked_place_values(
-    db: Session, dormitory_id: int, link: PlaceReportLink, start: date, end: date
-) -> tuple[dict[date, Decimal], dict[date, str], set[date]]:
-    validate_link(db, dormitory_id, link)
-    return linked_place_values_bulk(db, dormitory_id, {0: link}, start, end)[0]
-
-
 def linked_place_values_bulk(
     db: Session,
     dormitory_id: int,
