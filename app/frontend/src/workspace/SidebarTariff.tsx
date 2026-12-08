@@ -90,6 +90,7 @@ export function SidebarTariffCard({
       className={styles['sidebar-tariff']}
       aria-labelledby="sidebar-tariff-title"
       data-testid="sidebar-tariff"
+      data-snow-cap="true"
       data-access={access}
       data-state={state}
     >

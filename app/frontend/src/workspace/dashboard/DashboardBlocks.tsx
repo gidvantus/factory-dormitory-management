@@ -265,6 +265,7 @@ export function DashboardBlocks({
                 <section
                   className={`${styles.card} ${styles.widgetCard}`}
                   aria-labelledby={'widget-title-' + block.id}
+                  data-snow-cap="inset"
                 >
                   <div className={styles.cardHead}>
                     <div>

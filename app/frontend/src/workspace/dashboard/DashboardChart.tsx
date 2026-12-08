@@ -60,7 +60,12 @@ export function DashboardChart({
   const max = Math.max(step, Math.ceil(largest / step) * step);
 
   return (
-    <section className={styles.card} aria-labelledby="dynamics-title" aria-busy={loading}>
+    <section
+      className={styles.card}
+      aria-labelledby="dynamics-title"
+      aria-busy={loading}
+      data-snow-cap="inset"
+    >
       <div className={styles.cardHead}>
         <div>
           <h2 className={styles.cardTitle} id="dynamics-title">

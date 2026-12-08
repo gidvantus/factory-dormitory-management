@@ -7,6 +7,8 @@ import { SubscriptionProvider } from '../auth/SubscriptionProvider';
 import { TrialProvider, useTrial } from '../auth/TrialProvider';
 import { subscribeToTrialExpired } from '../auth/trial';
 import { TableHorizontalScrollbar } from '../components/TableHorizontalScrollbar';
+import { NewYearSnow } from '../seasonal/NewYearSnow';
+import { isSnowEnabled } from '../seasonal/snowConfig';
 import { SidebarTariff } from '../workspace/SidebarTariff';
 import { SolutionsProvider, useSolutions } from '../workspace/SolutionsProvider';
 import { JOURNAL_CODE, TELEGRAM_NOTIFICATIONS_CODE } from '../workspace/solutions';
@@ -119,6 +121,10 @@ function CabinetShell(): JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState('');
+  // Новогоднее оформление (#330) — декоративный слой кабинета. Атрибут на корне
+  // включает снежные шапки в `snow.css`; при выключенном конфиге, вне сезона и
+  // при `prefers-reduced-motion` его нет, и кабинет выглядит как обычно.
+  const newYearSnow = isSnowEnabled(new Date());
   const sidebarRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -204,7 +210,13 @@ function CabinetShell(): JSX.Element {
   }
 
   return (
-    <div className={styles.shell} data-testid="cabinet-page" data-menu-open={String(menuOpen)}>
+    <div
+      className={styles.shell}
+      data-testid="cabinet-page"
+      data-menu-open={String(menuOpen)}
+      data-new-year={newYearSnow ? 'true' : undefined}
+    >
+      <NewYearSnow />
       <button
         className={styles['mobile-backdrop']}
         type="button"
