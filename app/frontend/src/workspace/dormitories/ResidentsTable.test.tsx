@@ -7,7 +7,11 @@ import { api, ApiError } from '../../api/client';
 import type { PaymentKind, Resident, ResidentPaymentResult } from '../../api/client';
 import { personnelApi } from '../../api/personnel';
 import type { Employee, IdentityChoice, PersonnelData, Source } from '../../api/personnel';
-import { defaultColumns, mockTableFetch as mockFetch } from '../../test/tableColumns';
+import {
+  defaultColumns,
+  mockTableFetch as mockFetch,
+  simpleRowDeletion,
+} from '../../test/tableColumns';
 import { ResidentsTable } from './ResidentsTable';
 
 afterEach(() => {
@@ -246,7 +250,9 @@ describe('Проживающие', () => {
         };
         return { status: 200, body: resident };
       }
-      if (url.endsWith('/api/dormitories/7/residents/3') && init?.method === 'DELETE') {
+      if (url.endsWith('/tables/residents/rows/3/deletion/preview'))
+        return { status: 200, body: simpleRowDeletion('residents') };
+      if (url.endsWith('/tables/residents/rows/3/deletion') && init?.method === 'POST') {
         resident = null;
         return { status: 204, body: undefined };
       }
@@ -296,18 +302,19 @@ describe('Проживающие', () => {
     const registrationButtons = within(row).getAllByRole('button', { name: /Записать на/ });
     expect(registrationButtons).toHaveLength(2);
     registrationButtons.forEach((button) => expect(button).toBeEnabled());
-    await user.click(within(row).getByRole('button', { name: 'Удалить' }));
+    await user.click(within(row).getByRole('button', { name: 'Удалить строку' }));
     const dialog = screen.getByRole('dialog', { name: 'Удалить проживающего?' });
     await user.click(within(dialog).getByRole('button', { name: 'Отмена' }));
     expect(screen.getByTestId('resident-3')).toBeInTheDocument();
-    await user.click(within(row).getByRole('button', { name: 'Удалить' }));
+    await user.click(within(row).getByRole('button', { name: 'Удалить строку' }));
     await user.click(
-      within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить строку' }),
+      await within(screen.getByRole('dialog')).findByRole('button', { name: 'Удалить строку' }),
     );
     await waitFor(() => expect(screen.queryByTestId('resident-3')).not.toBeInTheDocument());
     expect(
       fetchMock.mock.calls.some(
-        ([url, init]) => String(url).endsWith('/residents/3') && init?.method === 'DELETE',
+        ([url, init]) =>
+          String(url).endsWith('/tables/residents/rows/3/deletion') && init?.method === 'POST',
       ),
     ).toBe(true);
   });

@@ -3,7 +3,7 @@ import { useUnsavedChanges } from '../../components/useUnsavedChanges';
 
 import { api, ApiError } from '../../api/client';
 import type { OutflowField, OutflowRow } from '../../api/client';
-import { Modal } from '../../components/Modal';
+import { RowDeletionDialog } from './RowDeletionDialog';
 import type { DateRange } from '../dashboard/dates';
 import { IdentityDialog } from '../personnel/IdentityDialog';
 import { EmployeeNameCell } from './EmployeeNameCell';
@@ -30,7 +30,7 @@ function OutflowEntry({
 }: {
   row: OutflowRow;
   dormitoryId: string;
-  onDelete: (row: OutflowRow) => void;
+  onDelete: (id: number) => void;
   onEvict: (row: OutflowRow) => void;
 }): JSX.Element {
   const [draft, setDraft] = useState(row);
@@ -133,8 +133,6 @@ function OutflowEntry({
     <tr data-testid={`outflow-row-${row.id}`}>
       <ConfiguredCells
         row={row}
-        emptyRowDraft={draft}
-        emptyRowDisabled={saving}
         actionResult={row.evicted_at ? 'Выселен' : undefined}
         fields={[
           'departure_date',
@@ -204,12 +202,10 @@ function OutflowEntry({
             type="button"
             className="btn btn--ghost btn--compact"
             aria-busy={saving}
-            disabled={saving || !!row.evicted_at}
-            onClick={() => {
-              if (!row.evicted_at) onDelete(draft);
-            }}
+            disabled={saving}
+            onClick={() => onDelete(row.id)}
           >
-            Удалить
+            Удалить строку
           </button>
           {(saving || error) && (
             <span role={error ? 'alert' : 'status'} className={error ? styles.error : undefined}>
@@ -233,8 +229,7 @@ function OutflowContent({
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
-  const [deleting, setDeleting] = useState<OutflowRow | null>(null);
-  const [removing, setRemoving] = useState(false);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const [evicting, setEvicting] = useState<OutflowRow | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -274,21 +269,11 @@ function OutflowContent({
     setAdding(true);
   }
 
-  async function remove(): Promise<void> {
-    if (!deleting) return;
-    setRemoving(true);
-    setError('');
-    try {
-      await api.deleteOutflowRow(dormitoryId, deleting.id);
-      setRows((current) => current.filter((row) => row.id !== deleting.id));
-      if (pager.info.total > 100) setAttempt((value) => value + 1);
-      else setInfo({ page: 1, total: Math.max(0, pager.info.total - 1) });
-      setDeleting(null);
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Не удалось удалить строку.');
-    } finally {
-      setRemoving(false);
-    }
+  function remove(id: number): void {
+    setRows((current) => current.filter((row) => row.id !== id));
+    if (pager.info.total > 100) setAttempt((value) => value + 1);
+    else setInfo({ page: 1, total: Math.max(0, pager.info.total - 1) });
+    setDeleting(null);
   }
 
   return (
@@ -304,7 +289,7 @@ function OutflowContent({
             dormitoryId={dormitoryId}
             section="outflow"
             title="Отток"
-            disabled={status !== 'ready' || adding || removing}
+            disabled={status !== 'ready' || adding || deleting !== null}
             onCleared={() => {
               setStatus('loading');
               setAttempt((value) => value + 1);
@@ -359,14 +344,7 @@ function OutflowContent({
       )}
       {hasLoaded && (
         <div className={styles.tableScroll}>
-          <ConfiguredTable
-            className={styles.table}
-            {...pager.tableProps}
-            onEmptyRowDeleted={(id) => {
-              setRows((current) => current.filter((item) => item.id !== id));
-              setAttempt((value) => value + 1);
-            }}
-          >
+          <ConfiguredTable className={styles.table} {...pager.tableProps}>
             <thead>
               <tr>
                 <ConfiguredHeaders />
@@ -389,42 +367,16 @@ function OutflowContent({
           )}
         </div>
       )}
-      {deleting && (
-        <Modal
+      {deleting !== null && (
+        <RowDeletionDialog
+          dormitoryId={dormitoryId}
+          table="outflow"
+          rowId={deleting}
           title="Удалить строку оттока?"
           testId="delete-outflow-modal"
           onClose={() => setDeleting(null)}
-          closeDisabled={removing}
-        >
-          <p>
-            {deleting.full_name ? `Запись «${deleting.full_name}»` : 'Эта строка'} будет удалена без
-            возможности восстановления.
-          </p>
-          {error && (
-            <p role="alert" className={styles.error}>
-              {error}
-            </p>
-          )}
-          <div className="dialog-actions">
-            <button
-              type="button"
-              className="btn btn--ghost btn--compact"
-              disabled={removing}
-              onClick={() => setDeleting(null)}
-            >
-              Отмена
-            </button>
-            <button
-              type="button"
-              className="btn btn--danger btn--compact"
-              aria-busy={removing}
-              disabled={removing}
-              onClick={() => void remove()}
-            >
-              Удалить строку
-            </button>
-          </div>
-        </Modal>
+          onDeleted={remove}
+        />
       )}
       {evicting && (
         <OutflowEvictionDialog

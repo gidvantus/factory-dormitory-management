@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { ResidentHistoryPage } from '../../api/client';
+import { ResizableTable } from '../../components/ResizableTable';
 import { formatDate } from '../dashboard/dates';
 import { DormitoryTableFrame } from './DormitoryTableFrame';
 import { useDormitoryPages } from './useDormitoryPages';
@@ -71,7 +72,12 @@ export function ResidentsHistoryTable({
       )}
       {!error && data?.availability === 'available' && (
         <div className={styles.tableScroll}>
-          <table className={styles.table} aria-label="Проживающие на дату">
+          <ResizableTable
+            className={styles.table}
+            aria-label="Проживающие на дату"
+            resizeKey={`dormitories/${dormitoryId}/residents/history`}
+            columnKeys={['name', 'personnel-number', 'hostel']}
+          >
             <thead>
               <tr>
                 <th scope="col">ФИО</th>
@@ -88,7 +94,7 @@ export function ResidentsHistoryTable({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ResizableTable>
           {!loading && data.rows.length === 0 && (
             <p className={styles.empty}>
               {pager.search

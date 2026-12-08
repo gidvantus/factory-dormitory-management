@@ -34,16 +34,18 @@ it('выбирает план заездов внутри конструктор
   }
   render(<Example />);
   const user = userEvent.setup();
-  const setting = screen.getByRole('checkbox', { name: 'Удалить пустую строку' });
-  expect(setting).not.toBeChecked();
+  const setting = screen.getByRole('checkbox', { name: 'Удалить строку через «Действия»' });
+  expect(setting).toBeChecked();
   await user.selectOptions(screen.getByRole('combobox', { name: 'Формат таблицы' }), 'calendar');
   await user.click(setting);
-  expect(setting).toBeChecked();
+  expect(setting).not.toBeChecked();
   fireEvent.change(screen.getByRole('combobox', { name: 'Источник данных' }), {
     target: { value: 'arrival_plan' },
   });
   expect(screen.queryByRole('checkbox', { name: 'Добавить строку' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('checkbox', { name: 'Удалить пустую строку' })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('checkbox', { name: 'Удалить строку через «Действия»' }),
+  ).not.toBeInTheDocument();
   await within(screen.getByRole('combobox', { name: 'Поле плана заездов: Смены' })).findByRole(
     'option',
     { name: 'Количество смен' },
@@ -58,6 +60,6 @@ it('выбирает план заездов внутри конструктор
   expect(settings.arrival_columns).toEqual({ '1': 'full_name', 'name:Смены': 'person:shifts' });
   expect(settings.import_enabled).toBe(false);
   expect(settings.add_row).toBe(false);
-  expect(settings.delete_empty_row).toBe(false);
+  expect(settings.row_actions).toBe(false);
   expect(settings.period_mode).toBe('month');
 });

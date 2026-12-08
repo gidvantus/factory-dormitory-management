@@ -1,11 +1,9 @@
-import { useId } from 'react';
 import type { CustomTabOptions } from '../../api/client';
 import { EditorSection } from '../../components/EditorSection';
 import { useOrganizedEditor } from '../../components/useOrganizedEditor';
 import styles from './CustomTabOptionsEditor.module.css';
 import { ExchangeOptionsEditor } from './ExchangeOptionsEditor';
 import { SourceChoice, ArrivalSourceEditor } from './ArrivalSourceEditor';
-import { deleteEmptyRowSetting } from './tabStructure';
 
 export function CustomTabOptionsEditor({
   value,
@@ -25,7 +23,6 @@ export function CustomTabOptionsEditor({
   dormitoryId?: string;
 }): JSX.Element {
   const organized = useOrganizedEditor();
-  const emptyRowDescriptionId = useId();
   function patch(next: Partial<CustomTabOptions>): void {
     if (next.period_mode === 'none' || next.table_format === 'calendar') {
       next.date_column_id = null;
@@ -169,9 +166,11 @@ export function CustomTabOptionsEditor({
           {(
             [
               ['add_row', 'Добавить строку'],
-              ['delete_empty_row', deleteEmptyRowSetting.label],
               ['clear_list', 'Очистить список'],
-              ['row_actions', 'Действия со строкой — удаление'],
+              [
+                'row_actions',
+                dormitoryId ? 'Удалить строку через «Действия»' : 'Действия со строкой — удаление',
+              ],
               ...(value.table_format === 'list' ? [['show_dates', 'Показывать столбцы дат']] : []),
             ] as [keyof CustomTabOptions, string][]
           ).map(([key, label]) => (
@@ -179,16 +178,12 @@ export function CustomTabOptionsEditor({
               <input
                 type="checkbox"
                 checked={!!value[key]}
-                aria-describedby={key === 'delete_empty_row' ? emptyRowDescriptionId : undefined}
                 onChange={(event) => patch({ [key]: event.target.checked })}
               />
               {label}
             </label>
           ))}
         </div>
-        <p id={emptyRowDescriptionId} className={styles.hint}>
-          {deleteEmptyRowSetting.description}
-        </p>
       </EditorSection>
       <ExchangeOptionsEditor value={value} onChange={(next) => patch(next)} disabled={disabled} />
       <p className={styles.hint}>

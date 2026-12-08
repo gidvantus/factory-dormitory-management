@@ -2,6 +2,7 @@ import { api } from '../../api/client';
 import type { DailyReportReadiness } from '../../api/client';
 import type { BuiltinMetric, DashboardLayout, WidgetResult } from '../../api/dashboardBlocks';
 import { formatPercent } from '../../components/formatPercent';
+import { formatWholeNumber } from '../../components/formatWholeNumber';
 import type { DateRange } from './dates';
 
 export type Metric = BuiltinMetric;
@@ -78,9 +79,9 @@ export const METRICS: { key: Metric; label: string; color: string }[] = [
   { key: 'turnover', label: 'Текучка', color: '#9b6544' },
 ];
 
-export function formatCount(value: number | null, displayPercent = false): string {
+export function formatCount(value: number | null, displayPercent = false, grouped = true): string {
   if (value === null) return '—';
-  return displayPercent ? formatPercent(value) : value.toLocaleString('ru-RU');
+  return displayPercent ? formatPercent(value, grouped) : formatWholeNumber(value, grouped);
 }
 
 export function showsPercentOnDate(

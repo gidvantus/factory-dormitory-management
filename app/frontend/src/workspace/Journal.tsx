@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { useSession } from '../auth/SessionProvider';
 import { api, ApiError } from '../api/client';
 import type { JournalEntry, JournalKind, JournalParams } from '../api/client';
+import { ResizableTable } from '../components/ResizableTable';
 import { useSolutions } from './SolutionsProvider';
 import { JOURNAL_CODE } from './solutions';
 import pageStyles from './Workspace.module.css';
@@ -530,7 +531,11 @@ export function Journal(): JSX.Element {
             Записи журнала
           </h2>
           <div className={pageStyles['table-scroll']}>
-            <table className={`data-table ${styles.table}`}>
+            <ResizableTable
+              className={`data-table ${styles.table}`}
+              resizeKey="journal/entries"
+              columnKeys={['datetime', 'actor', 'action', 'kind', 'status']}
+            >
               <caption className="visually-hidden">Записи журнала действий организации</caption>
               <thead>
                 <tr>
@@ -611,7 +616,7 @@ export function Journal(): JSX.Element {
                   </Fragment>
                 ))}
               </tbody>
-            </table>
+            </ResizableTable>
           </div>
           <div className={styles.foot}>
             {nextCursor ? (

@@ -181,3 +181,7 @@ class OrganizationMemberResponse(BaseModel):
     role: str
     is_active: bool
     created_at: datetime
+
+
+class OrganizationPresenceResponse(BaseModel):
+    online_member_ids: list[int]

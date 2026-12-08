@@ -555,7 +555,12 @@ export function Statistics({
                         </div>
                       </div>
                       {result ? (
-                        <StatisticsChart block={block} result={result} range={range} />
+                        <StatisticsChart
+                          block={block}
+                          result={result}
+                          range={range}
+                          reportId={report.id}
+                        />
                       ) : (
                         <p className={styles.noData} role="status">
                           {dataLoading ? 'Расчёт…' : 'Данные не загружены'}

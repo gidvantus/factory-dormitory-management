@@ -170,33 +170,45 @@ it('сохраняет новый столбец даты вместе с нас
   expect(input.exchange_options?.residents).toEqual({ import_enabled: false });
 });
 
-it.each([undefined, true])(
-  'сохраняет настройку корзины для выбранной таблицы (%s)',
-  async (saved) => {
+it.each([false, true])(
+  'переключает действие удаления строки в конструкторе (%s)',
+  async (archived) => {
     const data = snapshot();
-    data.standard_delete_empty_row = saved === undefined ? undefined : { residents: saved };
+    const action = {
+      ...data.tables.residents[0],
+      id: 11,
+      builtin_key: 'action_delete',
+      name: 'Удалить',
+      kind: 'action' as const,
+      archived,
+      used_by: [],
+    };
+    data.tables.residents.push(action);
     vi.spyOn(api, 'dormitorySettings').mockResolvedValue(data);
     const save = vi.spyOn(api, 'saveDormitorySettings').mockResolvedValue({
       ...data,
-      standard_delete_empty_row: { residents: !saved },
+      tables: { residents: [data.tables.residents[0], { ...action, archived: !archived }] },
     });
     const changed = vi.fn();
     render(
       <DormitorySettingsDialog
         dormitoryId="7"
         onClose={vi.fn()}
-        onChanged={changed}
         onOpen={vi.fn()}
+        onChanged={changed}
       />,
     );
     const user = userEvent.setup();
-    const setting = await screen.findByRole('checkbox', { name: 'Удалить пустую строку' });
-    expect(setting).toHaveProperty('checked', saved ?? false);
+    const setting = await screen.findByRole('checkbox', { name: 'Удалить строку' });
+    expect(setting).toHaveProperty('checked', !archived);
     await user.click(setting);
     await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
     await waitFor(() => expect(changed).toHaveBeenCalled());
-    expect(save.mock.calls[0][1].standard_delete_empty_row).toEqual({ residents: !saved });
-    expect(setting).toHaveProperty('checked', !saved);
+    expect(save.mock.calls[0][1].tables[0].columns).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 11, name: 'Удалить строку', archived: !archived }),
+      ]),
+    );
   },
 );
 

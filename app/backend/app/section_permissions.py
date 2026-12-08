@@ -3,7 +3,7 @@
 from fastapi import HTTPException, Request
 
 from app.access import DbSession
-from app.api.organization import membership_role
+from app.api.organization import is_presence_heartbeat, membership_role
 from app.role_permissions import permissions_for
 from app.security import CurrentUser
 
@@ -21,7 +21,7 @@ SECTION_LABELS = {
 
 
 def request_sections(path: str, method: str) -> tuple[str, ...]:
-    if path == "/api/solutions/entitlements":
+    if path == "/api/solutions/entitlements" or is_presence_heartbeat(path, method):
         return ()
     if path.startswith("/api/personnel/bindings/"):
         return ("dormitories", "personnel")

@@ -34,7 +34,6 @@ from app.section_state import (
     SECTIONS,
     STANDARD_ADD_ROW_SECTIONS,
     STANDARD_CLEAR_LIST_DEFAULTS,
-    STANDARD_DELETE_EMPTY_ROW_SECTIONS,
     locked_dormitory,
     require_section,
     section_ancestors,
@@ -180,7 +179,6 @@ class SaveSettings(BaseModel):
     exchange_options: dict[str, ExchangeOptions] = Field(default_factory=dict)
     standard_clear_list: dict[str, bool] = Field(default_factory=dict)
     standard_add_row: dict[str, bool] = Field(default_factory=dict)
-    standard_delete_empty_row: dict[str, bool] = Field(default_factory=dict)
     standard_period_filters: dict[str, PeriodFilterInput] = Field(default_factory=dict)
 
 
@@ -231,7 +229,6 @@ def settings_snapshot(
         "exchange_options": dorm.exchange_options or {},
         "standard_clear_list": dorm.standard_clear_list or {},
         "standard_add_row": dorm.standard_add_row or {},
-        "standard_delete_empty_row": dorm.standard_delete_empty_row or {},
         "standard_period_filters": dorm.standard_period_filters or {},
         "tables": tables,
         "tabs": [
@@ -259,7 +256,6 @@ def settings_snapshot(
         "exchange_options": dorm.exchange_options or {},
         "standard_clear_list": dorm.standard_clear_list or {},
         "standard_add_row": dorm.standard_add_row or {},
-        "standard_delete_empty_row": dorm.standard_delete_empty_row or {},
         "standard_period_filters": {
             key: value.model_dump()
             for key, value in period_filter_views(db, [dorm])[dorm.id].items()
@@ -390,12 +386,6 @@ def write_settings(
         if payload.standard_add_row.keys() - STANDARD_ADD_ROW_SECTIONS:
             raise HTTPException(422, "Выберите стандартную таблицу с добавлением строк")
         dorm.standard_add_row = {**(dorm.standard_add_row or {}), **payload.standard_add_row}
-        if payload.standard_delete_empty_row.keys() - STANDARD_DELETE_EMPTY_ROW_SECTIONS:
-            raise HTTPException(422, "Выберите стандартную таблицу со списком записей")
-        dorm.standard_delete_empty_row = {
-            **(dorm.standard_delete_empty_row or {}),
-            **payload.standard_delete_empty_row,
-        }
         if len({item.key for item in payload.tabs}) != len(payload.tabs) or len(
             {item.key for item in payload.tables}
         ) != len(payload.tables):

@@ -313,7 +313,9 @@ def create_app() -> FastAPI:
         дописывается здесь, уже после ответа, с настоящим `status`.
         """
         settings = get_settings()
-        if not settings.audit_enabled:
+        if not settings.audit_enabled or organization.is_presence_heartbeat(
+            request.url.path, request.method
+        ):
             return await call_next(request)
         # Смену месяца замечает первый запрос после неё: планировщика в задаче нет.
         if audit.month_guard():

@@ -141,16 +141,6 @@
   vertical-align: top;
   padding: 10px !important;
 }
-.emptyRowAction {
-  width: 42px;
-  min-width: 42px;
-  text-align: center;
-}
-.emptyRowAction small {
-  display: block;
-  min-width: 100px;
-  overflow-wrap: anywhere;
-}
 .rowActionTrigger {
   cursor: pointer;
   width: 100%;

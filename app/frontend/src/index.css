@@ -2509,6 +2509,10 @@ table.working-table > :is(thead, tbody, tfoot) > tr > :is(th, td) {
   max-width: none;
   white-space: nowrap;
 }
+table.working-table[data-has-manual-width] > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 table.working-table input:is([type='checkbox'], [type='radio']) {
   width: auto;
 }

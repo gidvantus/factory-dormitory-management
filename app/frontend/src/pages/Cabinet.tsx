@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
+import { api } from '../api/client';
 import { useSession } from '../auth/SessionProvider';
 import { hasSectionAccess, sectionForPath } from '../auth/sectionPermissions';
 import { SubscriptionProvider } from '../auth/SubscriptionProvider';
@@ -105,6 +106,7 @@ export function Cabinet(): JSX.Element {
 
 function CabinetShell(): JSX.Element {
   const { user, logout } = useSession();
+  const presenceAccount = user?.is_active && user.role ? user.email : null;
   const canOpen = (key: Parameters<typeof hasSectionAccess>[1]): boolean =>
     hasSectionAccess(user?.permissions, key, user?.role);
   const { locked } = useTrial();
@@ -122,6 +124,30 @@ function CabinetShell(): JSX.Element {
   const sidebarRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!presenceAccount || loggingOut) return;
+    let lastSignal = -Infinity;
+    let request: AbortController | undefined;
+
+    function sendPresence(): void {
+      const now = performance.now();
+      if (document.visibilityState === 'hidden' || now - lastSignal < 30_000) return;
+      lastSignal = now;
+      request?.abort();
+      request = new AbortController();
+      void api.sendOrganizationPresence(request.signal).catch(() => undefined);
+    }
+
+    sendPresence();
+    const timer = window.setInterval(sendPresence, 60_000);
+    document.addEventListener('visibilitychange', sendPresence);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', sendPresence);
+      request?.abort();
+    };
+  }, [loggingOut, presenceAccount]);
 
   useEffect(() => {
     const previousTitle = document.title;

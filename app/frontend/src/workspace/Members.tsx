@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { ResizableTable } from '../components/ResizableTable';
 import { useUnsavedChanges } from '../components/useUnsavedChanges';
 import type { FormEvent } from 'react';
 
 import { api, ApiError } from '../api/client';
 import type { InviteRole, OrganizationMember } from '../api/client';
+import { useSession } from '../auth/SessionProvider';
 import { useSubscription } from '../auth/SubscriptionProvider';
 import { useTrial } from '../auth/TrialProvider';
 import styles from './Workspace.module.css';
@@ -35,6 +37,12 @@ const OWNER_ROLE = 'owner';
 
 const STATUS_ACTIVE = 'Активирован';
 const STATUS_INVITED = 'Приглашение отправлено';
+const PRESENCE_REFRESH_MS = 30_000;
+const PRESENCE_LABELS = {
+  online: 'Онлайн',
+  offline: 'Офлайн',
+  unknown: 'Статус присутствия неизвестен',
+};
 
 function roleLabel(role: string): string {
   return ROLE_LABELS[role] ?? role;
@@ -42,6 +50,24 @@ function roleLabel(role: string): string {
 
 function statusLabel(member: OrganizationMember): string {
   return member.is_active ? STATUS_ACTIVE : STATUS_INVITED;
+}
+
+function PresenceDot({ online }: { online: boolean | null }): JSX.Element {
+  const presence = online === null ? 'unknown' : online ? 'online' : 'offline';
+  return (
+    <span
+      className={styles['member-presence']}
+      data-presence={presence}
+      role="img"
+      aria-label={PRESENCE_LABELS[presence]}
+      title={PRESENCE_LABELS[presence]}
+    />
+  );
+}
+
+export function Members(): JSX.Element {
+  const { user } = useSession();
+  return <OrganizationMembers key={user?.email} />;
 }
 
 /**
@@ -52,11 +78,12 @@ function statusLabel(member: OrganizationMember): string {
  * на занятый адрес, 422 на поля и роль) показывается пользователю как есть —
  * по той же причине, что и на странице организации.
  */
-export function Members(): JSX.Element {
+function OrganizationMembers(): JSX.Element {
   const { state: trial } = useTrial();
   const { state: subscription } = useSubscription();
   const [members, setMembers] = useState<OrganizationMember[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'not-linked' | 'error'>('loading');
+  const [onlineMembers, setOnlineMembers] = useState<ReadonlySet<number> | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
@@ -120,6 +147,48 @@ export function Members(): JSX.Element {
       });
     return () => controller.abort();
   }, [attempt]);
+
+  useEffect(() => {
+    if (status !== 'ready') return;
+    let request: AbortController | null = null;
+
+    function refresh(): void {
+      if (request || document.visibilityState === 'hidden') return;
+      const controller = new AbortController();
+      request = controller;
+      void api
+        .organizationPresence(controller.signal)
+        .then(({ online_member_ids }) => {
+          if (!controller.signal.aborted) setOnlineMembers(new Set(online_member_ids));
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setOnlineMembers(null);
+        })
+        .finally(() => {
+          if (request === controller) request = null;
+        });
+    }
+
+    function onVisibilityChange(): void {
+      if (document.visibilityState === 'hidden') {
+        request?.abort();
+        request = null;
+        return;
+      }
+      refresh();
+    }
+
+    refresh();
+    const timer = window.setInterval(refresh, PRESENCE_REFRESH_MS);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      request?.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [status]);
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -213,7 +282,11 @@ export function Members(): JSX.Element {
               </p>
             </div>
             <div className={styles['table-scroll']}>
-              <table className={`${styles['members-table']} data-table`}>
+              <ResizableTable
+                className={`${styles['members-table']} data-table`}
+                resizeKey="organization/members"
+                columnKeys={['name', 'email', 'role', 'status']}
+              >
                 <caption className="visually-hidden">Участники организации</caption>
                 <thead>
                   <tr>
@@ -227,7 +300,10 @@ export function Members(): JSX.Element {
                   {members.map((member) => (
                     <tr key={member.id} data-testid="member-row">
                       <td data-testid="member-name">
-                        <span className={styles.person}>{member.full_name}</span>
+                        <span className={styles.person}>
+                          <PresenceDot online={onlineMembers?.has(member.id) ?? null} />
+                          <span>{member.full_name}</span>
+                        </span>
                       </td>
                       <td className={styles['muted-cell']} data-testid="member-email">
                         {member.email}
@@ -245,7 +321,7 @@ export function Members(): JSX.Element {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </ResizableTable>
             </div>
           </section>
 
