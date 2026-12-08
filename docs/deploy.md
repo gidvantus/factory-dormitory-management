@@ -76,10 +76,11 @@ Windows-машины, приходит с `\r`, ssh такой файл не ч�
 4. `.env` в `/srv/crm-dormitory`, собранный по чек-листу `docs/ssl.md`:
    `SITE_DOMAIN`, `ACME_EMAIL`, `CADDY_ACME_CA`, `FRONTEND_PORT=127.0.0.1:8081`,
    `API_PORT=127.0.0.1:8001`, `FRONTEND_BASE_URL=https://<домен>`,
-   `SESSION_COOKIE_SECURE=true`, плюс секреты базы из `.env.example`.
-   Токены бота (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_SERVICE_TOKEN`) больше не
-   требуются: сервис `bot` убран из стека. Если его вернуть, они снова
-   обязательны — без них `app/bot/__init__.py` пишет в лог
+   `SESSION_COOKIE_SECURE=true`, плюс секреты базы из `.env.example` и токены
+   бота `TELEGRAM_BOT_TOKEN`, `TELEGRAM_SERVICE_TOKEN`.
+   Сервис `bot` убран из стека, но чек-лист деплоя пока всё равно требует эти
+   ключи: значения остаются в `.env`, приложению они больше не нужны. Если
+   сервис вернуть, без них `app/bot/__init__.py` пишет в лог
    `Бот не запущен: не заданы …` и выходит, контейнер уходит в рестарт по кругу.
    Шаг «Сервер: проверка .env по чек-листу TLS» падает, если чего-то нет, если
    `FRONTEND_PORT`/`API_PORT` не начинаются с `127.0.0.1` или если
@@ -134,7 +135,7 @@ Windows-машины, приходит с `\r`, ssh такой файл не ч�
 | 5 | `Проверка: одна голова миграций alembic` | запускает `python3 _tools/alembic-heads.py`: разбирает `app/backend/alembic/versions` и требует ровно одну голову; alembic и зависимости api на раннере не нужны | в дереве две головы: параллельно слили develop-s и develop-m (`#169`, `#170`) или две ветки независимо добавили сводящую ревизию. `api` на таком дереве уходит в цикл перезапуска на `alembic upgrade head`, а сайт отдаёт 502 — поэтому шаг красный ДО SSH и до бэкапа. Лечится одной командой `python _tools/alembic-heads.py --merge` (вручную — образец `0063_merge_main_heads.py`) |
 | 6 | `SSH: настроить ключ доступа` | пишет ключ в `~/.ssh/id_ed25519`, чистит CRLF, проверяет читаемость `ssh-keygen -y` и заводит псевдоним `crm-deploy` в `~/.ssh/config` (ключ, порт, `BatchMode`, `ConnectTimeout`) — дальше все шаги обращаются к серверу только по нему | ключ скопирован с CRLF или обрезан (нет `-----END`): `ssh-keygen` не читает файл |
 | 7 | `SSH: проверка подключения` | `ssh` с `BatchMode=yes`, печатает `===SSH-OK===`, `hostname`, `whoami` | публичная часть ключа не в `authorized_keys`, не тот пользователь, закрыт порт, `CRM_SSH_HOST` указывает не туда — `Permission denied (publickey)` или таймаут |
-| 8 | `Сервер: проверка .env по чек-листу TLS` | читает `.env` сервера и требует непустые `SITE_DOMAIN`, `ACME_EMAIL`, `CADDY_ACME_CA`, `FRONTEND_PORT`, `API_PORT`, `FRONTEND_BASE_URL`, `JWT_SECRET`, `OPERATOR_USERNAME`, `OPERATOR_PASSWORD`, `OPERATOR_TOKEN_SECRET`, `SESSION_COOKIE_SECURE=true`, `OPERATOR_SESSION_COOKIE_SECURE=true`; порты `FRONTEND_PORT`, `API_PORT`, `OPERATOR_API_PORT`, `OPERATOR_FRONTEND_PORT` обязаны начинаться с `127.0.0.1`; заглушки `.env.example` (`OPERATOR_PASSWORD=change-me`, `JWT_SECRET` и `OPERATOR_TOKEN_SECRET` с `local-stand-only` или `change-me`) отклоняются | файла нет, ключ пуст, `FRONTEND_PORT=8080` без `127.0.0.1` (тогда caddy не получит порт 80), `OPERATOR_FRONTEND_PORT=8081` без `127.0.0.1` или `OPERATOR_API_PORT=0.0.0.0:8002`, `SESSION_COOKIE_SECURE` или `OPERATOR_SESSION_COOKIE_SECURE` не `true`, не заданы `JWT_SECRET`/`OPERATOR_USERNAME`/`OPERATOR_PASSWORD`/`OPERATOR_TOKEN_SECRET`, оставлены заглушки `change-me` или `local-stand-only-…` — сообщение называет конкретный ключ и отправляет в `docs/ssl.md` и `docs/deploy.md` |
+| 8 | `Сервер: проверка .env по чек-листу TLS` | читает `.env` сервера и требует непустые `SITE_DOMAIN`, `ACME_EMAIL`, `CADDY_ACME_CA`, `FRONTEND_PORT`, `API_PORT`, `FRONTEND_BASE_URL`, `JWT_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_SERVICE_TOKEN`, `OPERATOR_USERNAME`, `OPERATOR_PASSWORD`, `OPERATOR_TOKEN_SECRET`, `SESSION_COOKIE_SECURE=true`, `OPERATOR_SESSION_COOKIE_SECURE=true`; порты `FRONTEND_PORT`, `API_PORT`, `OPERATOR_API_PORT`, `OPERATOR_FRONTEND_PORT` обязаны начинаться с `127.0.0.1`; заглушки `.env.example` (`OPERATOR_PASSWORD=change-me`, `JWT_SECRET` и `OPERATOR_TOKEN_SECRET` с `local-stand-only` или `change-me`) отклоняются | файла нет, ключ пуст, `FRONTEND_PORT=8080` без `127.0.0.1` (тогда caddy не получит порт 80), `OPERATOR_FRONTEND_PORT=8081` без `127.0.0.1` или `OPERATOR_API_PORT=0.0.0.0:8002`, `SESSION_COOKIE_SECURE` или `OPERATOR_SESSION_COOKIE_SECURE` не `true`, не заданы токены бота (`TELEGRAM_BOT_TOKEN`/`TELEGRAM_SERVICE_TOKEN`), не заданы `JWT_SECRET`/`OPERATOR_USERNAME`/`OPERATOR_PASSWORD`/`OPERATOR_TOKEN_SECRET`, оставлены заглушки `change-me` или `local-stand-only-…` — сообщение называет конкретный ключ и отправляет в `docs/ssl.md` и `docs/deploy.md` |
 | 9 | `Сервер: бэкап БД перед обновлением` | ищет контейнер через `docker compose ps -aq db` (ошибка «нет compose-файла» на первом деплое глушится), снимает `pg_dump -Fc` в `backups/crm_<TS>.dump`; имя — UTC и шаблон `crm_ГГГГММДД_ЧЧММСС.dump`, оно уходит в output шага; контейнера нет — `::warning::` и дальше, контейнер есть но остановлен — ошибка и стоп | нет места на диске, `POSTGRES_USER`/`POSTGRES_DB` пусты в окружении контейнера — `pg_dump` возвращает ошибку и шаг красный; «БД существует, но не запущена» значит, что база остановлена, а деплой пошёл бы с миграциями без страховки — поднять `docker compose --profile tls up -d db` и повторить |
 | 10 | `Архив: упаковать и передать на сервер` | `git archive` в `/tmp/deploy.tar` и `scp` на сервер | архив не собрался из-за автоконвертации строк (`core.autocrlf` уже отключён) или `scp` упёрся в квоту и место в `/tmp` сервера |
 | 11 | `Сервер: распаковка в $REMOTE_DIR` | `tar -xf` в `/tmp/crm-deploy-stage` и `rsync -a --delete` с исключениями `.env` и `backups/` | нет прав на `/srv/crm-dormitory` (каталог принадлежит другому пользователю); исключения сломаны — тогда уехали бы `.env` и дампы, поэтому их ровно два и `.env*` исключать нельзя (`.env.example` обязателен compose) |
@@ -488,9 +489,10 @@ rebase: иначе следующие слияния сломаются), пос
 - 2026-12-08 — сервис `bot` убран из `docker-compose.yml`: воркер Telegram-
   уведомлений держал 65 MiB на сервере с 2 ГБ RAM. Код, ручки `/api/telegram/*`
   и токены остались; без сервиса `TELEGRAM_NOTIFICATIONS_ENABLED` обязан
-  оставаться `false`, иначе очередь доставки некому забирать. Деплой больше не
-  требует `TELEGRAM_BOT_TOKEN`/`TELEGRAM_SERVICE_TOKEN`. Возврат — блок сервиса
-  в compose и флаг `true` (раздел «Сервер без прямого доступа к Telegram»).
+  оставаться `false`, иначе очередь доставки некому забирать. Чек-лист деплоя
+  пока всё ещё требует `TELEGRAM_BOT_TOKEN`/`TELEGRAM_SERVICE_TOKEN` — правка
+  workflow ждёт PAT со scope `workflow`. Возврат сервиса — блок в compose и
+  флаг `true` (раздел «Сервер без прямого доступа к Telegram»).
 - 2026-12-06 — дамп, снятый перед миграциями, после зелёных health-check
   выгружается в S3 и участвует в общей ротации: новый шаг «Сервер: дамп в S3 и
   ротация» (`docker cp` в `api` → `app.backup_cli check` → `upload` →
