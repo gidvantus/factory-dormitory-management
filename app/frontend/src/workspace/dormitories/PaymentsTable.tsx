@@ -4,12 +4,14 @@ import { useUnsavedChanges } from '../../components/useUnsavedChanges';
 import { api, ApiError, waitForDormitoryWrites } from '../../api/client';
 import type { PaymentField, PaymentKind, PaymentRow } from '../../api/client';
 import { Modal } from '../../components/Modal';
+import { RowDeletionDialog } from './RowDeletionDialog';
 import type { DateRange } from '../dashboard/dates';
 import styles from './PaymentsTable.module.css';
 import { DormitoryTableFrame } from './DormitoryTableFrame';
 import { tablePage, useDormitoryPages } from './useDormitoryPages';
 import { TableLayoutContext } from './tableLayoutContext';
 import { WorkspaceIcon } from '../WorkspaceIcon';
+import { WholeNumberInput } from './WholeNumberInput';
 import {
   ColumnsControls,
   ConfiguredCells,
@@ -27,7 +29,7 @@ function PaymentEntry({
   row: PaymentRow;
   kind: PaymentKind;
   dormitoryId: string;
-  onDelete: (row: PaymentRow) => void;
+  onDelete: (id: number) => void;
 }): JSX.Element {
   const [draft, setDraft] = useState(row);
   const [amountText, setAmountText] = useState(row.advance_amount ?? '');
@@ -74,8 +76,6 @@ function PaymentEntry({
     <tr data-testid={`${kind}-row-${row.id}`}>
       <ConfiguredCells
         row={row}
-        emptyRowDraft={{ ...draft, advance_amount: amountText }}
-        emptyRowDisabled={saving}
         fields={[
           'personnel_number',
           'full_name',
@@ -85,9 +85,9 @@ function PaymentEntry({
       >
         <td>{textField('personnel_number', 'Т/н')}</td>
         <td>{textField('full_name', 'ФИО')}</td>
-        <td>
+        <td data-sort-value={kind === 'advance' ? amountText : undefined}>
           {kind === 'advance' ? (
-            <input
+            <WholeNumberInput
               type="text"
               inputMode="decimal"
               aria-label={`Сумма аванса, строка ${row.id}`}
@@ -128,9 +128,9 @@ function PaymentEntry({
             className="btn btn--ghost btn--compact"
             aria-busy={saving}
             disabled={saving}
-            onClick={() => onDelete(draft)}
+            onClick={() => onDelete(row.id)}
           >
-            Удалить
+            Удалить строку
           </button>
           {(saving || error) && (
             <span role={error ? 'alert' : 'status'} className={error ? styles.error : undefined}>
@@ -157,8 +157,7 @@ function PaymentsContent({
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
-  const [deleting, setDeleting] = useState<PaymentRow | null>(null);
-  const [removing, setRemoving] = useState(false);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -218,21 +217,11 @@ function PaymentsContent({
     }
   }
 
-  async function remove(): Promise<void> {
-    if (!deleting) return;
-    setRemoving(true);
-    setError('');
-    try {
-      await api.deletePaymentRow(dormitoryId, kind, deleting.id);
-      setRows((current) => current.filter((row) => row.id !== deleting.id));
-      if (pager.info.total > 100) setAttempt((n) => n + 1);
-      else setInfo({ page: 1, total: Math.max(0, pager.info.total - 1) });
-      setDeleting(null);
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Не удалось удалить строку.');
-    } finally {
-      setRemoving(false);
-    }
+  function remove(id: number): void {
+    setRows((current) => current.filter((row) => row.id !== id));
+    if (pager.info.total > 100) setAttempt((value) => value + 1);
+    else setInfo({ page: 1, total: Math.max(0, pager.info.total - 1) });
+    setDeleting(null);
   }
 
   async function clear(): Promise<void> {
@@ -266,7 +255,7 @@ function PaymentsContent({
               type="button"
               className="btn btn--danger-text btn--compact"
               aria-busy={clearing}
-              disabled={adding || removing || clearing || status !== 'ready'}
+              disabled={adding || deleting !== null || clearing || status !== 'ready'}
               onClick={() => {
                 setError('');
                 setConfirmClear(true);
@@ -313,14 +302,7 @@ function PaymentsContent({
       )}
       {hasLoaded && (
         <div className={styles.tableScroll}>
-          <ConfiguredTable
-            className={styles.table}
-            {...pager.tableProps}
-            onEmptyRowDeleted={(id) => {
-              setRows((current) => current.filter((item) => item.id !== id));
-              setAttempt((value) => value + 1);
-            }}
-          >
+          <ConfiguredTable className={styles.table} {...pager.tableProps}>
             <thead>
               <tr>
                 <ConfiguredHeaders />
@@ -378,42 +360,16 @@ function PaymentsContent({
           </div>
         </Modal>
       )}
-      {deleting && (
-        <Modal
+      {deleting !== null && (
+        <RowDeletionDialog
+          dormitoryId={dormitoryId}
+          table={kind}
+          rowId={deleting}
           title="Удалить строку выплаты?"
           testId="delete-payment-modal"
           onClose={() => setDeleting(null)}
-          closeDisabled={removing}
-        >
-          <p>
-            {deleting.full_name ? `Запись «${deleting.full_name}»` : 'Эта строка'} будет удалена без
-            возможности восстановления.
-          </p>
-          {error && (
-            <p role="alert" className={styles.error}>
-              {error}
-            </p>
-          )}
-          <div className="dialog-actions">
-            <button
-              type="button"
-              className="btn btn--ghost btn--compact"
-              disabled={removing}
-              onClick={() => setDeleting(null)}
-            >
-              Отмена
-            </button>
-            <button
-              type="button"
-              className="btn btn--danger btn--compact"
-              aria-busy={removing}
-              disabled={removing}
-              onClick={() => void remove()}
-            >
-              Удалить строку
-            </button>
-          </div>
-        </Modal>
+          onDeleted={remove}
+        />
       )}
     </DormitoryTableFrame>
   );

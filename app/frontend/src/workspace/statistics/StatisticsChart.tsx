@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { StatisticsBlock, StatisticsResult } from '../../api/statistics';
+import { ResizableTable } from '../../components/ResizableTable';
 import { showsPercentOnDate } from '../dashboard/data';
 import { dateNumber, formatDate } from '../dashboard/dates';
 import type { DateRange } from '../dashboard/dates';
@@ -48,10 +49,12 @@ export function StatisticsChart({
   block,
   result,
   range,
+  reportId,
 }: {
   block: StatisticsBlock;
   result: StatisticsResult;
   range: DateRange;
+  reportId?: number;
 }): JSX.Element {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(650);
@@ -66,6 +69,8 @@ export function StatisticsChart({
     return () => observer.disconnect();
   }, [block.display, block.breakdown]);
   const dates = rangeDates(range);
+  const tableKey =
+    reportId === undefined ? undefined : `statistics/${reportId}/${block.id}/${block.display}`;
   if (block.display === 'number')
     return (
       <div className={styles.numberResult}>
@@ -80,7 +85,11 @@ export function StatisticsChart({
     return (
       <>
         <div className={styles.tableScroll}>
-          <table className={styles.matrix}>
+          <ResizableTable
+            className={styles.matrix}
+            resizeKey={tableKey}
+            columnKeys={['dormitory', ...dates, 'total']}
+          >
             <caption className={styles.srOnly}>{block.name} по общежитиям и датам</caption>
             <thead>
               <tr>
@@ -134,7 +143,7 @@ export function StatisticsChart({
                 <td>{formatValue(result.value, result.display_percent)}</td>
               </tr>
             </tfoot>
-          </table>
+          </ResizableTable>
         </div>
         <p className={styles.tableNote}>
           {block.query.source_kind === 'arrival_plan'
@@ -371,7 +380,11 @@ export function StatisticsChart({
         <details className={styles.valuesDetails}>
           <summary>Показать значения по датам</summary>
           <div className={styles.tableScroll}>
-            <table className={styles.matrix}>
+            <ResizableTable
+              className={styles.matrix}
+              resizeKey={tableKey && `${tableKey}/daily`}
+              columnKeys={['date', 'value']}
+            >
               <thead>
                 <tr>
                   <th scope="col">Дата</th>
@@ -386,7 +399,7 @@ export function StatisticsChart({
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResizableTable>
           </div>
         </details>
       )}

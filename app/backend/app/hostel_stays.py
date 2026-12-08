@@ -26,6 +26,7 @@ from app.section_state import require_section
 from app.table_data import record_value
 
 DATE_TABLES = frozenset({"residents", "inflow", "outflow", "archive"})
+CANCELLED_DEPARTURE_EVENT = "departure_cancelled"
 
 
 def stay_date_column(db: Session, dormitory_id: int, source: StayDateSource) -> TableColumn:
@@ -122,7 +123,7 @@ def read_residence_events(
                 ),
                 and_(
                     EmployeeEvent.source_table == "outflow",
-                    EmployeeEvent.kind.in_(("outflow", "deleted")),
+                    EmployeeEvent.kind.in_(("outflow", "deleted", CANCELLED_DEPARTURE_EVENT)),
                 ),
             ),
         )
@@ -136,6 +137,11 @@ def read_residence_events(
 
 def outflow_links(events: list[EmployeeEvent]) -> dict[int, int]:
     """Связь созданной переносом строки оттока с исходным проживанием."""
+    cancelled = {
+        event.source_id
+        for event in events
+        if event.source_table == "outflow" and event.kind == CANCELLED_DEPARTURE_EVENT
+    }
     transfers: dict[int, EmployeeEvent] = {}
     residence_by_outflow: dict[int, int] = {}
     for event in events:
@@ -144,8 +150,15 @@ def outflow_links(events: list[EmployeeEvent]) -> dict[int, int]:
         if event.source_table == "residents" and event.kind == "outflow":
             if event.title == RESIDENT_OUTFLOW_TITLE:
                 transfers[event.id] = event
-        elif event.source_table == "outflow" and event.kind == "outflow":
+        elif (
+            event.source_table == "outflow"
+            and event.kind == "outflow"
+            and event.source_id not in cancelled
+        ):
             resident_id = event.snapshot.get("source_resident_id")
+            evicted_ids = event.snapshot.get("evicted_resident_ids")
+            if resident_id is None and isinstance(evicted_ids, list) and len(evicted_ids) == 1:
+                resident_id = evicted_ids[0]
             if isinstance(resident_id, int):
                 residence_by_outflow[event.source_id] = resident_id
             elif (

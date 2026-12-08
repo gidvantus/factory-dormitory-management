@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { ResizableTable } from '../../components/ResizableTable';
 import styles from './TableSettingsMatrix.module.css';
 
 export interface TableSettingsGroup {
@@ -14,14 +15,21 @@ export interface TableSettingsGroup {
 export function TableSettingsMatrix({
   groups,
   disabled = false,
+  resizeKey,
 }: {
   groups: TableSettingsGroup[];
   disabled?: boolean;
+  resizeKey?: string;
 }): JSX.Element {
   const id = useId();
   return (
     <div className={styles.frame}>
-      <table className={styles.matrix} aria-label="Настройки таблицы">
+      <ResizableTable
+        className={styles.matrix}
+        aria-label="Настройки таблицы"
+        resizeKey={resizeKey}
+        columnKeys={['setting', 'effect', 'enabled']}
+      >
         <thead>
           <tr>
             <th scope="col">Настройка</th>
@@ -69,7 +77,7 @@ export function TableSettingsMatrix({
             })}
           </tbody>
         ))}
-      </table>
+      </ResizableTable>
     </div>
   );
 }

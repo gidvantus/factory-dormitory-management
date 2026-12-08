@@ -7,5 +7,4 @@ export const TableLayoutContext = createContext<{
   readOnly: boolean;
   clearList?: boolean;
   addRowEnabled?: boolean;
-  deleteEmptyRowEnabled?: boolean;
 }>({ exchange: null, period: null, readOnly: false });

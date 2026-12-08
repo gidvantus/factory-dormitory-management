@@ -31,20 +31,6 @@ export const standardAddRowTables = new Set([
   'archive',
 ]);
 
-export const standardDeleteEmptyRowTables = new Set([
-  'residents',
-  'inflow',
-  'outflow',
-  'advance',
-  'settlement',
-  'archive',
-]);
-
-export const deleteEmptyRowSetting = {
-  label: 'Удалить пустую строку',
-  description: 'Показывает корзину у строк без данных. Ноль считается заполненным значением.',
-};
-
 export function standardParents(dorm: Dormitory | null): Record<string, string | null> {
   return {
     inflow: 'movement',

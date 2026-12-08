@@ -66,6 +66,7 @@ export function FinishedShifts({
               <WorkingTable
                 className={`${f.employeeTable} ${f.finishedTable}`}
                 aria-label="Закончили вахту"
+                resizeKey="personnel/finished-shifts"
               >
                 <thead>
                   <tr>

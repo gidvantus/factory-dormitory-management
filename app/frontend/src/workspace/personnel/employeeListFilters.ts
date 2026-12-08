@@ -6,6 +6,7 @@ import type {
   SavedList,
   Source,
 } from '../../api/personnel';
+import { formatWholeNumber } from '../../components/formatWholeNumber';
 
 export type ListCriteria = Omit<SavedList, 'id' | 'name'>;
 export type EmployeeListField = {
@@ -130,6 +131,26 @@ export function employeeFieldValues(
   else values = current.map((source) => scalar(source.values[field.id]));
   return [...new Set(values.filter((text) => text.trim()))];
 }
+
+export function employeeFieldCell(
+  person: Employee,
+  field: EmployeeListField,
+  data: PersonnelData,
+  criteria: ListCriteria,
+): { text: string; sortValue?: string } {
+  const values = employeeFieldValues(person, field, data, criteria);
+  const original = values.join(' · ');
+  if (
+    field.kind !== 'number' ||
+    field.columns?.some((column) => column.builtin_key === 'personnel_number')
+  )
+    return { text: original || '—' };
+  return {
+    text: values.map((value) => formatWholeNumber(value, false)).join(' · ') || '—',
+    sortValue: original,
+  };
+}
+
 export function employeeFieldOptions(
   field: EmployeeListField,
   data: PersonnelData,

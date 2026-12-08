@@ -69,7 +69,6 @@ FIELD_TITLES: dict[str, str] = {
     "exchange_options": "Настройки обмена",
     "standard_clear_list": "Список очистки",
     "standard_add_row": "Добавление строк",
-    "standard_delete_empty_row": "Удаление пустых строк",
     "standard_period_filters": "Фильтры периода",
     "transfer_column_mappings": "Сопоставление колонок",
     "is_archived": "В архиве",

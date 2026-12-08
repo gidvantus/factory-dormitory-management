@@ -21,6 +21,7 @@ from app.models.hostel import Hostel
 from app.models.outflow import PersonnelOutflow
 from app.models.payment import PaymentEntry
 from app.models.resident import Resident, ResidentHistory
+from app.outflow_departure_cancellation import resident_restore_snapshot
 from app.outflow_fields import apply_outflow_fields
 from app.personnel import RESIDENT_OUTFLOW_TITLE, record_changed
 from app.resident_history import name_columns
@@ -442,6 +443,10 @@ def move_to_outflow(
         kind="outflow",
         title=RESIDENT_OUTFLOW_TITLE,
         happened_on=payload.departure_date,
+        snapshot_extra={
+            "resident_record": resident_restore_snapshot(plan.resident),
+            "deleted_payment_count": len(plan.payments),
+        },
     )
     row = PersonnelOutflow(
         dormitory_id=dormitory_id,

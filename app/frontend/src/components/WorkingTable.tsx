@@ -1,6 +1,7 @@
 import { OrderContext } from './workingTableContext';
 import { navigateTable } from './tableKeyboard';
 import { useTableZoom } from './useTableZoom';
+import { ColumnResizeHandle, useColumnWidths } from './columnResize';
 import { bodyCell, fillPastedCell, parseClipboardGrid, pasteTargets } from './tablePaste';
 import type { TablePasteCell } from './tablePaste';
 import { compareTableValues, tableCellValue } from './tableSorting';
@@ -44,6 +45,14 @@ interface RowMove {
   target: string;
   after: boolean;
 }
+
+type ToolAxis = 'rows' | 'columns';
+type ToolHost = {
+  node: HTMLElement;
+  axis: ToolAxis | 'resize';
+  key: string;
+  label: string;
+};
 
 const WIDTH_SAMPLE_SIZE = 30;
 
@@ -103,6 +112,7 @@ function columnNodes(children: ReactNode): ReactElement<NodeProps>[] {
 export function WorkingTable({
   viewKey: providedViewKey,
   zoomKey,
+  resizeKey,
   revisionKey,
   columns: explicitColumns,
   configured = false,
@@ -117,6 +127,7 @@ export function WorkingTable({
 }: ComponentPropsWithoutRef<'table'> & {
   viewKey?: string;
   zoomKey?: string;
+  resizeKey?: string;
   revisionKey?: string;
   columns?: ViewColumn[];
   configured?: boolean;
@@ -127,11 +138,13 @@ export function WorkingTable({
 }): JSX.Element {
   const surface = useContext(EditorSurfaceContext);
   const viewKey = surface ? undefined : providedViewKey;
+  const widthKey = surface ? undefined : (resizeKey ?? viewKey ?? zoomKey);
   const ref = useRef<HTMLTableElement>(null);
   const { scale, saveFailed: zoomSaveFailed } = useTableZoom(
     ref,
     surface ? undefined : (zoomKey ?? viewKey),
   );
+  const { widths: manualWidths, setWidth, error: widthError } = useColumnWidths(widthKey);
   const originalBackgrounds = useRef(new WeakMap<HTMLTableCellElement, string>());
   const [view, setView] = useState<TableView>(emptyTableView);
   const [loaded, setLoaded] = useState(!viewKey);
@@ -144,10 +157,9 @@ export function WorkingTable({
     key: string;
     label: string;
   } | null>(null);
-  const [hosts, setHosts] = useState<
-    { node: HTMLElement; axis: 'rows' | 'columns'; key: string; label: string }[]
-  >([]);
-  const [widths, setWidths] = useState<number[]>([]);
+  const [hosts, setHosts] = useState<ToolHost[]>([]);
+  const [automaticWidths, setAutomaticWidths] = useState<Record<string, number>>({});
+  const [resizePreview, setResizePreview] = useState<{ key: string; width: number } | null>(null);
   const fitted = useRef<{ key: string; hasRows: boolean } | null>(null);
   const [localSort, setSort] = useState<TableSort | null>(null);
   const sort = pagedRows ? pagedRows.sort : localSort;
@@ -164,6 +176,16 @@ export function WorkingTable({
     }));
   const originalKeys = columns.map((column) => column.id);
   const order = orderedKeys(originalKeys, view.state.columns);
+  const visibleWidths = order.map((key) =>
+    resizePreview?.key === key ? resizePreview.width : (manualWidths[key] ?? automaticWidths[key]),
+  );
+  const hasManualWidth = order.some(
+    (key) => resizePreview?.key === key || manualWidths[key] !== undefined,
+  );
+  const totalWidth =
+    visibleWidths.length > 0 && visibleWidths.every((width) => width !== undefined)
+      ? visibleWidths.reduce((sum, width) => sum + width, 0)
+      : undefined;
   const body = flatten(children).find((node) => node.type === 'tbody');
   const bodyChildren = body ? flatten(body.props.children) : [];
   const movable = bodyChildren.filter(
@@ -299,10 +321,7 @@ export function WorkingTable({
     });
 
   const signature = `${order.join('|')}:${renderedRowKeys.join('|')}:${JSON.stringify(view.state.row_colors)}:${JSON.stringify(view.state.column_colors)}:${readonly}`;
-  const fitKey = JSON.stringify([
-    providedViewKey ?? zoomKey,
-    order.map((key) => columns.find((column) => column.id === key)),
-  ]);
+  const fitKey = JSON.stringify([providedViewKey ?? zoomKey, resizeKey, columns]);
   useLayoutEffect(() => {
     const table = ref.current;
     if (!table) return;
@@ -310,26 +329,42 @@ export function WorkingTable({
     const cleanups: (() => void)[] = [];
     const addHost = (
       cell: HTMLTableCellElement,
-      axis: 'rows' | 'columns',
+      axis: ToolAxis,
       key: string,
       label: string,
     ): void => {
-      if (!key || readonly || cell.colSpan > 1) return;
-      const host = document.createElement('span');
-      host.className = 'working-table-handle';
-      host.dataset.tableTool = 'true';
-      host.dataset.axis = axis;
+      const resize = axis === 'columns' && cell.tagName === 'TH' && !!label.trim();
+      if (!key || cell.colSpan > 1 || (readonly && !resize)) return;
       const position = cell.style.position;
-      if (getComputedStyle(cell).position === 'static' || !getComputedStyle(cell).position)
-        cell.style.position = 'relative';
-      cell.dataset.hasTableTools = 'true';
-      cleanups.push(() => {
-        cell.style.position = position;
-        delete cell.dataset.hasTableTools;
-      });
-      cell.prepend(host);
-      nextHosts.push({ node: host, axis, key, label });
-      cleanups.push(() => host.remove());
+      const computedPosition = getComputedStyle(cell).position;
+      if (!computedPosition || computedPosition === 'static') cell.style.position = 'relative';
+      cleanups.push(() => (cell.style.position = position));
+      if (!readonly) {
+        const host = document.createElement('span');
+        host.className = 'working-table-handle';
+        host.dataset.tableTool = 'true';
+        host.dataset.axis = axis;
+        cell.dataset.hasTableTools = 'true';
+        cell.prepend(host);
+        nextHosts.push({ node: host, axis, key, label });
+        cleanups.push(() => {
+          host.remove();
+          delete cell.dataset.hasTableTools;
+        });
+      }
+      if (resize) {
+        // Название регулятора ширины не должно становиться частью названия заголовка.
+        if (!cell.hasAttribute('aria-label') && !cell.hasAttribute('aria-labelledby')) {
+          cell.setAttribute('aria-label', label);
+          cleanups.push(() => cell.removeAttribute('aria-label'));
+        }
+        const host = document.createElement('span');
+        host.dataset.tableTool = 'true';
+        host.style.display = 'contents';
+        cell.append(host);
+        nextHosts.push({ node: host, axis: 'resize', key, label });
+        cleanups.push(() => host.remove());
+      }
     };
     const head = table.tHead?.rows[0];
     if (head)
@@ -405,6 +440,7 @@ export function WorkingTable({
     table.addEventListener('dragover', drop);
     table.addEventListener('drop', drop);
     setHosts(nextHosts);
+    setResizePreview(null);
     return () => {
       cleanups.forEach((cleanup) => cleanup());
       table.removeEventListener('dragover', drop);
@@ -412,7 +448,7 @@ export function WorkingTable({
     };
     // Порталы добавляют только кнопки; порядок данных меняется через React.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, children, loaded, busy, sortable]);
+  }, [signature, children, loaded, busy, sortable, widthKey]);
 
   useLayoutEffect(() => {
     const table = ref.current;
@@ -536,8 +572,9 @@ export function WorkingTable({
           if (!flexible.size || flexible.has(key)) next[index] += spareWidth / recipients;
         });
       }
-      setWidths((previous) =>
-        JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
+      const measuredWidths = Object.fromEntries(order.map((key, index) => [key, next[index]]));
+      setAutomaticWidths((previous) =>
+        JSON.stringify(previous) === JSON.stringify(measuredWidths) ? previous : measuredWidths,
       );
     };
 
@@ -577,7 +614,13 @@ export function WorkingTable({
     };
     update();
     const observer = new MutationObserver(schedule);
-    observer.observe(table, { childList: true, subtree: true, characterData: true });
+    observer.observe(table, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['data-sort-value'],
+    });
     table.addEventListener('input', schedule);
     table.addEventListener('change', schedule);
     table.addEventListener('focusout', schedule);
@@ -743,16 +786,23 @@ export function WorkingTable({
           Не удалось сохранить масштаб таблицы.
         </p>
       )}
+      {widthError && (
+        <p className="working-table-notice" role="status">
+          {widthError}
+        </p>
+      )}
       <table
         {...props}
         ref={ref}
         className={`working-table ${className}`}
+        data-has-manual-width={hasManualWidth || undefined}
         style={{
           ...style,
           zoom: scale === 1 ? style?.zoom : scale,
           tableLayout: 'fixed',
-          width: '100%',
-          minWidth: widths.length ? widths.reduce((sum, width) => sum + width, 0) : style?.minWidth,
+          // Иначе fixed-таблица с width: 100% растянет суженные вручную столбцы.
+          width: hasManualWidth && totalWidth !== undefined ? totalWidth : '100%',
+          minWidth: totalWidth ?? style?.minWidth,
         }}
         onKeyDown={(event) => {
           props.onKeyDown?.(event);
@@ -786,10 +836,10 @@ export function WorkingTable({
         }}
         onPaste={(event) => void paste(event)}
       >
-        {!!widths.length && (
+        {visibleWidths.some((width) => width !== undefined) && (
           <colgroup>
-            {widths.slice(0, order.length).map((width, index) => (
-              <col key={order[index] ?? index} style={{ width }} />
+            {order.map((key, index) => (
+              <col key={key} style={{ width: visibleWidths[index] }} />
             ))}
           </colgroup>
         )}
@@ -797,23 +847,43 @@ export function WorkingTable({
       </table>
       {hosts.map(({ node, axis, key, label }) =>
         createPortal(
-          <button
-            type="button"
-            className="btn btn--quiet working-table-grip"
-            disabled={busy || !loaded}
-            aria-label={`${axis === 'columns' ? 'Столбец' : 'Строка'}: ${label}. Цвет и порядок`}
-            title="Перетащите для перестановки или нажмите для выбора цвета"
-            draggable={!busy && loaded}
-            onDragStart={(event) => {
-              drag.current = { axis, key };
-              event.dataTransfer.effectAllowed = 'move';
-              event.dataTransfer.setData('text/plain', key);
-            }}
-            onDragEnd={() => {
-              drag.current = null;
-            }}
-            onClick={() => setSelected({ axis, key, label })}
-          />,
+          axis === 'resize' ? (
+            <ColumnResizeHandle
+              label={label}
+              currentWidth={
+                resizePreview?.key === key
+                  ? resizePreview.width
+                  : (manualWidths[key] ?? automaticWidths[key])
+              }
+              onPreview={(width) =>
+                setResizePreview((current) =>
+                  width !== null ? { key, width } : current?.key === key ? null : current,
+                )
+              }
+              onResize={(width) => {
+                setResizePreview(null);
+                setWidth(key, width);
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className="btn btn--quiet working-table-grip"
+              disabled={busy || !loaded}
+              aria-label={`${axis === 'columns' ? 'Столбец' : 'Строка'}: ${label}. Цвет и порядок`}
+              title="Перетащите для перестановки или нажмите для выбора цвета"
+              draggable={!busy && loaded}
+              onDragStart={(event) => {
+                drag.current = { axis, key };
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', key);
+              }}
+              onDragEnd={() => {
+                drag.current = null;
+              }}
+              onClick={() => setSelected({ axis, key, label })}
+            />
+          ),
           node,
           `${axis}:${key}`,
         ),

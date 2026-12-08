@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
@@ -52,38 +52,74 @@ function result(days: number): WidgetResult {
 it('включает прокрутку только после 31 дня и сохраняет пропуски', () => {
   const { rerender } = render(<SummaryReport config={config} result={result(31)} />);
   expect(screen.getByTestId('summary-report')).toHaveAttribute('data-scroll', 'false');
+  expect(screen.queryByRole('region')).not.toBeInTheDocument();
   expect(screen.getAllByText('—').length).toBeGreaterThan(30);
   rerender(<SummaryReport config={config} result={result(32)} />);
   expect(screen.getByTestId('summary-report')).toHaveAttribute('data-scroll', 'true');
   expect(screen.getByRole('region')).toHaveAttribute('tabindex', '0');
 });
-it('наследует формат строк для дней, итогов и мобильных карточек', () => {
+it('восстанавливает ширину по дате и отдельно для каждого сводного блока', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(96);
+  const fetchWidths = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost');
+    const table = url.searchParams.get('table_key');
+    return Response.json({
+      widths: table === 'dashboard/summary/17/daily' ? { '2026-10-02': 124 } : {},
+    });
+  });
+  const { rerender } = render(<SummaryReport config={config} result={result(2)} widgetId={17} />);
+  const table = screen.getByRole('table');
+  const columns = () => [...table.querySelectorAll('colgroup > col')];
+  await waitFor(() => expect(columns()[2]).toHaveStyle({ width: '124px' }));
+  expect(table).toHaveAttribute('data-manual-widths', 'true');
+
+  const updated = result(3);
+  const daily = updated.summary!;
+  daily.rows.push({ ...daily.rows[0], metric: 'Проживает' });
+  rerender(<SummaryReport config={config} result={updated} widgetId={17} />);
+  expect(table.querySelectorAll('colgroup')).toHaveLength(1);
+  expect(columns()[3]).toHaveStyle({ width: '124px' });
+  expect(columns()[2]).not.toHaveStyle({ width: '124px' });
+  rerender(<SummaryReport config={config} result={updated} widgetId={18} />);
+  await waitFor(() =>
+    expect(fetchWidths).toHaveBeenCalledWith(
+      expect.stringContaining('table_key=dashboard%2Fsummary%2F18%2Fdaily'),
+      expect.anything(),
+    ),
+  );
+  expect(table).not.toHaveAttribute('data-manual-widths', 'true');
+});
+it('показывает целые числа и проценты в днях, итогах и мобильных карточках', () => {
   const data = result(2);
   const row = data.summary!.rows[0];
   row.display_percent = true;
-  row.value = 0.7534;
+  row.value = 1.0235;
   row.daily[0].value = 0;
-  row.daily[1].value = 0.7534;
+  row.daily[1].value = 1.0235;
   data.summary!.rows.push({
     ...row,
     metric: 'Численность',
-    value: 75,
+    value: 1234.5,
     display_percent: false,
-    daily: [{ ...row.daily[0], value: 75 }, row.daily[1]],
+    daily: [{ ...row.daily[0], value: 1234.5 }, row.daily[1]],
   });
   const { rerender } = render(<SummaryReport config={config} result={data} />);
   const summary = screen.getByTestId('summary-report');
-  expect(within(summary).getAllByText('75,34 %')).toHaveLength(4);
+  expect(within(summary).getAllByText('102 %')).toHaveLength(4);
   expect(within(summary).getAllByText('0 %')).toHaveLength(2);
-  expect(within(summary).getAllByText('75')).toHaveLength(4);
-  expect(within(summary).getByTitle(/^02\.10: 75,34\s%$/)).toBeInTheDocument();
+  expect(within(summary).getAllByText('1235')).toHaveLength(2);
+  expect(within(summary).getAllByText('1 235')).toHaveLength(2);
+  expect(within(summary).getByTitle(/^02\.10: 102\s%$/)).toBeInTheDocument();
+  expect(within(summary).getByTitle(/^Сумма за период: 1\s235$/)).toBeInTheDocument();
   rerender(
     <SummaryReport
       config={{ ...config, summary: { ...config.summary!, view: 'totals' } }}
       result={data}
     />,
   );
-  expect(within(summary).getAllByText('75,34 %')).toHaveLength(1);
+  expect(within(summary).getAllByText('102 %')).toHaveLength(1);
+  expect(row.value).toBe(1.0235);
+  expect(row.daily[1].value).toBe(1.0235);
 });
 it('показывает клиента одной ячейкой и названия выбранных строк во втором столбце', () => {
   const data = result(31);

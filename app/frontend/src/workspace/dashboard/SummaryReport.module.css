@@ -7,7 +7,8 @@
 .scroll {
   max-width: 100%;
 }
-.report[data-scroll='true'] .scroll {
+.report[data-scroll='true'] .scroll,
+.scroll:has(.table[data-manual-widths='true']) {
   overflow-x: auto;
 }
 .table {
@@ -60,6 +61,16 @@
   text-align: start;
   font-weight: normal;
   padding-inline: var(--gap-8);
+}
+.report table.table > tbody > tr > td,
+.days dd {
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobileMetric > p strong {
+  white-space: nowrap;
 }
 .table tbody th strong {
   display: block;
@@ -135,5 +146,10 @@
   }
   .mobile {
     display: block;
+  }
+}
+@container (max-width: 420px) {
+  .days {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }

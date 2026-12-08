@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '../../api/client';
 import type { OutflowRow } from '../../api/client';
-import { mockTableFetch as mockFetch } from '../../test/tableColumns';
+import { mockTableFetch as mockFetch, simpleRowDeletion } from '../../test/tableColumns';
 import { OutflowTable } from './OutflowTable';
 import { SettingsContext } from './settingsContext';
 
@@ -43,7 +43,9 @@ describe('Отток', () => {
         row = { ...row!, ...(JSON.parse(String(init.body)) as Partial<OutflowRow>) };
         return { status: 200, body: row };
       }
-      if (url.endsWith('/api/dormitories/7/outflow/8') && init?.method === 'DELETE') {
+      if (url.endsWith('/tables/outflow/rows/8/deletion/preview'))
+        return { status: 200, body: simpleRowDeletion('outflow') };
+      if (url.endsWith('/tables/outflow/rows/8/deletion') && init?.method === 'POST') {
         row = null;
         return { status: 204, body: undefined };
       }
@@ -75,13 +77,13 @@ describe('Отток', () => {
     await user.tab();
     await waitFor(() => expect((row as OutflowRow | null)?.additional_info).toBe('Возврат домой'));
     expect(within(tableRow).getByRole('button', { name: 'Выселение' })).toBeEnabled();
-    await user.click(within(tableRow).getByRole('button', { name: 'Удалить' }));
+    await user.click(within(tableRow).getByRole('button', { name: 'Удалить строку' }));
     const dialog = screen.getByRole('dialog', { name: 'Удалить строку оттока?' });
     await user.click(within(dialog).getByRole('button', { name: 'Отмена' }));
     expect(screen.getByTestId('outflow-row-8')).toBeInTheDocument();
-    await user.click(within(tableRow).getByRole('button', { name: 'Удалить' }));
+    await user.click(within(tableRow).getByRole('button', { name: 'Удалить строку' }));
     await user.click(
-      within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить строку' }),
+      await within(screen.getByRole('dialog')).findByRole('button', { name: 'Удалить строку' }),
     );
     await waitFor(() => expect(screen.queryByTestId('outflow-row-8')).not.toBeInTheDocument());
     expect(
@@ -89,7 +91,7 @@ describe('Отток', () => {
     ).toBe(true);
   });
 
-  it('после подтверждения выселения заменяет меню результатом и сохраняет его при загрузке', async () => {
+  it('сохраняет отметку выселения и действие удаления при повторной загрузке', async () => {
     let row: OutflowRow = { ...blank, full_name: 'Иванов Иван', employee_id: 'person' };
     mockFetch((url) =>
       url.includes('/outflow?') ? { status: 200, body: [row] } : { status: 404 },
@@ -135,17 +137,98 @@ describe('Отток', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Подтвердить' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(source).toHaveTextContent('Выселен');
-    expect(
-      within(source).queryByRole('button', { name: /Действия|Выселение|Удалить/ }),
-    ).not.toBeInTheDocument();
+    expect(within(source).getByRole('button', { name: 'Действия, строка 8' })).toBeVisible();
     expect(evict).toHaveBeenLastCalledWith('7', 8, 'a'.repeat(64));
     expect(preview).toHaveBeenCalledTimes(2);
     view.unmount();
     renderTable();
     const loaded = await screen.findByTestId('outflow-row-8');
     expect(loaded).toHaveTextContent('Выселен');
-    expect(
-      within(loaded).queryByRole('button', { name: /Действия|Выселение|Удалить/ }),
-    ).not.toBeInTheDocument();
+    expect(within(loaded).getByRole('button', { name: 'Действия, строка 8' })).toBeVisible();
+  });
+
+  it('показывает последствия обоих действий и повторно проверяет записи после конфликта', async () => {
+    let rows = [{ ...blank, full_name: 'Иванов Иван', evicted_at: '2026-10-14T10:00:00Z' }];
+    let revision = 'a';
+    const applied = vi.fn();
+    mockFetch((url, init) => {
+      if (url.includes('/outflow?')) return { status: 200, body: rows };
+      if (url.endsWith('/tables/outflow/rows/8/deletion/preview')) {
+        return {
+          status: 200,
+          body: {
+            row_label: 'Иванов Иван',
+            options: [
+              {
+                mode: 'cancel_departure',
+                preview_token: revision.repeat(64),
+                effects: [
+                  {
+                    table: 'residents',
+                    dormitory_name: 'Северное',
+                    count: 1,
+                    operation: 'restore',
+                  },
+                ],
+                warnings: ['Ранее удалённые выплаты требуют проверки.'],
+              },
+              {
+                mode: 'delete_stay',
+                preview_token: 'd'.repeat(64),
+                effects: [
+                  {
+                    table: 'resident_history',
+                    dormitory_name: 'Северное',
+                    count: 1,
+                    operation: 'delete',
+                    from_date: '2026-10-01',
+                    to_date: '2026-10-14',
+                  },
+                ],
+              },
+            ],
+          },
+        };
+      }
+      if (url.endsWith('/tables/outflow/rows/8/deletion') && init?.method === 'POST') {
+        applied(JSON.parse(String(init.body)));
+        if (revision === 'a') {
+          revision = 'b';
+          return { status: 409, body: { detail: 'Связанные записи изменились.' } };
+        }
+        rows = [];
+        return { status: 204 };
+      }
+      return { status: 404 };
+    });
+    render(
+      <SettingsContext.Provider value={{ open: vi.fn(), revision: 0, readOnly: false }}>
+        <OutflowTable dormitoryId="7" range={{ from: '2026-10-01', to: '2026-10-31' }} />
+      </SettingsContext.Provider>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Действия, строка 8' }));
+    const menu = await screen.findByRole('group', { name: 'Действия, строка 8' });
+    await user.click(within(menu).getByRole('button', { name: 'Удалить строку' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Удалить строку оттока?' }));
+    const restore = await dialog.findByRole('radio', { name: 'Отменить выезд' });
+    expect(dialog.getByRole('button', { name: 'Подтвердить' })).toBeDisabled();
+    await user.click(dialog.getByRole('radio', { name: 'Удалить проживание целиком' }));
+    expect(dialog.getByText(/История проживания/)).toHaveTextContent('01.10.2026 — 14.10.2026');
+    expect(applied).not.toHaveBeenCalled();
+    await user.click(restore);
+    expect(dialog.getByText(/Восстановление · Проживающие/)).toBeInTheDocument();
+    expect(dialog.getByText('Ранее удалённые выплаты требуют проверки.')).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Отменить выезд' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Связанные записи изменились.');
+    const renewed = await dialog.findByRole('radio', { name: 'Отменить выезд' });
+    expect(renewed).not.toBeChecked();
+    await user.click(renewed);
+    await user.click(dialog.getByRole('button', { name: 'Отменить выезд' }));
+    await waitFor(() => expect(screen.queryByTestId('outflow-row-8')).not.toBeInTheDocument());
+    expect(applied.mock.calls).toEqual([
+      [{ mode: 'cancel_departure', preview_token: 'a'.repeat(64) }],
+      [{ mode: 'cancel_departure', preview_token: 'b'.repeat(64) }],
+    ]);
   });
 });

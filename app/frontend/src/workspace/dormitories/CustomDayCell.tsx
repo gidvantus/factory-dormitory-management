@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import { formatDate } from '../dashboard/dates';
-import { useColumns, useTableCellDraft } from './tableColumnsContext';
+import { useColumns } from './tableColumnsContext';
+import { WholeNumberInput } from './WholeNumberInput';
 
 export function CustomDayCell({
   tabId,
@@ -21,7 +22,6 @@ export function CustomDayCell({
   const persisted = key in values ? String(values[key] ?? '') : initial;
   const [draft, setDraft] = useState(persisted);
   const [committed, setCommitted] = useState(persisted);
-  useTableCellDraft(key, draft !== committed);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   async function save(): Promise<void> {
@@ -45,8 +45,9 @@ export function CustomDayCell({
     }
   }
   return (
-    <td>
-      <input
+    <td data-sort-value={draft}>
+      <WholeNumberInput
+        inferDecimal
         aria-label={`${formatDate(day)}, строка ${rowId}`}
         value={draft}
         maxLength={2000}

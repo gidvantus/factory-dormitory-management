@@ -102,7 +102,6 @@ export interface Dormitory {
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
   standard_add_row?: Record<string, boolean>;
-  standard_delete_empty_row?: Record<string, boolean>;
   period_filters?: Record<string, StandardPeriodFilterView>;
   created_at: string;
 }
@@ -1047,6 +1046,26 @@ function validationErrorsText(detail: unknown): string {
 export type BuiltinTableKey =
   'residents' | 'inflow' | 'outflow' | 'advance' | 'settlement' | 'archive';
 export type TableKey = BuiltinTableKey | `custom_${number}`;
+export type RowDeletionMode = 'delete' | 'cancel_departure' | 'delete_stay';
+export interface RowDeletionEffect {
+  table: string;
+  dormitory_name: string;
+  count: number;
+  operation: 'delete' | 'restore' | 'update';
+  from_date?: string | null;
+  to_date?: string | null;
+}
+export interface RowDeletionOption {
+  mode: RowDeletionMode;
+  preview_token: string | null;
+  effects: RowDeletionEffect[];
+  blocked_reason?: string | null;
+  warnings?: string[];
+}
+export interface RowDeletionPreview {
+  row_label: string | null;
+  options: RowDeletionOption[];
+}
 export type CellValue = string | number | boolean | null;
 export type ColumnKind = 'text' | 'number' | 'date' | 'checkbox' | 'select' | 'action' | 'hostel';
 export interface ColumnOption {
@@ -1125,7 +1144,6 @@ export interface CustomTabOptions extends ExchangeOptions {
   period_mode: 'none' | 'range' | 'month';
   date_column_id: number | null;
   add_row: boolean;
-  delete_empty_row?: boolean;
   clear_list: boolean;
   row_actions: boolean;
   show_dates: boolean;
@@ -1202,7 +1220,6 @@ export interface DormitorySettings {
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
   standard_add_row?: Record<string, boolean>;
-  standard_delete_empty_row?: Record<string, boolean>;
   standard_period_filters?: Record<string, StandardPeriodFilterView>;
   revision: string;
   tables: Record<string, SettingsColumn[]>;
@@ -1214,7 +1231,6 @@ export interface SettingsInput {
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
   standard_add_row?: Record<string, boolean>;
-  standard_delete_empty_row?: Record<string, boolean>;
   standard_period_filters?: Record<string, StandardPeriodFilter>;
   revision: string;
   tables: { key: string; columns: (ColumnInput & { id?: number; archived: boolean })[] }[];
@@ -1396,10 +1412,27 @@ export const api = {
       method: 'POST',
     });
   },
-  deleteEmptyRow(dormitoryId: string, tableKey: TableKey, rowId: number): Promise<void> {
+  previewRowDeletion(
+    dormitoryId: string,
+    tableKey: TableKey,
+    rowId: number,
+    signal?: AbortSignal,
+  ): Promise<RowDeletionPreview> {
     return request(
-      `/dormitories/${encodeURIComponent(dormitoryId)}/tables/${encodeURIComponent(tableKey)}/rows/${rowId}/empty`,
-      { method: 'DELETE' },
+      `/dormitories/${encodeURIComponent(dormitoryId)}/tables/${tableKey}/rows/${rowId}/deletion/preview`,
+      { signal },
+    );
+  },
+  deleteTableRow(
+    dormitoryId: string,
+    tableKey: TableKey,
+    rowId: number,
+    mode: RowDeletionMode,
+    previewToken: string,
+  ): Promise<void> {
+    return request(
+      `/dormitories/${encodeURIComponent(dormitoryId)}/tables/${tableKey}/rows/${rowId}/deletion`,
+      { method: 'POST', body: JSON.stringify({ mode, preview_token: previewToken }) },
     );
   },
   structureTemplates(signal?: AbortSignal): Promise<StructureTemplate[]> {
@@ -1527,11 +1560,6 @@ export const api = {
       { method: 'PUT', body: JSON.stringify({ value }) },
     );
   },
-  deleteCustomTabRow(id: string, tabId: number, rowId: number): Promise<void> {
-    return request(`/dormitories/${encodeURIComponent(id)}/tabs/${tabId}/rows/${rowId}`, {
-      method: 'DELETE',
-    });
-  },
   tableColumns(id: string, table: TableKey, signal?: AbortSignal): Promise<TableColumn[]> {
     return request(`/dormitories/${encodeURIComponent(id)}/tables/${table}/columns`, { signal });
   },
@@ -1631,11 +1659,6 @@ export const api = {
   createArchiveRow(id: string): Promise<ArchiveRow> {
     return request(`/dormitories/${encodeURIComponent(id)}/tables/archive/rows`, {
       method: 'POST',
-    });
-  },
-  deleteArchiveRow(id: string, rowId: number): Promise<void> {
-    return request(`/dormitories/${encodeURIComponent(id)}/tables/archive/rows/${rowId}`, {
-      method: 'DELETE',
     });
   },
   register(
@@ -1754,6 +1777,14 @@ export const api = {
   /** Участники организации. Приглашённые приходят с `is_active: false`. */
   members(signal?: AbortSignal): Promise<OrganizationMember[]> {
     return request<OrganizationMember[]>('/organization/members', { signal });
+  },
+
+  organizationPresence(signal?: AbortSignal): Promise<{ online_member_ids: number[] }> {
+    return request('/organization/members/presence', { signal, cache: 'no-store' });
+  },
+
+  sendOrganizationPresence(signal?: AbortSignal): Promise<void> {
+    return request('/organization/presence', { method: 'POST', signal });
   },
 
   /** Пригласить сотрудника. 409 — email занят, 422 — роль или поля не подходят. */
@@ -2130,12 +2161,6 @@ export const api = {
     );
   },
 
-  deleteResident(id: string, residentId: number): Promise<void> {
-    return request<void>(`/dormitories/${encodeURIComponent(id)}/residents/${residentId}`, {
-      method: 'DELETE',
-    });
-  },
-
   registerResidentPayment(
     id: string,
     residentId: number,
@@ -2319,11 +2344,6 @@ export const api = {
     });
   },
 
-  deleteInflowRow(id: string, rowId: number): Promise<void> {
-    return request<void>(`/dormitories/${encodeURIComponent(id)}/inflow/${rowId}`, {
-      method: 'DELETE',
-    });
-  },
   previewSettlementCancellation(
     id: string,
     rowId: number,
@@ -2375,12 +2395,6 @@ export const api = {
     });
   },
 
-  deleteOutflowRow(id: string, rowId: number): Promise<void> {
-    return request<void>(`/dormitories/${encodeURIComponent(id)}/outflow/${rowId}`, {
-      method: 'DELETE',
-    });
-  },
-
   previewOutflowEviction(
     id: string,
     rowId: number,
@@ -2429,12 +2443,6 @@ export const api = {
     return request<PaymentRow>(`/dormitories/${encodeURIComponent(id)}/payments/${kind}/${rowId}`, {
       method: 'PATCH',
       body: JSON.stringify({ [field]: value }),
-    });
-  },
-
-  deletePaymentRow(id: string, kind: PaymentKind, rowId: number): Promise<void> {
-    return request<void>(`/dormitories/${encodeURIComponent(id)}/payments/${kind}/${rowId}`, {
-      method: 'DELETE',
     });
   },
 

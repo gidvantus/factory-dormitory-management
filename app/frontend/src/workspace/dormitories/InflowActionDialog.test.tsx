@@ -176,13 +176,15 @@ it.each([
     expect(
       within(source).queryByRole('button', { name: /Заселить|В отток|Удалить/ }),
     ).not.toBeInTheDocument();
-    const actions = within(source).queryByRole('button', { name: 'Действия, строка 5' });
+    const actions = within(source).getByRole('button', { name: 'Действия, строка 5' });
+    await userEvent.click(actions);
+    const menu = within(await screen.findByRole('group', { name: 'Действия, строка 5' }));
+    expect(menu.getByRole('button', { name: 'Удалить строку' })).toBeVisible();
+    const cancel = menu.queryByRole('button', { name: 'Отменить заселение' });
     if (processed_as === 'residents' && !archived) {
-      expect(actions).toBeInTheDocument();
-      await userEvent.click(actions!);
-      expect(screen.getByRole('button', { name: 'Отменить заселение' })).toBeInTheDocument();
+      expect(cancel).toBeInTheDocument();
     } else {
-      expect(actions).not.toBeInTheDocument();
+      expect(cancel).not.toBeInTheDocument();
     }
   },
 );

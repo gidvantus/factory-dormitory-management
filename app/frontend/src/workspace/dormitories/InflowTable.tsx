@@ -3,7 +3,7 @@ import { useUnsavedChanges } from '../../components/useUnsavedChanges';
 
 import { api, ApiError } from '../../api/client';
 import type { InflowAction, InflowField, InflowRow } from '../../api/client';
-import { Modal } from '../../components/Modal';
+import { RowDeletionDialog } from './RowDeletionDialog';
 import type { DateRange } from '../dashboard/dates';
 import { InflowEntryDialog } from './InflowEntryDialog';
 import { EmployeeNameCell } from './EmployeeNameCell';
@@ -34,7 +34,7 @@ function InflowEntry({
 }: {
   row: InflowRow;
   dormitoryId: string;
-  onDelete: (row: InflowRow) => void;
+  onDelete: (id: number) => void;
   onAction: (row: InflowRow, action: RowAction) => void;
 }): JSX.Element {
   const [draft, setDraft] = useState(row);
@@ -123,8 +123,6 @@ function InflowEntry({
     <tr data-testid={`inflow-row-${row.id}`}>
       <ConfiguredCells
         row={row}
-        emptyRowDraft={{ ...draft, shift_count: shiftCountText }}
-        emptyRowDisabled={saving || preparing}
         extra={[
           {
             id: statusColumn.id,
@@ -243,17 +241,15 @@ function InflowEntry({
           )}
         </td>
         <td className={styles.actionCell}>
-          {!row.processed_as && (
-            <button
-              type="button"
-              className="btn btn--ghost btn--compact"
-              aria-busy={saving}
-              disabled={saving}
-              onClick={() => onDelete(draft)}
-            >
-              Удалить
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn btn--ghost btn--compact"
+            aria-busy={saving || preparing}
+            disabled={saving || preparing}
+            onClick={() => onDelete(row.id)}
+          >
+            Удалить строку
+          </button>
           {(saving || error) && (
             <span role={error ? 'alert' : 'status'} className={error ? styles.error : undefined}>
               {error || 'Сохраняем…'}
@@ -277,8 +273,7 @@ function InflowContent({
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
-  const [deleting, setDeleting] = useState<InflowRow | null>(null);
-  const [removing, setRemoving] = useState(false);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
   const pager = useDormitoryPages(
     dormitoryId,
@@ -316,20 +311,10 @@ function InflowContent({
     setAdding(true);
   }
 
-  async function remove(): Promise<void> {
-    if (!deleting) return;
-    setRemoving(true);
-    setError('');
-    try {
-      await api.deleteInflowRow(dormitoryId, deleting.id);
-      setRows((current) => current.filter((row) => row.id !== deleting.id));
-      setAttempt((value) => value + 1);
-      setDeleting(null);
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Не удалось удалить строку.');
-    } finally {
-      setRemoving(false);
-    }
+  function remove(id: number): void {
+    setRows((current) => current.filter((row) => row.id !== id));
+    setAttempt((value) => value + 1);
+    setDeleting(null);
   }
 
   function applyRow(updated: InflowRow): void {
@@ -350,7 +335,7 @@ function InflowContent({
             dormitoryId={dormitoryId}
             section="inflow"
             title="Приток"
-            disabled={status !== 'ready' || adding || removing}
+            disabled={status !== 'ready' || adding || deleting !== null}
             onCleared={() => {
               setStatus('loading');
               setAttempt((value) => value + 1);
@@ -423,15 +408,7 @@ function InflowContent({
       )}
       {hasData && (
         <div className={styles.tableScroll}>
-          <ConfiguredTable
-            className={styles.table}
-            trailing={[statusColumn]}
-            {...pager.tableProps}
-            onEmptyRowDeleted={(id) => {
-              setRows((current) => current.filter((item) => item.id !== id));
-              setAttempt((value) => value + 1);
-            }}
-          >
+          <ConfiguredTable className={styles.table} trailing={[statusColumn]} {...pager.tableProps}>
             <thead>
               <tr>
                 <ConfiguredHeaders
@@ -456,42 +433,16 @@ function InflowContent({
           )}
         </div>
       )}
-      {deleting && (
-        <Modal
+      {deleting !== null && (
+        <RowDeletionDialog
+          dormitoryId={dormitoryId}
+          table="inflow"
+          rowId={deleting}
           title="Удалить строку притока?"
           testId="delete-inflow-modal"
           onClose={() => setDeleting(null)}
-          closeDisabled={removing}
-        >
-          <p>
-            {deleting.full_name ? `Запись «${deleting.full_name}»` : 'Эта строка'} будет удалена без
-            возможности восстановления.
-          </p>
-          {error && (
-            <p role="alert" className={styles.error}>
-              {error}
-            </p>
-          )}
-          <div className="dialog-actions">
-            <button
-              type="button"
-              className="btn btn--ghost btn--compact"
-              disabled={removing}
-              onClick={() => setDeleting(null)}
-            >
-              Отмена
-            </button>
-            <button
-              type="button"
-              className="btn btn--danger btn--compact"
-              aria-busy={removing}
-              disabled={removing}
-              onClick={() => void remove()}
-            >
-              Удалить строку
-            </button>
-          </div>
-        </Modal>
+          onDeleted={remove}
+        />
       )}
     </DormitoryTableFrame>
   );

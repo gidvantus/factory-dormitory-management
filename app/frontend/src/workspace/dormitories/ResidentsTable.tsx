@@ -11,6 +11,7 @@ import type {
   TableColumn,
 } from '../../api/client';
 import { Modal } from '../../components/Modal';
+import { RowDeletionDialog } from './RowDeletionDialog';
 import { currentMonth } from '../dashboard/dates';
 import type { DateRange } from '../dashboard/dates';
 import styles from './ResidentsTable.module.css';
@@ -68,7 +69,7 @@ function ResidentRow({
   genderColumn?: TableColumn;
   dormitoryId: string;
   month: string;
-  onDelete: (resident: Resident) => void;
+  onDelete: (id: number) => void;
   onTransfer: (resident: Resident, trigger: HTMLButtonElement) => void;
   onOutflow: (resident: Resident, trigger: HTMLButtonElement) => void;
   onSaved: (resident: Resident) => void;
@@ -315,8 +316,6 @@ function ResidentRow({
     <tr data-testid={`resident-${resident.id}`} hidden={hidden}>
       <ConfiguredCells
         row={resident}
-        emptyRowDraft={draft}
-        emptyRowDisabled={saving}
         fields={[
           'row_number',
           'gender',
@@ -503,9 +502,9 @@ function ResidentRow({
             type="button"
             className="btn btn--ghost btn--compact"
             disabled={registering !== null || preparingTransfer}
-            onClick={() => onDelete(draft)}
+            onClick={() => onDelete(resident.id)}
           >
-            Удалить
+            Удалить строку
           </button>
         </td>
       </ConfiguredCells>
@@ -530,8 +529,7 @@ function ResidentsContent({
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
-  const [deleting, setDeleting] = useState<Resident | null>(null);
-  const [removing, setRemoving] = useState(false);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [hasLoaded, setHasLoaded] = useState(false);
   const pager = useDormitoryPages(
@@ -605,23 +603,13 @@ function ResidentsContent({
     setAdding(true);
   }
 
-  async function remove(): Promise<void> {
-    if (!deleting) return;
-    setRemoving(true);
-    setError('');
-    try {
-      await api.deleteResident(dormitoryId, deleting.id);
-      setData((current) => ({
-        ...current,
-        residents: current.residents.filter((row) => row.id !== deleting.id),
-      }));
-      setDeleting(null);
-      if (serverPaging) setAttempt((n) => n + 1);
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Не удалось удалить строку.');
-    } finally {
-      setRemoving(false);
-    }
+  function remove(id: number): void {
+    setData((current) => ({
+      ...current,
+      residents: current.residents.filter((row) => row.id !== id),
+    }));
+    setDeleting(null);
+    if (serverPaging) setAttempt((value) => value + 1);
   }
 
   const visible = serverPaging
@@ -659,7 +647,7 @@ function ResidentsContent({
             dormitoryId={dormitoryId}
             section="residents"
             title="Проживающие"
-            disabled={status !== 'ready' || adding || removing}
+            disabled={status !== 'ready' || adding || deleting !== null}
             onCleared={() => {
               setStatus('loading');
               setAttempt((value) => value + 1);
@@ -753,17 +741,7 @@ function ResidentsContent({
       )}
       {hasLoaded && (
         <div className={styles.tableScroll}>
-          <ConfiguredTable
-            className={styles.table}
-            {...pager.tableProps}
-            onEmptyRowDeleted={(id) => {
-              setData((current) => ({
-                ...current,
-                residents: current.residents.filter((item) => item.id !== id),
-              }));
-              setAttempt((value) => value + 1);
-            }}
-          >
+          <ConfiguredTable className={styles.table} {...pager.tableProps}>
             <thead>
               <tr>
                 <ConfiguredHeaders />
@@ -840,45 +818,16 @@ function ResidentsContent({
           }}
         />
       )}
-      {deleting && (
-        <Modal
+      {deleting !== null && (
+        <RowDeletionDialog
+          dormitoryId={dormitoryId}
+          table="residents"
+          rowId={deleting}
           title="Удалить проживающего?"
           testId="delete-resident-modal"
           onClose={() => setDeleting(null)}
-          closeDisabled={removing}
-        >
-          <p>
-            Строка{' '}
-            {deleting.full_name
-              ? `«${deleting.full_name}»`
-              : `№ ${data.residents.findIndex((row) => row.id === deleting.id) + 1}`}{' '}
-            будет удалена без возможности восстановления.
-          </p>
-          {error && (
-            <p role="alert" className={styles.error}>
-              {error}
-            </p>
-          )}
-          <div className="dialog-actions">
-            <button
-              type="button"
-              className="btn btn--ghost btn--compact"
-              disabled={removing}
-              onClick={() => setDeleting(null)}
-            >
-              Отмена
-            </button>
-            <button
-              type="button"
-              className="btn btn--danger btn--compact"
-              aria-busy={removing}
-              disabled={removing}
-              onClick={() => void remove()}
-            >
-              Удалить строку
-            </button>
-          </div>
-        </Modal>
+          onDeleted={remove}
+        />
       )}
     </DormitoryTableFrame>
   );

@@ -1129,6 +1129,18 @@
 .shell .members-table {
   min-width: 640px;
 }
+.shell .member-presence {
+  inline-size: 8px;
+  block-size: 8px;
+  flex: none;
+  border-radius: 50%;
+}
+.shell .member-presence[data-presence='online'] {
+  background: var(--color-status-ok);
+}
+.shell .member-presence[data-presence='offline'] {
+  background: var(--color-status-missing);
+}
 /* Раздел «Тариф»: у организации на виду только её тариф, а не весь прайс. */
 .shell .tariff-card {
   display: grid;

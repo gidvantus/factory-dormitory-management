@@ -10,11 +10,16 @@ from sqlalchemy.orm import Session
 from app import notification_rules
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
 from app.db import get_db
+from app.hostel_resident_fields import set_occupancy_day
 from app.models.outflow import PersonnelOutflow
+from app.outflow_departure_cancellation import (
+    OUTFLOW_EVICTION_TITLE,
+    RESIDENT_EVICTION_TITLE,
+    resident_restore_snapshot,
+)
 from app.outflow_eviction import prepare_eviction
 from app.outflow_fields import field_columns, outflow_fields, remember_reason
 from app.personnel import record_changed
-from app.resident_history import set_history_day
 from app.schemas.outflow import (
     OutflowEvictionPreview,
     OutflowEvictionRequest,
@@ -175,17 +180,35 @@ def evict_employee(
         raise HTTPException(409, "Проживание или выплаты изменились. Повторно проверьте выселение")
     for resident in plan.residents:
         record_changed(
-            db, resident, _user.id, kind="outflow", title="Проживание завершено · выселение"
+            db,
+            resident,
+            _user.id,
+            kind="outflow",
+            title=RESIDENT_EVICTION_TITLE,
+            snapshot_extra={
+                "resident_record": resident_restore_snapshot(resident),
+                "deleted_payment_count": len(plan.payments),
+            },
         )
     for payment in plan.payments:
         db.delete(payment)
     # Удаляем выплаты до проживающих, чтобы сохранить порядок внешних ключей.
     db.flush()
     for resident in plan.residents:
-        set_history_day(resident, plan.row.departure_date)
+        set_occupancy_day(resident, plan.row.departure_date)
         db.delete(resident)
     plan.row.evicted_at = datetime.now(UTC)
-    record_changed(db, plan.row, _user.id, kind="outflow", title="Сотрудник выселен")
+    record_changed(
+        db,
+        plan.row,
+        _user.id,
+        kind="outflow",
+        title=OUTFLOW_EVICTION_TITLE,
+        snapshot_extra={
+            "evicted_resident_ids": [resident.id for resident in plan.residents],
+            "occupancy_backdated": True,
+        },
+    )
     db.commit()
     db.refresh(plan.row)
     return plan.row

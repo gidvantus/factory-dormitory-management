@@ -15,12 +15,19 @@ class TabOptions(BaseModel):
     add_row: bool = True
     clear_list: bool = False
     row_actions: bool = True
-    delete_empty_row: bool = False
     show_dates: bool = True
     import_enabled: bool = True
     export_enabled: bool = True
     data_source: Literal["manual", "arrival_plan"] = "manual"
     arrival_columns: dict[str, str] = Field(default_factory=dict, max_length=100)
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_removed_option(cls, options: Any) -> Any:
+        # Устаревший флаг встречается в сохранённых вкладках и шаблонах.
+        if isinstance(options, dict) and "delete_empty_row" in options:
+            return {key: value for key, value in options.items() if key != "delete_empty_row"}
+        return options
 
     @model_validator(mode="after")
     def calendar_period(self) -> "TabOptions":
@@ -29,7 +36,6 @@ class TabOptions(BaseModel):
             self.date_column_id = None
             self.show_dates = True
             self.add_row = self.clear_list = self.row_actions = self.import_enabled = False
-            self.delete_empty_row = False
         if self.table_format == "calendar" and self.period_mode == "none":
             raise ValueError("Для дат в столбцах выберите месяц или диапазон дат")
         return self

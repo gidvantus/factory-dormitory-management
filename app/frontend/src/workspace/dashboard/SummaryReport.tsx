@@ -1,28 +1,20 @@
 import type { CSSProperties } from 'react';
 import type { WidgetConfig, WidgetResult } from '../../api/dashboardBlocks';
-import { formatPercent } from '../../components/formatPercent';
-import { showsPercentOnDate } from './data';
+import { ResizableTable } from '../../components/ResizableTable';
+import { formatCount, showsPercentOnDate } from './data';
 import { SUMMARY_AGGREGATES } from './summaryModel';
 import styles from './SummaryReport.module.css';
 
-const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
-const compactNumber = new Intl.NumberFormat('ru-RU', {
-  maximumFractionDigits: 2,
-  useGrouping: false,
-});
-function format(value: number | null, displayPercent = false, grouped = true): string {
-  if (value === null) return '—';
-  if (displayPercent) return formatPercent(value);
-  return (grouped ? number : compactNumber).format(value);
-}
 const shortDate = (day: string): string => day.slice(8, 10) + '.' + day.slice(5, 7);
 
 export function SummaryReport({
   result,
   config,
+  widgetId,
 }: {
   result: WidgetResult;
   config: WidgetConfig;
+  widgetId?: number;
 }): JSX.Element {
   const data = result.summary;
   if (!data?.rows.length) return <p>Нет данных для выбранных общежитий.</p>;
@@ -59,7 +51,18 @@ export function SummaryReport({
         role={scroll ? 'region' : undefined}
         aria-label={scroll ? 'Сводный отчёт по дням, горизонтальная прокрутка' : undefined}
       >
-        <table
+        <ResizableTable
+          resizeKey={
+            widgetId === undefined
+              ? undefined
+              : `dashboard/summary/${widgetId}/${daily ? 'daily' : 'totals'}`
+          }
+          columnKeys={[
+            'label',
+            ...(showMetrics ? ['metric'] : []),
+            ...(daily ? data.dates : []),
+            'total',
+          ]}
           className={styles.table}
           style={{ '--summary-days': data.dates.length } as CSSProperties}
         >
@@ -105,20 +108,23 @@ export function SummaryReport({
                       return (
                         <td
                           key={cell.date}
-                          title={shortDate(cell.date) + ': ' + format(cell.value, percent)}
+                          title={shortDate(cell.date) + ': ' + formatCount(cell.value, percent)}
                         >
-                          {format(cell.value, percent, false)}
+                          {formatCount(cell.value, percent, false)}
                         </td>
                       );
                     })}
-                  <td className={styles.total} title={SUMMARY_AGGREGATES[row.aggregate]}>
-                    {format(row.value, row.display_percent)}
+                  <td
+                    className={styles.total}
+                    title={`${SUMMARY_AGGREGATES[row.aggregate]}: ${formatCount(row.value, row.display_percent)}`}
+                  >
+                    {formatCount(row.value, row.display_percent)}
                   </td>
                 </tr>
               ))}
             </tbody>
           ))}
-        </table>
+        </ResizableTable>
       </div>
       {daily && !scroll && (
         <div className={styles.mobile}>
@@ -129,15 +135,22 @@ export function SummaryReport({
                 <div key={row.metric} className={styles.mobileMetric} {...rowColor(row.metric)}>
                   {showMetrics && <strong>{row.row_name ?? row.metric}</strong>}
                   <dl className={styles.days}>
-                    {row.daily.map((cell) => (
-                      <div key={cell.date}>
-                        <dt>{shortDate(cell.date)}</dt>
-                        <dd>{format(cell.value, showsPercentOnDate(row, cell.date))}</dd>
-                      </div>
-                    ))}
+                    {row.daily.map((cell) => {
+                      const value = formatCount(
+                        cell.value,
+                        showsPercentOnDate(row, cell.date),
+                        false,
+                      );
+                      return (
+                        <div key={cell.date}>
+                          <dt>{shortDate(cell.date)}</dt>
+                          <dd title={value}>{value}</dd>
+                        </div>
+                      );
+                    })}
                   </dl>
                   <p>
-                    Итог: <strong>{format(row.value, row.display_percent)}</strong>
+                    Итог: <strong>{formatCount(row.value, row.display_percent)}</strong>
                   </p>
                 </div>
               ))}

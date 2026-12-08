@@ -5,6 +5,7 @@ import type { MutableRefObject } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { CustomTab, CustomTabRow } from '../../api/client';
 import { Modal } from '../../components/Modal';
+import { RowDeletionDialog } from './RowDeletionDialog';
 import {
   ColumnsControls,
   ConfiguredHeaders,
@@ -59,7 +60,7 @@ function CustomTableContent({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [deleting, setDeleting] = useState<CustomTabRow | null>(null);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const pager = useDormitoryPages(
     dormitoryId,
     `${tab.id}:${range.from}:${range.to}`,
@@ -164,22 +165,11 @@ function CustomTableContent({
       setBusy(false);
     }
   }
-  async function remove(): Promise<void> {
-    if (!deleting || busy || !tab.is_active) return;
-    setBusy(true);
-    setError('');
-    try {
-      await waitForRowSaves(deleting.id);
-      await api.deleteCustomTabRow(dormitoryId, tab.id, deleting.id);
-      setRows((current) => current.filter((row) => row.id !== deleting.id));
-      if (pager.info.total > 100) setAttempt((n) => n + 1);
-      else setInfo({ page: 1, total: Math.max(0, pager.info.total - 1) });
-      setDeleting(null);
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Не удалось удалить запись.');
-    } finally {
-      setBusy(false);
-    }
+  function remove(id: number): void {
+    setRows((current) => current.filter((row) => row.id !== id));
+    if (pager.info.total > 100) setAttempt((value) => value + 1);
+    else setInfo({ page: 1, total: Math.max(0, pager.info.total - 1) });
+    setDeleting(null);
   }
   return (
     <DormitoryTableFrame
@@ -246,10 +236,6 @@ function CustomTableContent({
             className={styles.table}
             {...pager.tableProps}
             trailing={days.map((day) => ({ id: day, label: formatDate(day, false) }))}
-            onEmptyRowDeleted={(id) => {
-              setRows((current) => current.filter((item) => item.id !== id));
-              setAttempt((value) => value + 1);
-            }}
           >
             <thead>
               <tr>
@@ -300,10 +286,10 @@ function CustomTableContent({
                         aria-busy={busy}
                         onClick={() => {
                           setError('');
-                          setDeleting(row);
+                          setDeleting(row.id);
                         }}
                       >
-                        Удалить
+                        Удалить строку
                       </button>
                     </td>
                   </PersonnelTableCells>
@@ -346,35 +332,16 @@ function CustomTableContent({
           </div>
         </Modal>
       )}
-      {deleting && (
-        <Modal
+      {deleting !== null && (
+        <RowDeletionDialog
+          dormitoryId={dormitoryId}
+          table={tab.table_key}
+          rowId={deleting}
           title="Удалить запись?"
           testId="delete-custom-row-modal"
           onClose={() => setDeleting(null)}
-          closeDisabled={busy}
-        >
-          <p>Запись будет удалена вместе со значениями всех её столбцов.</p>
-          {error && <p role="alert">{error}</p>}
-          <div className="dialog-actions">
-            <button
-              type="button"
-              className="btn btn--ghost btn--compact"
-              disabled={busy}
-              onClick={() => setDeleting(null)}
-            >
-              Отмена
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              className="btn btn--danger btn--compact"
-              aria-busy={busy}
-              onClick={() => void remove()}
-            >
-              Удалить
-            </button>
-          </div>
-        </Modal>
+          onDeleted={remove}
+        />
       )}
     </DormitoryTableFrame>
   );
@@ -406,11 +373,6 @@ export function CustomTabTable({
         showActions={tab.options?.row_actions ?? true}
         showDates={tab.options?.show_dates ?? true}
         pageScoped
-        deleteEmptyRowEnabled={
-          tab.is_active &&
-          tab.options?.data_source !== 'arrival_plan' &&
-          !!tab.options?.delete_empty_row
-        }
       >
         {tab.options?.data_source === 'arrival_plan' ? (
           <DormitoryArrivalTable dormitoryId={dormitoryId} tab={tab} range={range} />
