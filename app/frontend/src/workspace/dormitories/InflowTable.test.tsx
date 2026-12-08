@@ -7,6 +7,7 @@ import type { IdentityChoice } from '../../api/personnel';
 import { mockTableFetch as mockFetch } from '../../test/tableColumns';
 import { InflowTable } from './InflowTable';
 import { SettingsContext } from './settingsContext';
+import { TableLayoutContext } from './tableLayoutContext';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -21,6 +22,57 @@ const blank: InflowRow = {
 };
 
 describe('Приток', () => {
+  it('удаляет только пустую строку отдельной кнопкой и сохраняет обычные действия', async () => {
+    const user = userEvent.setup();
+    let rows = [
+      blank,
+      { ...blank, id: 6, full_name: 'Иванов Иван' },
+      { ...blank, id: 7, custom_values: { '99': false } },
+      { ...blank, id: 8, shift_count: 0 },
+      { ...blank, id: 9, employee_id: 'linked-card' },
+      { ...blank, id: 10, processed_as: 'residents' as const },
+    ];
+    const removed = vi.fn();
+    mockFetch((url, init) => {
+      if (url.includes('/api/dormitories/7/inflow?') && !init?.method)
+        return { status: 200, body: { rows, total: rows.length, page: 1 } };
+      if (url.endsWith('/tables/inflow/rows/5/empty') && init?.method === 'DELETE') {
+        removed();
+        rows = rows.filter(({ id }) => id !== 5);
+        return { status: 204 };
+      }
+      return { status: 404, body: {} };
+    });
+    render(
+      <SettingsContext.Provider value={{ open: vi.fn(), revision: 0, readOnly: false }}>
+        <TableLayoutContext.Provider
+          value={{
+            exchange: null,
+            period: null,
+            readOnly: false,
+            deleteEmptyRowEnabled: true,
+          }}
+        >
+          <InflowTable dormitoryId="7" range={{ from: '2026-10-01', to: '2026-10-31' }} />
+        </TableLayoutContext.Provider>
+      </SettingsContext.Provider>,
+    );
+
+    await screen.findByRole('button', { name: 'Удалить пустую строку 5' });
+    expect(screen.getAllByRole('button', { name: /Удалить пустую строку/ })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Действия, строка 5' })).toBeVisible();
+    const notes = screen.getByLabelText('Примечание, строка 5');
+    fireEvent.change(notes, { target: { value: 'Черновик' } });
+    expect(
+      screen.queryByRole('button', { name: 'Удалить пустую строку 5' }),
+    ).not.toBeInTheDocument();
+    fireEvent.change(notes, { target: { value: '' } });
+    await user.click(screen.getByRole('button', { name: 'Удалить пустую строку 5' }));
+    await waitFor(() => expect(screen.queryByTestId('inflow-row-5')).not.toBeInTheDocument());
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('inflow-row-6')).toBeInTheDocument();
+  });
+
   it('показывает отмену заселения и последующее удаление в обычном меню действий', async () => {
     let row: InflowRow | null = {
       ...blank,

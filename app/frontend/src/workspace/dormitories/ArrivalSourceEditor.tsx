@@ -68,6 +68,7 @@ export function SourceChoice({
                   date_column_id: null,
                   arrival_columns: mapping,
                   add_row: false,
+                  delete_empty_row: false,
                   clear_list: false,
                   row_actions: false,
                   import_enabled: false,

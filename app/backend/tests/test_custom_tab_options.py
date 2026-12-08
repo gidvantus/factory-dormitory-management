@@ -119,6 +119,7 @@ def test_calendar_survives_format_switch_and_templates_copy_only_structure(
     sign_in(client, db_session)
     first, second = create_dormitory(client), create_dormitory(client, "Южное")
     tab = create(client, first, table_format="calendar", period_mode="month")
+    assert tab["options"]["delete_empty_row"] is False
     base = f"/api/dormitories/{first}/tabs/{tab['id']}"
     row = client.post(base + "/rows").json()
     cell = base + f"/rows/{row['id']}/days/2026-10-12"
@@ -129,7 +130,10 @@ def test_calendar_survives_format_switch_and_templates_copy_only_structure(
         ).status_code
         == 200
     )
-    configure(client, first, tab, table_format="list", period_mode="none")
+    configured = configure(
+        client, first, tab, table_format="list", period_mode="none", delete_empty_row=True
+    )
+    assert configured["options"]["delete_empty_row"] is True
     assert client.put(cell, json={"value": "3"}).status_code == 409
     configure(client, first, tab, table_format="calendar", period_mode="range")
     assert client.get(base + "/rows?from=2026-10-01&to=2026-10-31").json()[0][
@@ -144,6 +148,7 @@ def test_calendar_survives_format_switch_and_templates_copy_only_structure(
         f"/api/dormitories/{second}/tabs", json={"name": "Копия", "source_tab_id": tab["id"]}
     ).json()
     assert copied["options"]["table_format"] == "calendar"
+    assert copied["options"]["delete_empty_row"] is True
     assert client.get(f"/api/dormitories/{second}/tabs/{copied['id']}/rows").json() == []
 
 

@@ -58,6 +58,7 @@ SOURCE_MODELS: tuple[type[Row], ...] = (
 )
 IDENTITY_FIELDS = ("full_name", "personnel_number", "phone")
 CANCELLED_SETTLEMENT_EVENT = "settlement_cancelled"
+RESIDENT_OUTFLOW_TITLE = "Проживание завершено · перенос в отток"
 SOURCE_NAMES = {
     "residents": "Проживающие",
     "inflow": "Приток",
@@ -425,6 +426,7 @@ def record_changed(
     title: str | None = None,
     happened_on: date | None = None,
     new_employee: bool = False,
+    snapshot_extra: dict[str, Any] | None = None,
 ) -> None:
     """Вызывается в той же транзакции, что исходное изменение, до удаления строки."""
     identity_lock(db)
@@ -559,7 +561,7 @@ def record_changed(
         dormitory_id=row.dormitory_id,
         source_table=key,
         source_id=row.id,
-        snapshot=values,
+        snapshot={**values, **snapshot_extra} if snapshot_extra else values,
         happened_on=happened_on,
     )
     db.flush()
@@ -1294,11 +1296,20 @@ def workspace(
         # массиву карточек, а при `employees=none` массива нет. С #251 числа
         # считает отбор в SQL: у всех трёх фильтров он общий, меняется только срок.
         with stage("counts"):
-            response["counts"] = counts_by_filter(
-                candidates=selection.get(
-                    ListCriteria(dormitory=preview_dormitory, days=days, period=period)
-                )
-            )
+            criteria = ListCriteria(dormitory=preview_dormitory, days=days, period=period)
+            counts = counts_by_filter(candidates=selection.get(criteria))
+            response["counts"] = counts
+            active_ids = tuple(item.id for item in context.dormitories if not item.is_archived)
+            if len(active_ids) != len(context.dormitories):
+                # Список «Сотрудники» учитывает только действующие общежития.
+                if preview_dormitory in active_ids:
+                    response["directory_counts"] = counts
+                elif preview_dormitory is None and active_ids:
+                    response["directory_counts"] = counts_by_filter(
+                        candidates=selection.get(replace(criteria, scope=active_ids))
+                    )
+                else:
+                    response["directory_counts"] = dict.fromkeys(counts, 0)
     return response
 
 

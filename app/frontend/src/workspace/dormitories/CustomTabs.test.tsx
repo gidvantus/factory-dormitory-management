@@ -447,6 +447,55 @@ it('не удаляет строку до подтверждения и сохр
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
+it('показывает корзину только в пустой строке календаря, учитывая скрытые дни и черновики', async () => {
+  const user = userEvent.setup();
+  const day = '2026-12-07';
+  const tab: CustomTab = {
+    ...ready,
+    options: {
+      ...defaultTabOptions,
+      table_format: 'calendar',
+      period_mode: 'range',
+      row_actions: false,
+      delete_empty_row: true,
+    },
+  };
+  let rows: CustomTabRow[] = [
+    { id: 20, custom_values: {}, calendar_values: {} },
+    { id: 21, custom_values: {}, calendar_values: { '2027-01-03': 'Запланировано' } },
+  ];
+  const removed = vi.fn();
+  mockFetch((url, init) => {
+    if (url.endsWith('/columns')) return { status: 200, body: columns };
+    if (url.includes('/personnel/bindings/'))
+      return { status: 200, body: { fields: {}, columns: [] } };
+    if (url.endsWith('/tables/custom_9/rows/20/empty') && init?.method === 'DELETE') {
+      removed();
+      rows = rows.filter(({ id }) => id !== 20);
+      return { status: 204 };
+    }
+    return { status: 200, body: rows };
+  });
+  render(
+    <CustomTabTable dormitoryId="7" tab={tab} range={{ from: day, to: day }} onChanged={vi.fn()} />,
+  );
+
+  await screen.findByRole('button', { name: 'Удалить пустую строку 20' });
+  expect(
+    screen.queryByRole('button', { name: 'Удалить пустую строку 21' }),
+  ).not.toBeInTheDocument();
+  const dayInput = within(screen.getByTestId('custom-row-20')).getByRole('textbox');
+  fireEvent.change(dayInput, { target: { value: 'Черновик за день' } });
+  expect(
+    screen.queryByRole('button', { name: 'Удалить пустую строку 20' }),
+  ).not.toBeInTheDocument();
+  fireEvent.change(dayInput, { target: { value: '' } });
+  await user.click(screen.getByRole('button', { name: 'Удалить пустую строку 20' }));
+  await waitFor(() => expect(screen.queryByTestId('custom-row-20')).not.toBeInTheDocument());
+  expect(removed).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('custom-row-21')).toBeInTheDocument();
+});
+
 it('блокирует добавление строк при ошибке загрузки и восстанавливает после повтора', async () => {
   let failed = true;
   mockFetch((url) => {

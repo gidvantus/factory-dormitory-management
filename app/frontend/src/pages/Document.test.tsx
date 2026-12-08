@@ -132,6 +132,10 @@ describe('публичная страница документа', () => {
     expect(await screen.findByTestId('document-missing')).toHaveTextContent('Документ не найден');
     expect(screen.getByTestId('document-home')).toHaveAttribute('href', '/');
     expect(screen.queryByTestId('document-title')).not.toBeInTheDocument();
+    // Soft-404 не индексируется: сервер отдаёт `/documents/*` со статусом 200.
+    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute('content')).toBe(
+      'noindex, nofollow',
+    );
   });
 
   it('на прочие ошибки показывает понятный текст и не выдаёт их за 404', async () => {

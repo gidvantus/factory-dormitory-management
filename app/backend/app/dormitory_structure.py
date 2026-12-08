@@ -82,6 +82,11 @@ def initialize_structure(
                         **(dorm.standard_add_row or {}),
                         key: source_dorm.standard_add_row[key],
                     }
+                if key in (source_dorm.standard_delete_empty_row or {}):
+                    dorm.standard_delete_empty_row = {
+                        **(dorm.standard_delete_empty_row or {}),
+                        key: source_dorm.standard_delete_empty_row[key],
+                    }
         parent = by_name.get(normalized_name(item.parent_name)) if item.parent_name else None
         dorm.section_parents[key] = (
             parent.section_key if parent and parent.kind == "standard" else None

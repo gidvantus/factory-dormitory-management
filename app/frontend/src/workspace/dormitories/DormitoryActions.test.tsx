@@ -61,6 +61,7 @@ it('переименовывает карточку, переносит в ар�
   expect(card).toHaveTextContent('Новое');
   await user.click(within(item).getByRole('button', { name: 'В архив' }));
   dialog = screen.getByRole('dialog');
+  expect(dialog).toHaveTextContent('уйдёт из основного списка');
   expect(dialog).toHaveTextContent('продолжат учитываться на дашборде');
   await user.click(within(dialog).getByRole('button', { name: 'Отмена' }));
   expect(card).toHaveAttribute('data-archived', 'false');
@@ -68,9 +69,12 @@ it('переименовывает карточку, переносит в ар�
   await user.click(
     within(screen.getByRole('dialog')).getByRole('button', { name: 'Перенести в архив' }),
   );
-  await waitFor(() => expect(card).toHaveAttribute('data-archived', 'true'));
-  expect(within(card).getByText('Архив')).toBeInTheDocument();
-  await user.click(within(card).getByRole('link'));
+  await waitFor(() =>
+    expect(screen.getByTestId('dormitory-card-7')).toHaveAttribute('data-archived', 'true'),
+  );
+  const archivedCard = screen.getByTestId('dormitory-card-7');
+  expect(within(archivedCard).getByText('Архив')).toBeInTheDocument();
+  await user.click(within(archivedCard).getByRole('link'));
   const details = await screen.findByTestId('dormitory-details-page');
   expect(
     await within(details).findByRole('heading', { name: 'Общежитие «Новое»' }),
@@ -83,9 +87,12 @@ it('переименовывает карточку, переносит в ар�
   const returnedCard = await screen.findByTestId('dormitory-card-7');
   expect(returnedCard).toHaveAttribute('data-archived', 'true');
   await user.click(within(returnedCard).getByRole('button', { name: 'Восстановить' }));
-  await waitFor(() => expect(returnedCard).toHaveAttribute('data-archived', 'false'));
-  expect(returnedCard).toHaveTextContent('Клиент Б');
-  await user.click(within(returnedCard).getByRole('link'));
+  await waitFor(() =>
+    expect(screen.getByTestId('dormitory-card-7')).toHaveAttribute('data-archived', 'false'),
+  );
+  const activeCard = screen.getByTestId('dormitory-card-7');
+  expect(activeCard).toHaveTextContent('Клиент Б');
+  await user.click(within(activeCard).getByRole('link'));
   const activeDetails = await screen.findByTestId('dormitory-details-page');
   await within(activeDetails).findByRole('heading', { name: 'Общежитие «Новое»' });
   expect(
@@ -101,31 +108,104 @@ it('переименовывает карточку, переносит в ар�
   ]);
 });
 
-it('показывает архивные карточки после активных при загрузке, архивировании и восстановлении', async () => {
+it('прячет архивные карточки в раскрываемый блок и пересчитывает счётчик при архивации и восстановлении', async () => {
   setup(false, [
     { ...initial, id: 8, name: 'Архивное', is_archived: true },
     { ...initial, id: 9, name: 'Активное' },
   ]);
   const user = userEvent.setup();
   renderApp('/cabinet/dormitories');
-  const card = await screen.findByTestId('dormitory-card-7');
-  const list = screen.getByRole('list', { name: 'Список общежитий' });
-  const order = () =>
-    within(list)
+  await screen.findByTestId('dormitory-card-7');
+
+  const mainIds = () =>
+    within(screen.getByRole('list', { name: 'Список общежитий' }))
       .getAllByRole('listitem')
-      .map((item) => item.getAttribute('data-testid'));
-  expect(order()).toEqual(['dormitory-item-7', 'dormitory-item-9', 'dormitory-item-8']);
-  await user.click(within(card).getByRole('button', { name: 'В архив' }));
+      .map((node) => node.getAttribute('data-testid'));
+  expect(mainIds()).toEqual(['dormitory-item-7', 'dormitory-item-9']);
+  expect(
+    within(screen.getByRole('list', { name: 'Список общежитий' })).queryByTestId(
+      'dormitory-item-8',
+    ),
+  ).not.toBeInTheDocument();
+
+  const section = screen.getByTestId('dormitory-archive-section');
+  expect(section).not.toHaveAttribute('open');
+  expect(screen.getByTestId('dormitory-archive-summary')).toHaveTextContent(
+    'Архивные общежития (1)',
+  );
+  expect(within(section).getByTestId('dormitory-item-8')).toBeInTheDocument();
+
+  const activeCard = screen.getByTestId('dormitory-card-7');
+  await user.click(within(activeCard).getByRole('button', { name: 'В архив' }));
   await user.click(
     within(screen.getByRole('dialog')).getByRole('button', { name: 'Перенести в архив' }),
   );
   await waitFor(() =>
-    expect(order()).toEqual(['dormitory-item-9', 'dormitory-item-7', 'dormitory-item-8']),
+    expect(screen.getByTestId('dormitory-archive-summary')).toHaveTextContent(
+      'Архивные общежития (2)',
+    ),
   );
-  await user.click(within(card).getByRole('button', { name: 'Восстановить' }));
+  expect(mainIds()).toEqual(['dormitory-item-9']);
+  expect(
+    within(screen.getByTestId('dormitory-archive-section')).getByTestId('dormitory-item-7'),
+  ).toBeInTheDocument();
+
+  await user.click(screen.getByTestId('dormitory-archive-summary'));
+  const archivedCard = within(screen.getByTestId('dormitory-archive-section')).getByTestId(
+    'dormitory-card-7',
+  );
+  await user.click(within(archivedCard).getByRole('button', { name: 'Восстановить' }));
   await waitFor(() =>
-    expect(order()).toEqual(['dormitory-item-7', 'dormitory-item-9', 'dormitory-item-8']),
+    expect(screen.getByTestId('dormitory-archive-summary')).toHaveTextContent(
+      'Архивные общежития (1)',
+    ),
   );
+  expect(mainIds()).toEqual(['dormitory-item-7', 'dormitory-item-9']);
+});
+
+it('показывает строку «все в архиве» и раскрывает архив, когда активных общежитий нет', async () => {
+  mockTableFetch((url) => {
+    if (url.endsWith('/api/me'))
+      return {
+        status: 200,
+        body: { email: 'a@example.com', full_name: 'Пользователь', created_at: initial.created_at },
+      };
+    if (url.endsWith('/api/dormitories'))
+      return {
+        status: 200,
+        body: [
+          { ...initial, id: 8, name: 'Архивное', is_archived: true },
+          { ...initial, id: 9, name: 'Тоже архивное', is_archived: true },
+        ],
+      };
+    if (url.endsWith('/api/report-templates')) return { status: 200, body: [] };
+    return { status: 404, body: {} };
+  });
+  renderApp('/cabinet/dormitories');
+  await screen.findByTestId('dormitory-archive-section');
+  expect(screen.getByText('Активных общежитий нет — все в архиве.')).toBeInTheDocument();
+  expect(screen.queryByText('Здесь появятся общежития')).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Список общежитий' })).not.toBeInTheDocument();
+  expect(screen.getByTestId('dormitory-archive-section')).toHaveAttribute('open');
+  expect(screen.getByTestId('dormitory-archive-summary')).toHaveTextContent(
+    'Архивные общежития (2)',
+  );
+});
+
+it('не показывает блок архива и оставляет пустое состояние, когда общежитий нет совсем', async () => {
+  mockTableFetch((url) => {
+    if (url.endsWith('/api/me'))
+      return {
+        status: 200,
+        body: { email: 'a@example.com', full_name: 'Пользователь', created_at: initial.created_at },
+      };
+    if (url.endsWith('/api/dormitories')) return { status: 200, body: [] };
+    if (url.endsWith('/api/report-templates')) return { status: 200, body: [] };
+    return { status: 404, body: {} };
+  });
+  renderApp('/cabinet/dormitories');
+  expect(await screen.findByText('Здесь появятся общежития')).toBeInTheDocument();
+  expect(screen.queryByTestId('dormitory-archive-section')).not.toBeInTheDocument();
 });
 
 it('не сохраняет пустое название и сохраняет введённый текст при ошибке для повторной попытки', async () => {

@@ -123,6 +123,8 @@ function InflowEntry({
     <tr data-testid={`inflow-row-${row.id}`}>
       <ConfiguredCells
         row={row}
+        emptyRowDraft={{ ...draft, shift_count: shiftCountText }}
+        emptyRowDisabled={saving || preparing}
         extra={[
           {
             id: statusColumn.id,
@@ -421,7 +423,15 @@ function InflowContent({
       )}
       {hasData && (
         <div className={styles.tableScroll}>
-          <ConfiguredTable className={styles.table} trailing={[statusColumn]} {...pager.tableProps}>
+          <ConfiguredTable
+            className={styles.table}
+            trailing={[statusColumn]}
+            {...pager.tableProps}
+            onEmptyRowDeleted={(id) => {
+              setRows((current) => current.filter((item) => item.id !== id));
+              setAttempt((value) => value + 1);
+            }}
+          >
             <thead>
               <tr>
                 <ConfiguredHeaders

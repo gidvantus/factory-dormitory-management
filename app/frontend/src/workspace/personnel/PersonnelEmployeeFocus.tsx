@@ -1,6 +1,7 @@
 import { BuilderEnvironmentContext } from '../../pages/personnel-tab-builder/BuilderEnvironment';
 import { WorkingTable } from '../../components/WorkingTable';
 import { useContext, useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Employee, PersonnelData } from '../../api/personnel';
 import resident from '../../assets/avatar-rezident.svg';
 import { dateLabel, dayDiff, dormName, personName, value } from './helpers';
@@ -28,6 +29,7 @@ export function PersonnelEmployeeFocus({
   fields,
   columns,
   onPerson,
+  pagination,
 }: {
   people: Employee[];
   rows: Employee[];
@@ -38,6 +40,7 @@ export function PersonnelEmployeeFocus({
   fields: EmployeeListField[];
   columns?: EmployeeListField[];
   onPerson: (id: string) => void;
+  pagination?: ReactNode;
 }): JSX.Element {
   const environment = useContext(BuilderEnvironmentContext);
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -143,6 +146,7 @@ export function PersonnelEmployeeFocus({
           </WorkingTable>
         </div>
         {!people.length && <p className={f.empty}>Сотрудников по выбранным условиям нет.</p>}
+        {pagination}
       </div>
       <aside className={f.profile} aria-label="Выбранный сотрудник">
         {focused ? (

@@ -17,9 +17,9 @@ export function Dormitories(): JSX.Element {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [createdNotice, setCreatedNotice] = useState('');
   const createRef = useRef<HTMLButtonElement>(null);
-  const orderedDormitories = [...dormitories].sort(
-    (left, right) => Number(left.is_archived) - Number(right.is_archived),
-  );
+  const activeDormitories = dormitories.filter((item) => !item.is_archived);
+  const archivedDormitories = dormitories.filter((item) => item.is_archived);
+  const onlyArchived = activeDormitories.length === 0 && archivedDormitories.length > 0;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -43,6 +43,41 @@ export function Dormitories(): JSX.Element {
     setStatus('ready');
     setCreatedNotice(`Общежитие «${dormitory.name}» создано.`);
     setDialogOpen(false);
+  }
+
+  function onUpdated(updated: Dormitory): void {
+    setDormitories((items) => items.map((item) => (item.id === updated.id ? updated : item)));
+  }
+
+  function renderDormitoryItem(dormitory: Dormitory): JSX.Element {
+    return (
+      <li
+        key={dormitory.id}
+        className={listStyles.dormitoryItem}
+        data-testid={`dormitory-item-${dormitory.id}`}
+      >
+        <div
+          className={listStyles.dormitoryCard}
+          data-testid={`dormitory-card-${dormitory.id}`}
+          data-archived={dormitory.is_archived ? 'true' : 'false'}
+        >
+          <Link to={`/cabinet/dormitories/${dormitory.id}`} className={listStyles.cardLink}>
+            <span className={listStyles.cardIcon}>
+              <WorkspaceIcon name="house" />
+            </span>
+            <div className={listStyles.cardCopy}>
+              <h2 className={listStyles.clientName}>{dormitory.client_name}</h2>
+              <p className={listStyles.dormitoryName}>{dormitory.name}</p>
+              {dormitory.is_archived && <span className={listStyles.archiveBadge}>Архив</span>}
+            </div>
+            <span className={listStyles.cardArrow}>
+              <WorkspaceIcon name="chevron" />
+            </span>
+          </Link>
+          <DormitoryActions dormitory={dormitory} onUpdated={onUpdated} />
+        </div>
+      </li>
+    );
   }
 
   return (
@@ -105,45 +140,37 @@ export function Dormitories(): JSX.Element {
         </div>
       )}
       {status === 'ready' && dormitories.length > 0 && (
-        <ul className={listStyles.grid} aria-label="Список общежитий">
-          {orderedDormitories.map((dormitory) => (
-            <li
-              key={dormitory.id}
-              className={listStyles.dormitoryItem}
-              data-testid={`dormitory-item-${dormitory.id}`}
+        <>
+          {onlyArchived ? (
+            <p className={listStyles.archiveZero}>Активных общежитий нет — все в архиве.</p>
+          ) : (
+            activeDormitories.length > 0 && (
+              <ul className={listStyles.grid} aria-label="Список общежитий">
+                {activeDormitories.map(renderDormitoryItem)}
+              </ul>
+            )
+          )}
+          {archivedDormitories.length > 0 && (
+            <details
+              className={listStyles.archive}
+              data-testid="dormitory-archive-section"
+              open={onlyArchived}
             >
-              <div
-                className={listStyles.dormitoryCard}
-                data-testid={`dormitory-card-${dormitory.id}`}
-                data-archived={dormitory.is_archived ? 'true' : 'false'}
+              <summary
+                className={listStyles.archiveSummary}
+                data-testid="dormitory-archive-summary"
               >
-                <Link to={`/cabinet/dormitories/${dormitory.id}`} className={listStyles.cardLink}>
-                  <span className={listStyles.cardIcon}>
-                    <WorkspaceIcon name="house" />
-                  </span>
-                  <div className={listStyles.cardCopy}>
-                    <h2 className={listStyles.clientName}>{dormitory.client_name}</h2>
-                    <p className={listStyles.dormitoryName}>{dormitory.name}</p>
-                    {dormitory.is_archived && (
-                      <span className={listStyles.archiveBadge}>Архив</span>
-                    )}
-                  </div>
-                  <span className={listStyles.cardArrow}>
-                    <WorkspaceIcon name="chevron" />
-                  </span>
-                </Link>
-                <DormitoryActions
-                  dormitory={dormitory}
-                  onUpdated={(updated) => {
-                    setDormitories((items) =>
-                      items.map((item) => (item.id === updated.id ? updated : item)),
-                    );
-                  }}
-                />
+                <WorkspaceIcon name="chevron" />
+                {`Архивные общежития (${archivedDormitories.length})`}
+              </summary>
+              <div className={listStyles.archiveBody}>
+                <ul className={listStyles.grid} aria-label="Архивные общежития">
+                  {archivedDormitories.map(renderDormitoryItem)}
+                </ul>
               </div>
-            </li>
-          ))}
-        </ul>
+            </details>
+          )}
+        </>
       )}
       {status === 'ready' && <ReportTemplatesPanel />}
       {dialogOpen && (

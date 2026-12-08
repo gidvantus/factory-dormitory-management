@@ -246,6 +246,10 @@ function CustomTableContent({
             className={styles.table}
             {...pager.tableProps}
             trailing={days.map((day) => ({ id: day, label: formatDate(day, false) }))}
+            onEmptyRowDeleted={(id) => {
+              setRows((current) => current.filter((item) => item.id !== id));
+              setAttempt((value) => value + 1);
+            }}
           >
             <thead>
               <tr>
@@ -402,6 +406,11 @@ export function CustomTabTable({
         showActions={tab.options?.row_actions ?? true}
         showDates={tab.options?.show_dates ?? true}
         pageScoped
+        deleteEmptyRowEnabled={
+          tab.is_active &&
+          tab.options?.data_source !== 'arrival_plan' &&
+          !!tab.options?.delete_empty_row
+        }
       >
         {tab.options?.data_source === 'arrival_plan' ? (
           <DormitoryArrivalTable dormitoryId={dormitoryId} tab={tab} range={range} />

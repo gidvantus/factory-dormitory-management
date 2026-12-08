@@ -371,15 +371,28 @@ def choose_record(
     return resolver.response(row)
 
 
-def fill_dependencies(db: Session, column: TableColumn) -> list[str]:
-    return [
-        f"Ячейки «{other.name}»"
-        for other in db.scalars(
+def fill_dependencies(
+    db: Session, column: TableColumn, *, columns: list[TableColumn] | None = None
+) -> list[str]:
+    """Столбцы, которые берут значение из `column`.
+
+    `columns` — уже прочитанные столбцы общежития (снимок настроек передаёт их
+    из `read_cache`): без него на каждый столбец шёл отдельный `SELECT`.
+    """
+    candidates = (
+        columns
+        if columns is not None
+        else db.scalars(
             select(TableColumn).where(
                 TableColumn.dormitory_id == column.dormitory_id, TableColumn.archived.is_(False)
             )
         )
-        if other.fill
+    )
+    return [
+        f"Ячейки «{other.name}»"
+        for other in candidates
+        if not other.archived
+        and other.fill
         and (
             (
                 other.fill.get("source") == column.table_key
@@ -394,14 +407,31 @@ def fill_dependencies(db: Session, column: TableColumn) -> list[str]:
 
 
 def table_fill_dependencies(db: Session, dormitory_id: int, keys: set[str]) -> list[str]:
+    """Названия столбцов, которые заполняются из таблиц `keys`.
+
+    Столбцы общежития читаются один раз на запрос через `read_cache`: раньше
+    каждый раздел и вкладка в снимке настроек делали свой `SELECT`.
+    """
+    from app import read_cache
+
+    # `columns_by_table` отдаёт столбцы блоками по таблицам в порядке `position,
+    # id`. Имена попадают в `delete_block_reason`, поэтому порядок должен быть
+    # прежним — порядком вставки (`id`), как было у выборки без `ORDER BY`.
+    candidates = sorted(
+        (
+            col
+            for columns in read_cache.columns_by_table(db, dormitory_id).values()
+            for col in columns
+        ),
+        key=lambda col: col.id,
+    )
     return [
         col.name
-        for col in db.scalars(
-            select(TableColumn).where(
-                TableColumn.dormitory_id == dormitory_id, TableColumn.archived.is_(False)
-            )
-        )
-        if col.fill and col.fill.get("source") in keys and col.table_key not in keys
+        for col in candidates
+        if not col.archived
+        and col.fill
+        and col.fill.get("source") in keys
+        and col.table_key not in keys
     ]
 
 
