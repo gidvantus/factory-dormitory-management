@@ -30,10 +30,23 @@ x-env-files: &env-files
   - path: .env
     required: false
 
+# Ограничение роста json-file логов (issue #327): по умолчанию Docker держит
+# лог контейнера без предела, и на сервере, где диск общий с боевой базой,
+# первым переполняется раздел, а падает PostgreSQL. 10m × 3 = до ~30 MB на
+# контейнер — этого хватает для разбора инцидента, а 14 дней истории живут в
+# Loki, а не в docker-логах. Драйвер остаётся `json-file`: `journald`/`local`
+# ослепили бы promtail (monitor/promtail/promtail.yml).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
     env_file: *env-files
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -48,6 +61,7 @@ services:
   api:
     build: ./app/backend
     restart: unless-stopped
+    logging: *logging
     env_file: *env-files
     depends_on:
       db:
@@ -81,6 +95,7 @@ services:
   web:
     build: ./app/frontend
     restart: unless-stopped
+    logging: *logging
     depends_on:
       api:
         # Ждём не старта контейнера, а готовности api: nginx этого сервиса
@@ -100,6 +115,7 @@ services:
   caddy:
     image: caddy:2-alpine
     profiles: ["tls"]
+    logging: *logging
     depends_on:
       - web
     environment:
@@ -163,6 +179,7 @@ services:
   operator-api:
     build: ./operator/backend
     restart: unless-stopped
+    logging: *logging
     env_file: *env-files
     ports:
       - "${OPERATOR_API_PORT:-8002}:8000"
@@ -186,6 +203,7 @@ services:
   operator-web:
     build: ./operator/frontend
     restart: unless-stopped
+    logging: *logging
     depends_on:
       operator-api:
         condition: service_healthy

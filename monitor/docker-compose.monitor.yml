@@ -46,11 +46,23 @@
 
 name: crm-dormitory-monitor
 
+# Ограничение роста json-file логов (issue #327): без него файлы
+# /var/lib/docker/containers/<id>/<id>-json.log растут без предела, а диск
+# сервера общий с боевой базой. 10m × 3 = до ~30 MB на контейнер; история
+# мониторинга за 14 дней живёт в Loki, не в docker-логах. Драйвер остаётся
+# `json-file` — promtail читает именно его (promtail/promtail.yml).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   # ---------- Сбор метрик и алерт-правила ----------
   prometheus:
     image: prom/prometheus:v2.53.0
     restart: unless-stopped
+    logging: *logging
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -70,6 +82,7 @@ services:
   grafana:
     image: grafana/grafana:11.1.0
     restart: unless-stopped
+    logging: *logging
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       # Пароль обязателен: без него Grafana ушла бы в рестарт по кругу.
@@ -100,6 +113,7 @@ services:
   alertmanager:
     image: prom/alertmanager:v0.27.0
     restart: unless-stopped
+    logging: *logging
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
@@ -113,6 +127,7 @@ services:
   notifier:
     build: ./notifier
     restart: unless-stopped
+    logging: *logging
     environment:
       # Пустой токен — рабочее состояние: сообщения уходят в лог, процесс живёт.
       MONITOR_TELEGRAM_BOT_TOKEN: ${MONITOR_TELEGRAM_BOT_TOKEN:-}
@@ -153,6 +168,7 @@ services:
   node-exporter:
     image: prom/node-exporter:v1.7.0
     restart: unless-stopped
+    logging: *logging
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
@@ -170,6 +186,7 @@ services:
   docker-stats-exporter:
     build: ./docker-stats-exporter
     restart: unless-stopped
+    logging: *logging
     environment:
       # Пустое значение — «все контейнеры хоста»; на сервере оно не пустое.
       # Без фильтра чужие контейнеры попадали бы в алерты ContainerStopped и
@@ -186,6 +203,7 @@ services:
   loki:
     image: grafana/loki:2.9.8
     restart: unless-stopped
+    logging: *logging
     command:
       - -config.file=/etc/loki/loki.yml
     volumes:
@@ -211,6 +229,7 @@ services:
   promtail:
     image: grafana/promtail:2.9.8
     restart: unless-stopped
+    logging: *logging
     environment:
       # Подставляется в promtail.yml: собираем логи только этого проекта.
       # `-config.expand-env=true` в command обязателен — без него promtail
@@ -242,6 +261,7 @@ services:
   dozzle:
     image: amir20/dozzle:v8.5.3
     restart: unless-stopped
+    logging: *logging
     environment:
       # Аналитика выключена: мониторинг не должен стучаться наружу сам.
       DOZZLE_NO_ANALYTICS: "true"
