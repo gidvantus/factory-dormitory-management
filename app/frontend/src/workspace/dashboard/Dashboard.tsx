@@ -268,6 +268,7 @@ export function Dashboard({
               <section
                 className={`${styles.card} ${styles.reportsCard}`}
                 aria-labelledby="reports-status-title"
+                data-snow-cap="inset"
               >
                 <div className={styles.cardHead}>
                   <div>
