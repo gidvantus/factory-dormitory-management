@@ -73,7 +73,6 @@ PROD_CELLS = (40,) * 12
 LINK_ROWS = 16
 COUNT_LINKS = 12
 PLACE_LINKS = 2
-ARRIVAL_LINKS = LINK_ROWS - COUNT_LINKS - PLACE_LINKS
 PROD_HOSTELS = 2
 PLACE_METRICS = ("residents_m", "residents_total")
 
@@ -430,7 +429,11 @@ def _measure(
                 "widget_series",
             }
             if expect_link_stages and os.environ.get("PERF_LEGACY_CODE") != "1":
-                assert set(request_sql.stages_ms) >= {
+                # Критерий #320 — про событие, а не про сырой накопитель: в
+                # событие попадает не больше `STAGES_LIMIT` самых долгих этапов,
+                # поэтому проверяем то, что реально уйдёт в лог.
+                event_stages = sql_diagnostics.stages_breakdown(request_sql)
+                assert set(event_stages) >= {
                     "link_validate",
                     "link_arrivals",
                     "link_places",

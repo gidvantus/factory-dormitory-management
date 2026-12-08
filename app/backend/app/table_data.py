@@ -1,7 +1,7 @@
 """Общая структура таблиц; идентификаторы столбцов не зависят от их названий."""
 
 from collections.abc import Iterable
-from datetime import UTC, date
+from datetime import UTC, date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -660,20 +660,35 @@ def linked_place_values_bulk(
     Набор хостелов — ключ кэша `place_days`, поэтому строки с одинаковым
     фильтром делят чтение и агрегацию; метрики группы собираются одним проходом
     через `aggregate_place_metrics`, а не по проходу на строку отчёта (#320).
+
+    Ошибка чтения группы (легаси/частичные данные хостела: `ValidationError` —
+    это `ValueError`) деградирует только строки этой группы: их значения пусты,
+    а ошибка стоит на каждом дне периода. Соседняя группа со своим хостелом
+    считается как обычно.
     """
     from app.hostel_rows import aggregate_place_metrics
 
     all_hostels = read_cache.hostels(db, dormitory_id)
+    days = [start + timedelta(days=offset) for offset in range((end - start).days + 1)]
     groups: dict[int | None, list[int]] = {}
     for row_id, link in links.items():
         groups.setdefault(link.hostel_id, []).append(row_id)
     result: dict[int, tuple[dict[date, Decimal], dict[date, str], set[date]]] = {}
     for hostel_id, row_ids in groups.items():
-        hostels = (
-            all_hostels if hostel_id is None else [h for h in all_hostels if h.id == hostel_id]
-        )
-        entries = read_cache.place_days(db, hostels, start, end)
-        aggregated = aggregate_place_metrics(entries, {links[row_id].metric for row_id in row_ids})
+        try:
+            hostels = (
+                all_hostels if hostel_id is None else [h for h in all_hostels if h.id == hostel_id]
+            )
+            entries = read_cache.place_days(db, hostels, start, end)
+            aggregated = aggregate_place_metrics(
+                entries, {links[row_id].metric for row_id in row_ids}
+            )
+        except (HTTPException, ValueError) as exc:
+            detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            error = f"Проверьте связь: {detail}"
+            for row_id in row_ids:
+                result[row_id] = ({}, dict.fromkeys(days, error), set())
+            continue
         for row_id in row_ids:
             result[row_id] = aggregated[links[row_id].metric]
     return result
