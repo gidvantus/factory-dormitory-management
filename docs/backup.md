@@ -181,7 +181,7 @@ Job краснеет, дамп в S3 за эти сутки не появляе�
 
 ```bash
 # на сервере, в /srv/crm-dormitory
-docker compose --profile tls stop api bot
+docker compose --profile tls stop api
 DB="$(docker compose ps -q db)"
 DB_USER="$(docker exec "$DB" printenv POSTGRES_USER)"
 DB_NAME="$(docker exec "$DB" printenv POSTGRES_DB)"
@@ -192,7 +192,7 @@ docker exec "$DB" rm -f /tmp/restore.dump
 
 Дамп снят с `-Fc`, поэтому восстанавливается только `pg_restore`, а не `psql`.
 `--clean --if-exists` сносит существующие объекты перед восстановлением: база
-возвращается ровно к состоянию на момент дампа. Поднимать `api` и `bot` после
+возвращается ровно к состоянию на момент дампа. Поднимать `api` после
 восстановления — повторным деплоем из `main`, иначе `alembic upgrade head`
 вернёт схему, от которой вы только что откатились (docs/deploy.md).
 
