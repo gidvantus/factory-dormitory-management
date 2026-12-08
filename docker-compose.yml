@@ -1,4 +1,4 @@
-# Стенд CRM Dormitory: db + api + web + bot, плюс кабинет оператора —
+# Стенд CRM Dormitory: db + api + web, плюс кабинет оператора —
 # operator-api (operator/backend) и operator-web (operator/frontend).
 #
 # Исходники лежат в app/: app/backend — FastAPI, app/frontend — React + nginx;
@@ -162,18 +162,13 @@ services:
       start_period: 5s
     restart: unless-stopped
 
-  # Бот Telegram: тонкий воркер на том же образе, что и `api`, но со своей
-  # командой запуска. Своего Dockerfile у него нет, портов тоже: наружу бот не
-  # открыт — он сам ходит в Bot API и в CRM по внутренней сети compose.
-  # Миграции применяет `api`, поэтому бот только ждёт его старта.
-  bot:
-    build: ./app/backend
-    restart: unless-stopped
-    logging: *logging
-    env_file: *env-files
-    depends_on:
-      - api
-    command: ["python", "-m", "app.bot"]
+  # СЕРВИС `bot` УБРАН ИЗ СТЕКА. Воркер Telegram-уведомлений (`python -m app.bot`)
+  # держал 65 MiB на сервере с 2 ГБ RAM, ради чего не стоит постоянный процесс.
+  # Код бота, ручки `/api/telegram/*` и переменные TELEGRAM_* остались: чтобы
+  # вернуть уведомления, достаточно вернуть сюда блок сервиса и включить
+  # TELEGRAM_NOTIFICATIONS_ENABLED=true (docs/deploy.md). Пока сервиса нет,
+  # флаг обязан оставаться `false`: иначе строки копятся в очереди доставки и
+  # их никто не забирает.
 
   # ---------- Кабинет оператора: отдельное приложение operator/ -------------
   # Свой сервис входа и своя сессия (`operator_session`, секрет
