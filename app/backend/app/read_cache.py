@@ -58,7 +58,7 @@
 
 from dataclasses import dataclass, field
 from datetime import date
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
@@ -78,6 +78,7 @@ if TYPE_CHECKING:
     from app.models.dormitory import Dormitory
     from app.models.personnel import Employee, EmployeeEvent
     from app.schemas.report import ReportResponse
+    from app.schemas.table_column import ReportSourceLink
     from app.table_data import Record
 
 # Один ключ в `Session.info`: сброс целиком, а не по частям. Имя видно в тестах,
@@ -111,6 +112,8 @@ class _Cache:
         tuple[int, str, int, int | None, int | None],
         tuple[dict[object, dict[date, int]], dict[date, int]],
     ] = field(default_factory=dict)
+    arrivals: dict[tuple[int, date, date], dict[date, int]] = field(default_factory=dict)
+    links: dict[tuple[int, str], Any] = field(default_factory=dict)
     residence_events: dict[int, "list[EmployeeEvent]"] = field(default_factory=dict)
     all_table_columns: dict[int, dict[str, list[TableColumn]]] = field(default_factory=dict)
     dormitory_tabs: dict[int, list[CustomTab]] = field(default_factory=dict)
@@ -510,6 +513,40 @@ def residence_events(db: Session, dormitory_id: int) -> "list[EmployeeEvent]":
     return cache.residence_events[dormitory_id]
 
 
+def validated_link(
+    db: Session,
+    dormitory_id: int,
+    link: "ReportSourceLink",
+    compute: "Callable[[], ReportSourceLink]",
+) -> "ReportSourceLink":
+    """Проверенная связь — один раз на общежитие и правило за запрос.
+
+    Ключ — сериализованное правило: проверка зависит от столбцов, раздела и
+    хостела, а те уже кэшируются на запрос. Результат только читают.
+    """
+    key = (dormitory_id, link.model_dump_json())
+    cache = _cache(db)
+    if key not in cache.links:
+        cache.links[key] = compute()
+    return cast("ReportSourceLink", cache.links[key])
+
+
+def arrival_counts(db: Session, dormitory_id: int, start: date, end: date) -> dict[date, int]:
+    """Планы заездов по дням — один `SELECT` на общежитие и период за запрос.
+
+    Отчёт повторял один и тот же запрос на каждую строку «заездов», дашборд —
+    ещё и в блоках. Ключ — общежитие и период; ответ только читают, менять его
+    нельзя (`after_commit`/`after_rollback`/`before_flush` сбрасывают кэш).
+    """
+    key = (dormitory_id, start, end)
+    cache = _cache(db)
+    if key not in cache.arrivals:
+        from app.arrival_plans import report_arrivals
+
+        cache.arrivals[key] = report_arrivals(db, dormitory_id, start, end)
+    return cache.arrivals[key]
+
+
 def link_count_index(
     db: Session,
     dormitory_id: int,
@@ -543,14 +580,27 @@ def link_count_index(
 def hostels(db: Session, dormitory_id: int) -> list[Hostel]:
     """Хостелы общежития — один раз на запрос, в порядке базы.
 
-    Список общий и только для чтения: фильтровать его нужно в новый список, а
-    не `remove`/`sort` на месте.
+    При объявленном наборе общежитий хостелы всего набора читаются одним
+    `SELECT`: размещение в отчёте и блоке иначе давало по запросу на каждое
+    общежитие (#320). Список общий и только для чтения: фильтровать его нужно в
+    новый список, а не `remove`/`sort` на месте.
     """
     cache = _cache(db)
     if dormitory_id not in cache.dormitory_hostels:
-        cache.dormitory_hostels[dormitory_id] = list(
-            db.scalars(select(Hostel).where(Hostel.dormitory_id == dormitory_id))
-        )
+        scope = cache.dormitory_scope
+        if scope is not None and len(scope) > 1 and dormitory_id in scope:
+            missing = [item for item in scope if item not in cache.dormitory_hostels]
+            if missing:
+                for hostel in db.scalars(
+                    select(Hostel).where(Hostel.dormitory_id.in_(missing)).order_by(Hostel.id)
+                ):
+                    cache.dormitory_hostels.setdefault(hostel.dormitory_id, []).append(hostel)
+                for item in missing:
+                    cache.dormitory_hostels.setdefault(item, [])
+        else:
+            cache.dormitory_hostels[dormitory_id] = list(
+                db.scalars(select(Hostel).where(Hostel.dormitory_id == dormitory_id))
+            )
     return cache.dormitory_hostels[dormitory_id]
 
 

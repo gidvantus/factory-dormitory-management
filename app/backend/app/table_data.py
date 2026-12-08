@@ -1,7 +1,7 @@
 """Общая структура таблиц; идентификаторы столбцов не зависят от их названий."""
 
 from collections.abc import Iterable
-from datetime import UTC, date
+from datetime import UTC, date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -515,14 +515,30 @@ def validate_resident_gender(
 
 
 def validate_link(db: Session, dormitory_id: int, link: ReportSourceLink) -> ReportSourceLink:
+    """Проверить связь — один раз на общежитие и правило за запрос.
+
+    Отчёт с несколькими строками размещения проверял одну и ту же связь
+    повторно; на каждую проверку приходился `db.get(Hostel)`. Кэш на запрос
+    убирает повторы, `after_commit`/`after_rollback`/`before_flush` его
+    сбрасывают (#320).
+    """
+    return read_cache.validated_link(
+        db,
+        dormitory_id,
+        link,
+        lambda: _validate_link(db, dormitory_id, link),
+    )
+
+
+def _validate_link(db: Session, dormitory_id: int, link: ReportSourceLink) -> ReportSourceLink:
     if isinstance(link, ArrivalPlanReportLink):
         return link
     if isinstance(link, PlaceReportLink):
         require_section(db, dormitory_id, "places")
-        if link.hostel_id is not None:
-            hostel = db.get(Hostel, link.hostel_id)
-            if hostel is None or hostel.dormitory_id != dormitory_id:
-                raise HTTPException(404, "Хостел не найден")
+        if link.hostel_id is not None and not any(
+            hostel.id == link.hostel_id for hostel in read_cache.hostels(db, dormitory_id)
+        ):
+            raise HTTPException(404, "Хостел не найден")
         return link
     if link.table_key.startswith("custom_"):
         read_cache.custom_tab(db, dormitory_id, int(link.table_key.removeprefix("custom_")))
@@ -603,7 +619,22 @@ def linked_counts(
 ) -> dict[date, int]:
     validated = validate_link(db, dormitory_id, link)
     assert isinstance(validated, ReportLink)
-    link = validated
+    return linked_counts_validated(
+        db, dormitory_id, validated, records, start, end, hostel_id=hostel_id
+    )
+
+
+def linked_counts_validated(
+    db: Session,
+    dormitory_id: int,
+    link: ReportLink,
+    records: list[Record],
+    start: date,
+    end: date,
+    *,
+    hostel_id: int | None = None,
+) -> dict[date, int]:
+    """`linked_counts` для уже проверенной связи — без повторного `validate_link`."""
     column = read_cache.column(db, dormitory_id, link.table_key, link.column_id)
     date_column = (
         read_cache.column(db, dormitory_id, link.table_key, link.date_column_id)
@@ -617,16 +648,50 @@ def linked_counts(
     return {day: count for day, count in source.items() if start <= day <= end}
 
 
-def linked_place_values(
-    db: Session, dormitory_id: int, link: PlaceReportLink, start: date, end: date
-) -> tuple[dict[date, Decimal], dict[date, str], set[date]]:
-    from app.hostel_rows import aggregate_place_metric
+def linked_place_values_bulk(
+    db: Session,
+    dormitory_id: int,
+    links: dict[int, PlaceReportLink],
+    start: date,
+    end: date,
+) -> dict[int, tuple[dict[date, Decimal], dict[date, str], set[date]]]:
+    """Строки размещения отчёта — `place_days` на набор хостелов и метрики одним проходом.
 
-    validate_link(db, dormitory_id, link)
-    hostels = read_cache.hostels(db, dormitory_id)
-    if link.hostel_id is not None:
-        hostels = [hostel for hostel in hostels if hostel.id == link.hostel_id]
-    return aggregate_place_metric(read_cache.place_days(db, hostels, start, end), link.metric)
+    Набор хостелов — ключ кэша `place_days`, поэтому строки с одинаковым
+    фильтром делят чтение и агрегацию; метрики группы собираются одним проходом
+    через `aggregate_place_metrics`, а не по проходу на строку отчёта (#320).
+
+    Ошибка чтения группы (легаси/частичные данные хостела: `ValidationError` —
+    это `ValueError`) деградирует только строки этой группы: их значения пусты,
+    а ошибка стоит на каждом дне периода. Соседняя группа со своим хостелом
+    считается как обычно.
+    """
+    from app.hostel_rows import aggregate_place_metrics
+
+    all_hostels = read_cache.hostels(db, dormitory_id)
+    days = [start + timedelta(days=offset) for offset in range((end - start).days + 1)]
+    groups: dict[int | None, list[int]] = {}
+    for row_id, link in links.items():
+        groups.setdefault(link.hostel_id, []).append(row_id)
+    result: dict[int, tuple[dict[date, Decimal], dict[date, str], set[date]]] = {}
+    for hostel_id, row_ids in groups.items():
+        try:
+            hostels = (
+                all_hostels if hostel_id is None else [h for h in all_hostels if h.id == hostel_id]
+            )
+            entries = read_cache.place_days(db, hostels, start, end)
+            aggregated = aggregate_place_metrics(
+                entries, {links[row_id].metric for row_id in row_ids}
+            )
+        except (HTTPException, ValueError) as exc:
+            detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            error = f"Проверьте связь: {detail}"
+            for row_id in row_ids:
+                result[row_id] = ({}, dict.fromkeys(days, error), set())
+            continue
+        for row_id in row_ids:
+            result[row_id] = aggregated[links[row_id].metric]
+    return result
 
 
 def _column_dependencies(

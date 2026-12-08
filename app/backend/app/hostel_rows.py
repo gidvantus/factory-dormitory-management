@@ -16,7 +16,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import hostel_occupancy, read_cache
-from app.arrival_plans import report_arrivals
 from app.hostel_occupancy import occupancy_by_day
 from app.hostel_resident_fields import field_key, filtered_occupancy, fingerprint
 from app.hostel_stays import StayData, validate_stay_sources
@@ -150,23 +149,44 @@ class PlaceDay:
     percent_rows: frozenset[str] = frozenset()
 
 
+def aggregate_place_metrics(
+    entries: dict[tuple[int, date], PlaceDay],
+    metrics: Iterable[str],
+    *,
+    require_value: bool = False,
+) -> dict[str, tuple[dict[date, Decimal], dict[date, str], set[date]]]:
+    """Собрать сразу несколько показателей размещения одним проходом по дням.
+
+    Отчёт с несколькими строками размещения обходил `place_days` на каждую
+    строку. Здесь один проход собирает все запрошенные метрики; правила те же,
+    что у `aggregate_place_metric` (#320).
+    """
+    requested = list(dict.fromkeys(metrics))
+    values: dict[str, dict[date, Decimal]] = {metric: {} for metric in requested}
+    errors: dict[str, dict[date, str]] = {metric: {} for metric in requested}
+    percent_days: dict[str, set[date]] = {metric: set() for metric in requested}
+    numeric_days: dict[str, set[date]] = {metric: set() for metric in requested}
+    for (_, day), entry in entries.items():
+        for metric in requested:
+            if metric in entry.values:
+                metric_values = values[metric]
+                metric_values[day] = metric_values.get(day, Decimal(0)) + entry.values[metric]
+                formats = percent_days if metric in entry.percent_rows else numeric_days
+                formats[metric].add(day)
+            if metric in entry.errors:
+                errors[metric][day] = entry.errors[metric]
+            elif require_value and metric not in entry.values:
+                errors[metric][day] = "Нет показателя «Размещение персонала»"
+    return {
+        metric: (values[metric], errors[metric], percent_days[metric] - numeric_days[metric])
+        for metric in requested
+    }
+
+
 def aggregate_place_metric(
     entries: dict[tuple[int, date], PlaceDay], metric: str, *, require_value: bool = False
 ) -> tuple[dict[date, Decimal], dict[date, str], set[date]]:
-    values: dict[date, Decimal] = {}
-    errors: dict[date, str] = {}
-    percent_days: set[date] = set()
-    numeric_days: set[date] = set()
-    for (_, day), entry in entries.items():
-        if metric in entry.values:
-            values[day] = values.get(day, Decimal(0)) + entry.values[metric]
-            formats = percent_days if metric in entry.percent_rows else numeric_days
-            formats.add(day)
-        if metric in entry.errors:
-            errors[day] = entry.errors[metric]
-        elif require_value and metric not in entry.values:
-            errors[day] = "Нет показателя «Размещение персонала»"
-    return values, errors, percent_days - numeric_days
+    return aggregate_place_metrics(entries, (metric,), require_value=require_value)[metric]
 
 
 @lru_cache(maxsize=512)
@@ -284,7 +304,7 @@ def read_place_days(
                         errors[date.fromisoformat(day)] = "В строке отчёта должно быть число"
                 return values, errors, None, row.display_percent
             counts = (
-                report_arrivals(db, dormitory_id, start, end)
+                read_cache.arrival_counts(db, dormitory_id, start, end)
                 if isinstance(link, ArrivalPlanReportLink)
                 else linked_counts(
                     db,

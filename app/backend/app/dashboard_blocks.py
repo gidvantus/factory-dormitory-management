@@ -9,7 +9,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import read_cache
-from app.arrival_plans import report_arrivals
 from app.dashboard_summary import calculate_summary, validate_summary
 from app.hostel_rows import aggregate_place_metric
 from app.models.custom_tab import CustomTab
@@ -453,7 +452,7 @@ def calculate_chart(
                 with stage("widget_report"):
                     values = {
                         day: Decimal(count)
-                        for day, count in report_arrivals(db, dorm.id, start, end).items()
+                        for day, count in read_cache.arrival_counts(db, dorm.id, start, end).items()
                     }
             else:
                 with stage("widget_table"):
@@ -598,7 +597,9 @@ def calculate_widget(
                     value, display_percent = place_value(db, source, days)
             elif isinstance(source, ArrivalPlanWidgetSource):
                 with stage("widget_report"):
-                    value = Decimal(sum(report_arrivals(db, dorm.id, days[0], days[-1]).values()))
+                    value = Decimal(
+                        sum(read_cache.arrival_counts(db, dorm.id, days[0], days[-1]).values())
+                    )
             else:
                 with stage("widget_table"):
                     values = table_values(db, config, source, start, end)
