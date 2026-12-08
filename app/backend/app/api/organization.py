@@ -20,11 +20,11 @@
 """
 
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
-from sqlalchemy import func, select, update
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -42,6 +42,7 @@ from app.schemas.organization import (
     OrganizationLookupDetails,
     OrganizationLookupResponse,
     OrganizationMemberResponse,
+    OrganizationPresenceResponse,
     OrganizationResponse,
     UpdateOrganizationRequest,
     normalize_inn,
@@ -90,6 +91,10 @@ EDIT_ROLES = frozenset({"owner", "admin"})
 # Роль владельца: она не считается сотрудником в пределе мест.
 OWNER_ROLE = "owner"
 
+PRESENCE_PATH = "/presence"
+PRESENCE_TTL = timedelta(seconds=120)
+PRESENCE_WRITE_INTERVAL = timedelta(seconds=40)
+
 # Описание заголовка отказа по местам для опубликованной схемы.
 MEMBER_LIMIT_HEADER_DESCRIPTION = (
     f"Отказ по пределу мест: тариф или пробный период (значение: {MEMBER_LIMIT_HEADER_VALUE})"
@@ -101,6 +106,10 @@ NOT_FOUND_RESPONSES: dict[int | str, dict[str, object]] = {
         "description": ORGANIZATION_NOT_FOUND_DETAIL,
     },
 }
+
+
+def is_presence_heartbeat(path: str, method: str) -> bool:
+    return method == "POST" and path.rstrip("/") == f"/api{router.prefix}{PRESENCE_PATH}"
 
 
 def create_organization_for_user(db: Session, user: User) -> Organization:
@@ -491,6 +500,67 @@ def read_members(membership: Membership, db: DbSession) -> list[OrganizationMemb
         .order_by(OrganizationMember.id)
     ).all()
     return [_member_response(member, user) for member, user in rows]
+
+
+@router.post(
+    PRESENCE_PATH,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Обновить статус присутствия текущего участника",
+    responses=NOT_FOUND_RESPONSES,
+)
+def mark_presence(request: Request, membership: Membership, db: DbSession) -> None:
+    if getattr(request.state, "impersonated_session", False):
+        return
+    now = datetime.now(UTC)
+    active_user = (
+        select(User.id)
+        .where(
+            User.id == membership.user_id,
+            User.active_organization_id == membership.organization_id,
+            User.is_active.is_(True),
+        )
+        .exists()
+    )
+    updated = db.scalar(
+        update(OrganizationMember)
+        .where(
+            OrganizationMember.id == membership.id,
+            active_user,
+            or_(
+                OrganizationMember.last_seen_at.is_(None),
+                OrganizationMember.last_seen_at <= now - PRESENCE_WRITE_INTERVAL,
+            ),
+        )
+        .values(last_seen_at=now)
+        .returning(OrganizationMember.id)
+        .execution_options(synchronize_session=False)
+    )
+    if updated is not None:
+        db.commit()
+
+
+@router.get(
+    "/members/presence",
+    response_model=OrganizationPresenceResponse,
+    summary="Участники организации онлайн",
+    responses=NOT_FOUND_RESPONSES,
+)
+def read_presence(
+    response: Response, membership: Membership, db: DbSession
+) -> OrganizationPresenceResponse:
+    online = db.scalars(
+        select(OrganizationMember.id)
+        .join(User, User.id == OrganizationMember.user_id)
+        .where(
+            OrganizationMember.organization_id == membership.organization_id,
+            User.active_organization_id == membership.organization_id,
+            User.is_active.is_(True),
+            OrganizationMember.last_seen_at > datetime.now(UTC) - PRESENCE_TTL,
+        )
+        .order_by(OrganizationMember.id)
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return OrganizationPresenceResponse(online_member_ids=list(online))
 
 
 @router.post(

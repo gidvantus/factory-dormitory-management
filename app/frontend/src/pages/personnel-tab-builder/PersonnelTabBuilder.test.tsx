@@ -161,7 +161,7 @@ describe('Конструктор подвкладок персонала', () =>
       within(screen.getByRole('table', { name: 'Выдача пропусков' })).getByText('Выдан'),
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Изменить запись 1' }));
-    await user.selectOptions(screen.getByLabelText('Пропуск'), 'Ожидаем');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Пропуск' }), 'Ожидаем');
     await user.click(screen.getByRole('button', { name: 'Сохранить запись' }));
     expect(
       within(screen.getByRole('table', { name: 'Выдача пропусков' })).getByText('Ожидаем'),

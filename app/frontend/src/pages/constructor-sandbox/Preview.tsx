@@ -326,7 +326,6 @@ export function LivePreview({
         table_format: string;
         period_mode: string;
         add_row: boolean;
-        delete_empty_row?: boolean;
         clear_list: boolean;
         row_actions: boolean;
         show_dates: boolean;
@@ -386,7 +385,6 @@ export function LivePreview({
               После создания вкладки можно создать её таблицу. Кнопки:{' '}
               {[
                 draft.options.add_row && 'Добавить строку',
-                draft.options.delete_empty_row && 'Удалить пустую строку',
                 draft.options.clear_list && 'Очистить список',
                 draft.options.row_actions && 'Удалить строку',
               ]

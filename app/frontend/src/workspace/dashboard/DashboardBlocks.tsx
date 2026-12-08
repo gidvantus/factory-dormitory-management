@@ -265,6 +265,7 @@ export function DashboardBlocks({
                 <section
                   className={`${styles.card} ${styles.widgetCard}`}
                   aria-labelledby={'widget-title-' + block.id}
+                  data-snow-cap="inset"
                 >
                   <div className={styles.cardHead}>
                     <div>
@@ -293,9 +294,14 @@ export function DashboardBlocks({
                   ) : (
                     <>
                       {block.config.display === 'summary' ? (
-                        <SummaryReport result={result} config={block.config} />
+                        <SummaryReport result={result} config={block.config} widgetId={block.id} />
                       ) : block.config.display === 'chart' ? (
-                        <WidgetChart result={result} range={range} name={block.config.name} />
+                        <WidgetChart
+                          result={result}
+                          range={range}
+                          name={block.config.name}
+                          widgetId={block.id}
+                        />
                       ) : block.config.display === 'number' ? (
                         <p className={styles.widgetNumber}>
                           {formatCount(result.value, result.display_percent)}

@@ -26,10 +26,7 @@ def test_live_tab_follows_status_date_and_extra_fields_without_copying(
     user = sign_in(client, db_session)
     dorm = create_dormitory(client)
     other = create_dormitory(client, name="Другой дом")
-    tab = create(
-        client, dorm, data_source="arrival_plan", period_mode="month", delete_empty_row=True
-    )
-    assert tab["options"]["delete_empty_row"] is False
+    tab = create(client, dorm, data_source="arrival_plan", period_mode="month")
     mapping = tab["options"]["arrival_columns"]
     base = f"/api/dormitories/{dorm}/tabs/{tab['id']}"
     query = "?from=2026-11-01&to=2026-11-30"

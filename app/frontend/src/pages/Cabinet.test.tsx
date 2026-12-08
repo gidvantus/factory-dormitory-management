@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionProvider } from '../auth/SessionProvider';
+import type { UserProfile } from '../api/client';
 import { mockFetch } from '../test/mockFetch';
 import type { MockResponse } from '../test/mockFetch';
 import { Notifications } from '../workspace/Notifications';
@@ -36,6 +37,7 @@ const NO_TRIAL = {
 function shellRoutes(url: string): MockResponse | undefined {
   if (url.endsWith('/api/trial')) return { status: 200, body: NO_TRIAL };
   if (url.endsWith('/api/tariffs/current')) return { status: 200, body: NO_TARIFF };
+  if (url.endsWith('/api/organization/presence')) return { status: 204 };
   return undefined;
 }
 
@@ -43,7 +45,7 @@ function shellRoutes(url: string): MockResponse | undefined {
  * Оболочка кабинета монтируется без `RequireAuth`: неактивного туда штатно
  * не пускают, а плашка — страховка на случай смены состояния сессии.
  */
-function renderCabinet(profile: typeof INACTIVE): ReturnType<typeof render> {
+function renderCabinet(profile: UserProfile): ReturnType<typeof render> {
   mockFetch(
     (url) =>
       shellRoutes(url) ??
@@ -85,6 +87,29 @@ describe('плашка активации в кабинете', () => {
     expect(await screen.findByTestId('cabinet-page')).toBeInTheDocument();
     expect(screen.queryByTestId('activation-banner')).not.toBeInTheDocument();
   });
+});
+
+it('передаёт статус сотрудника только из видимой вкладки кабинета', async () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  try {
+    const page = renderCabinet({ ...INACTIVE, is_active: true, role: 'manager' });
+    const calls = () =>
+      vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/organization/presence');
+    expect(await screen.findByText(INACTIVE.email)).toBeInTheDocument();
+    expect(calls()).toHaveLength(0);
+
+    visibility.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(calls()).toHaveLength(1));
+    expect(calls()[0][1]).toMatchObject({ method: 'POST', credentials: 'include' });
+    fireEvent(document, new Event('visibilitychange'));
+    expect(calls()).toHaveLength(1);
+
+    page.unmount();
+    expect(calls()[0][1]?.signal?.aborted).toBe(true);
+  } finally {
+    visibility.mockRestore();
+  }
 });
 
 describe('пункты меню учётной записи', () => {

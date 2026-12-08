@@ -4,10 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { InflowRow } from '../../api/client';
 import type { IdentityChoice } from '../../api/personnel';
-import { mockTableFetch as mockFetch } from '../../test/tableColumns';
+import { mockTableFetch as mockFetch, simpleRowDeletion } from '../../test/tableColumns';
 import { InflowTable } from './InflowTable';
 import { SettingsContext } from './settingsContext';
-import { TableLayoutContext } from './tableLayoutContext';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -22,57 +21,6 @@ const blank: InflowRow = {
 };
 
 describe('Приток', () => {
-  it('удаляет только пустую строку отдельной кнопкой и сохраняет обычные действия', async () => {
-    const user = userEvent.setup();
-    let rows = [
-      blank,
-      { ...blank, id: 6, full_name: 'Иванов Иван' },
-      { ...blank, id: 7, custom_values: { '99': false } },
-      { ...blank, id: 8, shift_count: 0 },
-      { ...blank, id: 9, employee_id: 'linked-card' },
-      { ...blank, id: 10, processed_as: 'residents' as const },
-    ];
-    const removed = vi.fn();
-    mockFetch((url, init) => {
-      if (url.includes('/api/dormitories/7/inflow?') && !init?.method)
-        return { status: 200, body: { rows, total: rows.length, page: 1 } };
-      if (url.endsWith('/tables/inflow/rows/5/empty') && init?.method === 'DELETE') {
-        removed();
-        rows = rows.filter(({ id }) => id !== 5);
-        return { status: 204 };
-      }
-      return { status: 404, body: {} };
-    });
-    render(
-      <SettingsContext.Provider value={{ open: vi.fn(), revision: 0, readOnly: false }}>
-        <TableLayoutContext.Provider
-          value={{
-            exchange: null,
-            period: null,
-            readOnly: false,
-            deleteEmptyRowEnabled: true,
-          }}
-        >
-          <InflowTable dormitoryId="7" range={{ from: '2026-10-01', to: '2026-10-31' }} />
-        </TableLayoutContext.Provider>
-      </SettingsContext.Provider>,
-    );
-
-    await screen.findByRole('button', { name: 'Удалить пустую строку 5' });
-    expect(screen.getAllByRole('button', { name: /Удалить пустую строку/ })).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Действия, строка 5' })).toBeVisible();
-    const notes = screen.getByLabelText('Примечание, строка 5');
-    fireEvent.change(notes, { target: { value: 'Черновик' } });
-    expect(
-      screen.queryByRole('button', { name: 'Удалить пустую строку 5' }),
-    ).not.toBeInTheDocument();
-    fireEvent.change(notes, { target: { value: '' } });
-    await user.click(screen.getByRole('button', { name: 'Удалить пустую строку 5' }));
-    await waitFor(() => expect(screen.queryByTestId('inflow-row-5')).not.toBeInTheDocument());
-    expect(removed).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('inflow-row-6')).toBeInTheDocument();
-  });
-
   it('показывает отмену заселения и последующее удаление в обычном меню действий', async () => {
     let row: InflowRow | null = {
       ...blank,
@@ -101,7 +49,9 @@ describe('Приток', () => {
         row = { ...blank, full_name: 'Иванов Иван', processed_as: null };
         return { status: 200, body: row };
       }
-      if (url.endsWith('/inflow/5') && init?.method === 'DELETE') {
+      if (url.endsWith('/tables/inflow/rows/5/deletion/preview'))
+        return { status: 200, body: simpleRowDeletion('inflow') };
+      if (url.endsWith('/tables/inflow/rows/5/deletion') && init?.method === 'POST') {
         row = null;
         return { status: 204 };
       }
@@ -137,9 +87,9 @@ describe('Приток', () => {
     expect(within(pending).getByRole('cell', { name: 'Ожидает' })).toBeInTheDocument();
     await user.click(pendingActions);
     const pendingMenu = await screen.findByRole('group', { name: 'Действия, строка 5' });
-    await user.click(within(pendingMenu).getByRole('button', { name: 'Удалить' }));
+    await user.click(within(pendingMenu).getByRole('button', { name: 'Удалить строку' }));
     const remove = await screen.findByRole('dialog', { name: 'Удалить строку притока?' });
-    await user.click(within(remove).getByRole('button', { name: 'Удалить строку' }));
+    await user.click(await within(remove).findByRole('button', { name: 'Удалить строку' }));
     await waitFor(() => expect(screen.queryByTestId('inflow-row-5')).not.toBeInTheDocument());
   });
 
@@ -190,7 +140,9 @@ describe('Приток', () => {
         row = { ...row!, ...(JSON.parse(String(init.body)) as Partial<InflowRow>) };
         return { status: 200, body: row };
       }
-      if (url.endsWith('/api/dormitories/7/inflow/5') && init?.method === 'DELETE') {
+      if (url.endsWith('/tables/inflow/rows/5/deletion/preview'))
+        return { status: 200, body: simpleRowDeletion('inflow') };
+      if (url.endsWith('/tables/inflow/rows/5/deletion') && init?.method === 'POST') {
         row = null;
         return { status: 204, body: undefined };
       }
@@ -230,13 +182,13 @@ describe('Приток', () => {
     await user.tab();
     await waitFor(() => expect((row as InflowRow | null)?.shift_count).toBe(10));
     expect((row as InflowRow | null)?.full_name).toBe('Иванов Иван Петрович');
-    await user.click(within(tableRow).getByRole('button', { name: 'Удалить' }));
+    await user.click(within(tableRow).getByRole('button', { name: 'Удалить строку' }));
     const dialog = screen.getByRole('dialog', { name: 'Удалить строку притока?' });
     await user.click(within(dialog).getByRole('button', { name: 'Отмена' }));
     expect(screen.getByTestId('inflow-row-5')).toBeInTheDocument();
-    await user.click(within(tableRow).getByRole('button', { name: 'Удалить' }));
+    await user.click(within(tableRow).getByRole('button', { name: 'Удалить строку' }));
     await user.click(
-      within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить строку' }),
+      await within(screen.getByRole('dialog')).findByRole('button', { name: 'Удалить строку' }),
     );
     await waitFor(() => expect(screen.queryByTestId('inflow-row-5')).not.toBeInTheDocument());
     expect(

@@ -1,24 +1,26 @@
-"""Общее оформление таблиц и личный масштаб."""
+"""Общее оформление таблиц и личные настройки отображения."""
 
 from datetime import date
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
-from app.api.organization import Membership
+from app.api.organization import NOT_FOUND_RESPONSES, Membership
 from app.custom_tab_options import options_for
 from app.db import get_db
 from app.dormitory_arrivals import arrival_rows
 from app.models.custom_tab import CustomTabEntry
-from app.models.organization import Organization
+from app.models.organization import Organization, OrganizationMember
 from app.models.payment import PaymentEntry
 from app.models.report import ReportRow
 from app.models.table_view import TableView
 from app.models.user import User
+from app.schemas.user import ErrorResponse
+from app.security import ACTIVE_USER_RESPONSES
 from app.table_data import (
     DEFAULT_COLUMNS,
     TABLE_MODELS,
@@ -28,10 +30,19 @@ from app.table_data import (
 )
 from app.table_views import TableColor
 
-# Роутер закрыт `SubscribedUser`, поэтому 403 объявляется один раз для всех маршрутов.
+# Общее оформление и масштаб рабочих таблиц требуют `SubscribedUser`.
 router = APIRouter(tags=["table-views"], responses={**SUBSCRIBED_USER_RESPONSES})
 DbSession = Annotated[Session, Depends(get_db)]
 ViewKey = Annotated[str, Path(min_length=1, max_length=120, pattern=r"^[\w.-]+$")]
+WidthTableKey = Annotated[
+    str, Query(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9_-]+(?:[./:][A-Za-z0-9_-]+)*$")
+]
+ColumnWidth = Annotated[float, Field(strict=True, ge=40, le=1200, allow_inf_nan=False)]
+COLUMN_WIDTH_RESPONSES = {
+    **ACTIVE_USER_RESPONSES,
+    **NOT_FOUND_RESPONSES,
+    status.HTTP_401_UNAUTHORIZED: {"model": ErrorResponse, "description": "Требуется авторизация"},
+}
 
 
 class ViewState(BaseModel):
@@ -117,6 +128,71 @@ def move_table_row(
 class TableZoom(BaseModel):
     model_config = ConfigDict(extra="forbid")
     percent: int = Field(default=100, ge=50, le=200)
+
+
+class ColumnWidthPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    column_key: str = Field(
+        min_length=1, max_length=160, pattern=r"^[A-Za-z0-9_$-]+(?:[.:][A-Za-z0-9_$-]+)*$"
+    )
+    width: ColumnWidth | None
+
+    @field_validator("column_key")
+    @classmethod
+    def safe_key(cls, key: str) -> str:
+        if key in {"__proto__", "constructor", "prototype"}:
+            raise ValueError("Некорректный ключ столбца")
+        return key
+
+
+class TableColumnWidths(BaseModel):
+    widths: dict[str, ColumnWidth] = Field(default_factory=dict)
+
+
+def widths_view_key(membership: OrganizationMember, table_key: str) -> tuple[int, str, str]:
+    return membership.organization_id, f"column-widths:user-{membership.user_id}", table_key
+
+
+@router.get(
+    "/table-column-widths", summary="Личная ширина столбцов", responses=COLUMN_WIDTH_RESPONSES
+)
+def read_column_widths(
+    table_key: WidthTableKey, response: Response, membership: Membership, db: DbSession
+) -> TableColumnWidths:
+    view = db.get(TableView, widths_view_key(membership, table_key))
+    response.headers["Cache-Control"] = "private, no-store"
+    return TableColumnWidths.model_validate(view.state) if view else TableColumnWidths()
+
+
+@router.patch(
+    "/table-column-widths",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Изменить ширину столбца",
+    responses=COLUMN_WIDTH_RESPONSES,
+)
+def save_column_width(
+    table_key: WidthTableKey, payload: ColumnWidthPatch, membership: Membership, db: DbSession
+) -> None:
+    # Как у масштаба, блокируем пользователя до чтения настройки, даже когда её ещё нет.
+    db.scalar(select(User.id).where(User.id == membership.user_id).with_for_update())
+    identifier = widths_view_key(membership, table_key)
+    view = db.get(TableView, identifier, populate_existing=True)
+    settings = TableColumnWidths.model_validate(view.state) if view else TableColumnWidths()
+    if settings.widths.get(payload.column_key) == payload.width:
+        return
+    if payload.width is None:
+        del settings.widths[payload.column_key]
+    else:
+        settings.widths[payload.column_key] = payload.width
+    if view is None:
+        organization_id, scope, key = identifier
+        view = TableView(organization_id=organization_id, scope=scope, table_key=key)
+        db.add(view)
+    if settings.widths:
+        view.state = settings.model_dump()
+    else:
+        db.delete(view)
+    db.commit()
 
 
 def personal_view_key(

@@ -98,7 +98,7 @@ function open(query = '?tab=real-work') {
 async function editHours(value: string): Promise<void> {
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Изменить запись 1' }));
-  fireEvent.change(screen.getByLabelText('Часы'), { target: { value } });
+  fireEvent.change(screen.getByLabelText('Часы', { selector: 'input' }), { target: { value } });
   await user.click(screen.getByRole('button', { name: 'Сохранить запись' }));
 }
 const amount = () =>

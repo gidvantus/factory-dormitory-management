@@ -71,6 +71,5 @@ class DormitoryResponse(BaseModel):
     exchange_options: dict[str, dict[str, bool]] = Field(default_factory=dict)
     standard_clear_list: dict[str, bool] = Field(default_factory=dict)
     standard_add_row: dict[str, bool] = Field(default_factory=dict)
-    standard_delete_empty_row: dict[str, bool] = Field(default_factory=dict)
     period_filters: dict[str, PeriodFilterView] = Field(default_factory=dict)
     created_at: datetime

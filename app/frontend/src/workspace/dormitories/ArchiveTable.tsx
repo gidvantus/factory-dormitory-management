@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { ArchiveRow } from '../../api/client';
-import { Modal } from '../../components/Modal';
+import { RowDeletionDialog } from './RowDeletionDialog';
 import { formatDate } from '../dashboard/dates';
 import type { DateRange } from '../dashboard/dates';
 import { DormitoryTableFrame } from './DormitoryTableFrame';
@@ -29,7 +29,7 @@ function ArchiveContent({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [deleting, setDeleting] = useState<ArchiveRow | null>(null);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const [hasLoaded, setHasLoaded] = useState(false);
   const pager = useDormitoryPages(
     dormitoryId,
@@ -80,21 +80,11 @@ function ArchiveContent({
       setBusy(false);
     }
   }
-  async function remove(): Promise<void> {
-    if (!deleting) return;
-    setBusy(true);
-    setError('');
-    try {
-      await api.deleteArchiveRow(dormitoryId, deleting.id);
-      setRows(rows.filter((row) => row.id !== deleting.id));
-      if (pager.info.total > 100) setAttempt((n) => n + 1);
-      else setInfo({ page: 1, total: Math.max(0, pager.info.total - 1) });
-      setDeleting(null);
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Не удалось удалить запись.');
-    } finally {
-      setBusy(false);
-    }
+  function remove(id: number): void {
+    setRows((current) => current.filter((row) => row.id !== id));
+    if (pager.info.total > 100) setAttempt((value) => value + 1);
+    else setInfo({ page: 1, total: Math.max(0, pager.info.total - 1) });
+    setDeleting(null);
   }
   return (
     <DormitoryTableFrame
@@ -129,14 +119,7 @@ function ArchiveContent({
       )}
       {hasLoaded && (
         <div className={styles.tableScroll}>
-          <ConfiguredTable
-            className={styles.table}
-            {...pager.tableProps}
-            onEmptyRowDeleted={(id) => {
-              setRows((current) => current.filter((item) => item.id !== id));
-              setAttempt((value) => value + 1);
-            }}
-          >
+          <ConfiguredTable className={styles.table} {...pager.tableProps}>
             <thead>
               <tr>
                 <ConfiguredHeaders />
@@ -161,9 +144,9 @@ function ArchiveContent({
                         className="btn btn--ghost btn--compact"
                         aria-busy={busy}
                         disabled={busy}
-                        onClick={() => setDeleting(row)}
+                        onClick={() => setDeleting(row.id)}
                       >
-                        Удалить
+                        Удалить строку
                       </button>
                     </td>
                   </PersonnelTableCells>
@@ -176,35 +159,16 @@ function ArchiveContent({
           )}
         </div>
       )}
-      {deleting && (
-        <Modal
+      {deleting !== null && (
+        <RowDeletionDialog
+          dormitoryId={dormitoryId}
+          table="archive"
+          rowId={deleting}
           title="Удалить запись архива?"
           testId="delete-archive-modal"
           onClose={() => setDeleting(null)}
-          closeDisabled={busy}
-        >
-          <p>Запись будет удалена вместе со значениями всех её столбцов.</p>
-          {error && <p role="alert">{error}</p>}
-          <div className="dialog-actions">
-            <button
-              type="button"
-              className="btn btn--ghost btn--compact"
-              disabled={busy}
-              onClick={() => setDeleting(null)}
-            >
-              Отмена
-            </button>
-            <button
-              type="button"
-              className="btn btn--danger btn--compact"
-              aria-busy={busy}
-              disabled={busy}
-              onClick={() => void remove()}
-            >
-              Удалить строку
-            </button>
-          </div>
-        </Modal>
+          onDeleted={remove}
+        />
       )}
     </DormitoryTableFrame>
   );

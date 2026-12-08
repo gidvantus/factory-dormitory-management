@@ -274,6 +274,7 @@ def get_current_user(
     if found is None:
         raise unauthorized()
     user, impersonated = found
+    request.state.impersonated_session = impersonated
 
     # Аутентификация — единственное место, где пользователь становится известен,
     # поэтому актор для журнала действий дописывается здесь. Запись идёт в общий

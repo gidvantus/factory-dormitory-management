@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import type { Employee, PersonnelData } from '../../api/personnel';
 import resident from '../../assets/avatar-rezident.svg';
 import { dateLabel, dayDiff, dormName, personName, value } from './helpers';
-import { employeeFieldValues, RESIDENCE_COLUMN } from './employeeListFilters';
+import { employeeFieldCell, RESIDENCE_COLUMN } from './employeeListFilters';
 import type { EmployeeListField, ListCriteria } from './employeeListFilters';
 import f from './PersonnelFocus.module.css';
 
@@ -129,17 +129,20 @@ export function PersonnelEmployeeFocus({
                       </span>
                     </button>
                   </td>
-                  {displayedColumns.map((field) => (
-                    <td key={field.id} data-label={field.label}>
-                      {field.id === 'residence' ? (
-                        <EmployeeResidence person={person} data={data} />
-                      ) : field.id === 'phone' ? (
-                        person.phone?.trim() || '—'
-                      ) : (
-                        employeeFieldValues(person, field, data, criteria).join(' · ') || '—'
-                      )}
-                    </td>
-                  ))}
+                  {displayedColumns.map((field) => {
+                    const cell = employeeFieldCell(person, field, data, criteria);
+                    return (
+                      <td key={field.id} data-label={field.label} data-sort-value={cell.sortValue}>
+                        {field.id === 'residence' ? (
+                          <EmployeeResidence person={person} data={data} />
+                        ) : field.id === 'phone' ? (
+                          person.phone?.trim() || '—'
+                        ) : (
+                          cell.text
+                        )}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>

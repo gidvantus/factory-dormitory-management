@@ -90,7 +90,9 @@ describe('Конструктор на штатной странице проек
     open('?tab=work-register');
     await screen.findByRole('table', { name: 'Учёт работы' });
     await user.click(screen.getByRole('button', { name: 'Изменить запись 1' }));
-    fireEvent.change(screen.getByLabelText('Часы'), { target: { value: '9' } });
+    fireEvent.change(screen.getByLabelText('Часы', { selector: 'input' }), {
+      target: { value: '9' },
+    });
     await user.click(screen.getByRole('button', { name: 'Сохранить запись' }));
     expect(tableRows()[0].cells[3].textContent?.replace(/\s/g, '')).toBe('3600');
     await user.click(screen.getByRole('button', { name: 'Изменить формулу начисления' }));

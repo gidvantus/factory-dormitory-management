@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
+import { api } from '../api/client';
 import { useSession } from '../auth/SessionProvider';
 import { hasSectionAccess, sectionForPath } from '../auth/sectionPermissions';
 import { SubscriptionProvider } from '../auth/SubscriptionProvider';
 import { TrialProvider, useTrial } from '../auth/TrialProvider';
 import { subscribeToTrialExpired } from '../auth/trial';
 import { TableHorizontalScrollbar } from '../components/TableHorizontalScrollbar';
+import { NewYearSnow } from '../seasonal/NewYearSnow';
+import { isSnowEnabled } from '../seasonal/snowConfig';
 import { SidebarTariff } from '../workspace/SidebarTariff';
 import { SolutionsProvider, useSolutions } from '../workspace/SolutionsProvider';
 import { JOURNAL_CODE, TELEGRAM_NOTIFICATIONS_CODE } from '../workspace/solutions';
@@ -105,6 +108,7 @@ export function Cabinet(): JSX.Element {
 
 function CabinetShell(): JSX.Element {
   const { user, logout } = useSession();
+  const presenceAccount = user?.is_active && user.role ? user.email : null;
   const canOpen = (key: Parameters<typeof hasSectionAccess>[1]): boolean =>
     hasSectionAccess(user?.permissions, key, user?.role);
   const { locked } = useTrial();
@@ -119,9 +123,37 @@ function CabinetShell(): JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState('');
+  // Новогоднее оформление (#330) — декоративный слой кабинета. Атрибут на корне
+  // включает снежные шапки в `snow.css`; при выключенном конфиге, вне сезона и
+  // при `prefers-reduced-motion` его нет, и кабинет выглядит как обычно.
+  const newYearSnow = isSnowEnabled(new Date());
   const sidebarRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!presenceAccount || loggingOut) return;
+    let lastSignal = -Infinity;
+    let request: AbortController | undefined;
+
+    function sendPresence(): void {
+      const now = performance.now();
+      if (document.visibilityState === 'hidden' || now - lastSignal < 30_000) return;
+      lastSignal = now;
+      request?.abort();
+      request = new AbortController();
+      void api.sendOrganizationPresence(request.signal).catch(() => undefined);
+    }
+
+    sendPresence();
+    const timer = window.setInterval(sendPresence, 60_000);
+    document.addEventListener('visibilitychange', sendPresence);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', sendPresence);
+      request?.abort();
+    };
+  }, [loggingOut, presenceAccount]);
 
   useEffect(() => {
     const previousTitle = document.title;
@@ -204,7 +236,13 @@ function CabinetShell(): JSX.Element {
   }
 
   return (
-    <div className={styles.shell} data-testid="cabinet-page" data-menu-open={String(menuOpen)}>
+    <div
+      className={styles.shell}
+      data-testid="cabinet-page"
+      data-menu-open={String(menuOpen)}
+      data-new-year={newYearSnow ? 'true' : undefined}
+    >
+      <NewYearSnow />
       <button
         className={styles['mobile-backdrop']}
         type="button"

@@ -158,12 +158,13 @@ it('распознаёт даты и списки Excel, сохраняет мн
     );
   }
   render(<Table />);
-  await user.click(screen.getByLabelText('Дата'));
+  const cells = within(screen.getAllByRole('rowgroup')[1]);
+  await user.click(cells.getByLabelText('Дата'));
   await user.paste('11.11.2026\tГотово\r\n"Первая строка\r\nВторая ""строка"""\t\r\n');
-  expect(screen.getByLabelText('Дата')).toHaveValue('2026-11-11');
-  expect(screen.getByLabelText('Статус')).toHaveValue('ready');
-  expect(screen.getByLabelText('Заметка')).toHaveValue('Первая строка\nВторая "строка"');
-  expect(screen.getByLabelText('Число')).toHaveValue(null);
+  expect(cells.getByLabelText('Дата')).toHaveValue('2026-11-11');
+  expect(cells.getByLabelText('Статус')).toHaveValue('ready');
+  expect(cells.getByLabelText('Заметка')).toHaveValue('Первая строка\nВторая "строка"');
+  expect(cells.getByLabelText('Число')).toHaveValue(null);
 });
 
 it('сортирует текст по заголовку в обе стороны, не сбрасывая черновики и не вызывая настройку цвета', async () => {
@@ -189,6 +190,39 @@ it('сортирует текст по заголовку в обе сторон
   await user.click(screen.getByRole('button', { name: 'Столбец: Имя. Цвет и порядок' }));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
   expect(names()).toEqual(['Имя 1', 'Имя 2']);
+});
+
+it('обновляет порядок по исходному числу, когда округлённый текст ячейки совпадает', async () => {
+  const user = userEvent.setup();
+  render(
+    <WorkingTable columns={[{ id: 'value', label: 'Число', kind: 'number' }]}>
+      <thead>
+        <tr>
+          <th>Число</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr key="first">
+          <td aria-label="Первое число" data-sort-value="8.1">
+            8
+          </td>
+        </tr>
+        <tr key="second">
+          <td aria-label="Второе число" data-sort-value="8.2">
+            8
+          </td>
+        </tr>
+      </tbody>
+    </WorkingTable>,
+  );
+  const first = screen.getByRole('cell', { name: 'Первое число' });
+  const second = screen.getByRole('cell', { name: 'Второе число' });
+  await user.click(screen.getByRole('columnheader', { name: 'Число' }));
+  expect(screen.getAllByRole('cell')).toEqual([first, second]);
+
+  first.setAttribute('data-sort-value', '8.3');
+
+  await waitFor(() => expect(screen.getAllByRole('cell')).toEqual([second, first]));
 });
 
 it('сравнивает числа со знаком и десятичной запятой, оставляет пустые ячейки и итог на месте', async () => {
@@ -339,6 +373,88 @@ it('переставляет столбцы с данными и строки б
     within(screen.getByRole('table')).getAllByRole('row')[1].querySelector('input'),
   ).toHaveAttribute('aria-label', 'Значение 2');
   expect(input).toBe(screen.getByLabelText('Имя 1'));
+});
+
+it('показывает ручную ширину при перетаскивании, сохраняет ID столбца и возвращает автоподбор', async () => {
+  const user = userEvent.setup();
+  const layout = vi
+    .spyOn(HTMLTableElement.prototype, 'getClientRects')
+    .mockReturnValue({ length: 1 } as DOMRectList);
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const measure = vi.spyOn(HTMLTableCellElement.prototype, 'cloneNode');
+  let document = emptyTableView();
+  const saved: Record<string, number> = { name: 140, value: 90 };
+  const widthWrites = vi.fn();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/table-column-widths?')) {
+        const key = new URL(url, 'http://localhost').searchParams.get('table_key');
+        expect(key).toBe('personnel/table-views/example');
+        if (init?.method !== 'PATCH') return Response.json({ widths: saved });
+        const input = JSON.parse(String(init.body)) as { column_key: string; width: number | null };
+        widthWrites(input);
+        if (input.width === null) delete saved[input.column_key];
+        else saved[input.column_key] = input.width;
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith('/zoom')) return Response.json({ percent: 100 });
+      if (init?.method === 'PUT') {
+        const input = JSON.parse(String(init.body));
+        document = { revision: input.revision + 1, state: input.state };
+      }
+      return Response.json(document);
+    }),
+  );
+  const widths = (): string[] =>
+    Array.from(screen.getByRole('table').querySelectorAll('col')).map((col) => col.style.width);
+  const pointer = (type: string, clientX: number): MouseEvent =>
+    Object.assign(new MouseEvent(type, { bubbles: true, clientX }), { pointerId: 7 });
+
+  try {
+    const mounted = render(<Example viewKey="personnel/table-views/example" />);
+    await waitFor(() => expect(widths()).toEqual(['140px', '90px']));
+    const table = screen.getByRole('table');
+    expect(table).toHaveStyle({ width: '230px' });
+    const heading = screen.getByRole('columnheader', { name: 'Имя' });
+    const handle = within(heading).getByRole('separator', { name: 'Ширина столбца Имя' });
+    vi.spyOn(heading, 'offsetWidth', 'get').mockReturnValue(140);
+    vi.spyOn(heading, 'getBoundingClientRect').mockReturnValue({ width: 280 } as DOMRect);
+    measure.mockClear();
+    fireEvent(handle, pointer('pointerdown', 200));
+    fireEvent(handle, pointer('pointermove', 240));
+    expect(widths()).toEqual(['160px', '90px']);
+    expect(table).toHaveStyle({ width: '250px' });
+    expect(widthWrites).not.toHaveBeenCalled();
+    expect(measure).not.toHaveBeenCalled();
+    fireEvent(handle, pointer('pointerup', 240));
+    await waitFor(() =>
+      expect(widthWrites).toHaveBeenCalledWith({ column_key: 'name', width: 160 }),
+    );
+    expect(widthWrites).toHaveBeenCalledTimes(1);
+
+    await user.click(handle);
+    expect(heading).toHaveAttribute('aria-sort', 'none');
+    await user.click(heading);
+    expect(heading).toHaveAttribute('aria-sort', 'ascending');
+    await user.click(screen.getByRole('button', { name: 'Столбец: Имя. Цвет и порядок' }));
+    await user.click(screen.getByRole('button', { name: 'Правее' }));
+    await waitFor(() => expect(widths()).toEqual(['90px', '160px']));
+    mounted.unmount();
+
+    render(<Example viewKey="personnel/table-views/example" />);
+    await waitFor(() => expect(widths()).toEqual(['90px', '160px']));
+    fireEvent.doubleClick(screen.getByRole('separator', { name: 'Ширина столбца Имя' }));
+    await waitFor(() =>
+      expect(widthWrites).toHaveBeenLastCalledWith({ column_key: 'name', width: null }),
+    );
+    expect(widths()[0]).toBe('90px');
+    expect(widths()[1]).not.toBe('160px');
+  } finally {
+    layout.mockRestore();
+    canvas.mockRestore();
+    measure.mockRestore();
+  }
 });
 
 it('сохраняет цвет на сервере и восстанавливает его после открытия таблицы', async () => {

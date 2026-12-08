@@ -2,6 +2,7 @@ import { WorkingTable } from '../../components/WorkingTable';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUnsavedChanges } from '../../components/useUnsavedChanges';
 import { formatPercent } from '../../components/formatPercent';
+import { formatWholeNumber } from '../../components/formatWholeNumber';
 import type { FormEvent } from 'react';
 
 import { api, ApiError } from '../../api/client';
@@ -539,6 +540,11 @@ export function HostelPlaces({
                         ? undefined
                         : `dormitories/${dormitoryId}/table-views/places-${hostel.id}-${month.month}`
                     }
+                    resizeKey={
+                      location.pathname.startsWith('/preview/')
+                        ? undefined
+                        : `dormitories/${dormitoryId}/places/${hostel.id}`
+                    }
                     columns={[
                       { id: 'name', label: 'Наименование' },
                       ...month.days.map((day) => ({
@@ -586,9 +592,13 @@ export function HostelPlaces({
                           {month.days.map((day) => {
                             const value = hostel.values[row.field]?.[day];
                             const error = hostel.errors?.[row.field]?.[day];
+                            const editable = row.editable && !settings?.readOnly;
                             return (
-                              <td key={day}>
-                                {row.editable && !settings?.readOnly ? (
+                              <td
+                                key={day}
+                                data-sort-value={editable ? undefined : error ? '' : value}
+                              >
+                                {editable ? (
                                   <PlaceCell
                                     key={`${hostel.id}-${row.field}-${day}`}
                                     label={`${hostel.name}, ${row.label}`}
@@ -615,11 +625,11 @@ export function HostelPlaces({
                                       (row.link ? 'Значение из другой таблицы' : undefined)
                                     }
                                   >
-                                    {error
+                                    {error || value == null
                                       ? '—'
-                                      : row.displayPercent && value != null
+                                      : row.displayPercent
                                         ? formatPercent(value)
-                                        : (value ?? '—')}
+                                        : formatWholeNumber(value, false)}
                                   </output>
                                 )}
                               </td>
