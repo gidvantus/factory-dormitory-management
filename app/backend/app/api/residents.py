@@ -22,7 +22,7 @@ from app.models.outflow import PersonnelOutflow
 from app.models.payment import PaymentEntry
 from app.models.resident import Resident, ResidentHistory
 from app.outflow_fields import apply_outflow_fields
-from app.personnel import record_changed
+from app.personnel import RESIDENT_OUTFLOW_TITLE, record_changed
 from app.resident_history import name_columns
 from app.resident_identity import entry_fields
 from app.resident_outflow import prepare_outflow
@@ -440,7 +440,7 @@ def move_to_outflow(
         plan.resident,
         _user.id,
         kind="outflow",
-        title="Проживание завершено · перенос в отток",
+        title=RESIDENT_OUTFLOW_TITLE,
         happened_on=payload.departure_date,
     )
     row = PersonnelOutflow(
@@ -451,7 +451,7 @@ def move_to_outflow(
     )
     db.add(row)
     db.flush()
-    record_changed(db, row, _user.id)
+    record_changed(db, row, _user.id, snapshot_extra={"source_resident_id": resident_id})
     for payment in plan.payments:
         db.delete(payment)
     set_occupancy_day(plan.resident, payload.departure_date)

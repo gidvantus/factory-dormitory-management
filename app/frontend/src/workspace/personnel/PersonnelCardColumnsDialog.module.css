@@ -1,0 +1,57 @@
+.body {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.filters,
+.fieldGrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+}
+
+.names,
+.preview {
+  display: grid;
+  gap: 10px;
+}
+
+.names h4,
+.preview h4,
+.card h5 {
+  margin: 0;
+}
+
+.card h5 {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.dormitoryPicker,
+.card {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+}
+
+.dormitoryPicker {
+  max-height: 200px;
+  overflow-y: auto;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+}
+
+.body .dormitoryPicker label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.fieldGrid select {
+  width: 100%;
+}

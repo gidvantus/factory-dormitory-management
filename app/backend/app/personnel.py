@@ -18,6 +18,7 @@ from sqlalchemy import Date, DateTime, func, select, text
 from sqlalchemy.orm import Session
 
 from app.arrival_plans import active_arrivals
+from app.employee_card_columns import explicitly_empty_fields, row_card_fields
 from app.models.custom_tab import CustomTab, CustomTabEntry
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel
@@ -57,6 +58,7 @@ SOURCE_MODELS: tuple[type[Row], ...] = (
 )
 IDENTITY_FIELDS = ("full_name", "personnel_number", "phone")
 CANCELLED_SETTLEMENT_EVENT = "settlement_cancelled"
+RESIDENT_OUTFLOW_TITLE = "Проживание завершено · перенос в отток"
 SOURCE_NAMES = {
     "residents": "Проживающие",
     "inflow": "Приток",
@@ -423,19 +425,23 @@ def record_changed(
     kind: str | None = None,
     title: str | None = None,
     happened_on: date | None = None,
+    new_employee: bool = False,
+    snapshot_extra: dict[str, Any] | None = None,
 ) -> None:
     """Вызывается в той же транзакции, что исходное изменение, до удаления строки."""
     identity_lock(db)
     db.flush()
     values = row_values(db, row)
+    key = source_key(row)
+    mapped_fields = row_card_fields(db, row, key)
+    identity_values = {**values, **mapped_fields}
     valid_identity = {
-        field: values.get(field)
-        if len(str(values.get(field) or ""))
+        field: identity_values.get(field)
+        if len(str(identity_values.get(field) or ""))
         <= {"full_name": 255, "personnel_number": 40, "phone": 30}[field]
         else None
         for field in IDENTITY_FIELDS
     }
-    key = source_key(row)
     tab = db.get(CustomTab, row.tab_id) if isinstance(row, CustomTabEntry) else None
     label = tab.name if tab else SOURCE_NAMES.get(key, key)
     values["source_name"] = label
@@ -453,7 +459,7 @@ def record_changed(
     )
     if not row.employee_id:
         if isinstance(row, (CustomTabEntry, ArchiveEntry)) and not any(
-            values.get(field) for field in IDENTITY_FIELDS
+            valid_identity.get(field) for field in IDENTITY_FIELDS
         ):
             return
         business = {
@@ -478,6 +484,13 @@ def record_changed(
         db.flush()
         row.employee_id = employee.id
     employee, ids = employee_group(db, row.employee_id)
+    kept_empty: set[tuple[str, str]] = set()
+    if not new_employee and any(
+        value and not getattr(employee, field) for field, value in mapped_fields.items()
+    ):
+        dormitory = db.get(Dormitory, row.dormitory_id)
+        if dormitory is not None:
+            kept_empty = explicitly_empty_fields(db, [employee.id], dormitory.organization_id)
     sole_source = (
         employee.id == row.employee_id
         and len(ids) == 1
@@ -491,6 +504,21 @@ def record_changed(
         == 1
     )
     for field in IDENTITY_FIELDS:
+        if field in mapped_fields:
+            value = mapped_fields[field]
+            if (
+                value
+                and (employee.id, field) not in kept_empty
+                and (new_employee or not getattr(employee, field))
+            ):
+                # Пустое поле основной карточки может заполняться из присоединённой.
+                column = getattr(Employee, field)
+                has_merged_value = len(ids) > 1 and db.scalar(
+                    select(column).where(Employee.id.in_(ids), column != "").limit(1)
+                )
+                if not has_merged_value:
+                    setattr(employee, field, value)
+            continue
         if (
             employee.id == row.employee_id
             and not getattr(employee, field)
@@ -502,7 +530,7 @@ def record_changed(
             and getattr(employee, field) == previous.snapshot.get(field)
         ):
             setattr(employee, field, valid_identity[field])
-    add_aliases(db, row.employee_id, values)
+    add_aliases(db, row.employee_id, identity_values)
     if not kind and previous and previous.snapshot == values:
         return
     first = previous is None
@@ -533,7 +561,7 @@ def record_changed(
         dormitory_id=row.dormitory_id,
         source_table=key,
         source_id=row.id,
-        snapshot=values,
+        snapshot={**values, **snapshot_extra} if snapshot_extra else values,
         happened_on=happened_on,
     )
     db.flush()
@@ -1188,7 +1216,10 @@ def workspace(
     массиву карточек: при `?employees=none` карточки не собираются вообще, а
     счётчик блока равен `total` списка с теми же условиями.
     """
-    context = workspace_context(db, dormitory_ids)
+    # Полный `root_map` и `group_identities` — отдельный этап (#309): по нему
+    # видно, сколько стоит контекст поверхности до карточек и блоков.
+    with stage("context"):
+        context = workspace_context(db, dormitory_ids)
     cards = employee_cards(db, context) if include_employees else []
 
     def person(id: str) -> str:
@@ -1265,11 +1296,20 @@ def workspace(
         # массиву карточек, а при `employees=none` массива нет. С #251 числа
         # считает отбор в SQL: у всех трёх фильтров он общий, меняется только срок.
         with stage("counts"):
-            response["counts"] = counts_by_filter(
-                candidates=selection.get(
-                    ListCriteria(dormitory=preview_dormitory, days=days, period=period)
-                )
-            )
+            criteria = ListCriteria(dormitory=preview_dormitory, days=days, period=period)
+            counts = counts_by_filter(candidates=selection.get(criteria))
+            response["counts"] = counts
+            active_ids = tuple(item.id for item in context.dormitories if not item.is_archived)
+            if len(active_ids) != len(context.dormitories):
+                # Список «Сотрудники» учитывает только действующие общежития.
+                if preview_dormitory in active_ids:
+                    response["directory_counts"] = counts
+                elif preview_dormitory is None and active_ids:
+                    response["directory_counts"] = counts_by_filter(
+                        candidates=selection.get(replace(criteria, scope=active_ids))
+                    )
+                else:
+                    response["directory_counts"] = dict.fromkeys(counts, 0)
     return response
 
 

@@ -8,6 +8,7 @@ import { SiteHeader } from '../components/SiteHeader';
 import { SiteFooter } from '../components/landing/SiteFooter';
 import { siteNav } from '../components/siteNav';
 import { useAuthDialog } from '../components/useAuthDialog';
+import { applyPageMeta } from '../seo/usePageMeta';
 
 const GENERIC_ERROR = 'Не удалось загрузить документ, попробуйте ещё раз';
 
@@ -79,13 +80,36 @@ export function Document(): JSX.Element {
   }, [code]);
 
   useEffect(() => {
-    if (!doc) return;
     const previousTitle = window.document.title;
-    window.document.title = `${doc.title} — Домовой`;
+    // Несуществующий документ — soft-404: экран «Документ не найден», но сервер
+    // отдаёт его со статусом 200 и `X-Robots-Tag: all` для любого `/documents/*`.
+    // Такую страницу индексировать нельзя, canonical уводим на главную.
+    if (status === 'missing') {
+      applyPageMeta({
+        title: 'Документ не найден — Домовой',
+        description: null,
+        canonicalPath: '/',
+        robots: 'noindex, nofollow',
+      });
+      return () => {
+        window.document.title = previousTitle;
+      };
+    }
+
+    if (!doc) return undefined;
+    // Заголовок и описание документа приходят данными, поэтому их ставит сама
+    // страница, а не статическая карта маршрутов. canonical — текущий адрес:
+    // юридические документы индексируются.
+    applyPageMeta({
+      title: `${doc.title} — Домовой`,
+      description: `${doc.title} — документ сервиса «Домовой».`,
+      canonicalPath: `/documents/${doc.code}`,
+      robots: 'index, follow',
+    });
     return () => {
       window.document.title = previousTitle;
     };
-  }, [doc]);
+  }, [doc, status]);
 
   return (
     <div className="app" data-testid="document-page">

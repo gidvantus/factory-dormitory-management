@@ -76,7 +76,7 @@ class InflowActionResponse(BaseModel):
 
 class SettlementCancellationImpact(BaseModel):
     dormitory_name: str
-    table: Literal["residents", "advance", "settlement"]
+    table: Literal["residents", "advance", "settlement", "outflow"]
     count: int
 
 

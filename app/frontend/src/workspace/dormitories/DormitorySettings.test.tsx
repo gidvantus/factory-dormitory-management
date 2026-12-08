@@ -170,6 +170,36 @@ it('сохраняет новый столбец даты вместе с нас
   expect(input.exchange_options?.residents).toEqual({ import_enabled: false });
 });
 
+it.each([undefined, true])(
+  'сохраняет настройку корзины для выбранной таблицы (%s)',
+  async (saved) => {
+    const data = snapshot();
+    data.standard_delete_empty_row = saved === undefined ? undefined : { residents: saved };
+    vi.spyOn(api, 'dormitorySettings').mockResolvedValue(data);
+    const save = vi.spyOn(api, 'saveDormitorySettings').mockResolvedValue({
+      ...data,
+      standard_delete_empty_row: { residents: !saved },
+    });
+    const changed = vi.fn();
+    render(
+      <DormitorySettingsDialog
+        dormitoryId="7"
+        onClose={vi.fn()}
+        onChanged={changed}
+        onOpen={vi.fn()}
+      />,
+    );
+    const user = userEvent.setup();
+    const setting = await screen.findByRole('checkbox', { name: 'Удалить пустую строку' });
+    expect(setting).toHaveProperty('checked', saved ?? false);
+    await user.click(setting);
+    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(changed).toHaveBeenCalled());
+    expect(save.mock.calls[0][1].standard_delete_empty_row).toEqual({ residents: !saved });
+    expect(setting).toHaveProperty('checked', !saved);
+  },
+);
+
 it('настраивает связь пользовательской таблицы в её параметрах, сохраняя правильный ID вкладки', async () => {
   const data = snapshot();
   data.tabs = [

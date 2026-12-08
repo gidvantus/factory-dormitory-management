@@ -53,6 +53,7 @@ from app.security import (
     hash_password,
     issue_activation_token,
 )
+from app.sql_diagnostics import stage
 from app.subscription import (
     MEMBER_LIMIT_HEADER,
     MEMBER_LIMIT_HEADER_VALUE,
@@ -130,19 +131,23 @@ def require_organization_membership(user: ActiveUser, db: DbSession) -> Organiza
     Проверяются оба условия: и заполненный `active_organization_id`, и реальная
     строка членства. Одной ссылки в `users` мало — она может пережить удаление
     строки членства.
-    """
-    if user.active_organization_id is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, ORGANIZATION_NOT_FOUND_DETAIL)
 
-    membership = db.scalar(
-        select(OrganizationMember).where(
-            OrganizationMember.organization_id == user.active_organization_id,
-            OrganizationMember.user_id == user.id,
+    Этап `auth_membership` (#309) включает чтение строки членства целиком, в том
+    числе ожидание соединения из пула.
+    """
+    with stage("auth_membership"):
+        if user.active_organization_id is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, ORGANIZATION_NOT_FOUND_DETAIL)
+
+        membership = db.scalar(
+            select(OrganizationMember).where(
+                OrganizationMember.organization_id == user.active_organization_id,
+                OrganizationMember.user_id == user.id,
+            )
         )
-    )
-    if membership is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, ORGANIZATION_NOT_FOUND_DETAIL)
-    return membership
+        if membership is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, ORGANIZATION_NOT_FOUND_DETAIL)
+        return membership
 
 
 # Внутренняя зависимость. Тип возврата `None`, а не строка членства: FastAPI

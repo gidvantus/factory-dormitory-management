@@ -233,11 +233,21 @@ def test_builtin_schema_sample_and_places_definitions_copy_without_people_or_dai
         == 201
     )
     assert client.delete(f"{base}/tables/residents/columns/{original[1]['id']}").status_code == 204
+    settings = client.get(base + "/settings").json()
+    saved = client.put(
+        base + "/settings",
+        json={
+            "revision": settings["revision"],
+            "standard_delete_empty_row": {"residents": True, "outflow": True},
+        },
+    )
+    assert saved.status_code == 200, saved.text
     client.post(base + "/residents")
     hostel = client.post(base + "/hostels", json={"name": "Корпус А", "month": "2026-10-01"}).json()
     assert hostel["id"]
     response = create_selected(client, f"standard:{source}:residents", f"standard:{source}:places")
     assert response.status_code == 201, response.text
+    assert response.json()["standard_delete_empty_row"] == {"residents": True}
     target = f"/api/dormitories/{response.json()['id']}"
     columns = client.get(target + "/tables/residents/columns").json()
     assert any(col["name"] == "Пропуск" and col["kind"] == "checkbox" for col in columns)

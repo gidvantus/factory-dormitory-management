@@ -7,6 +7,7 @@ import styles from './TransferResidentDialog.module.css';
 
 const tableNames = {
   residents: 'Проживающие',
+  outflow: 'Отток',
   advance: 'На аванс',
   settlement: 'На расчёт',
 };
@@ -66,6 +67,8 @@ export function CancelSettlementDialog({
     }
   }
 
+  const deletesResident = preview?.deletes.some(({ table }) => table === 'residents');
+
   return createPortal(
     <Modal
       title="Отменить заселение?"
@@ -77,14 +80,27 @@ export function CancelSettlementDialog({
       {loading && <p role="status">Проверяем связанные записи…</p>}
       {preview && (
         <>
-          <p>Связанные строки будут удалены. Размещение пересчитается за дни этого проживания.</p>
-          <ul>
-            {preview.deletes.map(({ dormitory_name, table, count }, index) => (
-              <li key={index}>
-                {tableNames[table]} ({dormitory_name}) — {count}
-              </li>
-            ))}
-          </ul>
+          {!deletesResident && (
+            <p>
+              Период ошибочного проживания будет исключён из истории. Данные в «Размещении
+              персонала» и связанные показатели «Общего отчёта» пересчитаются.
+            </p>
+          )}
+          {preview.deletes.length > 0 && (
+            <>
+              <p>
+                Связанные строки будут удалены.
+                {deletesResident && ' Размещение пересчитается за дни этого проживания.'}
+              </p>
+              <ul>
+                {preview.deletes.map(({ dormitory_name, table, count }, index) => (
+                  <li key={index}>
+                    {tableNames[table]} ({dormitory_name}) — {count}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <p>Строка вернётся в «Приток». Там её можно будет удалить или заселить заново.</p>
         </>
       )}

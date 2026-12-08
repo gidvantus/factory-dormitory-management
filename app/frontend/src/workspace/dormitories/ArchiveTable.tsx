@@ -129,7 +129,14 @@ function ArchiveContent({
       )}
       {hasLoaded && (
         <div className={styles.tableScroll}>
-          <ConfiguredTable className={styles.table} {...pager.tableProps}>
+          <ConfiguredTable
+            className={styles.table}
+            {...pager.tableProps}
+            onEmptyRowDeleted={(id) => {
+              setRows((current) => current.filter((item) => item.id !== id));
+              setAttempt((value) => value + 1);
+            }}
+          >
             <thead>
               <tr>
                 <ConfiguredHeaders />

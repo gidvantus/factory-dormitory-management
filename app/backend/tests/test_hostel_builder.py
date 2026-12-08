@@ -14,6 +14,7 @@ from app.models.resident import Resident
 from tests.conftest import sign_in
 from tests.test_inflow_actions import column
 from tests.test_inflow_entry import form, payload, settle
+from tests.test_personnel import create as create_employee_record
 from tests.test_reports import create_dormitory
 from tests.test_table_exchange import filled, upload, workbook_rows
 
@@ -123,6 +124,150 @@ def test_stay_uses_two_selected_columns_and_counts_through_today_after_outflow(
     copied_rule = copy.json()["rows"][0]["link"]
     assert copied_rule["stay_start"]["column_id"] == copied_arrival["id"] != arrival["id"]
     assert copied_rule["stay_end"]["column_id"] == copied_departure["id"] != departure["id"]
+
+    assert client.put(end_cell, json={"value": "2026-11-28"}).status_code == 200
+    assert client.delete(f"{base}/outflow/{outflow.json()['id']}").status_code == 204
+    assert counts() == {"2026-11-27": 1, "2026-11-28": 0, "2026-11-29": 0}
+
+
+@pytest.mark.parametrize(
+    ("clear_list", "legacy"),
+    [(False, False), (True, False), (False, True)],
+    ids=["delete", "clear", "legacy"],
+)
+def test_stay_keeps_standard_departure_after_removing_outflow(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    clear_list: bool,
+    legacy: bool,
+) -> None:
+    sign_in(client, db_session)
+    today = date(2026, 12, 8)
+    monkeypatch.setattr(hostel_occupancy, "occupancy_today", lambda: today)
+    monkeypatch.setattr(personnel, "today", lambda: today)
+    dormitory_id = create_dormitory(client)
+    base = f"/api/dormitories/{dormitory_id}"
+
+    def builtin_column(table: str, key: str) -> int:
+        response = client.get(f"{base}/tables/{table}/columns")
+        assert response.status_code == 200, response.text
+        return next(col["id"] for col in response.json() if col["builtin_key"] == key)
+
+    rule = {
+        "table_key": "residents",
+        "column_id": builtin_column("residents", "gender"),
+        "value": "М",
+        "scope": "hostel",
+        "count_mode": "stay",
+        "stay_start": {
+            "table_key": "inflow",
+            "column_id": builtin_column("inflow", "settlement_date"),
+        },
+        "stay_end": {
+            "table_key": "outflow",
+            "column_id": builtin_column("outflow", "departure_date"),
+        },
+    }
+    hostel = client.post(
+        f"{base}/hostels",
+        json={
+            "name": "Корпус",
+            "month": "2026-10-01",
+            "rows": [{"key": "residents_m", "name": "Проживает М", "link": rule}],
+        },
+    )
+    assert hostel.status_code == 201, hostel.text
+    hostel_id = hostel.json()["id"]
+    identity = {"full_name": "Иванов Иван"}
+    entered = client.post(
+        f"{base}/inflow/entries",
+        json=payload(
+            client,
+            form(client, dormitory_id),
+            {**identity, "gender": "М", "hostel_id": hostel_id},
+        ),
+    )
+    assert entered.status_code == 201, entered.text
+    inflow = entered.json()
+    arrival, departure, next_day = "2026-12-06", "2026-12-07", "2026-12-08"
+    saved = client.patch(f"{base}/inflow/{inflow['id']}", json={"settlement_date": arrival})
+    assert saved.status_code == 200, saved.text
+    resident_id = settle(client, dormitory_id, inflow["id"])["row_id"]
+
+    def counts() -> dict[str, int]:
+        response = client.get(f"{base}/hostels?from={arrival}&to={next_day}")
+        assert response.status_code == 200, response.text
+        return response.json()["months"][0]["hostels"][0]["values"]["residents_m"]
+
+    if clear_list:
+        settings = client.get(f"{base}/settings").json()
+        response = client.put(
+            f"{base}/settings",
+            json={"revision": settings["revision"], "standard_clear_list": {"outflow": True}},
+        )
+        assert response.status_code == 200, response.text
+
+    def remove(outflow_id: int) -> None:
+        response = (
+            client.post(f"{base}/sections/outflow/clear")
+            if clear_list
+            else client.delete(f"{base}/outflow/{outflow_id}")
+        )
+        assert response.status_code == 204, response.text
+
+    active = {arrival: 1, departure: 1, next_day: 1}
+    closed = {arrival: 1, departure: 0, next_day: 0}
+    assert counts() == active
+    manual = create_employee_record(
+        client,
+        dormitory_id,
+        fields=identity,
+        employee=inflow["employee_id"],
+        table="outflow",
+        values={"departure_date": departure},
+    )
+    assert counts() == closed
+    remove(manual["row_id"])
+    assert counts() == active
+
+    url = f"{base}/residents/{resident_id}/outflow"
+    preview = client.post(url + "/preview")
+    assert preview.status_code == 200, preview.text
+    outflow = client.post(
+        url,
+        json={
+            "preview_token": preview.json()["preview_token"],
+            "confirm_loss": True,
+            "reason": "Окончание вахты",
+            "departure_date": departure,
+        },
+    )
+    assert outflow.status_code == 201, outflow.text
+    if legacy:
+        transfer = db_session.scalar(
+            select(EmployeeEvent).where(
+                EmployeeEvent.source_table == "residents",
+                EmployeeEvent.source_id == resident_id,
+                EmployeeEvent.kind == "outflow",
+            )
+        )
+        created = db_session.scalar(
+            select(EmployeeEvent).where(
+                EmployeeEvent.source_table == "outflow",
+                EmployeeEvent.source_id == outflow.json()["id"],
+                EmployeeEvent.kind == "outflow",
+            )
+        )
+        assert transfer is not None and created is not None
+        created.snapshot = {
+            key: value for key, value in created.snapshot.items() if key != "source_resident_id"
+        }
+        created.created_at = transfer.created_at
+        db_session.commit()
+    assert counts() == closed
+    remove(outflow.json()["id"])
+    assert counts() == closed
 
 
 def test_layout_keeps_history_and_updates_existing_report_link(

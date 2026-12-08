@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { HostelRow, HostelSettings as Settings } from '../../api/client';
 import { FormulaResultFormat } from '../../components/FormulaResultFormat';
 import { useUnsavedChanges } from '../../components/useUnsavedChanges';
+import { formatDate, isCalendarDate } from '../dashboard/dates';
 import { ReportLinkEditor } from './ReportLinkEditor';
 import reportStyles from './ReportTable.module.css';
 import styles from './HostelPlaces.module.css';
@@ -29,6 +31,30 @@ export function HostelRuleMark({
   );
 }
 
+export function HostelStartMonthField({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string;
+  onChange: (month: string) => void;
+  disabled?: boolean;
+}): JSX.Element {
+  return (
+    <label className={styles.hostelField}>
+      Месяц и год начала
+      <input
+        type="month"
+        value={value}
+        placeholder="ГГГГ-ММ"
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+        required
+      />
+    </label>
+  );
+}
+
 type Draft = {
   id?: number;
   name: string;
@@ -36,6 +62,9 @@ type Draft = {
   version: number;
   until?: string | null;
 };
+
+type HostelListItem =
+  Settings['hostels'][number] | NonNullable<Settings['removed_hostels']>[number];
 
 function HostelEditor({
   initial,
@@ -53,12 +82,14 @@ function HostelEditor({
   dormitoryId: string;
   templates: Settings['templates'];
   onBack: () => void;
-  onSave: () => void;
+  onSave: (startsOn?: string) => void;
   onTemplate: (template: Settings['templates'][number]) => void;
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
 }): JSX.Element {
   const [draft, setDraft] = useState(initial);
+  const defaultStartMonth = month.slice(0, 7);
+  const [startMonth, setStartMonth] = useState(defaultStartMonth);
   const [selected, setSelected] = useState(initial.rows[0]?.key ?? '');
   const [pending, setPending] = useState<Record<string, string>>({});
   const [linkModes, setLinkModes] = useState<Record<string, boolean>>({});
@@ -71,7 +102,10 @@ function HostelEditor({
   const listed = draft.rows.filter((item) => item.archived === archived);
   const mode =
     row?.formula != null ? 'formula' : row?.link || linkModes[selected] ? 'link' : 'manual';
-  const dirty = draft !== initial || templateName !== null;
+  const startsOn = `${startMonth}-01`;
+  const layoutMonth = initial.id ? month : startsOn;
+  const validMonth = isCalendarDate(layoutMonth);
+  const dirty = draft !== initial || startMonth !== defaultStartMonth || templateName !== null;
   const confirmDiscard = useUnsavedChanges(dirty);
   const formulaField = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -162,6 +196,10 @@ function HostelEditor({
       setError('Введите название хостела.');
       return;
     }
+    if (!validMonth) {
+      setError('Укажите месяц и год начала.');
+      return;
+    }
     if (!canSave()) return;
     void run(async () => {
       if (draft.id)
@@ -173,8 +211,8 @@ function HostelEditor({
           draft.rows,
           draft.version,
         );
-      else await api.createHostel(dormitoryId, draft.name, month, draft.rows);
-      onSave();
+      else await api.createHostel(dormitoryId, draft.name, startsOn, draft.rows);
+      onSave(draft.id ? undefined : startsOn);
     });
   }
 
@@ -198,6 +236,7 @@ function HostelEditor({
           onChange={(event) => setDraft({ ...draft, name: event.target.value })}
         />
       </label>
+      {!initial.id && <HostelStartMonthField value={startMonth} onChange={setStartMonth} />}
       {!initial.id && templates.length > 0 && (
         <label className={styles.hostelField}>
           Загрузить строки из шаблона
@@ -234,13 +273,15 @@ function HostelEditor({
           </select>
         </label>
       )}
-      <p className={reportStyles.formulaHelp}>
-        Строки действуют с {month.slice(0, 7).split('-').reverse().join('.')}
-        {initial.until
-          ? ` до следующей настройки в ${initial.until.slice(0, 7).split('-').reverse().join('.')}`
-          : ' и в следующих месяцах'}
-        .
-      </p>
+      {validMonth && (
+        <p className={reportStyles.formulaHelp}>
+          Строки действуют с {layoutMonth.slice(0, 7).split('-').reverse().join('.')}
+          {initial.until
+            ? ` до следующей настройки в ${initial.until.slice(0, 7).split('-').reverse().join('.')}`
+            : ' и в следующих месяцах'}
+          .
+        </p>
+      )}
       <div className={styles.builderGrid}>
         <div className={styles.builderList}>
           <button
@@ -508,10 +549,27 @@ export function HostelSettings({
 }): JSX.Element {
   const [data, setData] = useState<Settings | null>(null);
   const [editor, setEditor] = useState<Draft | null>(null);
+  const [renaming, setRenaming] = useState<{ hostel: HostelListItem; name: string } | null>(null);
+  const [pending, setPending] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const openedCreate = useRef(false);
+  const renameInput = useRef<HTMLInputElement>(null);
+  const renameDirty = renaming !== null && renaming.name !== renaming.hostel.name;
+  const confirmDiscardRename = useUnsavedChanges(renameDirty);
+
+  useEffect(() => {
+    if (!renameDirty) return;
+    onDirty(true);
+    return () => onDirty(false);
+  }, [renameDirty, onDirty]);
+
+  const renamingId = renaming?.hostel.id;
+  useEffect(() => {
+    if (renamingId !== undefined) renameInput.current?.focus();
+  }, [renamingId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -531,6 +589,101 @@ export function HostelSettings({
       });
     return () => controller.abort();
   }, [dormitoryId, month, attempt, creating]);
+
+  function reload(message: string): void {
+    setData(null);
+    setAttempt((value) => value + 1);
+    setNotice(message);
+    onChanged();
+  }
+
+  async function runAction(action: () => Promise<void>, message: string): Promise<void> {
+    if (pending) return;
+    setPending(true);
+    onBusy(true);
+    setActionError('');
+    setNotice('');
+    try {
+      await action();
+      setRenaming(null);
+      reload(message);
+    } catch (caught) {
+      setActionError(errorText(caught));
+    } finally {
+      setPending(false);
+      onBusy(false);
+    }
+  }
+
+  function saveName(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    if (!renaming) return;
+    const { hostel, name } = renaming;
+    if (!name.trim()) {
+      setActionError('Введите название хостела.');
+      return;
+    }
+    void runAction(
+      () => api.renameHostel(dormitoryId, hostel.id, name, hostel.version),
+      'Хостел переименован.',
+    );
+  }
+
+  function hostelCard(hostel: HostelListItem): JSX.Element {
+    return (
+      <li className={styles.hostelCard} key={hostel.id}>
+        <strong className={styles.hostelCardName}>{hostel.name}</strong>
+        {'removed_from_month' in hostel && (
+          <span className={styles.hostelCardDate}>
+            Скрыт с {formatDate(hostel.removed_from_month)}
+          </span>
+        )}
+        <div className={styles.hostelActions}>
+          {'rows' in hostel ? (
+            <button
+              type="button"
+              className="btn btn--ghost btn--compact"
+              disabled={pending}
+              aria-label={`Настроить строки хостела «${hostel.name}»`}
+              onClick={() => {
+                setActionError('');
+                setEditor(hostel);
+              }}
+            >
+              Настроить строки
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn--outline btn--compact"
+              disabled={pending}
+              aria-label={`Восстановить хостел «${hostel.name}»`}
+              onClick={() =>
+                void runAction(
+                  () => api.restoreHostel(dormitoryId, hostel.id, hostel.version),
+                  'Хостел восстановлен.',
+                )
+              }
+            >
+              Восстановить
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn--ghost btn--compact"
+            disabled={pending}
+            aria-label={`Переименовать хостел «${hostel.name}»`}
+            onClick={() => {
+              setActionError('');
+              setRenaming({ hostel, name: hostel.name });
+            }}
+          >
+            Переименовать
+          </button>
+        </div>
+      </li>
+    );
+  }
 
   if (error)
     return (
@@ -557,40 +710,75 @@ export function HostelSettings({
         onBusy={onBusy}
         onBack={() => setEditor(null)}
         onTemplate={(template) => setData({ ...data, templates: [...data.templates, template] })}
-        onSave={() => {
+        onSave={(startsOn) => {
           setEditor(null);
-          setData(null);
-          setAttempt((value) => value + 1);
-          setNotice('Хостел сохранён.');
-          onChanged();
+          reload(startsOn ? `Хостел добавлен с ${formatDate(startsOn)}.` : 'Хостел сохранён.');
         }}
       />
     );
+  if (renaming)
+    return (
+      <form className={styles.builder} onSubmit={saveName} aria-label="Переименование хостела">
+        <h4>Переименовать хостел</h4>
+        <label className={styles.hostelField}>
+          Название хостела
+          <input
+            ref={renameInput}
+            maxLength={120}
+            required
+            disabled={pending}
+            value={renaming.name}
+            onChange={(event) => setRenaming({ ...renaming, name: event.target.value })}
+          />
+        </label>
+        {actionError && <p role="alert">{actionError}</p>}
+        <div className={styles.hostelActions}>
+          <button
+            type="button"
+            className="btn btn--ghost btn--compact"
+            disabled={pending}
+            onClick={() => {
+              if (!confirmDiscardRename()) return;
+              setActionError('');
+              setRenaming(null);
+            }}
+          >
+            Отмена
+          </button>
+          <button
+            type="submit"
+            className="btn btn--primary btn--compact"
+            disabled={pending || !renameDirty}
+          >
+            Сохранить название
+          </button>
+        </div>
+      </form>
+    );
+  const removed = data.removed_hostels ?? [];
   return (
     <section className={styles.builder} aria-label="Хостелы и строки">
       <h4>Хостелы и строки</h4>
       {notice && <p role="status">{notice}</p>}
+      {actionError && <p role="alert">{actionError}</p>}
       <button
         type="button"
         className="btn btn--outline btn--compact"
+        disabled={pending}
         onClick={() => setEditor({ name: '', rows: data.defaults, version: 0 })}
       >
         + Добавить хостел
       </button>
       {data.hostels.length ? (
-        <ul className={styles.hostelCards}>
-          {data.hostels.map((hostel) => (
-            <li key={hostel.id}>
-              <button type="button" className={styles.hostelCard} onClick={() => setEditor(hostel)}>
-                <span className={styles.hostelCardKind}>Хостел</span>
-                <strong className={styles.hostelCardName}>{hostel.name}</strong>
-                <span className={styles.hostelCardAction}>Настроить строки</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <ul className={styles.hostelCards}>{data.hostels.map(hostelCard)}</ul>
       ) : (
         <p>В выбранном месяце нет действующих хостелов.</p>
+      )}
+      {removed.length > 0 && (
+        <section className={styles.removedHostels} aria-label="Убранные хостелы">
+          <h5>Убранные хостелы</h5>
+          <ul className={styles.hostelCards}>{removed.map(hostelCard)}</ul>
+        </section>
       )}
     </section>
   );

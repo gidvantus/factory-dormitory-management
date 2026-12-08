@@ -295,6 +295,13 @@ class RequestSql:
     # Имена этапов — идентификаторы из кода, а не значения из базы, поэтому они
     # безопасны для события.
     stages_ms: dict[str, float] = field(default_factory=dict)
+    # Смещение начала первого SQL от старта запроса, мс (#309). Запоминается один
+    # раз в `before_cursor_execute`: повторные выполнения его не меняют. `None` —
+    # запрос не сделал ни одного SQL (например, упал на проверке доступа).
+    # Большое значение значит, что время ушло до базы: middleware, зависимости,
+    # проверки доступа и checkout соединения из пула; около нуля — виноват Python
+    # после первого запроса.
+    first_sql_ms: float | None = None
 
     def add(self, statement: str, duration_ms: float, offset_ms: float) -> None:
         """Учесть одно выполнение. Счётчик и время суммируются всегда."""
@@ -384,9 +391,15 @@ def _remember_start(
     executemany: bool,
 ) -> None:
     """Запомнить момент начала выполнения — только внутри учитываемого запроса."""
-    if _current.get() is None:
+    request_sql = _current.get()
+    if request_sql is None:
         return
-    conn.info[_START_KEY] = time.perf_counter()
+    now = time.perf_counter()
+    # Только первое выполнение: смещение до базы отвечает, сколько времени ушло
+    # до неё, а повторные SQL его не сдвигают (#309).
+    if request_sql.first_sql_ms is None:
+        request_sql.first_sql_ms = (now - request_sql.started) * 1000
+    conn.info[_START_KEY] = now
 
 
 @event.listens_for(Engine, "after_cursor_execute")
@@ -490,6 +503,12 @@ def build_event(
         # базы (#283). Заметно меньше единицы — время ушло в ожидание (база, IO).
         "cpu_ms": round(cpu_ms, 1),
         "cpu_share": round(cpu_ms / duration_ms, 3) if duration_ms > 0 else 0.0,
+        # Смещение первого SQL от старта запроса (#309): большое — время ушло до
+        # базы (middleware, проверки доступа, пул); около нуля — виноват Python
+        # после первого запроса. `null` — SQL не было вовсе.
+        "first_sql_ms": (
+            round(request_sql.first_sql_ms, 1) if request_sql.first_sql_ms is not None else None
+        ),
         # Время этапов обработчика: остаток «duration_ms минус sql_ms минус этапы»
         # — это то, чего не видит ни SQL-слой, ни разметка (пул соединений,
         # flush/commit, сериализация ответа). Этапы, которые обработчик не

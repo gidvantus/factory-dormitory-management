@@ -390,13 +390,30 @@ jobs:
           env_default monitor/.env DIGEST_TIMEZONE Europe/Moscow
           env_default monitor/.env TZ Europe/Moscow
           env_default monitor/.env TELEGRAM_API_BASE_URL https://api.telegram.org
+          env_default monitor/.env MONITOR_SMTP_PORT 465
+          env_default monitor/.env MONITOR_SMTP_SECURITY auto
           chmod 600 monitor/.env
 
           # Секреты в лог не попадают: печатаются только имена и признак «задан».
+          # Каналы независимы; предупреждаем, только если не настроен ни один.
+          TELEGRAM_OK=false
           if [ -n "$(env_get monitor/.env MONITOR_TELEGRAM_BOT_TOKEN)" ] && [ -n "$(env_get monitor/.env MONITOR_TELEGRAM_CHAT_ID)" ]; then
+            TELEGRAM_OK=true
             echo "Уведомления в Telegram: настроены."
           else
-            echo "::warning::MONITOR_TELEGRAM_BOT_TOKEN/MONITOR_TELEGRAM_CHAT_ID в monitor/.env пусты — алерты и сводка будут писаться только в лог notifier. Как включить Telegram — docs/monitoring.md."
+            echo "Уведомления в Telegram: не настроены."
+          fi
+          EMAIL_OK=false
+          if [ -n "$(env_get monitor/.env MONITOR_SMTP_HOST)" ] \
+             && [ -n "$(env_get monitor/.env MONITOR_EMAIL_TO)" ] \
+             && { [ -n "$(env_get monitor/.env MONITOR_SMTP_FROM)" ] || [ -n "$(env_get monitor/.env MONITOR_SMTP_USER)" ]; }; then
+            EMAIL_OK=true
+            echo "Уведомления на почту: настроены."
+          else
+            echo "Уведомления на почту: не настроены."
+          fi
+          if [ "$TELEGRAM_OK" = false ] && [ "$EMAIL_OK" = false ]; then
+            echo "::warning::Ни Telegram, ни почта не настроены — алерты и сводка будут писаться только в лог notifier. Как включить — docs/monitoring.md."
           fi
           echo "monitor/.env готов (адрес: $(env_get monitor/.env MONITOR_HOST))."
           REMOTE

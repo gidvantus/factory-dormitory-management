@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.arrival_settings import defaults
+from app.employee_card_columns import card_field_conflicts
 from app.models.arrival_plan import ArrivalSettings
 from app.models.custom_tab import CustomTab, CustomTabEntry
 from app.models.dormitory import Dormitory
@@ -122,6 +123,17 @@ def load_profile(
     tabs = {f"custom_{id}": name for id, name in db.execute(tab_names)} if tab_ids else {}
     sources = [source_summary(row, values, tabs) for row, values in rows]
     history = employee_history(db, root, ids)
+    conflicts = card_field_conflicts(
+        db,
+        organization_id,
+        root,
+        ids,
+        identities[root],
+        dormitories,
+        rows=(row for row, _ in rows),
+    )
+    if conflicts:
+        history["card_field_conflicts"] = conflicts
     scope = set(dormitory_ids)
     settings = db.get(ArrivalSettings, organization_id)
     return {

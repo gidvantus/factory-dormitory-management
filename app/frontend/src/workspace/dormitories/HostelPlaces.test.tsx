@@ -191,6 +191,41 @@ describe('Размещение персонала', () => {
     );
   });
 
+  it('добавляет хостел с отдельно выбранного месяца и сохраняет открытый период', async () => {
+    const create = vi.fn();
+    mockFetch((url, init) => {
+      if (url.endsWith('/api/dormitories/7/hostels') && init?.method === 'POST') {
+        create(JSON.parse(String(init.body)));
+        return { status: 201, body: { id: 9, name: 'Квартира' } };
+      }
+      if (url.includes('/api/dormitories/7/hostels?') && !init?.method) {
+        return {
+          status: 200,
+          body: { months: [{ month: '2025-10-01', days: ['2025-10-01'], hostels: [] }] },
+        };
+      }
+      return { status: 404 };
+    });
+    const onMonthChange = vi.fn();
+    const user = userEvent.setup();
+    render(<HostelPlaces dormitoryId="7" month="2025-10" onMonthChange={onMonthChange} />);
+
+    const add = screen.getByRole('button', { name: '+ Добавить хостел' });
+    await waitFor(() => expect(add).toBeEnabled());
+    await user.click(add);
+    const dialog = within(screen.getByRole('dialog', { name: 'Добавить хостел' }));
+    const startMonth = dialog.getByLabelText('Месяц и год начала');
+    expect(startMonth).toHaveValue('2025-10');
+    await user.type(dialog.getByLabelText('Название хостела'), 'Квартира');
+    fireEvent.change(startMonth, { target: { value: '2026-02' } });
+    await user.click(dialog.getByRole('button', { name: 'Добавить хостел' }));
+
+    expect(await screen.findByText('Хостел добавлен с 01.02.2026.')).toBeInTheDocument();
+    expect(create).toHaveBeenCalledExactlyOnceWith({ name: 'Квартира', month: '2026-02-01' });
+    expect(screen.getByLabelText('Месяц и год')).toHaveValue('2025-10');
+    expect(onMonthChange).not.toHaveBeenCalled();
+  });
+
   it('добавляет хостел, сохраняет дневную ячейку и убирает его с выбранного месяца', async () => {
     let exists = false;
     let value: number | null = null;
