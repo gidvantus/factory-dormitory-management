@@ -86,14 +86,23 @@ export function DormitoryActions({
     }
   }
 
+  // Названия сравниваются в нормализованном виде: лишние пробелы не считаются
+  // изменением, поэтому «Сохранить» гаснет и при возврате к исходному значению.
+  const normalizedName = name.trim().replace(/\s+/g, ' ');
+  const normalizedClientName = clientName.trim().replace(/\s+/g, ' ');
+  const curatorChanged = canEditCurator && curatorId !== (dormitory.curator?.id ?? null);
+  const dirty =
+    normalizedName !== dormitory.name ||
+    normalizedClientName !== dormitory.client_name ||
+    curatorChanged;
+
   async function saveEdit(): Promise<void> {
-    const normalizedName = name.trim().replace(/\s+/g, ' ');
-    const normalizedClient = clientName.trim().replace(/\s+/g, ' ');
-    if (!normalizedName || !normalizedClient) {
+    if (!dirty) return;
+    if (!normalizedName || !normalizedClientName) {
       setError('Заполните название общежития и название клиента.');
       return;
     }
-    if (normalizedName.length > 255 || normalizedClient.length > 255) {
+    if (normalizedName.length > 255 || normalizedClientName.length > 255) {
       setError('Название должно содержать не более 255 символов.');
       return;
     }
@@ -101,9 +110,8 @@ export function DormitoryActions({
 
     const nameChanges: { name?: string; client_name?: string } = {};
     if (normalizedName !== dormitory.name) nameChanges.name = normalizedName;
-    if (normalizedClient !== dormitory.client_name) nameChanges.client_name = normalizedClient;
-    const currentCuratorId = dormitory.curator?.id ?? null;
-    const curatorChanged = canEditCurator && curatorId !== currentCuratorId;
+    if (normalizedClientName !== dormitory.client_name)
+      nameChanges.client_name = normalizedClientName;
 
     inFlight.current = true;
     setSaving(true);
@@ -296,7 +304,7 @@ export function DormitoryActions({
                   >
                     Отмена
                   </button>
-                  <button type="submit" className="btn btn--primary" disabled={saving}>
+                  <button type="submit" className="btn btn--primary" disabled={saving || !dirty}>
                     {saving ? 'Сохраняем…' : 'Сохранить'}
                   </button>
                 </div>

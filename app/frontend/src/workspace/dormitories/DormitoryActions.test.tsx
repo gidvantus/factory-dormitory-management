@@ -400,3 +400,34 @@ it('применяет сохранённое название, даже ког�
   expect(puts).toHaveLength(1);
   expect(JSON.parse(String(puts[0][1]!.body))).toEqual({ curator_id: 42 });
 });
+
+it('гасит «Сохранить», пока нет изменений, и учитывает нормализацию названий', async () => {
+  curatorSetup();
+  const user = userEvent.setup();
+  renderApp('/cabinet/dormitories');
+  const card = await screen.findByTestId('dormitory-card-7');
+  await user.click(within(card).getByRole('button', { name: 'Редактировать' }));
+  const dialog = screen.getByRole('dialog');
+  await within(dialog).findByRole('option', { name: 'Соколова Марина Александровна' });
+  const save = within(dialog).getByRole('button', { name: 'Сохранить' });
+  const name = within(dialog).getByLabelText('Название общежития');
+
+  expect(save).toBeDisabled();
+
+  await user.clear(name);
+  await user.type(name, 'Новое');
+  expect(save).toBeEnabled();
+
+  await user.clear(name);
+  await user.type(name, 'Северное');
+  expect(save).toBeDisabled();
+
+  await user.type(name, '   ');
+  expect(save).toBeDisabled();
+
+  await user.selectOptions(within(dialog).getByTestId('curator-select'), '42');
+  expect(save).toBeEnabled();
+
+  await user.selectOptions(within(dialog).getByTestId('curator-select'), '');
+  expect(save).toBeDisabled();
+});
