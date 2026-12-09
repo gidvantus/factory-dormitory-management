@@ -81,10 +81,6 @@ it('отправляет действующие поля вместе с выб�
   vi.spyOn(api, 'inflowEntryForm').mockResolvedValue(form);
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
     items: [employee],
-    total: 1,
-    page: 1,
-    per_page: 20,
-    pages: 1,
   });
   const create = vi.spyOn(api, 'createInflowEntry').mockResolvedValue(result);
   renderDialog();
@@ -133,10 +129,6 @@ it('показывает ФИО карточки один раз в пользо
   });
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
     items: [employee],
-    total: 1,
-    page: 1,
-    per_page: 20,
-    pages: 1,
   });
   const create = vi.spyOn(api, 'createInflowEntry').mockResolvedValue(result);
   renderDialog();
@@ -172,10 +164,6 @@ it('после изменения столбцов обновляет форму
     });
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
     items: [employee],
-    total: 1,
-    page: 1,
-    per_page: 20,
-    pages: 1,
   });
   const create = vi
     .spyOn(api, 'createInflowEntry')

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ApiError, waitForDormitoryWrites } from '../../api/client';
 import { personnelApi } from '../../api/personnel';
-import type { Employee, SourceTable } from '../../api/personnel';
+import type { EmployeeLookup, SourceTable } from '../../api/personnel';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import s from './Personnel.module.css';
 
@@ -27,12 +27,12 @@ export function EmployeePicker({
   title?: string;
   onClose: () => void;
   onSaved: () => void;
-  renderExtra?: (employee: Employee) => ReactNode;
-  save?: (employee: Employee) => Promise<unknown>;
+  renderExtra?: (employee: EmployeeLookup) => ReactNode;
+  save?: (employee: EmployeeLookup) => Promise<unknown>;
 }): JSX.Element {
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<Employee[]>([]);
-  const [selected, setSelected] = useState<Employee | null>(null);
+  const [results, setResults] = useState<EmployeeLookup[]>([]);
+  const [selected, setSelected] = useState<EmployeeLookup | null>(null);
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

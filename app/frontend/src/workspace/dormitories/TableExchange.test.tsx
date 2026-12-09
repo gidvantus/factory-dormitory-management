@@ -72,15 +72,31 @@ it('скачивает экспорт с периодом и зовёт beforeAc
   );
 });
 
-it('прячет экспорт в режиме чтения и истории', () => {
+it('скачивает экспорт в истории', async () => {
+  vi.stubGlobal(
+    'URL',
+    Object.assign(URL, {
+      createObjectURL: vi.fn().mockReturnValue('blob:export'),
+      revokeObjectURL: vi.fn(),
+    }),
+  );
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const fetch = mockFetch(() => ({ status: 200, body: 'xlsx' }));
+  render(<TableExchange {...props} history />);
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Экспорт в Excel' }));
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+  expect(fetch.mock.calls[0][0]).toBe('/api/dormitories/7/data-transfer/custom_9/export');
+});
+
+it('экспорт остаётся в режиме чтения и в истории', () => {
   const view = render(<TableExchange {...props} readOnly />);
-  expect(screen.queryByRole('button', { name: 'Экспорт в Excel' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Экспорт в Excel' })).toBeInTheDocument();
   view.rerender(
     <ExchangePermissionsContext.Provider value={{ import_enabled: true, export_enabled: true }}>
       <TableExchange {...props} history />
     </ExchangePermissionsContext.Provider>,
   );
-  expect(screen.queryByRole('button', { name: 'Экспорт в Excel' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Экспорт в Excel' })).toBeInTheDocument();
 });
 
 it('показывает ошибку экспорта', async () => {

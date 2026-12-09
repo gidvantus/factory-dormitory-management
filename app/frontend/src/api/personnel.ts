@@ -38,6 +38,10 @@ export type IdentityChoice = IdentityFields & {
   employee_id: string | null;
   check_token: string;
 };
+export type EmployeeLookup = Pick<
+  Employee,
+  'id' | 'full_name' | 'personnel_number' | 'phone'
+>;
 export type Filter = 'all' | 'current' | 'ending';
 export type EmployeeColumnFilter = {
   field: string;
@@ -410,16 +414,13 @@ export const personnelApi = {
     values: Record<string, unknown> = {},
   ): Promise<{ row_id: number; employee_id: string }> =>
     send('/rows', 'POST', { dormitory_id, table_key, employee_id, values }),
-  /** Поиск сотрудника для пикера: ФИО, табельный номер или телефон. */
-  searchEmployees: (query: string, signal?: AbortSignal): Promise<EmployeePage> => {
-    const params = new URLSearchParams({
-      filter: 'all',
-      page: '1',
-      per_page: '20',
-    });
-    const text = query.trim();
-    if (text) params.set('query', text);
-    return request(`/personnel/employees?${params}`, { signal });
+  /** Поиск сотрудника для пикера: ФИО, табельный номер или телефон (#350). */
+  searchEmployees: (
+    query: string,
+    signal?: AbortSignal,
+  ): Promise<{ items: EmployeeLookup[] }> => {
+    const params = new URLSearchParams({ query: query.trim(), limit: '20' });
+    return request(`/personnel/lookup?${params}`, { signal });
   },
   link: (
     dormitory_id: number,

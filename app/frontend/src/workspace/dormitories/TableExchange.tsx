@@ -20,8 +20,6 @@ export function TableExchange({
   name,
   options,
   range,
-  readOnly,
-  history = false,
   beforeAction,
 }: {
   dormitoryId: string;
@@ -39,8 +37,7 @@ export function TableExchange({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const permissions = useExchangePermissions();
-  const canExport =
-    permissions.export_enabled && !readOnly && !history && (options.export_enabled ?? true);
+  const canExport = permissions.export_enabled && (options.export_enabled ?? true);
 
   async function download(): Promise<void> {
     if (busy || !canExport) return;

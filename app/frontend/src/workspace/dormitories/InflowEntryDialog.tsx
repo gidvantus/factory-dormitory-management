@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { CellValue, InflowEntryForm } from '../../api/client';
-import type { Employee } from '../../api/personnel';
+import type { EmployeeLookup } from '../../api/personnel';
 import { Modal } from '../../components/Modal';
 import { EmployeePicker } from '../personnel/EmployeePicker';
 import { identityKey } from './entryIdentity';
@@ -39,7 +39,7 @@ export function InflowEntryDialog({
     return () => controller.abort();
   }, [dormitoryId, month, attempt]);
 
-  async function save(employee: Employee): Promise<void> {
+  async function save(employee: EmployeeLookup): Promise<void> {
     if (!form) throw new Error('Форма ещё загружается');
     const identity = {
       full_name: employee.full_name,

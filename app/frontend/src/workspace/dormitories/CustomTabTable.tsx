@@ -151,7 +151,7 @@ function CustomTableContent({
     const today = todayDate();
     return today >= range.from && today <= range.to ? today : range.from;
   }
-  async function saveRow(employee: import('../../api/personnel').Employee): Promise<void> {
+  async function saveRow(employee: import('../../api/personnel').EmployeeLookup): Promise<void> {
     const date = entryDate();
     const values = date && options.date_column_id ? { [String(options.date_column_id)]: date } : {};
     await personnelApi.createRow(Number(dormitoryId), tab.table_key, employee.id, values);
