@@ -1751,6 +1751,14 @@ export const api = {
     return request<UserProfile>('/me');
   },
 
+  /** Своё ФИО: единственное, что человек меняет в профиле сам (email — логин). */
+  updateMe(input: { full_name: string }): Promise<UserProfile> {
+    return request<UserProfile>('/me', {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  },
+
   /**
    * Пробный период кабинета.
    *

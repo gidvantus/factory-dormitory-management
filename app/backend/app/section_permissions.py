@@ -3,6 +3,7 @@
 from fastapi import HTTPException, Request
 
 from app.access import DbSession
+from app.action_permissions import ACTION_DETAILS, required_action
 from app.api.organization import is_presence_heartbeat, membership_role
 from app.role_permissions import permissions_for
 from app.security import CurrentUser
@@ -71,3 +72,6 @@ def require_section_access(request: Request, user: CurrentUser, db: DbSession) -
     if not any(getattr(permissions, section + "_enabled") for section in sections):
         labels = ", ".join(SECTION_LABELS[section] for section in sections)
         raise HTTPException(403, f"Доступ к разделу «{labels}» отключён для вашей должности")
+    action = required_action(request.url.path, request.method)
+    if action is not None and not getattr(permissions, action + "_enabled"):
+        raise HTTPException(403, ACTION_DETAILS[action])

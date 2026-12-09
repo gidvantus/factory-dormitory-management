@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 
 import { api } from '../api/client';
 import type { Dormitory } from '../api/client';
+import { useExchangePermissions } from '../auth/exchangePermissions';
 import { CreateDormitoryDialog } from './dormitories/CreateDormitoryDialog';
 import { DormitoryActions } from './dormitories/DormitoryActions';
 import { ReportTemplatesPanel } from './dormitories/ReportTemplatesPanel';
@@ -11,6 +12,8 @@ import styles from './Workspace.module.css';
 import listStyles from './dormitories/Dormitories.module.css';
 
 export function Dormitories(): JSX.Element {
+  const permissions = useExchangePermissions();
+  const canCreate = permissions.dormitory_manage_enabled !== false;
   const [dormitories, setDormitories] = useState<Dormitory[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -100,19 +103,21 @@ export function Dormitories(): JSX.Element {
           </h1>
           <p className={styles.subtitle}>Список общежитий</p>
         </div>
-        <button
-          className="btn btn--primary"
-          type="button"
-          ref={createRef}
-          data-testid="create-dormitory-button"
-          disabled={status === 'loading'}
-          onClick={() => {
-            setCreatedNotice('');
-            setDialogOpen(true);
-          }}
-        >
-          <span aria-hidden="true">＋</span>Создать общежитие
-        </button>
+        {canCreate && (
+          <button
+            className="btn btn--primary"
+            type="button"
+            ref={createRef}
+            data-testid="create-dormitory-button"
+            disabled={status === 'loading'}
+            onClick={() => {
+              setCreatedNotice('');
+              setDialogOpen(true);
+            }}
+          >
+            <span aria-hidden="true">＋</span>Создать общежитие
+          </button>
+        )}
       </div>
       {createdNotice && (
         <p className={listStyles.success} role="status">

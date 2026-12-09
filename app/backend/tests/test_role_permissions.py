@@ -17,18 +17,23 @@ from tests.conftest import add_colleague, login, sign_in
 PLATFORM = "/api/platform/access-rights"
 HEADERS = {"X-Operator-Token": "unit-test-permissions-token"}
 MENU_ENABLED = {
-    section + "_enabled": True
-    for section in (
-        "overview",
-        "dormitories",
-        "personnel",
-        "statistics",
-        "documents",
-        "shop",
-        "organization",
-        "members",
-        "profile",
-    )
+    **{
+        section + "_enabled": True
+        for section in (
+            "overview",
+            "dormitories",
+            "personnel",
+            "statistics",
+            "documents",
+            "shop",
+            "organization",
+            "members",
+            "profile",
+        )
+    },
+    "dormitory_manage_enabled": True,
+    "hostel_manage_enabled": True,
+    "table_settings_enabled": True,
 }
 
 

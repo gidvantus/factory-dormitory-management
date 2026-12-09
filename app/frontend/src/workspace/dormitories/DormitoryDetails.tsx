@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { api, ApiError, waitForDormitoryWrites } from '../../api/client';
 import type { CustomTab, Dormitory } from '../../api/client';
+import { useExchangePermissions } from '../../auth/exchangePermissions';
 import { WorkspaceIcon } from '../WorkspaceIcon';
 import { currentMonth, formatDate, rangeError, todayDate } from '../dashboard/dates';
 import type { DateRange } from '../dashboard/dates';
@@ -40,6 +41,8 @@ const defaultPeriodColumns: Record<string, string> = {
 };
 
 export function DormitoryDetails(): JSX.Element {
+  const permissions = useExchangePermissions();
+  const canEditTableSettings = permissions.table_settings_enabled !== false;
   const navigate = useNavigate();
   const [sourceParams] = useSearchParams();
   const { dormitoryId = '', '*': sectionPath = '' } = useParams();
@@ -303,15 +306,18 @@ export function DormitoryDetails(): JSX.Element {
               <h1 tabIndex={-1}>Общежитие «{dormitory.name}»</h1>
               {dormitory.is_archived && <span className={styles.archiveBadge}>Архив</span>}
             </div>
-            <button
-              type="button"
-              className="btn btn--primary btn--compact"
-              onClick={() =>
-                setSettings({ key: selectedCustomTab?.table_key ?? standardKey ?? 'residents' })
-              }
-            >
-              Настроить
-            </button>
+            {canEditTableSettings && (
+              <button
+                type="button"
+                className="btn btn--primary btn--compact"
+                data-testid="dormitory-settings-button"
+                onClick={() =>
+                  setSettings({ key: selectedCustomTab?.table_key ?? standardKey ?? 'residents' })
+                }
+              >
+                Настроить
+              </button>
+            )}
           </div>
           <ReportReadiness key={dormitoryId} dormitoryId={dormitoryId} />
           <nav ref={tabScroller} className={styles.tabScroller} aria-label="Разделы общежития">
@@ -566,7 +572,7 @@ export function DormitoryDetails(): JSX.Element {
               </TableLayoutContext.Provider>
             )}
           </SettingsContext.Provider>
-          {settings && (
+          {settings && canEditTableSettings && (
             <DormitorySettingsDialog
               dormitoryId={dormitoryId}
               initialKey={settings.key}

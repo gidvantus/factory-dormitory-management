@@ -163,6 +163,24 @@ class MeResponse(UserResponse):
     permissions: ExchangePermissions
 
 
+class UpdateMeRequest(BaseModel):
+    """Своё ФИО: единственное, что человек меняет в профиле сам.
+
+    Email не входит в тело: это логин, и его смена требует отдельного потока с
+    подтверждением. `extra="forbid"` превращает лишнее поле в `422`, а не в
+    молча проигнорированное.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: str = Field(min_length=1, max_length=255)
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_full_name(cls, value: str) -> str:
+        return normalize_full_name(value)
+
+
 class ErrorResponse(BaseModel):
     """Тело ошибки, которую роут поднимает сам.
 
