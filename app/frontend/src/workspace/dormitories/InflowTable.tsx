@@ -102,11 +102,8 @@ function InflowEntry({
     }
   }
 
-  function textField(
-    field: 'personnel_number' | 'citizenship' | 'notes',
-    label: string,
-  ): JSX.Element {
-    const maxLength = { personnel_number: 40, citizenship: 120, notes: 5000 }[field];
+  function textField(field: 'citizenship' | 'notes', label: string): JSX.Element {
+    const maxLength = { citizenship: 120, notes: 5000 }[field];
     return (
       <input
         type="text"

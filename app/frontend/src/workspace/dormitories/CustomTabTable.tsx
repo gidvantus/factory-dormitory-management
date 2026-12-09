@@ -153,8 +153,7 @@ function CustomTableContent({
   }
   async function saveRow(employee: import('../../api/personnel').Employee): Promise<void> {
     const date = entryDate();
-    const values =
-      date && options.date_column_id ? { [String(options.date_column_id)]: date } : {};
+    const values = date && options.date_column_id ? { [String(options.date_column_id)]: date } : {};
     await personnelApi.createRow(Number(dormitoryId), tab.table_key, employee.id, values);
   }
   function remove(id: number): void {

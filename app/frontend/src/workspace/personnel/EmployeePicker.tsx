@@ -57,9 +57,7 @@ export function EmployeePicker({
         })
         .catch((caught) => {
           if (controller.signal.aborted) return;
-          setError(
-            caught instanceof ApiError ? caught.message : 'Не удалось найти сотрудника.',
-          );
+          setError(caught instanceof ApiError ? caught.message : 'Не удалось найти сотрудника.');
           setSearching(false);
         });
     }, 300);
@@ -140,8 +138,7 @@ export function EmployeePicker({
                 <span>
                   <strong>{employee.full_name ?? 'ФИО не указано'}</strong>
                   <small>
-                    Т/н {employee.personnel_number ?? '—'} ·{' '}
-                    {employee.phone ?? 'телефон не указан'}
+                    Т/н {employee.personnel_number ?? '—'} · {employee.phone ?? 'телефон не указан'}
                   </small>
                 </span>
               </label>
@@ -158,7 +155,11 @@ export function EmployeePicker({
           <ModalCancelButton type="button" disabled={busy} onClick={onClose}>
             Отмена
           </ModalCancelButton>
-          <button className={s.primary} data-testid="employee-picker-submit" disabled={!selected || busy}>
+          <button
+            className={s.primary}
+            data-testid="employee-picker-submit"
+            disabled={!selected || busy}
+          >
             {busy ? 'Добавляем…' : 'Добавить строку'}
           </button>
         </div>

@@ -55,7 +55,8 @@ export function IdentityDialog({
   });
   const [checked, setChecked] = useState<IdentityCheck | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const mode = selected ? 'existing' : 'new';
+  // Создать карточку из таблицы нельзя (#350): связываем только существующую.
+  const mode = 'existing';
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -108,7 +109,7 @@ export function IdentityDialog({
     };
   }, [fields, attempt]);
   async function save(): Promise<void> {
-    if (!checked || busy || (entrySettings && !entryColumns.ready)) return;
+    if (!checked || !selected || busy || (entrySettings && !entryColumns.ready)) return;
     setBusy(true);
     setError('');
     try {
@@ -116,7 +117,7 @@ export function IdentityDialog({
       const identity: IdentityChoice = {
         ...fields,
         mode,
-        employee_id: mode === 'existing' ? selected : null,
+        employee_id: selected,
         check_token: checked.check_token,
       };
       const employeeId =
@@ -243,8 +244,8 @@ export function IdentityDialog({
           )}
         </section>
         <p className={s.hint}>
-          Если выберете человека из списка, запись продолжит историю его карточки. Если никого не
-          выбрать, будет создан новый сотрудник.
+          Выберите существующую карточку: запись продолжит её историю. Новые карточки создаются в
+          разделе «Персонал».
         </p>
         {error && (
           <p role="alert" className={s.error}>
@@ -262,17 +263,9 @@ export function IdentityDialog({
           </ModalCancelButton>
           <button
             className={s.primary}
-            disabled={
-              formBusy ||
-              !checked ||
-              (entrySettings && !entryColumns.ready) ||
-              (mode === 'existing' ? !selected : !Object.values(fields).some(Boolean))
-            }
+            disabled={formBusy || !checked || !selected || (entrySettings && !entryColumns.ready)}
           >
-            {busy
-              ? 'Сохраняем…'
-              : (submitLabel ??
-                (mode === 'existing' ? 'Использовать карточку' : 'Создать новую карточку'))}
+            {busy ? 'Сохраняем…' : (submitLabel ?? 'Использовать карточку')}
           </button>
         </div>
       </form>

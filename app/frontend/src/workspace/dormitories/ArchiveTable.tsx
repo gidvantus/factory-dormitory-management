@@ -27,7 +27,6 @@ function ArchiveContent({
   const { personnelFields } = useColumns();
   const [rows, setRows] = useState<ArchiveRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -83,8 +82,7 @@ function ArchiveContent({
         <button
           type="button"
           className="btn btn--primary btn--compact"
-          aria-busy={busy}
-          disabled={loading || busy}
+          disabled={loading}
           onClick={() => void add()}
         >
           + Добавить строку
@@ -146,8 +144,6 @@ function ArchiveContent({
                       <button
                         type="button"
                         className="btn btn--ghost btn--compact"
-                        aria-busy={busy}
-                        disabled={busy}
                         onClick={() => setDeleting(row.id)}
                       >
                         Удалить строку
