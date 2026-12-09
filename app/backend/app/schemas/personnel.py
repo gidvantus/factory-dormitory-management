@@ -52,6 +52,15 @@ class RecordCreate(StrictModel):
     entry_columns: dict[Literal["full_name", "phone"], int] | None = None
 
 
+class RecordByEmployee(StrictModel):
+    """Строка таблицы общежития создаётся только по существующей карточке."""
+
+    dormitory_id: int = Field(ge=1)
+    table_key: str = Field(pattern=r"^(residents|inflow|outflow|archive|custom_[1-9][0-9]*)$")
+    employee_id: UUID
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
 class RecordLink(StrictModel):
     dormitory_id: int = Field(ge=1)
     table_key: str = Field(pattern=r"^(residents|inflow|outflow|archive|custom_[1-9][0-9]*)$")

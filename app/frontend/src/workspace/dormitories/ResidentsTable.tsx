@@ -30,25 +30,12 @@ import { TransferResidentDialog } from './TransferResidentDialog';
 import { OutflowResidentDialog } from './OutflowResidentDialog';
 import { TransferColumnFields } from './TransferColumnFields';
 import transferStyles from './TransferResidentDialog.module.css';
-import { IdentityDialog } from '../personnel/IdentityDialog';
 import { EmployeeNameCell } from './EmployeeNameCell';
+import { EmployeePicker } from '../personnel/EmployeePicker';
 import { useUnsavedChanges } from '../../components/useUnsavedChanges';
 import { matchesResident } from './residentSearch';
 
 type FieldValue = string | number | null;
-
-function phoneValue(value: string): string {
-  const digits = value.replace(/\D/g, '');
-  const russian =
-    digits.length === 10
-      ? digits
-      : /^[78]/.test(digits) && digits.length === 11
-        ? digits.slice(1)
-        : '';
-  if (russian)
-    return `+7 (${russian.slice(0, 3)}) ${russian.slice(3, 6)}-${russian.slice(6, 8)}-${russian.slice(8)}`;
-  return value.trim();
-}
 
 function ResidentRow({
   resident,
@@ -373,7 +360,7 @@ function ResidentRow({
               ))}
           </select>
         </td>
-        <td>{textField('personnel_number', 'Т/н')}</td>
+        <td>{draft.personnel_number ?? '—'}</td>
         <td>
           <EmployeeNameCell
             dormitoryId={dormitoryId}
@@ -382,6 +369,7 @@ function ResidentRow({
             employeeId={draft.employee_id}
             fields={draft}
             rowLabel={rowLabel}
+            readOnly
             onChange={(name) => change('full_name', name)}
             onSave={(name) => save('full_name', name || null)}
             beforeOpen={() => waitForRowSaves(resident.id)}
@@ -430,22 +418,7 @@ function ResidentRow({
           />
         </td>
         <td>{dateField('shift_end', 'Конец вахты')}</td>
-        <td>
-          <input
-            aria-label={`Номер телефона, ${rowLabel}`}
-            type="tel"
-            inputMode="tel"
-            placeholder="+7 (999) 999-99-99"
-            value={draft.phone ?? ''}
-            maxLength={30}
-            onChange={(event) => change('phone', event.target.value)}
-            onBlur={() => {
-              const value = phoneValue(draft.phone ?? '') || null;
-              change('phone', value);
-              void save('phone', value);
-            }}
-          />
-        </td>
+        <td>{draft.phone ?? '—'}</td>
         <td>
           <select
             aria-label={`ЛМК, ${rowLabel}`}
@@ -519,7 +492,7 @@ function ResidentsContent({
   dormitoryId: string;
   range?: DateRange;
 }): JSX.Element {
-  const { reload: reloadColumns, columns, personnelFields, values } = useColumns();
+  const { columns, personnelFields, values } = useColumns();
   const month = currentMonth().from.slice(0, 7);
   const [data, setData] = useState<ResidentsResponse & { page?: number }>({
     residents: [],
@@ -724,13 +697,10 @@ function ResidentsContent({
       )}
       {transferNotice && <p role="status">{transferNotice}</p>}
       {adding && (
-        <IdentityDialog
+        <EmployeePicker
           dormitoryId={dormitoryId}
           tableKey="residents"
-          onEntryColumnsSaved={() => {
-            reloadColumns();
-            setAttempt((value) => value + 1);
-          }}
+          title="Добавить проживающего"
           onClose={() => setAdding(false)}
           onSaved={() => {
             setAdding(false);

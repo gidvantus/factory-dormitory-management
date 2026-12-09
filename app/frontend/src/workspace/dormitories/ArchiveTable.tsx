@@ -14,6 +14,7 @@ import {
 } from './ConfigurableColumns';
 import styles from './OutflowTable.module.css';
 import { PersonnelTableCells } from './PersonnelTableCells';
+import { EmployeePicker } from '../personnel/EmployeePicker';
 import { useColumns } from './tableColumnsContext';
 
 function ArchiveContent({
@@ -27,6 +28,7 @@ function ArchiveContent({
   const [rows, setRows] = useState<ArchiveRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [deleting, setDeleting] = useState<number | null>(null);
@@ -62,23 +64,7 @@ function ArchiveContent({
     return () => controller.abort();
   }, [dormitoryId, range.from, range.to, attempt, personnelFields, pagingOptions, setInfo]);
   async function add(): Promise<void> {
-    setBusy(true);
-    setError('');
-    try {
-      const row = await api.createArchiveRow(dormitoryId);
-      if (pager.info.total >= 100 || pager.search || pager.options.sort) {
-        if (!pager.search && !pager.options.sort)
-          pager.changePage(Math.ceil((pager.info.total + 1) / 100));
-        setAttempt((n) => n + 1);
-      } else {
-        setRows((current) => [...current, row]);
-        setInfo({ page: 1, total: pager.info.total + 1 });
-      }
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Не удалось добавить запись.');
-    } finally {
-      setBusy(false);
-    }
+    setPicking(true);
   }
   function remove(id: number): void {
     setRows((current) => current.filter((row) => row.id !== id));
@@ -108,6 +94,24 @@ function ArchiveContent({
       <p data-testid="dormitory-period-applied">
         Записи по дате создания: {formatDate(range.from)} — {formatDate(range.to)}
       </p>
+      {picking && (
+        <EmployeePicker
+          dormitoryId={dormitoryId}
+          tableKey="archive"
+          title="Добавить строку архива"
+          onClose={() => setPicking(false)}
+          onSaved={() => {
+            setPicking(false);
+            if (pager.info.total >= 100 || pager.search || pager.options.sort) {
+              if (!pager.search && !pager.options.sort)
+                pager.changePage(Math.ceil((pager.info.total + 1) / 100));
+              setAttempt((n) => n + 1);
+            } else {
+              setAttempt((n) => n + 1);
+            }
+          }}
+        />
+      )}
       {loading && <p role="status">Загружаем архив…</p>}
       {error && (
         <p role="alert" className={styles.error}>

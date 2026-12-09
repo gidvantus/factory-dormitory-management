@@ -458,31 +458,9 @@ def record_changed(
         None,
     )
     if not row.employee_id:
-        if isinstance(row, (CustomTabEntry, ArchiveEntry)) and not any(
-            valid_identity.get(field) for field in IDENTITY_FIELDS
-        ):
-            return
-        business = {
-            key: value
-            for key, value in values.items()
-            if key
-            not in (
-                "id",
-                "dormitory_id",
-                "created_at",
-                "history_started_on",
-                "dormitory_name",
-                "client_name",
-                "tab_id",
-                "source_name",
-            )
-        }
-        if not any(business.values()):
-            return
-        employee = Employee(**valid_identity, identity_status="pending")
-        db.add(employee)
-        db.flush()
-        row.employee_id = employee.id
+        # Карточку создаёт только раздел «Персонал» (#350). Строка без
+        # `employee_id` — legacy до релиза 5: события у неё не пишутся.
+        return
     employee, ids = employee_group(db, row.employee_id)
     kept_empty: set[tuple[str, str]] = set()
     if not new_employee and any(

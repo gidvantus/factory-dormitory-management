@@ -28,11 +28,10 @@ from app.models.resident import Resident
 from app.outflow_fields import apply_outflow_fields
 from app.personnel import (
     IDENTITY_FIELDS,
-    choose_identity,
+    employee_in_scope,
     event,
     fulfill_arrival,
     group_ids,
-    identity_lock,
     record_changed,
 )
 from app.schemas.inflow import (
@@ -189,19 +188,20 @@ def create_entry(
         raise HTTPException(409, "Столбцы или места проживания изменились. Проверьте форму ещё раз")
     columns = ensure_columns(db, dormitory_id, "residents")
     fields, custom, saved = resident_data(columns, payload.values, {h.id for h in form.hostels})
-    for field in IDENTITY_FIELDS:
-        if field in fields and fields[field] != getattr(payload.identity, field):
-            raise HTTPException(422, "Данные сотрудника изменились. Повторите проверку совпадений")
-    identity_lock(db)
-    employee = choose_identity(
-        db,
-        payload.identity,
-        [item.id for item in scoped_dormitories(db, membership.organization_id)],
-    )
-    identity_values = {
-        field: getattr(payload.identity, field) or getattr(employee, field)
-        for field in IDENTITY_FIELDS
-    }
+    if payload.employee_id is not None:
+        employee = employee_in_scope(
+            db,
+            str(payload.employee_id),
+            [item.id for item in scoped_dormitories(db, membership.organization_id)],
+        )
+    else:
+        assert payload.identity is not None and payload.identity.employee_id is not None
+        employee = employee_in_scope(
+            db,
+            str(payload.identity.employee_id),
+            [item.id for item in scoped_dormitories(db, membership.organization_id)],
+        )
+    identity_values = {field: getattr(employee, field) for field in IDENTITY_FIELDS}
     for field, column_id in form.identity_columns.items():
         key = str(column_id)
         if key in custom and custom[key] is None and identity_values[field] is not None:
@@ -243,19 +243,17 @@ def create_entry(
     )
     db.add(row)
     db.flush()
-    record_changed(db, row, user.id, new_employee=payload.identity.mode != "existing")
+    record_changed(db, row, user.id)
     event(
         db,
         employee.id,
         "identity",
-        "Выбрана существующая карточка"
-        if payload.identity.mode == "existing"
-        else "Создана карточка сотрудника",
+        "Создана строка по карточке сотрудника",
         user.id,
         dormitory_id=dormitory_id,
         source_table="inflow",
         source_id=row.id,
-        snapshot={"choice": payload.identity.mode},
+        snapshot={"employee_id": employee.id},
     )
     db.commit()
     db.refresh(row)

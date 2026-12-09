@@ -8,6 +8,7 @@ export function ResidentEntryFields({
   values,
   identity,
   disabled,
+  identityReadOnly = false,
   onChange,
   onIdentity,
 }: {
@@ -15,6 +16,7 @@ export function ResidentEntryFields({
   values: Record<string, CellValue>;
   identity: IdentityFields;
   disabled: boolean;
+  identityReadOnly?: boolean;
   onChange: (key: string, value: CellValue) => void;
   onIdentity: (key: keyof IdentityFields, value: string | null) => void;
 }): JSX.Element {
@@ -47,7 +49,7 @@ export function ResidentEntryFields({
                 <input
                   type={key === 'phone' ? 'tel' : 'text'}
                   value={identity[key] ?? ''}
-                  disabled={disabled}
+                  disabled={disabled || identityReadOnly}
                   maxLength={key === 'full_name' ? 255 : 30}
                   onChange={(event) => onIdentity(key, event.target.value)}
                 />
@@ -57,7 +59,9 @@ export function ResidentEntryFields({
         {columns.map((column) => {
           const field = identityKey(column, form.identity_columns);
           const value = field ? identity[field] : values[String(column.id)];
+          const locked = disabled || (!!field && identityReadOnly);
           const change = (next: CellValue) => {
+            if (locked) return;
             if (field) onIdentity(field, next === null ? null : String(next));
             else onChange(String(column.id), next);
           };
@@ -78,7 +82,7 @@ export function ResidentEntryFields({
                     type="checkbox"
                     aria-label={column.name}
                     checked={value === true}
-                    disabled={disabled}
+                    disabled={locked}
                     onChange={(event) => change(event.target.checked)}
                   />
                   {column.name}
@@ -86,7 +90,7 @@ export function ResidentEntryFields({
               ) : column.kind === 'hostel' || column.kind === 'select' ? (
                 <select
                   aria-label={column.name}
-                  disabled={disabled}
+                  disabled={locked}
                   value={String(value ?? '')}
                   onChange={(event) =>
                     change(
@@ -118,7 +122,7 @@ export function ResidentEntryFields({
                   aria-label={column.name}
                   rows={2}
                   value={String(value ?? '')}
-                  disabled={disabled}
+                  disabled={locked}
                   maxLength={maxLength}
                   onChange={(event) => change(event.target.value || null)}
                 />
@@ -135,7 +139,7 @@ export function ResidentEntryFields({
                           : 'text'
                   }
                   value={String(value ?? '')}
-                  disabled={disabled}
+                  disabled={locked}
                   maxLength={maxLength}
                   step={
                     column.kind === 'number'

@@ -162,7 +162,7 @@ function InflowEntry({
             }}
           />
         </td>
-        <td>{textField('personnel_number', 'Т/н')}</td>
+        <td>{draft.personnel_number ?? '—'}</td>
         <td>
           <EmployeeNameCell
             dormitoryId={dormitoryId}
@@ -170,6 +170,7 @@ function InflowEntry({
             rowId={row.id}
             employeeId={draft.employee_id}
             fields={draft}
+            readOnly
             onChange={(name) => change('full_name', name)}
             onSave={(name) => save('full_name', name.trim() || null)}
             beforeOpen={() => waitForRowSaves(row.id)}

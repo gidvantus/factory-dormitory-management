@@ -2344,7 +2344,7 @@ export const api = {
   createInflowEntry(
     id: string,
     payload: {
-      identity: import('./personnel').IdentityChoice;
+      employee_id: string;
       month: string;
       schema_token: string;
       values: Record<string, CellValue>;

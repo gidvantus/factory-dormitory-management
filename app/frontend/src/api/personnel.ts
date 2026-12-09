@@ -402,6 +402,25 @@ export const personnelApi = {
       values,
       ...(entry_columns === undefined ? {} : { entry_columns }),
     }),
+  /** Строка общежития по существующей карточке (#350). */
+  createRow: (
+    dormitory_id: number,
+    table_key: SourceTable,
+    employee_id: string,
+    values: Record<string, unknown> = {},
+  ): Promise<{ row_id: number; employee_id: string }> =>
+    send('/rows', 'POST', { dormitory_id, table_key, employee_id, values }),
+  /** Поиск сотрудника для пикера: ФИО, табельный номер или телефон. */
+  searchEmployees: (query: string, signal?: AbortSignal): Promise<EmployeePage> => {
+    const params = new URLSearchParams({
+      filter: 'all',
+      page: '1',
+      per_page: '20',
+    });
+    const text = query.trim();
+    if (text) params.set('query', text);
+    return request(`/personnel/employees?${params}`, { signal });
+  },
   link: (
     dormitory_id: number,
     table_key: SourceTable,

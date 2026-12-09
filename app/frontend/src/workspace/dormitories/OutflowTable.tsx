@@ -5,7 +5,7 @@ import { api, ApiError } from '../../api/client';
 import type { OutflowField, OutflowRow } from '../../api/client';
 import { RowDeletionDialog } from './RowDeletionDialog';
 import type { DateRange } from '../dashboard/dates';
-import { IdentityDialog } from '../personnel/IdentityDialog';
+import { EmployeePicker } from '../personnel/EmployeePicker';
 import { EmployeeNameCell } from './EmployeeNameCell';
 import { useColumns } from './tableColumnsContext';
 import { OutflowReasonInput } from './OutflowReasonInput';
@@ -310,9 +310,10 @@ function OutflowContent({
       }
     >
       {adding && (
-        <IdentityDialog
+        <EmployeePicker
           dormitoryId={dormitoryId}
           tableKey="outflow"
+          title="Добавить строку оттока"
           onClose={() => setAdding(false)}
           onSaved={() => {
             setAdding(false);

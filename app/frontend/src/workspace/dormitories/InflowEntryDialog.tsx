@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { CellValue, InflowEntryForm } from '../../api/client';
-import type { IdentityChoice } from '../../api/personnel';
+import type { Employee } from '../../api/personnel';
 import { Modal } from '../../components/Modal';
-import { IdentityDialog } from '../personnel/IdentityDialog';
+import { EmployeePicker } from '../personnel/EmployeePicker';
 import { identityKey } from './entryIdentity';
 import { ResidentEntryFields } from './ResidentEntryFields';
-import styles from './ResidentEntryFields.module.css';
 
 export function InflowEntryDialog({
   dormitoryId,
@@ -40,8 +39,13 @@ export function InflowEntryDialog({
     return () => controller.abort();
   }, [dormitoryId, month, attempt]);
 
-  async function save(identity: IdentityChoice): Promise<string> {
+  async function save(employee: Employee): Promise<void> {
     if (!form) throw new Error('Форма ещё загружается');
+    const identity = {
+      full_name: employee.full_name,
+      personnel_number: employee.personnel_number,
+      phone: employee.phone,
+    };
     const cells = Object.fromEntries(
       form.columns.map((column) => {
         const field = identityKey(column, form.identity_columns);
@@ -54,13 +58,12 @@ export function InflowEntryDialog({
       }),
     );
     try {
-      const result = await api.createInflowEntry(dormitoryId, {
-        identity,
+      await api.createInflowEntry(dormitoryId, {
+        employee_id: employee.id,
         month: form.month,
         schema_token: form.schema_token,
         values: cells,
       });
-      return result.employee_id!;
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
         const updated = await api.inflowEntryForm(dormitoryId, month);
@@ -96,22 +99,26 @@ export function InflowEntryDialog({
     );
 
   return (
-    <IdentityDialog
+    <EmployeePicker
       dormitoryId={dormitoryId}
       tableKey="inflow"
       title="Добавить в приток"
-      panelClassName={styles.panel}
       onClose={onClose}
       onSaved={onSaved}
-      saveRecord={save}
-      renderFields={(identity, disabled, onIdentity) => (
+      save={save}
+      renderExtra={(employee) => (
         <ResidentEntryFields
           form={form}
           values={values}
-          identity={identity}
-          disabled={disabled}
+          identity={{
+            full_name: employee.full_name,
+            personnel_number: employee.personnel_number,
+            phone: employee.phone,
+          }}
+          identityReadOnly
+          disabled={false}
           onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))}
-          onIdentity={onIdentity}
+          onIdentity={() => undefined}
         />
       )}
     />
