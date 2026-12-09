@@ -75,6 +75,11 @@ export function Dormitories(): JSX.Element {
               <WorkspaceIcon name="chevron" />
             </span>
           </Link>
+          <p className={listStyles.curatorLine} data-testid={`dormitory-curator-${dormitory.id}`}>
+            {dormitory.curator
+              ? `Комендант: ${dormitory.curator.full_name}`
+              : 'Комендант не назначен'}
+          </p>
           <DormitoryActions dormitory={dormitory} onUpdated={onUpdated} />
         </div>
       </li>

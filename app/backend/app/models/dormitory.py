@@ -29,6 +29,11 @@ class Dormitory(Base):
     created_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # Курирующий комендант общежития. Один на общежитие: `NULL` — не назначен.
+    # `SET NULL` не даёт удалению пользователя уронить общежитие.
+    curator_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     client_name: Mapped[str] = mapped_column(String(255), nullable=False)
     section_states: Mapped[dict[str, str]] = mapped_column(

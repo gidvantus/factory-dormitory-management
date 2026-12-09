@@ -92,11 +92,24 @@ export interface ActivationInfo {
   terms_required: boolean;
 }
 
+export interface Curator {
+  id: number;
+  full_name: string;
+  email: string;
+}
+
+/** Кандидат в кураторы: активный комендант организации. */
+export interface CuratorCandidate extends Curator {
+  is_active: boolean;
+}
+
 export interface Dormitory {
   id: number;
   name: string;
   client_name: string;
   is_archived: boolean;
+  /** Курирующий комендант; `null` или отсутствует — не назначен. */
+  curator?: Curator | null;
   section_states?: Record<string, 'active' | 'hidden' | 'deleted'>;
   section_parents?: Record<string, string | null>;
   exchange_options?: Record<string, ExchangeOptions>;
@@ -2067,6 +2080,22 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(input),
     });
+  },
+
+  /** Назначить (`curatorId`) или снять (`null`) курирующего коменданта. */
+  putDormitoryCurator(id: string, curatorId: number | null): Promise<Dormitory> {
+    return request<Dormitory>(`/dormitories/${encodeURIComponent(id)}/curator`, {
+      method: 'PUT',
+      body: JSON.stringify({ curator_id: curatorId }),
+    });
+  },
+
+  /** Активные коменданты организации — кандидаты в кураторы общежития. */
+  curatorCandidates(id: string, signal?: AbortSignal): Promise<CuratorCandidate[]> {
+    return request<CuratorCandidate[]>(
+      `/dormitories/${encodeURIComponent(id)}/curator-candidates`,
+      { signal },
+    );
   },
 
   reportTemplates(signal?: AbortSignal): Promise<ReportTemplate[]> {
