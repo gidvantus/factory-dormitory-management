@@ -780,6 +780,11 @@
         width: 100%;
         max-width: 1000px;
       }
+      .cell--full {
+        grid-column: 1 / -1;
+        width: 100%;
+        max-width: 720px;
+      }
       .cell-cap {
         display: flex;
         gap: 8px;
@@ -1043,6 +1048,100 @@
         background: var(--mint-600);
       }
 
+      /* Полоса идущего импорта на странице раздела: остаётся, когда окно закрыто */
+      .run-strip {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 14px;
+        margin-top: 16px;
+        padding: 12px 16px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: #fff;
+      }
+      .run-strip .file-icon {
+        width: 34px;
+        height: 34px;
+      }
+      .run-body {
+        display: grid;
+        flex: 1 1 260px;
+        gap: 6px;
+        min-width: 0;
+      }
+      .run-title {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 2px 8px;
+        font: 800 13px/1.3 var(--font-display);
+      }
+      .run-title span {
+        color: var(--muted);
+        font: 400 12px/1.4 var(--font-body);
+      }
+      .run-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .run-row .progress {
+        flex: 1 1 auto;
+        height: 8px;
+      }
+      .run-count {
+        color: var(--ink-500);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .run-actions {
+        display: flex;
+        flex: 0 0 auto;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      /* Статус последнего импорта внутри окна */
+      .last-run {
+        display: grid;
+        gap: 10px;
+        padding: 14px 16px;
+        border: 1px solid var(--line);
+        border-radius: var(--r-sm);
+        background: var(--cream-100);
+      }
+      .last-run-head {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .last-run-head b {
+        font: 800 13px/1.3 var(--font-display);
+      }
+      .last-run-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 18px;
+        color: var(--ink-500);
+        font-size: 12px;
+      }
+      .last-run-grid b {
+        color: var(--ink-900);
+        font-variant-numeric: tabular-nums;
+      }
+      .last-run-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .last-run + .lead {
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+      }
+
       .file-meta {
         color: var(--muted);
         font-size: 12px;
@@ -1286,6 +1385,34 @@
         .notice {
           align-items: flex-start;
         }
+        .run-strip {
+          align-items: flex-start;
+          gap: 10px;
+          padding: 12px;
+        }
+        .run-strip .file-icon {
+          display: none;
+        }
+        .run-row {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 6px;
+        }
+        .run-count {
+          white-space: normal;
+        }
+        .run-actions {
+          width: 100%;
+        }
+        .run-actions .btn {
+          flex: 1 1 auto;
+        }
+        .last-run-grid {
+          gap: 4px 12px;
+        }
+        .last-run-actions .btn {
+          flex: 1 1 auto;
+        }
 
         /* Таблица сотрудников на узком экране показывает ключ: имя и номер.
            Проживание и телефон доступны в карточке, колонки не вытесняют номер. */
@@ -1391,8 +1518,8 @@
       <!-- ============ 01. Список сотрудников ============ -->
       <section class="shot">
         <p class="shot-cap">
-          <span>01</span> Сотрудники: «Добавить сотрудника» и «Импорт из Excel» — рядом, номер стал
-          колонкой
+          <span>01</span> Сотрудники: две точки входа, номер отдельной колонкой и полоса идущего
+          импорта после закрытия окна
         </p>
         <div class="app">
           <div class="screen">
@@ -1634,6 +1761,51 @@
                   </div>
                 </div>
 
+                <div
+                  class="run-strip"
+                  data-testid="personnel-import-running"
+                  aria-live="polite"
+                >
+                  <span class="file-icon" aria-hidden="true">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+                      <path d="M14 3v5h5M9 13h6M9 17h4" />
+                    </svg>
+                  </span>
+                  <div class="run-body">
+                    <p class="run-title">
+                      Импорт сотрудников
+                      <span>personal_december.xlsx · 1 248 строк</span>
+                    </p>
+                    <div class="run-row">
+                      <div
+                        class="progress"
+                        role="progressbar"
+                        aria-label="Выполнение импорта"
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                        aria-valuenow="68"
+                      >
+                        <span></span>
+                      </div>
+                      <span class="run-count">847 из 1 248 · 68%</span>
+                    </div>
+                  </div>
+                  <div class="run-actions">
+                    <button class="btn btn--ghost btn--compact" type="button">Открыть окно</button>
+                    <button class="btn btn--ghost btn--compact btn--danger-text" type="button">
+                      Отменить
+                    </button>
+                  </div>
+                </div>
+
                 <div class="tabs" role="tablist" aria-label="Раздел персонала">
                   <button class="tab" role="tab" aria-selected="false">Рабочая поверхность</button>
                   <button class="tab" role="tab" aria-selected="true">Сотрудники</button>
@@ -1831,6 +2003,8 @@
           Номер вынесен в отдельную колонку, чтобы дубль и пропуск были видны без открытия карточки:
           моноширинный шрифт, ведущие нули сохраняются, у старой карточки — «—» и пометка. Обе новые
           точки входа стоят в шапке раздела, рядом с настройками; выбор ключевого поля отсутствует.
+          Полоса над вкладками появляется, пока импорт идёт, и не даёт потерять его после закрытия
+          окна: здесь же прогресс, возврат в окно и отмена.
         </p>
       </section>
 
@@ -1995,11 +2169,13 @@
 
       <!-- ============ 03. Импорт: выбор файла и загрузка ============ -->
       <section class="shot">
-        <p class="shot-cap"><span>03</span> Импорт сотрудников: шаблон, файл и ход проверки</p>
+        <p class="shot-cap">
+          <span>03</span> Импорт сотрудников: шаблон, файл, ход проверки и возврат в окно
+        </p>
         <div class="stage">
           <div class="cell">
             <p class="cell-cap"><b>Выбор файла</b> — шаблон, лимиты, частичный импорт</p>
-            <article class="panel">
+            <article class="panel" data-testid="personnel-import-modal">
               <div class="panel-head">
                 <h2>Импорт сотрудников</h2>
                 <button class="panel-close" type="button" aria-label="Закрыть окно">✕</button>
@@ -2060,8 +2236,10 @@
           </div>
 
           <div class="cell">
-            <p class="cell-cap"><b>Загрузка и проверка</b> — окно можно закрыть, импорт не прервётся</p>
-            <article class="panel">
+            <p class="cell-cap">
+              <b>Загрузка и проверка</b> — окно можно свернуть, импорт не прервётся
+            </p>
+            <article class="panel" data-testid="personnel-import-modal">
               <div class="panel-head">
                 <h2>Импорт сотрудников</h2>
                 <button class="panel-close" type="button" aria-label="Закрыть окно">✕</button>
@@ -2081,18 +2259,83 @@
                 </div>
               </div>
               <p class="field-hint">
-                Окно можно закрыть: импорт продолжится в фоне, отчёт появится в разделе «Персонал» и
-                в уведомлениях.
+                «Свернуть» закрывает окно, но не импорт: ход останется полосой на странице
+                «Персонал», а вернуться сюда можно кнопкой «Открыть окно». Повторно нажимать
+                «Импорт из Excel» не нужно — окно откроется уже с этим заданием.
               </p>
               <div class="panel-actions">
+                <button class="btn btn--ghost" type="button">Свернуть</button>
                 <button class="btn btn--ghost btn--danger-text" type="button">Отменить импорт</button>
+              </div>
+            </article>
+          </div>
+
+          <div class="cell cell--full">
+            <p class="cell-cap">
+              <b>Окно после завершения</b> — статус последнего импорта и запуск следующего
+            </p>
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Импорт сотрудников</h2>
+                <button class="panel-close" type="button" aria-label="Закрыть окно">✕</button>
+              </div>
+              <div class="last-run" data-testid="personnel-import-last">
+                <div class="last-run-head">
+                  <b>Последний импорт</b>
+                  <span class="tag tag--ok">Завершён</span>
+                </div>
+                <p class="file-meta">
+                  personal_december.xlsx · 2,4 МБ · 1 248 строк · 9 декабря, 14:32
+                </p>
+                <div class="last-run-grid">
+                  <span><b>1 190</b> создано</span>
+                  <span><b>41</b> дубль в базе</span>
+                  <span><b>9</b> дубль в файле</span>
+                  <span><b>5</b> ошибки</span>
+                  <span><b>3</b> конфликта</span>
+                </div>
+                <div class="last-run-actions">
+                  <button class="btn btn--ghost btn--compact" type="button">Открыть отчёт</button>
+                  <button class="btn btn--ghost btn--compact" type="button">
+                    Скачать пропущенные (XLSX)
+                  </button>
+                </div>
+              </div>
+              <p class="lead">
+                Скачайте шаблон, заполните и загрузите. Уже известные номера попадут в отчёт, их
+                карточки не изменятся. Прошлый отчёт остаётся доступен по кнопке выше.
+              </p>
+              <div class="dropzone">
+                <span class="file-icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M12 3v12M7 10l5 5 5-5M4 21h16" />
+                  </svg>
+                </span>
+                <div>
+                  <b>personal_january.xlsx</b>
+                  <small>1,9 МБ · 864 строки · готов к проверке</small>
+                </div>
+                <button class="btn btn--ghost btn--compact" type="button">Другой файл</button>
+              </div>
+              <div class="panel-actions">
+                <button class="btn btn--ghost" type="button">Закрыть</button>
+                <button class="btn btn--primary" type="button">Загрузить и проверить</button>
               </div>
             </article>
           </div>
         </div>
         <p class="shot-note">
-          Механика и разметка повторяют импорт общежитий: сначала шаблон, затем файл, затем отчёт.
-          Отличие в текстах и лимитах: 20 МБ и 10 000 строк, частичный импорт, а не «всё или ничего».
+          Механика и разметка повторяют импорт общежитий: шаблон, файл, отчёт, задание живёт на
+          сервере и не зависит от открытого окна. Поэтому после закрытия окна ход импорта виден
+          полосой на странице (кадр 01), а в окно можно вернуться в любой момент. Отличие в текстах и
+          лимитах: 20 МБ и 10 000 строк, частичный импорт, а не «всё или ничего».
         </p>
       </section>
 
