@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import DateTime, insert, or_, select
 from sqlalchemy.orm import Session
 
+from app.dormitory_operation_conflict import OperationConflict
 from app.hostel_occupancy import occupancy_today
 from app.hostel_resident_fields import BUILTIN_FIELDS, field_changes, resident_fields
 from app.hostel_stays import CANCELLED_DEPARTURE_EVENT, as_date
@@ -50,8 +51,11 @@ def conflict(detail: str) -> HTTPException:
     return HTTPException(409, detail)
 
 
-def ambiguous() -> HTTPException:
-    return conflict("Не удалось однозначно определить проживание, связанное с этой записью оттока")
+def ambiguous() -> OperationConflict:
+    return OperationConflict(
+        "outflow_residence_link_ambiguous",
+        "Не удалось однозначно определить проживание, связанное с этой записью оттока",
+    )
 
 
 def resident_restore_snapshot(resident: Resident) -> dict[str, Any]:

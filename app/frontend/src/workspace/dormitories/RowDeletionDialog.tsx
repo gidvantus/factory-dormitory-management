@@ -14,6 +14,7 @@ import styles from './TransferResidentDialog.module.css';
 
 const labels: Record<RowDeletionMode, string> = {
   delete: 'Удалить строку',
+  delete_inflow_only: 'Удалить только строку притока',
   cancel_departure: 'Отменить выезд',
   delete_stay: 'Удалить проживание целиком',
 };
@@ -100,6 +101,8 @@ export function RowDeletionDialog({
   }, [dormitoryId, table, rowId, waitForRowSaves, attempt]);
 
   const selected = preview?.options.find((option) => option.mode === mode);
+  const offersInflowOnly =
+    table === 'inflow' && preview?.options.some((option) => option.mode === 'delete_inflow_only');
   async function confirm(): Promise<void> {
     if (!selected?.preview_token || selected.blocked_reason || submitting.current) return;
     submitting.current = true;
@@ -140,7 +143,9 @@ export function RowDeletionDialog({
                     disabled={!!option.blocked_reason || !option.preview_token}
                     onChange={() => setMode(option.mode)}
                   />
-                  {labels[option.mode]}
+                  {offersInflowOnly && option.mode === 'delete'
+                    ? 'Удалить строку и связанное проживание'
+                    : labels[option.mode]}
                 </span>
                 {option.blocked_reason && <small>{option.blocked_reason}</small>}
               </label>

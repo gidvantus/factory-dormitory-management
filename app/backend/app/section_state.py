@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.dormitory_operation_conflict import OperationConflict
 from app.models.dormitory import Dormitory
 
 SECTIONS = {
@@ -76,13 +77,13 @@ def require_section(
             continue
         state = section_status(dormitory, current)
         if state == "deleted":
-            raise HTTPException(
-                409,
+            raise OperationConflict(
+                "section_deleted",
                 f"Раздел «{SECTIONS[current]}» удалён. Добавьте его через «Управление вкладками».",
             )
         if writable and state == "hidden":
-            raise HTTPException(
-                409,
+            raise OperationConflict(
+                "section_hidden",
                 f"Вкладка «{SECTIONS[current]}» скрыта и доступна только для просмотра. "
                 "Сначала восстановите её.",
             )

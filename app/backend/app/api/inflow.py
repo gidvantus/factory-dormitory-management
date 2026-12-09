@@ -17,6 +17,7 @@ from app.access import (
 )
 from app.api.organization import Membership
 from app.db import get_db
+from app.dormitory_operation_conflict import log_preview_conflict
 from app.hostel_resident_fields import set_occupancy_day
 from app.inflow_actions import InflowAction, prepare_inflow_action
 from app.inflow_entry import copy_entry_to_inflow, entry_form, resident_data
@@ -72,7 +73,8 @@ def get_inflow(db: Session, dormitory_id: int, row_id: int) -> PersonnelInflow:
 def preview_settlement_cancellation(
     row_id: InflowId, _user: SubscribedUser, db: DbSession, dormitory: OwnDormitory
 ) -> SettlementCancellationPreview:
-    plan = prepare_cancellation(db, dormitory, row_id)
+    with log_preview_conflict("settlement_cancellation", dormitory.id, "inflow", row_id):
+        plan = prepare_cancellation(db, dormitory, row_id)
     db.commit()
     return plan.preview
 
