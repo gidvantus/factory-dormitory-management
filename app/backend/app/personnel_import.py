@@ -18,6 +18,7 @@ from typing import Any
 from fastapi import HTTPException
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, Protection
+from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -285,7 +286,7 @@ def make_skipped_workbook(report: Sequence[dict[str, Any]]) -> bytes:
     headers = ("Строка", "ФИО", "Табельный номер", "Телефон", "Причина")
     for index, header in enumerate(headers, start=1):
         sheet.cell(1, index, header).font = Font(bold=True)
-        sheet.column_dimensions[sheet.cell(1, index).column_letter].width = 24
+        sheet.column_dimensions[get_column_letter(index)].width = 24
     for offset, item in enumerate(report, start=2):
         sheet.cell(offset, 1, item.get("row"))
         sheet.cell(offset, 2, item.get("full_name") or "")

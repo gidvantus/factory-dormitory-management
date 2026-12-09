@@ -859,10 +859,13 @@ def identity_index(
             .where(EmployeeEvent.dormitory_id.in_(dormitory_ids))
             .distinct()
         )
+        # Событие может ссылаться на отсутствующую карточку (исторические данные,
+        # SQLite без внешних ключей): такая запись не должна ронять подбор.
+        if id in roots
     }
     for model in SOURCE_MODELS:
         active.update(
-            roots[id or ""]
+            roots[id]
             for id in db.scalars(
                 select(model.employee_id)
                 .where(
@@ -871,11 +874,13 @@ def identity_index(
                 )
                 .distinct()
             )
+            if id in roots
         )
     aliases: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for alias in db.scalars(select(EmployeeAlias)):
-        if roots[alias.employee_id] in active:
-            aliases[roots[alias.employee_id]][alias.field].add(alias.value)
+        root = roots.get(alias.employee_id)
+        if root is not None and root in active:
+            aliases[root][alias.field].add(alias.value)
     for item in employees.values():
         if roots[item.id] not in active:
             continue
@@ -1043,7 +1048,10 @@ def workspace_context(
         with_sources.update(
             db.scalars(
                 select(EmployeeEvent.employee_id)
-                .where(EmployeeEvent.employee_id.in_(set(members)))
+                .where(
+                    EmployeeEvent.employee_id.in_(set(members)),
+                    EmployeeEvent.dormitory_id.is_not(None),
+                )
                 .distinct()
             )
         )
@@ -1124,10 +1132,12 @@ def employee_cards(db: Session, context: WorkspaceContext) -> list[dict[str, Any
             # событие, на котором держится карточка группы (#261).
             events = events.where(EmployeeEvent.employee_id.in_(group))
         for employee_id, dormitory_id in db.execute(events.distinct()):
-            root = context.roots[employee_id]
-            history_ids.add(root)
+            event_root = context.roots.get(employee_id)
+            if event_root is None:
+                continue
+            history_ids.add(event_root)
             if dormitory_id:
-                history_dorms[root].add(dormitory_id)
+                history_dorms[event_root].add(dormitory_id)
     variants: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     with stage("aliases"):
         alias_ids = [member for target in targets for member in members[target]]
@@ -1135,7 +1145,9 @@ def employee_cards(db: Session, context: WorkspaceContext) -> list[dict[str, Any
         if wanted is not None:
             aliases = aliases.where(EmployeeAlias.employee_id.in_(alias_ids))
         for alias in db.scalars(aliases):
-            variants[context.roots[alias.employee_id]][alias.field].add(alias.raw_value)
+            alias_root = context.roots.get(alias.employee_id)
+            if alias_root is not None:
+                variants[alias_root][alias.field].add(alias.raw_value)
     result = []
     with stage("assemble"):
         for id in sorted(targets):

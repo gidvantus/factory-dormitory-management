@@ -174,7 +174,10 @@ def _shifts(
         ):
             if employee_id is None:
                 continue
-            root = roots[employee_id]
+            root = roots.get(employee_id)
+            if root is None:
+                # Строка ссылается на отсутствующую карточку (исторические данные).
+                continue
             current.add(root)
             dorms[root].add(dormitory_id)
             if end is None:
