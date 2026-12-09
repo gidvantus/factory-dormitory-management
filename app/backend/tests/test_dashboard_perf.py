@@ -7,8 +7,9 @@
 
 Два замера:
 
-* **форма прода** — 9 общежитий, 472 строки отчёта (134 с формулами), 480 ячеек
-  отчёта, 365 дней, 3 блока. Это критерий #281.
+* **форма прода** — 12 общежитий, 472 строки отчёта (134 с формулами), 480 ячеек
+  отчёта, 365 дней, 3 блока. Связанные строки отчёта покрывают все части
+  `report_links`: подсчёты по таблице, размещение персонала и заезды (#320).
 * **синтетический стресс** — 9 общежитий, 39 строк на общежитие (каждая третья —
   формула), ячейка на каждую простую строку и каждый день (~85 тыс. ячеек).
   Это на два порядка больше прода по ячейкам, поэтому подписан отдельно.
@@ -37,8 +38,10 @@ from sqlalchemy.orm import Session
 from app import db as db_module
 from app import sql_diagnostics
 from app.api.dashboard import read_dashboard
+from app.models.arrival_plan import ArrivalPlan
 from app.models.dashboard_block import DashboardBlock, DashboardLayout
 from app.models.dormitory import Dormitory
+from app.models.hostel import Hostel
 from app.models.organization import Organization, OrganizationMember
 from app.models.report import ReportCell, ReportRow
 from app.models.resident import Resident
@@ -59,10 +62,19 @@ RESIDENTS_PER_DORMITORY = 120
 STRESS_ROWS = int(os.environ.get("PERF_ROWS", "39"))
 STRESS_FORMULA_EVERY = 3
 
-# Форма прода на 03.12.2026: 472 строки, 134 из них с формулами, 480 ячеек.
-PROD_ROWS = (53, 53, 53, 53, 52, 52, 52, 52, 52)
-PROD_FORMULAS = (15, 15, 15, 15, 15, 15, 15, 15, 14)
-PROD_CELLS = (54, 54, 54, 53, 53, 53, 53, 53, 53)
+# Форма прода на 08.12.2026: 12 общежитий, 472 строки, 134 из них с формулами,
+# 480 ячеек.
+PROD_ROWS = (40, 40, 40, 40, 39, 39, 39, 39, 39, 39, 39, 39)
+PROD_FORMULAS = (12, 12, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11)
+PROD_CELLS = (40,) * 12
+# Связанные строки формы прода: 16 на общежитие. Первые — подсчёт по таблице,
+# затем размещение (в том числе с фильтром хостела) и заезды, чтобы замер видел
+# все четыре части `report_links` (#320).
+LINK_ROWS = 16
+COUNT_LINKS = 12
+PLACE_LINKS = 2
+PROD_HOSTELS = 2
+PLACE_METRICS = ("residents_m", "residents_total")
 
 
 def _block_config(sources: list[dict[str, Any]], name: str, display: str) -> dict[str, Any]:
@@ -84,12 +96,15 @@ def _build_stand(
     rows_per_dormitory: list[int],
     formulas_per_dormitory: list[int],
     cells_per_dormitory: list[int] | None,
+    production_links: bool = False,
 ) -> tuple[int, int]:
     """Завести организацию, общежития с отчётами и 3 блока.
 
     `cells_per_dormitory=None` — ячейка на каждую простую строку и каждый день
     (синтетический стресс); иначе — ровно столько ячеек, разложенных по простым
-    строкам и дням.
+    строкам и дням. `production_links=True` добавляет хостелы и планы заездов и
+    раскладывает 16 связей общежития по всем четырём частям `report_links`
+    (#320).
     """
     marker = uuid4().hex[:8]
     organization = Organization(name=f"Дашборд нагрузка {marker}")
@@ -160,14 +175,57 @@ def _build_stand(
             ]
         )
         db.flush()
-        linked_rows = [row for row in rows if not row.formula and row.metric_key is None][:16]
-        for link_index, row in enumerate(linked_rows):
-            row.link = {
-                "table_key": "residents",
-                "column_id": gender_column.id,
-                "operator": "not_empty" if link_index % 3 == 2 else "equals",
-                "value": "М" if link_index % 2 else "Ж",
-            }
+        linked_rows = [row for row in rows if not row.formula and row.metric_key is None]
+        linked_rows = linked_rows[:LINK_ROWS]
+        if production_links:
+            hostels = [
+                Hostel(
+                    dormitory_id=dormitory.id,
+                    name=f"Корпус {hostel_index + 1}",
+                    active_from_month=FROM_DATE.replace(day=1),
+                    occupancy_since=FROM_DATE,
+                    resident_fields_since=FROM_DATE,
+                )
+                for hostel_index in range(PROD_HOSTELS)
+            ]
+            db.add_all(hostels)
+            db.add_all(
+                [
+                    ArrivalPlan(
+                        dormitory_id=dormitory.id,
+                        date=FROM_DATE + timedelta(days=plan_index),
+                        count=plan_index + 1,
+                        names=[],
+                    )
+                    for plan_index in range(0, DAYS, 30)
+                ]
+            )
+            db.flush()
+            for link_index, row in enumerate(linked_rows):
+                if link_index < COUNT_LINKS:
+                    row.link = {
+                        "table_key": "residents",
+                        "column_id": gender_column.id,
+                        "operator": "not_empty" if link_index % 3 == 2 else "equals",
+                        "value": "М" if link_index % 2 else "Ж",
+                    }
+                elif link_index < COUNT_LINKS + PLACE_LINKS:
+                    place_index = link_index - COUNT_LINKS
+                    row.link = {
+                        "table_key": "places",
+                        "hostel_id": None,
+                        "metric": PLACE_METRICS[place_index],
+                    }
+                else:
+                    row.link = {"table_key": "arrival_plan"}
+        else:
+            for link_index, row in enumerate(linked_rows):
+                row.link = {
+                    "table_key": "residents",
+                    "column_id": gender_column.id,
+                    "operator": "not_empty" if link_index % 3 == 2 else "equals",
+                    "value": "М" if link_index % 2 else "Ж",
+                }
         source_rows.append({"kind": "report", "dormitory_id": dormitory.id, "row_id": rows[0].id})
 
         plain_rows = [row for row in rows if not row.formula]
@@ -214,12 +272,13 @@ def _build_stand(
 
 
 def build_production_stand(db: Session) -> tuple[int, int]:
-    """Форма прода: 472 строки, 134 формулы, 480 ячеек, 9 общежитий, 3 блока."""
+    """Форма прода: 472 строки, 134 формулы, 480 ячеек, 12 общежитий, 3 блока."""
     user_id, organization_id = _build_stand(
         db,
         rows_per_dormitory=list(PROD_ROWS),
         formulas_per_dormitory=list(PROD_FORMULAS),
         cells_per_dormitory=list(PROD_CELLS),
+        production_links=True,
     )
     # Форма замера должна быть фактом базы, а не константой: фильтр по дате или
     # общежитию не должен незаметно отсечь ячейки и «ускорить» замер.
@@ -292,6 +351,7 @@ def _measure(
     title: str,
     cells: int,
     dormitories: int,
+    expect_link_stages: bool,
 ) -> list[tuple[float, sql_diagnostics.RequestSql]]:
     """Сделать `RUNS` замеров, вакуумируя таблицы перед каждым.
 
@@ -330,19 +390,31 @@ def _measure(
                 request_sql = sql_diagnostics.current()
                 sql_diagnostics.finish_request(token)
             assert request_sql is not None
-            # Критерий #291: дашборд укладывается в 40 SQL на форму прода.
-            assert request_sql.count <= 40, f"SQL: {request_sql.count}, предел: 40"
             measured.append((elapsed_ms, request_sql))
             state = "VACUUM" if vacuumed else "без VACUUM"
+            stages = request_sql.stages_ms
             print(
                 f"  {title} прогон {index}/{RUNS} | БД: {state} | ячеек: {cells} | "
                 f"duration: {elapsed_ms:.0f} мс | reports: "
-                f"{request_sql.stages_ms.get('reports', 0):.0f} мс | "
-                f"load: {request_sql.stages_ms.get('report_load', 0):.0f} мс | "
-                f"days: {request_sql.stages_ms.get('report_days', 0):.0f} мс | "
-                f"widgets: {request_sql.stages_ms.get('widgets', 0):.0f} мс | "
+                f"{stages.get('reports', 0):.0f} мс | "
+                f"load: {stages.get('report_load', 0):.0f} мс | "
+                f"links: {stages.get('report_links', 0):.0f} мс "
+                f"(validate {stages.get('link_validate', 0):.0f}, "
+                f"arrivals {stages.get('link_arrivals', 0):.0f}, "
+                f"places {stages.get('link_places', 0):.0f}, "
+                f"counts {stages.get('link_counts', 0):.0f}, "
+                f"convert {stages.get('link_convert', 0):.0f}) | "
+                f"days: {stages.get('report_days', 0):.0f} мс | "
+                f"widgets: {stages.get('widgets', 0):.0f} мс | "
                 f"SQL: {request_sql.total_ms:.0f} мс / {request_sql.count}"
             )
+            # Критерий #320: на форме прода SQL не больше 58 запросов, на
+            # синтетическом стрессе — не больше прежних 40 (штатно там 17).
+            if os.environ.get("PERF_LEGACY_CODE") != "1":
+                sql_limit = 58 if expect_link_stages else 40
+                assert request_sql.count <= sql_limit, (
+                    f"SQL: {request_sql.count}, предел: {sql_limit}"
+                )
             assert len(data.dormitories) == dormitories
             assert len(data.widgets) == 3
             assert set(request_sql.stages_ms) >= {
@@ -356,6 +428,18 @@ def _measure(
                 "widget_report",
                 "widget_series",
             }
+            if expect_link_stages and os.environ.get("PERF_LEGACY_CODE") != "1":
+                # Критерий #320 — про событие, а не про сырой накопитель: в
+                # событие попадает не больше `STAGES_LIMIT` самых долгих этапов,
+                # поэтому проверяем то, что реально уйдёт в лог.
+                event_stages = sql_diagnostics.stages_breakdown(request_sql)
+                assert set(event_stages) >= {
+                    "link_validate",
+                    "link_arrivals",
+                    "link_places",
+                    "link_counts",
+                    "link_convert",
+                }
             # Подэтапы отчёта/блока вложены в `reports`/`widgets` и считаются
             # дважды, поэтому суммируются только верхние этапы.
             top_level = ("readiness", "reports", "layout", "widgets")
@@ -369,10 +453,21 @@ def _print_median(title: str, measured: list[tuple[float, sql_diagnostics.Reques
     load = statistics.median(item[1].stages_ms.get("report_load", 0) for item in measured)
     days = statistics.median(item[1].stages_ms.get("report_days", 0) for item in measured)
     widgets = statistics.median(item[1].stages_ms.get("widgets", 0) for item in measured)
+    links = statistics.median(item[1].stages_ms.get("report_links", 0) for item in measured)
+    link_parts = {
+        name: statistics.median(item[1].stages_ms.get(name, 0) for item in measured)
+        for name in ("link_validate", "link_arrivals", "link_places", "link_counts", "link_convert")
+    }
+    sql_count = statistics.median(item[1].count for item in measured)
     print(f"\n{title}: медиана из {len(measured)} прогонов")
     print(
         f"  duration: {elapsed:.0f} мс | reports: {reports:.0f} мс "
-        f"(load {load:.0f}, days {days:.0f}) | widgets: {widgets:.0f} мс"
+        f"(load {load:.0f}, links {links:.0f}, days {days:.0f}) | widgets: {widgets:.0f} мс"
+    )
+    print(
+        "  link_*: "
+        + ", ".join(f"{name} {value:.0f}" for name, value in link_parts.items())
+        + f" | SQL {sql_count:.0f}"
     )
 
 
@@ -415,6 +510,16 @@ def stand_shape(db: Session, organization_id: int) -> dict[str, int]:
             .where(Resident.dormitory_id.in_(dormitory_ids))
         )
         or 0,
+        "hostels": db.scalar(
+            select(func.count()).select_from(Hostel).where(Hostel.dormitory_id.in_(dormitory_ids))
+        )
+        or 0,
+        "arrival_plans": db.scalar(
+            select(func.count())
+            .select_from(ArrivalPlan)
+            .where(ArrivalPlan.dormitory_id.in_(dormitory_ids))
+        )
+        or 0,
     }
 
 
@@ -424,6 +529,7 @@ def _run(
     build: Any,
     cells: int,
     dormitories: int,
+    expect_link_stages: bool,
 ) -> None:
     with db_module.SessionLocal() as db:
         user_id, organization_id = build(db)
@@ -437,6 +543,7 @@ def _run(
             title=title,
             cells=cells,
             dormitories=dormitories,
+            expect_link_stages=expect_link_stages,
         )
     finally:
         with db_module.SessionLocal() as db:
@@ -452,6 +559,7 @@ def test_dashboard_cost_on_production_shape() -> None:
         build=build_production_stand,
         cells=sum(PROD_CELLS),
         dormitories=len(PROD_ROWS),
+        expect_link_stages=True,
     )
 
 
@@ -463,4 +571,5 @@ def test_dashboard_cost_on_synthetic_stress() -> None:
         build=build_stress_stand,
         cells=DORMITORIES * (STRESS_ROWS - STRESS_ROWS // STRESS_FORMULA_EVERY) * DAYS,
         dormitories=DORMITORIES,
+        expect_link_stages=False,
     )

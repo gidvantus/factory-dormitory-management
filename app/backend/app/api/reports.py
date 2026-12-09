@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 
 from app import read_cache
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
-from app.arrival_plans import report_arrivals
 from app.db import get_db
 from app.models.dashboard_block import DashboardLayout
 from app.models.report import ReportCell, ReportRow
@@ -33,14 +32,20 @@ from app.schemas.report import (
     SaveReportCellsRequest,
     UpdateReportRowRequest,
 )
-from app.schemas.table_column import ArrivalPlanReportLink, PlaceReportLink, report_link_adapter
+from app.schemas.table_column import (
+    ArrivalPlanReportLink,
+    PlaceReportLink,
+    ReportLink,
+    ReportSourceLink,
+    report_link_adapter,
+)
 from app.schemas.user import ErrorResponse
 from app.section_state import require_section_writable, require_standard_add_row
 from app.sql_diagnostics import stage
 from app.table_data import (
     Record,
-    linked_counts,
-    linked_place_values,
+    linked_counts_validated,
+    linked_place_values_bulk,
     lock_dormitory,
     validate_link,
 )
@@ -214,30 +219,82 @@ def read_report(
     daily_link_errors: dict[int, dict[date, str]] = {}
     source_records: dict[str, list[Record]] = {}
     with stage("report_links"):
-        for row, output in zip(rows, result, strict=True):
-            if row.link:
+        parsed_links: dict[int, tuple[ReportRowResponse, ReportSourceLink]] = {}
+        with stage("link_validate"):
+            for row, output in zip(rows, result, strict=True):
+                if not row.link:
+                    continue
                 try:
-                    link = report_link_adapter.validate_python(row.link)
+                    link = validate_link(
+                        db, dormitory_id, report_link_adapter.validate_python(row.link)
+                    )
+                except (HTTPException, ValueError) as exc:
+                    detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                    link_errors[row.id] = f"Проверьте связь: {detail}"
+                    continue
+                parsed_links[row.id] = output, link
+
+        with stage("link_arrivals"):
+            # Ошибка строки заездов не должна ронять весь дашборд: раньше цикл
+            # строк был под общим `try/except`, и битая связь давала ошибку
+            # только своей строке.
+            try:
+                for row_id, (_, link) in parsed_links.items():
                     if isinstance(link, ArrivalPlanReportLink):
-                        linked_values[row.id] = report_arrivals(
+                        linked_values[row_id] = read_cache.arrival_counts(
                             db, dormitory_id, from_date, to_date
                         )
-                        continue
-                    if isinstance(link, PlaceReportLink):
-                        if exclude_places:
-                            raise FormulaError("Строка отчёта зависит от размещения персонала")
-                        values, errors, percent_days = linked_place_values(
-                            db, dormitory_id, link, from_date, to_date
+            except (HTTPException, ValueError) as exc:
+                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                for row_id, (_, link) in parsed_links.items():
+                    if isinstance(link, ArrivalPlanReportLink):
+                        link_errors[row_id] = f"Проверьте связь: {detail}"
+
+        place_links = {
+            row_id: link
+            for row_id, (_, link) in parsed_links.items()
+            if isinstance(link, PlaceReportLink)
+        }
+        if place_links:
+            with stage("link_places"):
+                if exclude_places:
+                    for row_id in place_links:
+                        link_errors[row_id] = (
+                            "Проверьте связь: Строка отчёта зависит от размещения персонала"
                         )
-                        linked_values[row.id] = values
-                        daily_link_errors[row.id] = errors
-                        output.percent_dates = {day.isoformat() for day in percent_days}
-                        continue
+                else:
+                    # Ошибка группы размещения (легаси/частичные данные хостела
+                    # в `place_days`, `ValidationError` — это `ValueError`)
+                    # обрабатывается внутри `linked_place_values_bulk`: в
+                    # `link_errors`/`daily_link_errors` попадают только строки
+                    # сломанной группы. Внешний `try` — последний рубеж для
+                    # ошибки до разбиения на группы, чтобы не отдать 500.
+                    try:
+                        place_values = linked_place_values_bulk(
+                            db, dormitory_id, place_links, from_date, to_date
+                        )
+                    except (HTTPException, ValueError) as exc:
+                        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                        for row_id in place_links:
+                            link_errors[row_id] = f"Проверьте связь: {detail}"
+                    else:
+                        for row_id in place_links:
+                            output = parsed_links[row_id][0]
+                            values, errors, percent_days = place_values[row_id]
+                            linked_values[row_id] = values
+                            daily_link_errors[row_id] = errors
+                            output.percent_dates = {day.isoformat() for day in percent_days}
+
+        with stage("link_counts"):
+            for row_id, (_, link) in parsed_links.items():
+                if not isinstance(link, ReportLink):
+                    continue
+                try:
                     if link.table_key not in source_records:
                         source_records[link.table_key] = read_cache.records(
                             db, dormitory_id, link.table_key
                         )
-                    linked_values[row.id] = linked_counts(
+                    linked_values[row_id] = linked_counts_validated(
                         db,
                         dormitory_id,
                         link,
@@ -247,13 +304,14 @@ def read_report(
                     )
                 except (HTTPException, ValueError) as exc:
                     detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
-                    link_errors[row.id] = f"Проверьте связь: {detail}"
+                    link_errors[row_id] = f"Проверьте связь: {detail}"
     # Значения связей приводятся к Decimal один раз: иначе `Decimal(count)`
     # вызывался на каждый день каждой связанной строки.
-    linked_values_decimal = {
-        row_id: {day: Decimal(value) for day, value in values.items()}
-        for row_id, values in linked_values.items()
-    }
+    with stage("link_convert"):
+        linked_values_decimal = {
+            row_id: {day: Decimal(value) for day, value in values.items()}
+            for row_id, values in linked_values.items()
+        }
     with stage("report_days"):
         infos = {
             row.name: _ReportValue(

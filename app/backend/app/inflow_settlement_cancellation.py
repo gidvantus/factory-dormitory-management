@@ -11,6 +11,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app import hostel_occupancy, read_cache
+from app.dormitory_operation_conflict import OperationConflict
 from app.hostel_resident_fields import set_occupancy_day
 from app.hostel_stays import as_date, outflow_links
 from app.models.arrival_plan import ArrivalPlan, ArrivalVisit
@@ -57,9 +58,9 @@ class CancellationPlan:
     preview: SettlementCancellationPreview
 
 
-def closed_conflict() -> HTTPException:
-    return HTTPException(
-        409,
+def closed_conflict(reason: str) -> OperationConflict:
+    return OperationConflict(
+        reason,
         "Проживание уже закрыто или удалено. Для отмены нужно отдельно проверить связанные записи.",
     )
 
@@ -75,7 +76,7 @@ def closed_settlement(
 ) -> ClosedSettlement:
     resident_id = source.processed_row_id
     if resident_id is None or source.employee_id is None:
-        raise closed_conflict()
+        raise closed_conflict("closed_settlement_link_missing")
     employee_ids = group_ids(db, source.employee_id)
     if db.scalar(
         select(EmployeeEvent.id)
@@ -90,7 +91,7 @@ def closed_settlement(
         )
         .limit(1)
     ):
-        raise closed_conflict()
+        raise closed_conflict("closed_residence_transferred")
 
     events = read_cache.residence_events(db, dormitory.id)
     resident_events = [
@@ -104,12 +105,12 @@ def closed_settlement(
         or departure.title != RESIDENT_OUTFLOW_TITLE
         or departure.employee_id not in employee_ids
     ):
-        raise closed_conflict()
+        raise closed_conflict("closed_departure_mismatch")
     outflow_ids = [
         outflow_id for outflow_id, origin in outflow_links(events).items() if origin == resident_id
     ]
     if len(outflow_ids) != 1:
-        raise closed_conflict()
+        raise closed_conflict("closed_outflow_link_ambiguous")
     outflow_id = outflow_ids[0]
     outflow = db.get(PersonnelOutflow, outflow_id, populate_existing=True)
     if outflow is not None and (
@@ -117,7 +118,7 @@ def closed_settlement(
         or outflow.employee_id not in employee_ids
         or outflow.evicted_at is not None
     ):
-        raise closed_conflict()
+        raise closed_conflict("closed_outflow_mismatch")
 
     arrival = next(
         (
@@ -141,7 +142,7 @@ def closed_settlement(
         None,
     )
     if arrival is None:
-        raise closed_conflict()
+        raise closed_conflict("settlement_snapshot_missing")
 
     first_day = min(
         as_date(arrival.snapshot["settlement_date"]) or arrival.happened_on, arrival.happened_on
@@ -159,7 +160,10 @@ def closed_settlement(
         .limit(1)
     ):
         # После удаления проживающего FK плана обнуляется, точную связь не проверить.
-        raise HTTPException(409, "Возможна связь с планом заездов. Проверьте его перед отменой.")
+        raise OperationConflict(
+            "possible_arrival_plan_link",
+            "Возможна связь с планом заездов. Проверьте его перед отменой.",
+        )
 
     history = list(
         db.scalars(
@@ -184,7 +188,7 @@ def closed_settlement(
             .limit(1)
         )
     ):
-        raise closed_conflict()
+        raise closed_conflict("closed_history_other_dormitory")
 
     balance: Counter[tuple[int, str, str]] = Counter()
     for item in occupancy:
@@ -217,8 +221,8 @@ def closed_settlement(
             )
         )
     ):
-        raise HTTPException(
-            409,
+        raise OperationConflict(
+            "closed_occupancy_evidence_missing",
             "История размещения за этот период не связана с конкретным заселением. "
             "Её нужно проверить отдельно.",
         )
@@ -231,7 +235,7 @@ def prepare_cancellation(db: Session, dormitory: Dormitory, row_id: int) -> Canc
         if source is None or source.dormitory_id != dormitory.id:
             raise HTTPException(404, "Строка притока не найдена")
         if source.processed_as != "residents" or source.processed_row_id is None:
-            raise HTTPException(409, "По этой строке нет заселения для отмены")
+            raise OperationConflict("inflow_not_settled", "По этой строке нет заселения для отмены")
         resident = db.get(Resident, source.processed_row_id, populate_existing=True)
         if resident is None:
             return source, None, []
@@ -259,7 +263,10 @@ def prepare_cancellation(db: Session, dormitory: Dormitory, row_id: int) -> Canc
         )
     }
     if allowed.keys() != identifiers:
-        raise HTTPException(409, "Часть связанных записей недоступна в этой организации")
+        raise OperationConflict(
+            "related_records_other_organization",
+            "Часть связанных записей недоступна в этой организации",
+        )
     for identifier in sorted(identifiers):
         locked_dormitory(db, identifier)
     identity_lock(db)
@@ -279,16 +286,20 @@ def prepare_cancellation(db: Session, dormitory: Dormitory, row_id: int) -> Canc
         if resident.dormitory_id not in allowed or any(
             item.dormitory_id not in allowed for item in payments
         ):
-            raise HTTPException(409, "Связанные записи изменились. Повторите проверку.")
+            raise OperationConflict(
+                "related_records_changed", "Связанные записи изменились. Повторите проверку."
+            )
         if source.employee_id is None or resident.employee_id not in group_ids(
             db, source.employee_id
         ):
-            raise HTTPException(
-                409, "Связь с карточкой сотрудника изменилась. Проверьте заселение."
+            raise OperationConflict(
+                "employee_link_mismatch",
+                "Связь с карточкой сотрудника изменилась. Проверьте заселение.",
             )
         if db.scalar(select(ArrivalVisit.id).where(ArrivalVisit.resident_id == resident.id)):
-            raise HTTPException(
-                409, "Проживание связано с планом заездов. Проверьте его перед отменой."
+            raise OperationConflict(
+                "arrival_plan_link",
+                "Проживание связано с планом заездов. Проверьте его перед отменой.",
             )
         impact[resident.dormitory_id, "residents"] = 1
         today = hostel_occupancy.occupancy_today()

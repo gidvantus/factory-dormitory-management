@@ -1046,7 +1046,7 @@ function validationErrorsText(detail: unknown): string {
 export type BuiltinTableKey =
   'residents' | 'inflow' | 'outflow' | 'advance' | 'settlement' | 'archive';
 export type TableKey = BuiltinTableKey | `custom_${number}`;
-export type RowDeletionMode = 'delete' | 'cancel_departure' | 'delete_stay';
+export type RowDeletionMode = 'delete' | 'delete_inflow_only' | 'cancel_departure' | 'delete_stay';
 export interface RowDeletionEffect {
   table: string;
   dormitory_name: string;
