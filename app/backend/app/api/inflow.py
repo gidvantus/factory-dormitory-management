@@ -205,11 +205,7 @@ def create_entry(
             saved[key]["value"] = custom[key]
     for column in columns:
         identity_field = column.builtin_key
-        if (
-            not column.archived
-            and identity_field is not None
-            and identity_field in IDENTITY_FIELDS
-        ):
+        if not column.archived and identity_field is not None and identity_field in IDENTITY_FIELDS:
             fields[identity_field] = identity_values[identity_field]
     try:
         resident_fields = UpdateResidentRequest.model_validate(fields)

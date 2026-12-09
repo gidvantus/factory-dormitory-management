@@ -72,7 +72,9 @@ def test_card_columns_setting_does_not_overwrite_card(
     )
     assert saved.status_code == 200, saved.text
     assert saved.json()["updated_cards"] == 0
-    profile = client.get(f"/api/personnel/employees/{employee.json()['employee_id']}/profile").json()
+    profile = client.get(
+        f"/api/personnel/employees/{employee.json()['employee_id']}/profile"
+    ).json()
     assert profile["employee"]["personnel_number"] == "CARD-2"
 
 
@@ -107,7 +109,9 @@ def test_bulk_settings_leave_card_values_untouched(client: TestClient, db_sessio
         )
     saved = client.put(SETTINGS, json={"mappings": mappings})
     assert saved.is_success and saved.json()["updated_cards"] == 0, saved.text
-    profile = client.get(f"/api/personnel/employees/{employee.json()['employee_id']}/profile").json()
+    profile = client.get(
+        f"/api/personnel/employees/{employee.json()['employee_id']}/profile"
+    ).json()
     assert profile["employee"]["personnel_number"] == "CARD-3"
     # Строки со старым «001» могут остаться источником расхождения, но карточка не меняется.
     for conflict in profile["detail"].get("card_field_conflicts", []):

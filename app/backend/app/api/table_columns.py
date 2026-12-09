@@ -29,7 +29,6 @@ from app.models.table_column import ArchiveEntry, TableColumn
 from app.outflow_fields import sync_outflow_cell
 from app.personnel import record_changed
 from app.schemas.table_column import CellRequest, ColumnRequest, ColumnResponse, TableKey
-from app.section_state import require_standard_add_row
 from app.standard_period_filters import filter_period
 from app.table_data import (
     column_dependencies,

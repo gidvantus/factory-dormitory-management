@@ -15,7 +15,6 @@ from tests.conftest import sign_in
 from tests.test_personnel import FIELDS, check, create
 from tests.test_reports import create_dormitory
 from tests.test_table_columns import add_column
-from tests.test_table_exchange import filled, upload, workbook_rows
 
 
 def setup_custom(client: TestClient, db: Session, *, number: bool = False) -> tuple[int, int, int]:
@@ -232,7 +231,13 @@ def test_import_uses_assigned_columns_and_rejects_previous_mapping_template(
     assert (
         client.post(
             path + "/import",
-            files={"file": ("t.xlsx", b"data", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            files={
+                "file": (
+                    "t.xlsx",
+                    b"data",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
         ).status_code
         == 403
     )
@@ -249,7 +254,13 @@ def test_import_validates_assigned_phone_atomically(
     assert (
         client.post(
             path + "/import",
-            files={"file": ("t.xlsx", b"data", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            files={
+                "file": (
+                    "t.xlsx",
+                    b"data",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
         ).status_code
         == 403
     )

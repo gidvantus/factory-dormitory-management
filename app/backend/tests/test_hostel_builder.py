@@ -16,7 +16,7 @@ from tests.test_inflow_actions import column
 from tests.test_inflow_entry import form, payload, settle
 from tests.test_personnel import create as create_employee_record
 from tests.test_reports import create_dormitory
-from tests.test_table_exchange import filled, upload, workbook_rows
+from tests.test_table_exchange import upload, workbook_rows
 
 
 def test_stay_uses_two_selected_columns_and_counts_through_today_after_outflow(

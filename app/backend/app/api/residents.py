@@ -51,7 +51,7 @@ from app.schemas.resident_transfer import (
     TransferPreviewResponse,
     TransferResidentRequest,
 )
-from app.section_state import require_section, require_section_writable, require_standard_add_row
+from app.section_state import require_section, require_section_writable
 from app.standard_period_filters import filter_period
 from app.table_data import columns_for, lock_dormitory, validate_resident_gender
 from app.table_pagination import PAGE_SIZE, Paging, page_number, record_page

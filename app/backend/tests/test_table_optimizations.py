@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 from app.models.table_column import TableColumn
 from tests.conftest import add_colleague, login, sign_in
 from tests.test_reports import create_dormitory, create_row
-from tests.test_table_exchange import filled, upload
 
 
 def state(**patch: Any) -> dict[str, Any]:
