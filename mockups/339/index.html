@@ -1054,7 +1054,7 @@
         align-items: center;
         flex-wrap: wrap;
         gap: 14px;
-        margin-top: 16px;
+        margin: 0 0 18px;
         padding: 12px 16px;
         border: 1px solid var(--line);
         border-radius: 14px;
@@ -1323,11 +1323,13 @@
           flex: 1 1 auto;
         }
         .tabs {
-          flex-wrap: wrap;
-          overflow: visible;
+          flex-wrap: nowrap;
+          gap: 8px 14px;
+          overflow-x: auto;
           padding-bottom: 0;
         }
         .tab {
+          flex: 0 0 auto;
           white-space: nowrap;
         }
         .hero {
@@ -1761,6 +1763,13 @@
                   </div>
                 </div>
 
+                <div class="tabs" role="tablist" aria-label="Раздел персонала">
+                  <button class="tab" role="tab" aria-selected="false">Рабочая поверхность</button>
+                  <button class="tab" role="tab" aria-selected="true">Сотрудники</button>
+                  <button class="tab" role="tab" aria-selected="false">План заездов</button>
+                </div>
+
+                <!-- Полоса импорта принадлежит вкладке «Сотрудники» и на других вкладках не выводится. -->
                 <div
                   class="run-strip"
                   data-testid="personnel-import-running"
@@ -1806,18 +1815,12 @@
                   </div>
                 </div>
 
-                <div class="tabs" role="tablist" aria-label="Раздел персонала">
-                  <button class="tab" role="tab" aria-selected="false">Рабочая поверхность</button>
-                  <button class="tab" role="tab" aria-selected="true">Сотрудники</button>
-                  <button class="tab" role="tab" aria-selected="false">План заездов</button>
-                </div>
-
                 <div class="hero">
                   <div>
                     <h2>Сотрудники</h2>
                     <p>Люди, проживание и вахты — всё под рукой.</p>
                     <div class="stats">
-                      <span><b>1 248</b> В списке</span>
+                      <span><b>1 248</b> Все сотрудники</span>
                       <span><i class="dot" aria-hidden="true"></i><b>1 196</b> Проживает</span>
                       <span><i class="dot dot--butter" aria-hidden="true"></i><b>37</b> Завершают вахту</span>
                     </div>
@@ -1859,9 +1862,10 @@
                 </div>
 
                 <div class="chips" role="group" aria-label="Статус сотрудников">
-                  <button class="chip" type="button" aria-pressed="true">Проживают · 1 196</button>
-                  <button class="chip" type="button" aria-pressed="false">Завершают вахту · 37</button>
-                  <button class="chip" type="button" aria-pressed="false">Закончили вахту</button>
+                  <button class="chip" type="button" aria-pressed="true" data-testid="personnel-filter-all">Все сотрудники · 1 248</button>
+                  <button class="chip" type="button" aria-pressed="false" data-testid="personnel-filter-residing">Проживают · 1 196</button>
+                  <button class="chip" type="button" aria-pressed="false" data-testid="personnel-filter-ending">Завершают вахту · 37</button>
+                  <button class="chip" type="button" aria-pressed="false" data-testid="personnel-filter-finished">Закончили вахту</button>
                 </div>
 
                 <div class="bulk">
@@ -1895,6 +1899,20 @@
                         </tr>
                       </thead>
                       <tbody>
+                        <tr>
+                          <td class="cb">
+                            <input type="checkbox" aria-label="Выбрать сотрудника Кравцов Пётр Сергеевич" />
+                          </td>
+                          <td>
+                            <span class="person">
+                              <span class="initials" aria-hidden="true">КП</span>
+                              <span><b>Кравцов Пётр Сергеевич</b><small>Добавлен 9 декабря 2026</small></span>
+                            </span>
+                          </td>
+                          <td><span class="num">00420</span></td>
+                          <td class="col-stay"><span class="stay"><b>Вне общежитий</b><small>не заселён</small></span></td>
+                          <td class="col-phone phone">+7 903 118-22-40</td>
+                        </tr>
                         <tr>
                           <td class="cb">
                             <input type="checkbox" aria-label="Выбрать сотрудника Иванов Иван Петрович" />
@@ -1990,7 +2008,7 @@
                 <div class="footer">
                   <span>Сведения из таблиц общежитий · 9 декабря 2026</span>
                   <div class="pagination">
-                    <span>1–6 из 1 248</span>
+                    <span>1–7 из 1 248</span>
                     <button class="btn btn--ghost btn--compact" type="button" disabled>Назад</button>
                     <button class="btn btn--ghost btn--compact" type="button">Далее</button>
                   </div>
@@ -2003,8 +2021,11 @@
           Номер вынесен в отдельную колонку, чтобы дубль и пропуск были видны без открытия карточки:
           моноширинный шрифт, ведущие нули сохраняются, у старой карточки — «—» и пометка. Обе новые
           точки входа стоят в шапке раздела, рядом с настройками; выбор ключевого поля отсутствует.
-          Полоса над вкладками появляется, пока импорт идёт, и не даёт потерять его после закрытия
-          окна: здесь же прогресс, возврат в окно и отмена.
+          Чип «Все сотрудники» показывает весь реестр организации, включая карточку «Вне общежитий»,
+          которую не видно в «Проживают» и «Завершают вахту». Полоса импорта стоит под вкладками
+          раздела и принадлежит только «Сотрудникам»: на «Рабочей поверхности» и «Плане заездов» её нет.
+          Пока импорт идёт, полоса не даёт потерять его после закрытия окна: здесь же прогресс, возврат
+          в окно и отмена.
         </p>
       </section>
 
