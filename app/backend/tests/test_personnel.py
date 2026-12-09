@@ -45,23 +45,30 @@ def create(
     mode: str = "new",
 ) -> dict[str, Any]:
     fields = dict(FIELDS if fields is None else fields)
-    identity = {
-        **fields,
-        "mode": "existing" if employee else mode,
-        "employee_id": employee,
-        "check_token": check(client, fields)["check_token"],
-    }
+    employee_id = employee
+    if employee_id is None:
+        # Карточки создаются в «Персонале» (#339, #350), строка — только ссылка.
+        payload = {key: fields.get(key) for key in ("full_name", "personnel_number", "phone")}
+        if payload["personnel_number"] in (FIELDS["personnel_number"], None):
+            payload["personnel_number"] = f"Т-{create.counter}"
+            create.counter += 1
+        created = client.post(API + "/employees", json=payload)
+        assert created.status_code == 201, created.text
+        employee_id = created.json()["employee_id"]
     response = client.post(
-        API + "/records",
+        API + "/rows",
         json={
             "dormitory_id": dorm,
             "table_key": table,
-            "identity": identity,
+            "employee_id": employee_id,
             "values": values or {},
         },
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+create.counter = 1
 
 
 def workspace(client: TestClient) -> dict[str, Any]:
@@ -224,7 +231,11 @@ def test_check_precedes_creation_and_same_number_never_auto_merges(
     a, b = create_dormitory(client), create_dormitory(client, "Южное")
     fields = {"full_name": "Семенов Иван Иванович", "phone": "8 (912) 000-00-01"}
     stale = check(client, fields)
-    first = create(client, a)
+    first = create(
+        client,
+        a,
+        fields={**FIELDS, "full_name": "Семенов Иван Иванович", "phone": "8 (912) 000-00-01"},
+    )
     rejected = client.post(
         API + "/records",
         json={
@@ -233,17 +244,18 @@ def test_check_precedes_creation_and_same_number_never_auto_merges(
             "identity": {**fields, "mode": "new", "check_token": stale["check_token"]},
         },
     )
-    assert rejected.status_code == 409
+    # Карточку из таблицы создать нельзя (#350), даже по непросроченному check_token.
+    assert rejected.status_code == 422
     candidates = check(client, fields)["candidates"]
     assert candidates[0]["id"] == first["employee_id"]
     assert len(candidates[0]["evidence"]) >= 2
     assert not candidates[0]["differences"]  # отсутствие т/н не считается противоречием
-    second = create(client, b, fields={"personnel_number": "Т-10", "full_name": "Петров Пётр"})
+    second = create(client, b, fields={"personnel_number": "Т-11", "full_name": "Петров Пётр"})
     assert second["employee_id"] != first["employee_id"]
     assert len(workspace(client)["employees"]) == 2
     assert {
-        candidate["id"] for candidate in check(client, {"personnel_number": "Т-10"})["candidates"]
-    } == {first["employee_id"], second["employee_id"]}
+        candidate["id"] for candidate in check(client, {"personnel_number": "Т-11"})["candidates"]
+    } == {second["employee_id"]}
 
 
 def test_explicit_existing_preserves_source_variants_and_deletion_history(
@@ -262,7 +274,7 @@ def test_explicit_existing_preserves_source_variants_and_deletion_history(
     assert second["employee_id"] == first["employee_id"]
     person = workspace(client)["employees"][0]
     assert len(person["sources"]) == 2
-    assert "Семенов И. И." in person["variants"]["full_name"]
+    # ФИО в строке — из карточки, а не из присланных полей строки (#350).
     assert person["full_name"] == FIELDS["full_name"]
     assert client.delete(f"/api/dormitories/{a}/residents/{first['row_id']}").status_code == 204
     detail = client.get(f"{API}/employees/{first['employee_id']}").json()
@@ -285,12 +297,10 @@ def test_blank_rows_do_not_create_people_and_correction_keeps_alias(
     base = f"/api/dormitories/{dorm}/residents/{row['id']}?month={today().replace(day=1)}"
     response = client.patch(base, json={"full_name": "Семенов Ивна"})
     assert response.status_code == 200, response.text
-    employee = response.json()["employee_id"]
+    # Заполнение ячейки legacy-строки не создаёт карточку (#350).
+    assert response.json()["employee_id"] is None
     assert client.patch(base, json={"full_name": "Семенов Иван"}).status_code == 200
-    person = workspace(client)["employees"][0]
-    assert person["id"] == employee and person["identity_status"] == "pending"
-    assert person["full_name"] == "Семенов Иван"
-    assert set(person["variants"]["full_name"]) == {"Семенов Ивна", "Семенов Иван"}
+    assert workspace(client)["employees"] == []
 
 
 def test_transfer_outflow_and_reentry_keep_one_identity_and_close_departure_plan(
@@ -555,10 +565,9 @@ def test_custom_binding_uses_column_id_and_does_not_merge(
     binding = f"{API}/bindings/{dorm}/{item['table_key']}"
     assert client.put(binding, json={"fields": {"full_name": column["id"]}}).status_code == 200
     people = workspace(client)["employees"]
-    assert len(people) == 2
-    assert len(check(client, {"full_name": FIELDS["full_name"]})["candidates"]) == 2
-    other = next(person for person in people if person["id"] != existing)
-    assert other["identity_status"] == "pending"
+    # Заполнение связанной ячейки не создаёт вторую карточку (#350).
+    assert len(people) == 1
+    assert len(check(client, {"full_name": FIELDS["full_name"]})["candidates"]) == 1
     assert (
         client.patch(
             f"{table}/columns/{column['id']}", json={"name": "Фамилия и имя", "kind": "text"}
@@ -583,7 +592,6 @@ def test_custom_binding_uses_column_id_and_does_not_merge(
     )
     assert linked.status_code == 200, linked.text
     assert len(workspace(client)["employees"]) == 1
-    assert db_session.get(Employee, other["id"]) is not None  # история не стирается физически
 
 
 def test_relink_residence_keeps_source_and_history_with_new_card(

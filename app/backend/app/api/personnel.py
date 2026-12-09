@@ -881,7 +881,10 @@ def create_row(
     else:
         require_writable_table(db, payload.dormitory_id, payload.table_key, data=True)
     employee = employee_in_scope(
-        db, str(payload.employee_id), dormitory_scope(db, membership)
+        db,
+        str(payload.employee_id),
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
     )
     columns = ensure_columns(db, payload.dormitory_id, payload.table_key)
     values = dict(payload.values)

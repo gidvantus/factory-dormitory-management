@@ -41,6 +41,7 @@ BODY_GUARDED: dict[tuple[str, str], str] = {
     ("put", "/api/personnel/employees/{employee_id}/next-shift"): (
         "own_dormitory(db, payload.dormitory_id, membership)"
     ),
+    ("post", "/api/personnel/rows"): "own_dormitory(db, payload.dormitory_id, membership)",
     ("post", "/api/report-templates"): "own_dormitory(db, payload.dormitory_id, membership)",
     ("post", "/api/dormitory-templates"): "own_dormitory(db, payload.dormitory_id, membership)",
     ("post", "/api/dashboard/preview"): "validate_config(..., organization_id) в источнике",

@@ -193,6 +193,7 @@ def create_entry(
             db,
             str(payload.employee_id),
             [item.id for item in scoped_dormitories(db, membership.organization_id)],
+            organization_id=membership.organization_id,
         )
     else:
         assert payload.identity is not None and payload.identity.employee_id is not None
@@ -200,6 +201,7 @@ def create_entry(
             db,
             str(payload.identity.employee_id),
             [item.id for item in scoped_dormitories(db, membership.organization_id)],
+            organization_id=membership.organization_id,
         )
     identity_values = {field: getattr(employee, field) for field in IDENTITY_FIELDS}
     for field, column_id in form.identity_columns.items():
