@@ -15,6 +15,7 @@ class DeletionConflictCode(StrEnum):
     DISABLED_COLUMN = "deletion.disabled_column"
     TABLE_NOT_WRITABLE = "deletion.table_not_writable"
     STAY_AMBIGUOUS = "deletion.stay_ambiguous"
+    DEPARTURE_AMBIGUOUS = "deletion.departure_ambiguous"
     TRANSFER_LINKED = "deletion.transfer_linked"
     HISTORY_OTHER_DORMITORY = "deletion.history_other_dormitory"
     HISTORY_UNLINKED = "deletion.history_unlinked"

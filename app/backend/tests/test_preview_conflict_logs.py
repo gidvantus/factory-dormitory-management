@@ -2,6 +2,7 @@
 
 import logging
 import re
+from datetime import UTC, date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +11,9 @@ from sqlalchemy.orm import Session
 
 from app.models.dormitory import Dormitory
 from app.models.inflow import PersonnelInflow
+from app.models.outflow import PersonnelOutflow
 from app.models.table_column import TableColumn
+from app.personnel import event as record_event
 from tests.test_inflow_entry import form, payload, settle, setup
 
 LOG_PREFIX = "preview conflict "
@@ -131,6 +134,56 @@ def test_closed_settlement_branches_have_distinct_logged_codes(
     codes = {code_of(message) for message in messages}
     assert len(codes) == 2, codes
     assert all(code.startswith("settlement.closed.") for code in codes), codes
+
+
+def test_deletion_preview_logs_ambiguous_departure(
+    client: TestClient, db_session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    dormitory, _ = setup(client, db_session)
+    base = f"/api/dormitories/{dormitory}"
+    inflow_id = create_inflow(client, dormitory)
+    resident_id = settle(client, dormitory, inflow_id)["row_id"]
+    assert client.delete(f"{base}/residents/{resident_id}").status_code == 204
+    inflow = db_session.get(PersonnelInflow, inflow_id)
+    assert inflow is not None and inflow.employee_id is not None
+
+    outflow = PersonnelOutflow(
+        dormitory_id=dormitory,
+        employee_id=None,
+        departure_date=date(2026, 10, 22),
+        evicted_at=datetime(2026, 10, 23, tzinfo=UTC),
+    )
+    db_session.add(outflow)
+    db_session.flush()
+    record_event(
+        db_session,
+        inflow.employee_id,
+        "outflow",
+        "Сотрудник выселен",
+        None,
+        dormitory_id=dormitory,
+        source_table="outflow",
+        source_id=outflow.id,
+        snapshot={"source_resident_id": resident_id},
+        happened_on=date(2026, 10, 22),
+    )
+    db_session.commit()
+
+    with caplog.at_level(logging.WARNING, logger="app.api.table_columns"):
+        response = client.get(f"{base}/tables/inflow/rows/{inflow_id}/deletion/preview")
+
+    assert response.status_code == 409, response.text
+    warnings = preview_warnings(caplog)
+    assert len(warnings) == 1, caplog.text
+    message = warnings[0].getMessage()
+    assert message.startswith("preview conflict endpoint=deletion_preview")
+    assert f"dormitory_id={dormitory}" in message
+    assert "table=inflow" in message
+    assert f"row_id={inflow_id}" in message
+    assert "code=deletion.departure_ambiguous" in message
+    detail = "Не удалось однозначно определить проживание, связанное с этой записью оттока"
+    assert response.json()["detail"] == detail
+    assert detail in message
 
 
 def test_successful_previews_do_not_log_warnings(

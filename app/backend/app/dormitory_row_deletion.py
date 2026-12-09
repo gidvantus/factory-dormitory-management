@@ -493,7 +493,15 @@ def plan_for_processed_inflow(
     outflow_ids = [outflow_id for outflow_id, resident_id in links.items() if resident_id == row_id]
     if len(outflow_ids) == 1:
         outflow = db.get(PersonnelOutflow, outflow_ids[0], with_for_update=True)
-        if outflow is not None and (departure := linked_departure(db, dormitory, outflow)):
+        try:
+            departure = linked_departure(db, dormitory, outflow) if outflow is not None else None
+        except HTTPException as error:
+            if error.status_code != 409:
+                raise
+            raise PreviewConflict(
+                DeletionConflictCode.DEPARTURE_AMBIGUOUS, str(error.detail)
+            ) from error
+        if outflow is not None and departure:
             return [stay_deletion(db, dormitory, "delete", None, departure, outflow)]
 
     # Для уже удалённого оттока остаётся проверяемая цепочка событий отмены заселения.
