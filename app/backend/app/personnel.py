@@ -77,6 +77,20 @@ def identity_lock(db: Session) -> None:
         db.execute(text("SELECT pg_advisory_xact_lock(723190031)"))
 
 
+def organization_identity_lock(db: Session, organization_id: int | None) -> None:
+    """Замок проверки и создания карточки в пределах организации (#339).
+
+    Дедуп табельного номера нужен только внутри организации, поэтому длинный
+    импорт не должен блокировать правку карточек других организаций. Ключ
+    двухкомпонентный: он не пересекается с общим `identity_lock`.
+    """
+    if organization_id is not None and db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(:namespace, :organization)"),
+            {"namespace": 723190031, "organization": int(organization_id)},
+        )
+
+
 def normalized(field: str, value: str | None) -> str:
     value = value or ""
     if field == "phone":
@@ -792,16 +806,31 @@ def employee_group_in_scope(db: Session, ids: list[str], dormitory_ids: list[int
     return db.scalar(history) is not None
 
 
-def employee_in_scope(db: Session, employee_id: str, dormitory_ids: list[int]) -> Employee:
+def employee_in_scope(
+    db: Session,
+    employee_id: str,
+    dormitory_ids: list[int],
+    *,
+    organization_id: int | None = None,
+) -> Employee:
     """Карточка сотрудника в пределах области. Иначе — `404`, как за несуществующую.
 
-    Карточка сотрудника общая для нескольких общежитий, поэтому своей
-    организации у неё нет: видимой она считается, пока у неё есть строка или
-    событие в общежитиях области.
+    Видимость — организация карточки (#339) или, для старых карточек без
+    организации, строка либо событие в общежитиях области. Карточка известной
+    чужой организации не видна, даже если у неё есть строка здесь.
     """
     employee = get_employee(db, employee_id)
     ids = group_ids(db, employee_id)
-    if employee_group_in_scope(db, ids, dormitory_ids):
+    known = {
+        item
+        for item in db.scalars(select(Employee.organization_id).where(Employee.id.in_(ids)))
+        if item is not None
+    }
+    if organization_id is not None and known and organization_id not in known:
+        raise HTTPException(404, "Карточка сотрудника не найдена")
+    if (organization_id is not None and organization_id in known) or employee_group_in_scope(
+        db, ids, dormitory_ids
+    ):
         return employee
     raise HTTPException(404, "Карточка сотрудника не найдена")
 
@@ -818,10 +847,13 @@ def identity_index(
             .where(EmployeeEvent.dormitory_id.in_(dormitory_ids))
             .distinct()
         )
+        # Событие может ссылаться на отсутствующую карточку (исторические данные,
+        # SQLite без внешних ключей): такая запись не должна ронять подбор.
+        if id in roots
     }
     for model in SOURCE_MODELS:
         active.update(
-            roots[id or ""]
+            roots[id]
             for id in db.scalars(
                 select(model.employee_id)
                 .where(
@@ -830,11 +862,13 @@ def identity_index(
                 )
                 .distinct()
             )
+            if id in roots
         )
     aliases: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for alias in db.scalars(select(EmployeeAlias)):
-        if roots[alias.employee_id] in active:
-            aliases[roots[alias.employee_id]][alias.field].add(alias.value)
+        root = roots.get(alias.employee_id)
+        if root is not None and root in active:
+            aliases[root][alias.field].add(alias.value)
     for item in employees.values():
         if roots[item.id] not in active:
             continue
@@ -917,7 +951,13 @@ def check_identity(db: Session, fields: IdentityFields, dormitory_ids: list[int]
     return {"candidates": candidates, "check_token": token}
 
 
-def choose_identity(db: Session, choice: IdentityChoice, dormitory_ids: list[int]) -> Employee:
+def choose_identity(
+    db: Session,
+    choice: IdentityChoice,
+    dormitory_ids: list[int],
+    *,
+    organization_id: int | None = None,
+) -> Employee:
     identity_lock(db)
     fields = IdentityFields(**{field: getattr(choice, field) for field in IDENTITY_FIELDS})
     checked = check_identity(db, fields, dormitory_ids)
@@ -928,7 +968,9 @@ def choose_identity(db: Session, choice: IdentityChoice, dormitory_ids: list[int
     if choice.mode == "existing":
         return get_employee(db, str(choice.employee_id))
     employee = Employee(
-        **fields.model_dump(), identity_status="confirmed" if choice.mode == "new" else "pending"
+        **fields.model_dump(),
+        identity_status="confirmed" if choice.mode == "new" else "pending",
+        organization_id=organization_id,
     )
     db.add(employee)
     db.flush()
@@ -954,10 +996,56 @@ class WorkspaceContext:
     сигнатура `employee_cards(db, context)` остаётся прежней.
     """
 
+    organization_roots: frozenset[str] = frozenset()
+    """Корни карточек организации, включая карточки без проживания (#339)."""
 
-def workspace_context(db: Session, dormitory_ids: list[int]) -> WorkspaceContext:
+    foreign_roots: frozenset[str] = frozenset()
+    """Корни карточек другой организации — они не попадают в список (#339)."""
+
+
+def workspace_context(
+    db: Session,
+    dormitory_ids: list[int],
+    organization_id: int | None = None,
+) -> WorkspaceContext:
     """Люди, корни слияний, общежития области и вкладки — один раз на запрос."""
     employees, roots = root_map(db)
+    organization_roots: frozenset[str] = frozenset()
+    foreign_roots: frozenset[str] = frozenset()
+    if organization_id is not None:
+        members = {
+            item.id: item
+            for item in employees.values()
+            if item.organization_id == organization_id and item.identity_status == "confirmed"
+        }
+        foreign_roots = frozenset(
+            roots[item.id]
+            for item in employees.values()
+            if item.organization_id is not None and item.organization_id != organization_id
+        )
+        # Карточки организации без единой строки и события — созданные формой или
+        # импортом (#339). Карточка со строками приходит обычным отбором, а
+        # осиротевшая после перепривязки (черновая, без источников) не видна.
+        with_sources: set[str] = set()
+        for model in SOURCE_MODELS:
+            with_sources.update(
+                db.scalars(
+                    select(model.employee_id).where(model.employee_id.in_(set(members))).distinct()
+                )
+            )
+        with_sources.update(
+            db.scalars(
+                select(EmployeeEvent.employee_id)
+                .where(
+                    EmployeeEvent.employee_id.in_(set(members)),
+                    EmployeeEvent.dormitory_id.is_not(None),
+                )
+                .distinct()
+            )
+        )
+        organization_roots = frozenset(
+            roots[employee_id] for employee_id in members if employee_id not in with_sources
+        )
     return WorkspaceContext(
         dormitory_ids=list(dormitory_ids),
         employees=employees,
@@ -971,6 +1059,8 @@ def workspace_context(db: Session, dormitory_ids: list[int]) -> WorkspaceContext
             )
         ),
         tabs={f"custom_{tab.id}": tab.name for tab in db.scalars(select(CustomTab))},
+        organization_roots=organization_roots,
+        foreign_roots=foreign_roots,
     )
 
 
@@ -1030,10 +1120,12 @@ def employee_cards(db: Session, context: WorkspaceContext) -> list[dict[str, Any
             # событие, на котором держится карточка группы (#261).
             events = events.where(EmployeeEvent.employee_id.in_(group))
         for employee_id, dormitory_id in db.execute(events.distinct()):
-            root = context.roots[employee_id]
-            history_ids.add(root)
+            event_root = context.roots.get(employee_id)
+            if event_root is None:
+                continue
+            history_ids.add(event_root)
             if dormitory_id:
-                history_dorms[root].add(dormitory_id)
+                history_dorms[event_root].add(dormitory_id)
     variants: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     with stage("aliases"):
         alias_ids = [member for target in targets for member in members[target]]
@@ -1041,13 +1133,19 @@ def employee_cards(db: Session, context: WorkspaceContext) -> list[dict[str, Any
         if wanted is not None:
             aliases = aliases.where(EmployeeAlias.employee_id.in_(alias_ids))
         for alias in db.scalars(aliases):
-            variants[context.roots[alias.employee_id]][alias.field].add(alias.raw_value)
+            alias_root = context.roots.get(alias.employee_id)
+            if alias_root is not None:
+                variants[alias_root][alias.field].add(alias.raw_value)
     result = []
     with stage("assemble"):
         for id in sorted(targets):
+            if id in context.foreign_roots:
+                # Карточка чужой организации не показывается, даже если у неё
+                # есть строка-источник в общежитии этой организации (#339).
+                continue
             item = context.employees[id]
             rows = sources[id]
-            if not rows and id not in history_ids:
+            if not rows and id not in history_ids and id not in context.organization_roots:
                 continue
             current = [source for source in rows if source["table_key"] == "residents"]
             result.append(
@@ -1158,6 +1256,8 @@ def page_selection(
         dormitories=dormitories,
         source_columns=source_columns,
         load_sources=sources_loader(db, context),
+        organization_roots=context.organization_roots,
+        foreign_roots=context.foreign_roots,
     )
     return person_page(
         db, candidates=found, employees=context.employees, number=number, per_page=per_page
@@ -1169,6 +1269,7 @@ def workspace(
     user: User,
     dormitory_ids: list[int],
     *,
+    organization_id: int | None = None,
     include_employees: bool = True,
     include_previews: bool = False,
     preview_dormitory: int | None = None,
@@ -1197,7 +1298,7 @@ def workspace(
     # Полный `root_map` и `group_identities` — отдельный этап (#309): по нему
     # видно, сколько стоит контекст поверхности до карточек и блоков.
     with stage("context"):
-        context = workspace_context(db, dormitory_ids)
+        context = workspace_context(db, dormitory_ids, organization_id)
     cards = employee_cards(db, context) if include_employees else []
 
     def person(id: str) -> str:
@@ -1255,6 +1356,8 @@ def workspace(
             dormitories=dormitories,
             source_columns=columns,
             load_sources=sources_loader(db, context),
+            organization_roots=context.organization_roots,
+            foreign_roots=context.foreign_roots,
         )
         with stage("block_previews"):
             response["block_previews"] = block_previews(
