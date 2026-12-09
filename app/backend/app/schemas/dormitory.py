@@ -59,6 +59,35 @@ class UpdateDormitoryRequest(BaseModel):
         return value
 
 
+class CuratorResponse(BaseModel):
+    """Курирующий комендант в ответе общежития."""
+
+    id: int
+    full_name: str
+    email: str
+
+
+class CuratorCandidateResponse(CuratorResponse):
+    """Кандидат в кураторы: активный комендант своей организации."""
+
+    is_active: bool
+
+
+class SetCuratorRequest(BaseModel):
+    """Тело назначения куратора: `null` снимает коменданта."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    curator_id: int | None
+
+    @field_validator("curator_id")
+    @classmethod
+    def positive_id(cls, value: int | None) -> int | None:
+        if value is not None and value < 1:
+            raise ValueError("Некорректный идентификатор коменданта")
+        return value
+
+
 class DormitoryResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -66,6 +95,9 @@ class DormitoryResponse(BaseModel):
     name: str
     client_name: str
     is_archived: bool
+    # `null`, если комендант не назначен или его роль в организации уже не
+    # `commandant`: ответ не показывает чужие роли.
+    curator: CuratorResponse | None = None
     section_states: dict[str, str] = Field(default_factory=dict)
     section_parents: dict[str, str | None] = Field(default_factory=dict)
     exchange_options: dict[str, dict[str, bool]] = Field(default_factory=dict)

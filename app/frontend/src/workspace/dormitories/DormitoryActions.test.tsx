@@ -230,3 +230,144 @@ it('не сохраняет пустое название и сохраняет 
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(card).toHaveTextContent('Изменённое');
 });
+
+const COMMANDANT = {
+  id: 42,
+  full_name: 'Соколова Марина Александровна',
+  email: 'com@example.com',
+  is_active: true,
+};
+
+type CuratorSetup = {
+  role?: string;
+  candidates?: Array<typeof COMMANDANT>;
+  putStatus?: number;
+  putDetail?: string;
+};
+
+function curatorSetup(options: CuratorSetup = {}) {
+  let dormitory: Dormitory = { ...initial };
+  return mockTableFetch((url, init) => {
+    if (url.endsWith('/api/me'))
+      return {
+        status: 200,
+        body: {
+          email: 'a@example.com',
+          full_name: 'Пользователь',
+          created_at: initial.created_at,
+          role: options.role ?? 'owner',
+        },
+      };
+    if (url.endsWith('/api/dormitories/7/curator-candidates'))
+      return { status: 200, body: options.candidates ?? [COMMANDANT] };
+    if (url.endsWith('/api/dormitories/7/curator') && init?.method === 'PUT') {
+      if (options.putStatus)
+        return { status: options.putStatus, body: { detail: options.putDetail ?? '' } };
+      const input = JSON.parse(String(init.body)) as { curator_id: number | null };
+      dormitory = { ...dormitory, curator: input.curator_id === null ? null : COMMANDANT };
+      return { status: 200, body: dormitory };
+    }
+    if (url.endsWith('/api/dormitories/7') && init?.method === 'PATCH') {
+      dormitory = { ...dormitory, ...(JSON.parse(String(init.body)) as Partial<Dormitory>) };
+      return { status: 200, body: dormitory };
+    }
+    if (url.endsWith('/api/dormitories')) return { status: 200, body: [dormitory] };
+    if (url.endsWith('/api/dormitories/7')) return { status: 200, body: dormitory };
+    if (url.endsWith('/api/report-templates')) return { status: 200, body: [] };
+    return { status: 404, body: {} };
+  });
+}
+
+it('показывает коменданта в карточке и «не назначен» без него', async () => {
+  mockTableFetch((url) => {
+    if (url.endsWith('/api/me'))
+      return {
+        status: 200,
+        body: { email: 'a@example.com', full_name: 'Пользователь', created_at: initial.created_at },
+      };
+    if (url.endsWith('/api/dormitories'))
+      return {
+        status: 200,
+        body: [
+          { ...initial, id: 7, curator: COMMANDANT },
+          { ...initial, id: 8, name: 'Южное', curator: null },
+        ],
+      };
+    if (url.endsWith('/api/report-templates')) return { status: 200, body: [] };
+    return { status: 404, body: {} };
+  });
+  renderApp('/cabinet/dormitories');
+  expect(await screen.findByTestId('dormitory-curator-7')).toHaveTextContent(
+    'Комендант: Соколова Марина Александровна',
+  );
+  expect(screen.getByTestId('dormitory-curator-8')).toHaveTextContent('Комендант не назначен');
+});
+
+it('грузит кандидатов, сохраняет коменданта и обновляет карточку', async () => {
+  const fetchMock = curatorSetup();
+  const user = userEvent.setup();
+  renderApp('/cabinet/dormitories');
+  const card = await screen.findByTestId('dormitory-card-7');
+  expect(within(card).getByTestId('dormitory-curator-7')).toHaveTextContent(
+    'Комендант не назначен',
+  );
+
+  await user.click(within(card).getByRole('button', { name: 'Редактировать' }));
+  const dialog = screen.getByRole('dialog');
+  await within(dialog).findByRole('option', { name: 'Соколова Марина Александровна' });
+  await user.selectOptions(within(dialog).getByTestId('curator-select'), '42');
+  await user.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.getByTestId('dormitory-curator-7')).toHaveTextContent(
+    'Комендант: Соколова Марина Александровна',
+  );
+  const puts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+  expect(puts).toHaveLength(1);
+  expect(JSON.parse(String(puts[0][1]!.body))).toEqual({ curator_id: 42 });
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
+});
+
+it('показывает подсказку при пустом списке кандидатов', async () => {
+  curatorSetup({ candidates: [] });
+  const user = userEvent.setup();
+  renderApp('/cabinet/dormitories');
+  const card = await screen.findByTestId('dormitory-card-7');
+  await user.click(within(card).getByRole('button', { name: 'Редактировать' }));
+  expect(
+    await screen.findByText('Активных сотрудников с ролью «Комендант» пока нет.'),
+  ).toBeInTheDocument();
+  const select = screen.getByTestId('curator-select');
+  expect(within(select).getAllByRole('option')).toHaveLength(1);
+  expect(within(select).getByRole('option', { name: 'Не назначен' })).toBeInTheDocument();
+});
+
+it('не показывает селект роли без прав и не запрашивает кандидатов', async () => {
+  const fetchMock = curatorSetup({ role: 'commandant' });
+  const user = userEvent.setup();
+  renderApp('/cabinet/dormitories');
+  const card = await screen.findByTestId('dormitory-card-7');
+  await user.click(within(card).getByRole('button', { name: 'Редактировать' }));
+  expect(screen.queryByTestId('curator-select')).not.toBeInTheDocument();
+  expect(screen.getByTestId('curator-readonly')).toHaveTextContent('Комендант не назначен');
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/curator-candidates'))).toBe(
+    false,
+  );
+});
+
+it.each([
+  { status: 422, text: 'Выберите коменданта этой организации' },
+  { status: 403, text: 'Недостаточно прав' },
+])('показывает текст отказа сервера ($status)', async ({ status, text }) => {
+  curatorSetup({ putStatus: status, putDetail: text });
+  const user = userEvent.setup();
+  renderApp('/cabinet/dormitories');
+  const card = await screen.findByTestId('dormitory-card-7');
+  await user.click(within(card).getByRole('button', { name: 'Редактировать' }));
+  const dialog = screen.getByRole('dialog');
+  await within(dialog).findByRole('option', { name: 'Соколова Марина Александровна' });
+  await user.selectOptions(within(dialog).getByTestId('curator-select'), '42');
+  await user.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+  expect(await screen.findByTestId('curator-error')).toHaveTextContent(text);
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
