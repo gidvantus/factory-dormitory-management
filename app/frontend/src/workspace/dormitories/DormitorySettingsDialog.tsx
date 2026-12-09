@@ -1045,7 +1045,7 @@ export function DormitorySettingsDialog({
                                         changeColumn(column.local, { archived: !column.archived })
                                       }
                                     >
-                                      {column.archived ? 'Вернуть' : 'Убрать'}
+                                      {column.archived ? 'Показать' : 'Скрыть'}
                                     </button>
                                   </div>
                                 </div>
