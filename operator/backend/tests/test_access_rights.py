@@ -26,6 +26,12 @@ ROW.update(
         )
     }
 )
+ROW.update(
+    dict.fromkeys(
+        ("dormitory_manage_enabled", "hostel_manage_enabled", "table_settings_enabled"),
+        True,
+    )
+)
 
 
 def test_session_is_required(client: TestClient, main_api: MainApi) -> None:

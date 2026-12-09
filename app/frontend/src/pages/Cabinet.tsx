@@ -528,6 +528,16 @@ function CabinetShell(): JSX.Element {
             </p>
           )}
           {(() => {
+            // Обзор — обычный раздел с флагом. Без него вход в `/cabinet` вёл бы
+            // в «Раздел недоступен», поэтому уводим в первый доступный раздел.
+            if (trimmedPath === '/cabinet' && !canOpen('overview_enabled')) {
+              return (
+                <Navigate
+                  to={canOpen('dormitories_enabled') ? '/cabinet/dormitories' : '/cabinet/profile'}
+                  replace
+                />
+              );
+            }
             const section = sectionForPath(trimmedPath);
             if (section && !canOpen(section.key))
               return (

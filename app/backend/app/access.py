@@ -26,7 +26,11 @@ from fastapi import Depends, HTTPException, Path, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.organization import Membership
+from app.api.organization import (
+    ORGANIZATION_EDIT_FORBIDDEN_DETAIL,
+    Membership,
+    require_organization_membership,
+)
 from app.db import get_db
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
@@ -102,6 +106,23 @@ def require_own_dormitory(
 
 
 OwnDormitory = Annotated[Dormitory, Depends(require_own_dormitory)]
+
+# Роли, которым открыто назначение куратора: владелец, администратор и менеджер.
+# Остальные читают куратора, но не меняют. Гейт отдельный от `EDIT_ROLES`
+# организации: менеджер получает право только на поле куратора.
+CURATOR_EDIT_ROLES = frozenset({"owner", "admin", "manager"})
+
+
+def require_curator_edit(
+    membership: Annotated[OrganizationMember, Depends(require_organization_membership)],
+) -> OrganizationMember:
+    """Членство с ролью из `CURATOR_EDIT_ROLES`. Иначе — 403 «Недостаточно прав»."""
+    if membership.role not in CURATOR_EDIT_ROLES:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, ORGANIZATION_EDIT_FORBIDDEN_DETAIL)
+    return membership
+
+
+CuratorEditableMembership = Annotated[OrganizationMember, Depends(require_curator_edit)]
 
 
 def scoped_dormitories(db: Session, organization_id: int) -> list[Dormitory]:

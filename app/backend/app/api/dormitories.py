@@ -12,9 +12,16 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser, scoped_dormitories
+from app.access import (
+    SUBSCRIBED_USER_RESPONSES,
+    CuratorEditableMembership,
+    OwnDormitory,
+    SubscribedUser,
+    scoped_dormitories,
+)
 from app.api.organization import Membership
 from app.db import get_db
+from app.dormitory_curator import curator_candidates, curator_views, validate_curator
 from app.dormitory_structure import initialize_structure
 from app.dormitory_templates import apply_snapshot, own_template
 from app.models.dormitory import Dormitory
@@ -23,7 +30,13 @@ from app.models.report_template import ReportTemplateRow
 from app.report_defaults import DEFAULT_REPORT_FORMULA, missing_report_metrics
 from app.report_templates import own_template as own_report_template
 from app.report_templates import restore_report_colors
-from app.schemas.dormitory import CreateDormitoryRequest, DormitoryResponse, UpdateDormitoryRequest
+from app.schemas.dormitory import (
+    CreateDormitoryRequest,
+    CuratorCandidateResponse,
+    DormitoryResponse,
+    SetCuratorRequest,
+    UpdateDormitoryRequest,
+)
 from app.schemas.user import ErrorResponse
 from app.standard_period_filters import period_filter_views
 from app.table_data import restore_link
@@ -49,7 +62,10 @@ class DormitoryLookup(BaseModel):
 
 def dormitory_response(db: Session, dormitory: Dormitory) -> DormitoryResponse:
     return DormitoryResponse.model_validate(dormitory).model_copy(
-        update={"period_filters": period_filter_views(db, [dormitory])[dormitory.id]}
+        update={
+            "period_filters": period_filter_views(db, [dormitory])[dormitory.id],
+            "curator": curator_views(db, [dormitory])[dormitory.id],
+        }
     )
 
 
@@ -71,9 +87,10 @@ def list_dormitories(
     # Порядок витрины задаёт ручка: свежие и большие id сверху.
     ordered = sorted(organization, key=lambda item: (item.created_at, item.id), reverse=True)
     filters = period_filter_views(db, ordered)
+    curators = curator_views(db, ordered)
     return [
         DormitoryResponse.model_validate(dormitory).model_copy(
-            update={"period_filters": filters[dormitory.id]}
+            update={"period_filters": filters[dormitory.id], "curator": curators[dormitory.id]}
         )
         for dormitory in ordered
     ]
@@ -214,3 +231,48 @@ def read_dormitory(
     dormitory: OwnDormitory, _user: SubscribedUser, db: DbSession
 ) -> DormitoryResponse:
     return dormitory_response(db, dormitory)
+
+
+@router.put(
+    "/{dormitory_id}/curator",
+    response_model=DormitoryResponse,
+    summary="Назначить или снять курирующего коменданта",
+    responses={
+        403: {"model": ErrorResponse, "description": "Недостаточно прав"},
+        404: {"model": ErrorResponse, "description": "Общежитие не найдено"},
+        422: {"model": ErrorResponse, "description": "Кандидат не комендант этой организации"},
+    },
+)
+def set_dormitory_curator(
+    dormitory: OwnDormitory,
+    payload: SetCuratorRequest,
+    _membership: CuratorEditableMembership,
+    _user: SubscribedUser,
+    db: DbSession,
+) -> DormitoryResponse:
+    # Блокировка берётся заново, как в `PATCH`: изменение идёт под ней.
+    db.refresh(dormitory, with_for_update=True)
+    if payload.curator_id is not None:
+        validate_curator(db, dormitory.organization_id, payload.curator_id)
+    dormitory.curator_id = payload.curator_id
+    db.commit()
+    db.refresh(dormitory)
+    return dormitory_response(db, dormitory)
+
+
+@router.get(
+    "/{dormitory_id}/curator-candidates",
+    response_model=list[CuratorCandidateResponse],
+    summary="Активные коменданты организации — кандидаты в кураторы",
+    responses={
+        403: {"model": ErrorResponse, "description": "Недостаточно прав"},
+        404: {"model": ErrorResponse, "description": "Общежитие не найдено"},
+    },
+)
+def list_curator_candidates(
+    dormitory: OwnDormitory,
+    _membership: CuratorEditableMembership,
+    _user: SubscribedUser,
+    db: DbSession,
+) -> list[CuratorCandidateResponse]:
+    return curator_candidates(db, dormitory.organization_id)

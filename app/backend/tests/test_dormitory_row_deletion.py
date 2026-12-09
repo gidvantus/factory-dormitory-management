@@ -2,23 +2,33 @@ from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app import hostel_occupancy, personnel
+from app import hostel_occupancy, personnel, resident_history
 from app.models.arrival_plan import ArrivalPlan, ArrivalVisit
 from app.models.dormitory import Dormitory
-from app.models.hostel import Hostel
+from app.models.hostel import Hostel, HostelOccupancyChange
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
 from app.models.payment import PaymentEntry
-from app.models.personnel import Employee
+from app.models.personnel import Employee, EmployeeEvent
 from app.models.resident import Resident, ResidentHistory
 from tests.test_inflow_entry import form, payload, settle, setup
 from tests.test_report_sources import report, report_row
+from tests.test_reports import create_dormitory
+from tests.test_resident_transfer import payload as transfer_payload
+from tests.test_resident_transfer import preview as transfer_preview
 
 
-def open_stay(client: TestClient, dormitory: int, hostel: int) -> tuple[int, int, str]:
+def open_stay(
+    client: TestClient,
+    dormitory: int,
+    hostel: int,
+    *,
+    employee_id: str | None = None,
+    settlement_date: str = "2026-10-20",
+) -> tuple[int, int, str]:
     base = f"/api/dormitories/{dormitory}"
     entered = client.post(
         f"{base}/inflow/entries",
@@ -26,11 +36,12 @@ def open_stay(client: TestClient, dormitory: int, hostel: int) -> tuple[int, int
             client,
             form(client, dormitory),
             {"full_name": "Иванов Иван", "gender": "М", "hostel_id": hostel},
+            employee=employee_id,
         ),
     )
     assert entered.status_code == 201, entered.text
     entry = entered.json()
-    dated = client.patch(f"{base}/inflow/{entry['id']}", json={"settlement_date": "2026-10-20"})
+    dated = client.patch(f"{base}/inflow/{entry['id']}", json={"settlement_date": settlement_date})
     assert dated.status_code == 200, dated.text
     return entry["id"], settle(client, dormitory, entry["id"])["row_id"], entry["employee_id"]
 
@@ -50,7 +61,7 @@ def confirm(client: TestClient, url: str, preview: dict) -> int:
 
 
 def test_preview_is_required_and_invalid_after_inflow_edit(
-    client: TestClient, db_session: Session
+    client: TestClient, db_session: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
     dormitory, _ = setup(client, db_session)
     base = f"/api/dormitories/{dormitory}"
@@ -62,6 +73,31 @@ def test_preview_is_required_and_invalid_after_inflow_edit(
     row_id = entered.json()["id"]
     employee_id = entered.json()["employee_id"]
     url = f"{base}/tables/inflow/rows/{row_id}/deletion"
+    columns_url = f"{base}/tables/inflow/columns"
+    columns = client.get(columns_url)
+    assert columns.status_code == 200, columns.text
+    delete_column = next(
+        column for column in columns.json() if column["builtin_key"] == "action_delete"
+    )
+    action_url = f"{columns_url}/{delete_column['id']}"
+    archived = client.delete(action_url)
+    assert archived.status_code == 204, archived.text
+    blocked = client.get(url + "/preview")
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json() == {"detail": "Включите «Удалить строку» в настройках таблицы"}
+    assert [
+        (record.levelname, record.getMessage())
+        for record in caplog.records
+        if record.name == "app.dormitory_operation_conflict"
+    ] == [
+        (
+            "WARNING",
+            f"preview_conflict operation=row_deletion dormitory_id={dormitory} "
+            f"table=inflow row_id={row_id} reason=deletion_action_disabled",
+        )
+    ]
+    restored = client.post(action_url + "/restore")
+    assert restored.status_code == 200, restored.text
     first = option(client, url, "delete")
     assert [(item["table"], item["operation"]) for item in first["effects"]] == [
         ("inflow", "delete")
@@ -112,6 +148,146 @@ def test_deleting_active_stay_removes_exact_sources_and_payments(
     assert db_session.get(PersonnelInflow, inflow) is None
     assert list(db_session.scalars(select(PaymentEntry.id))) == [manual_id]
     assert visit.status == "arrived" and visit.resident_id is None and arrival.revision == 1
+
+
+@pytest.mark.parametrize("evidence", ["complete", "missing_event", "unlinked_occupancy"])
+def test_deleting_inflow_after_manual_resident_removal_respects_linked_records(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    evidence: str,
+) -> None:
+    dormitory, hostel_id = setup(client, db_session)
+    base = f"/api/dormitories/{dormitory}"
+    today = date(2026, 10, 22)
+    monkeypatch.setattr(hostel_occupancy, "occupancy_today", lambda: today)
+    monkeypatch.setattr(personnel, "today", lambda: today)
+    monkeypatch.setattr(resident_history, "occupancy_today", lambda: today)
+    dorm = db_session.get(Dormitory, dormitory)
+    hostel = db_session.get(Hostel, hostel_id)
+    assert dorm and hostel
+    dorm.resident_history_since = hostel.occupancy_since = date(2026, 10, 1)
+    db_session.commit()
+    configured = client.put(
+        f"{base}/hostels/{hostel_id}/settings",
+        json={
+            "name": "Корпус 1",
+            "month": "2026-10-01",
+            "version": 0,
+            "rows": [
+                {
+                    "key": "residents_total",
+                    "name": "Состав",
+                    "link": {"table_key": "resident_occupancy", "gender": "all"},
+                }
+            ],
+        },
+    )
+    assert configured.status_code == 204, configured.text
+    inflow, resident, employee_id = open_stay(client, dormitory, hostel_id)
+    removed = client.delete(f"{base}/residents/{resident}")
+    assert removed.status_code == 204, removed.text
+    terminal = db_session.scalar(
+        select(EmployeeEvent).where(
+            EmployeeEvent.dormitory_id == dormitory,
+            EmployeeEvent.source_table == "residents",
+            EmployeeEvent.source_id == resident,
+            EmployeeEvent.kind == "deleted",
+        )
+    )
+    assert terminal is not None
+    if evidence == "missing_event":
+        db_session.delete(terminal)
+    if evidence == "unlinked_occupancy":
+        db_session.execute(
+            update(HostelOccupancyChange)
+            .where(HostelOccupancyChange.resident_id == resident)
+            .values(resident_id=None)
+        )
+    manual = PersonnelOutflow(
+        dormitory_id=dormitory, employee_id=employee_id, notes="Ручная запись"
+    )
+    db_session.add(manual)
+    db_session.commit()
+    manual_id = manual.id
+
+    today = date(2026, 10, 23)
+    later_inflow, later_resident, later_employee = open_stay(
+        client, dormitory, hostel_id, employee_id=employee_id, settlement_date=today.isoformat()
+    )
+    assert later_employee == employee_id and later_resident != resident
+
+    def counts() -> dict[str, int]:
+        result = client.get(f"{base}/hostels?from=2026-10-20&to=2026-10-23")
+        assert result.status_code == 200, result.text
+        return result.json()["months"][0]["hostels"][0]["values"]["residents_total"]
+
+    def composition() -> list[int]:
+        result = client.get(f"{base}/residents/history?day=2026-10-21")
+        assert result.status_code == 200, result.text
+        return [row["id"] for row in result.json()["rows"]]
+
+    assert list(counts().values()) == [1, 1, 0, 1]
+    assert composition() == [resident]
+    url = f"{base}/tables/inflow/rows/{inflow}/deletion"
+    response = client.get(url + "/preview")
+    assert response.status_code == 200, response.text
+    options = {item["mode"]: item for item in response.json()["options"]}
+    full_delete = evidence == "complete"
+    if full_delete:
+        assert set(options) == {"delete"}
+        selected = options["delete"]
+        assert {(item["table"], item["operation"]) for item in selected["effects"]} == {
+            ("inflow", "delete"),
+            ("resident_history", "delete"),
+            ("places", "update"),
+        }
+    else:
+        assert set(options) == {"delete", "delete_inflow_only"}
+        assert options["delete"]["blocked_reason"] and not options["delete"]["preview_token"]
+        if evidence == "unlinked_occupancy":
+            assert "историю размещения" in options["delete"]["blocked_reason"]
+        selected = options["delete_inflow_only"]
+        assert selected["warnings"]
+        assert [(item["table"], item["operation"]) for item in selected["effects"]] == [
+            ("inflow", "delete")
+        ]
+        assert confirm(client, url, {**selected, "mode": "delete"}) == 409
+    assert selected["preview_token"] and not selected["blocked_reason"]
+    assert confirm(client, url, selected) == 204
+    db_session.expire_all()
+    assert db_session.get(PersonnelInflow, inflow) is None
+    assert db_session.get(PersonnelInflow, later_inflow) is not None
+    assert db_session.get(Resident, later_resident) is not None
+    assert db_session.get(PersonnelOutflow, manual_id) is not None
+    assert db_session.get(Employee, employee_id) is not None
+    linked_changes = select(HostelOccupancyChange.id).where(
+        HostelOccupancyChange.resident_id == resident
+    )
+    assert bool(list(db_session.scalars(linked_changes))) is (evidence == "missing_event")
+    assert composition() == ([] if full_delete else [resident])
+    assert list(counts().values()) == ([0, 0, 0, 1] if full_delete else [1, 1, 0, 1])
+
+
+def test_deleting_inflow_cannot_bypass_transfer_after_resident_removal(
+    client: TestClient, db_session: Session
+) -> None:
+    dormitory, hostel = setup(client, db_session)
+    inflow, resident, _ = open_stay(client, dormitory, hostel)
+    target = create_dormitory(client, "Другое общежитие")
+    plan = transfer_preview(client, dormitory, resident, target)
+    moved = client.post(
+        f"/api/dormitories/{dormitory}/residents/{resident}/transfer",
+        json=transfer_payload(target, plan, confirm=True),
+    )
+    assert moved.status_code == 200, moved.text
+    removed = client.delete(f"/api/dormitories/{target}/residents/{resident}")
+    assert removed.status_code == 204, removed.text
+    preview = client.get(
+        f"/api/dormitories/{dormitory}/tables/inflow/rows/{inflow}/deletion/preview"
+    )
+    assert preview.status_code == 409, preview.text
+    assert db_session.get(PersonnelInflow, inflow) is not None
 
 
 @pytest.mark.parametrize("mode", ["cancel_departure", "delete_stay"])

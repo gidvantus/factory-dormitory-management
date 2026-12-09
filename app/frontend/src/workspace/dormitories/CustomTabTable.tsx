@@ -4,6 +4,7 @@ import { DormitoryArrivalTable } from './DormitoryArrivalTable';
 import type { MutableRefObject } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { CustomTab, CustomTabRow } from '../../api/client';
+import { useExchangePermissions } from '../../auth/exchangePermissions';
 import { Modal } from '../../components/Modal';
 import { RowDeletionDialog } from './RowDeletionDialog';
 import {
@@ -362,6 +363,8 @@ export function CustomTabTable({
 }): JSX.Element {
   const [creating, setCreating] = useState(false);
   const settings = useSettingsNavigation();
+  const permissions = useExchangePermissions();
+  const canEditTableSettings = permissions.table_settings_enabled !== false;
   if (tab.kind === 'archive')
     return <DormitoryHistoryTable dormitoryId={dormitoryId} tab={tab} range={range} />;
   if (tab.table_created)
@@ -404,14 +407,16 @@ export function CustomTabTable({
         )
       }
       primary={
-        <button
-          type="button"
-          className="btn btn--primary btn--compact"
-          disabled={!tab.is_active}
-          onClick={() => (settings ? settings.open(tab.table_key) : setCreating(true))}
-        >
-          Создать таблицу
-        </button>
+        canEditTableSettings ? (
+          <button
+            type="button"
+            className="btn btn--primary btn--compact"
+            disabled={!tab.is_active}
+            onClick={() => (settings ? settings.open(tab.table_key) : setCreating(true))}
+          >
+            Создать таблицу
+          </button>
+        ) : undefined
       }
     >
       <p>Во вкладке пока нет таблицы. Создайте её и настройте столбцы, чтобы добавлять записи.</p>

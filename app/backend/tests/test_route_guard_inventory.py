@@ -16,6 +16,7 @@ from typing import Any
 from fastapi.routing import APIRoute
 
 from app.access import require_own_dormitory
+from app.action_permissions import required_action
 from app.main import app
 
 # Ручки, у которых `dormitory_id` приходит **телом** запроса: зависимость на путь
@@ -225,3 +226,162 @@ def test_own_dormitory_is_a_dependency_of_every_guarded_route() -> None:
     ]
 
     assert gated, "ни один маршрут не объявляет OwnDormitory: проверка ничего не сторожит"
+
+
+# --- Действия внутри общежития (#346) -----------------------------------------
+#
+# Флаг раздела «Общежития» открывает карточку, но не всякое действие в ней.
+# Инвентарь ниже перечисляет каждый изменяющий маршрут этих роутеров: либо он
+# закрыт действием, либо разрешён явно. Новый маршрут без строки в одном из двух
+# списков валит тест, а не попадает в прод незамеченным.
+
+ACTION_FORBIDDEN: dict[tuple[str, str], str] = {
+    ("POST", "/api/dormitories"): "dormitory_manage",
+    ("PATCH", "/api/dormitories/{dormitory_id}"): "dormitory_manage",
+    ("PUT", "/api/dormitories/{dormitory_id}/curator"): "dormitory_manage",
+    ("POST", "/api/dormitories/{dormitory_id}/hostels"): "hostel_manage",
+    ("POST", "/api/dormitories/{dormitory_id}/hostels/templates"): "hostel_manage",
+    ("PUT", "/api/dormitories/{dormitory_id}/hostels/{hostel_id}/settings"): "hostel_manage",
+    ("PATCH", "/api/dormitories/{dormitory_id}/hostels/{hostel_id}/name"): "hostel_manage",
+    ("POST", "/api/dormitories/{dormitory_id}/hostels/{hostel_id}/restore"): "hostel_manage",
+    ("DELETE", "/api/dormitories/{dormitory_id}/hostels/{hostel_id}"): "hostel_manage",
+    ("PUT", "/api/dormitories/{dormitory_id}/settings"): "table_settings",
+    ("PUT", "/api/dormitories/{dormitory_id}/settings/transfer-columns"): "table_settings",
+    ("POST", "/api/dormitories/{dormitory_id}/tables/{table_key}/columns"): "table_settings",
+    ("PATCH", "/api/dormitories/{dormitory_id}/tables/{table_key}/columns/{column_id}"): (
+        "table_settings"
+    ),
+    ("DELETE", "/api/dormitories/{dormitory_id}/tables/{table_key}/columns/{column_id}"): (
+        "table_settings"
+    ),
+    (
+        "POST",
+        "/api/dormitories/{dormitory_id}/tables/{table_key}/columns/{column_id}/restore",
+    ): "table_settings",
+    ("POST", "/api/dormitories/{dormitory_id}/tabs"): "table_settings",
+    ("PATCH", "/api/dormitories/{dormitory_id}/tabs/{tab_id}"): "table_settings",
+    ("DELETE", "/api/dormitories/{dormitory_id}/tabs/{tab_id}"): "table_settings",
+    ("POST", "/api/dormitories/{dormitory_id}/tabs/{tab_id}/table"): "table_settings",
+    ("PATCH", "/api/dormitories/{dormitory_id}/sections/{key}"): "table_settings",
+    ("DELETE", "/api/dormitories/{dormitory_id}/sections/{key}"): "table_settings",
+    ("POST", "/api/dormitory-templates"): "table_settings",
+    ("DELETE", "/api/dormitory-templates/{template_id}"): "table_settings",
+    ("POST", "/api/report-templates"): "table_settings",
+    ("DELETE", "/api/report-templates/{template_id}"): "table_settings",
+    ("PUT", "/api/personnel/bindings/{dormitory_id}/{table_key}"): "table_settings",
+}
+
+# Изменяющие маршруты тех же роутеров, которые коменданту разрешены: строки
+# проживающих/притока/оттока/выплат/отчёта, заполнение ячеек, импорт хостелов и
+# архив. Список явный, чтобы новый маршрут не стал разрешённым по умолчанию.
+ACTION_ALLOWED: set[tuple[str, str]] = {
+    ("POST", "/api/dormitories/{dormitory_id}/hostels/import"),
+    ("POST", "/api/dormitories/{dormitory_id}/hostels/import/{import_id}/confirm"),
+    ("PUT", "/api/dormitories/{dormitory_id}/hostels/{hostel_id}/cells/{report_date}/{field}"),
+    ("POST", "/api/dormitories/{dormitory_id}/tabs/{tab_id}/rows"),
+    ("POST", "/api/dormitories/{dormitory_id}/tabs/{tab_id}/clear"),
+    ("DELETE", "/api/dormitories/{dormitory_id}/tabs/{tab_id}/rows/{row_id}"),
+    ("PUT", "/api/dormitories/{dormitory_id}/tabs/{tab_id}/rows/{row_id}/days/{day}"),
+    ("POST", "/api/dormitories/{dormitory_id}/sections/{key}/clear"),
+    ("POST", "/api/dormitories/{dormitory_id}/tables/archive/rows"),
+    ("DELETE", "/api/dormitories/{dormitory_id}/tables/archive/rows/{row_id}"),
+    ("PUT", "/api/dormitories/{dormitory_id}/tables/{table_key}/rows/{row_id}/cells/{column_id}"),
+    ("POST", "/api/dormitories/{dormitory_id}/tables/{table_key}/rows/{row_id}/deletion"),
+    ("POST", "/api/dormitories/{dormitory_id}/data-transfer/{table_key}/import"),
+    ("POST", "/api/dormitories/{dormitory_id}/data-transfer/{table_key}/import/jobs"),
+    (
+        "POST",
+        "/api/dormitories/{dormitory_id}/data-transfer/{table_key}/import/jobs/{job_id}/cancel",
+    ),
+    (
+        "PUT",
+        "/api/dormitories/{dormitory_id}/cell-fill/{table_key}/rows/{row_id}/selection/{column_id}",
+    ),
+    ("PUT", "/api/dormitories/{dormitory_id}/report/cells"),
+    ("POST", "/api/dormitories/{dormitory_id}/report/rows"),
+    ("DELETE", "/api/dormitories/{dormitory_id}/report/rows/{row_id}"),
+    ("PATCH", "/api/dormitories/{dormitory_id}/report/rows/{row_id}"),
+    ("PUT", "/api/dormitories/{dormitory_id}/report/rows/{row_id}/cells/{report_date}"),
+    ("PATCH", "/api/dormitories/{dormitory_id}/report/rows/{row_id}/move"),
+    # Остальное под префиксом общежития к таблицам и карточке не относится:
+    # правила уведомлений, отметка готовности отчёта и личный вид таблицы.
+    ("POST", "/api/dormitories/{dormitory_id}/telegram-rules"),
+    ("PUT", "/api/dormitories/{dormitory_id}/telegram-rules/{rule_id}"),
+    ("DELETE", "/api/dormitories/{dormitory_id}/telegram-rules/{rule_id}"),
+    ("POST", "/api/dormitories/{dormitory_id}/telegram-rules/preview"),
+    ("PUT", "/api/dormitories/{dormitory_id}/report-readiness"),
+    ("PUT", "/api/dormitories/{dormitory_id}/table-views/{key}"),
+    ("PUT", "/api/dormitories/{dormitory_id}/table-views/{key}/zoom"),
+    ("POST", "/api/dormitories/{dormitory_id}/residents"),
+    ("DELETE", "/api/dormitories/{dormitory_id}/residents/{resident_id}"),
+    ("PATCH", "/api/dormitories/{dormitory_id}/residents/{resident_id}"),
+    ("POST", "/api/dormitories/{dormitory_id}/residents/{resident_id}/outflow"),
+    ("POST", "/api/dormitories/{dormitory_id}/residents/{resident_id}/outflow/preview"),
+    ("POST", "/api/dormitories/{dormitory_id}/residents/{resident_id}/payments/{kind}"),
+    ("POST", "/api/dormitories/{dormitory_id}/residents/{resident_id}/transfer"),
+    ("POST", "/api/dormitories/{dormitory_id}/residents/{resident_id}/transfer/preview"),
+    ("POST", "/api/dormitories/{dormitory_id}/inflow"),
+    ("POST", "/api/dormitories/{dormitory_id}/inflow/entries"),
+    ("DELETE", "/api/dormitories/{dormitory_id}/inflow/{row_id}"),
+    ("PATCH", "/api/dormitories/{dormitory_id}/inflow/{row_id}"),
+    ("POST", "/api/dormitories/{dormitory_id}/inflow/{row_id}/settlement/cancel"),
+    ("POST", "/api/dormitories/{dormitory_id}/inflow/{row_id}/settlement/cancel/preview"),
+    ("POST", "/api/dormitories/{dormitory_id}/inflow/{row_id}/{action}"),
+    ("POST", "/api/dormitories/{dormitory_id}/inflow/{row_id}/{action}/preview"),
+    ("POST", "/api/dormitories/{dormitory_id}/outflow"),
+    ("DELETE", "/api/dormitories/{dormitory_id}/outflow/{row_id}"),
+    ("PATCH", "/api/dormitories/{dormitory_id}/outflow/{row_id}"),
+    ("POST", "/api/dormitories/{dormitory_id}/outflow/{row_id}/evict"),
+    ("POST", "/api/dormitories/{dormitory_id}/outflow/{row_id}/evict/preview"),
+    ("POST", "/api/dormitories/{dormitory_id}/payments/{kind}"),
+    ("DELETE", "/api/dormitories/{dormitory_id}/payments/{kind}"),
+    ("DELETE", "/api/dormitories/{dormitory_id}/payments/{kind}/{row_id}"),
+    ("PATCH", "/api/dormitories/{dormitory_id}/payments/{kind}/{row_id}"),
+}
+
+ACTION_PREFIXES = (
+    "/api/dormitories",
+    "/api/dormitory-templates",
+    "/api/report-templates",
+    "/api/custom-tab-templates",
+    "/api/personnel/bindings",
+)
+
+
+def _mutating_routes_in_scope() -> set[tuple[str, str]]:
+    operations: set[tuple[str, str]] = set()
+    for path, route in api_routes():
+        if not path.startswith(ACTION_PREFIXES):
+            continue
+        for method in route.methods or set():
+            if method.upper() in ("GET", "HEAD", "OPTIONS"):
+                continue
+            operations.add((method.upper(), path))
+    return operations
+
+
+def test_action_inventory_maps_every_mutating_route() -> None:
+    """Каждый изменяющий маршрут закрыт действием или разрешён явно."""
+    classified = {**ACTION_FORBIDDEN}
+    declared = set(classified) | ACTION_ALLOWED
+    actual = _mutating_routes_in_scope()
+
+    assert not (declared - actual), f"мёртвые записи инвентаря: {sorted(declared - actual)}"
+    assert not (actual - declared), f"неразобранные маршруты: {sorted(actual - declared)}"
+
+
+def test_action_rules_match_the_inventory() -> None:
+    """`required_action` отдаёт объявленное действие, а разрешённые — `None`."""
+    mismatches = [
+        f"{method} {path}: {required_action(path, method)!r} != {action!r}"
+        for (method, path), action in ACTION_FORBIDDEN.items()
+        if required_action(path, method) != action
+    ]
+    allowed_but_blocked = [
+        f"{method} {path}: {required_action(path, method)!r}"
+        for method, path in ACTION_ALLOWED
+        if required_action(path, method) is not None
+    ]
+
+    assert not mismatches, "; ".join(mismatches)
+    assert not allowed_but_blocked, "; ".join(allowed_but_blocked)
