@@ -81,7 +81,6 @@ RULES: tuple[ActionRule, ...] = (
     _rule(rf"/api/dormitory-templates/{_ID}", ("DELETE",), "table_settings"),
     _rule(r"/api/report-templates", ("POST",), "table_settings"),
     _rule(rf"/api/report-templates/{_ID}", ("DELETE",), "table_settings"),
-    _rule(r"/api/custom-tab-templates", ("POST", "PATCH", "DELETE"), "table_settings"),
     _rule(rf"/api/personnel/bindings/{_ID}/{_ID}", ("PUT",), "table_settings"),
 )
 

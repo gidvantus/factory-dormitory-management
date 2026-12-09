@@ -40,7 +40,11 @@ function mockCommandant(): void {
     if (url.endsWith('/api/me')) return { status: 200, body: COMMANDANT };
     if (url.endsWith('/api/dormitories')) return { status: 200, body: [DORMITORY] };
     if (url.endsWith('/api/dormitories/7')) return { status: 200, body: DORMITORY };
-    if (url.endsWith('/api/report-templates')) return { status: 200, body: [] };
+    if (url.endsWith('/api/report-templates'))
+      return {
+        status: 200,
+        body: [{ id: 4, name: 'Стандарт', row_count: 2, created_at: '2026-10-05T10:00:00Z' }],
+      };
     if (url.includes('/api/dormitories/7/report?'))
       return { status: 200, body: { from_date: '2026-12-01', to_date: '2026-12-31', rows: [] } };
     if (url.includes('/api/dormitories/7/hostels?')) return { status: 200, body: { months: [] } };
@@ -58,6 +62,13 @@ describe('Действия, закрытые должности', () => {
     expect(screen.queryByTestId('create-dormitory-button')).not.toBeInTheDocument();
     expect(screen.queryByTestId('dormitory-edit-button')).not.toBeInTheDocument();
     expect(screen.queryByTestId('dormitory-archive-button')).not.toBeInTheDocument();
+    // Шаблоны отчёта — часть настроек таблиц: без флага нет ни удаления, ни
+    // «Сохранить как шаблон» (он проверяется на экране самого отчёта).
+    expect((await screen.findAllByText('Стандарт')).length).toBeGreaterThan(0);
+    expect(
+      screen.queryByRole('button', { name: 'Удалить шаблон Стандарт' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('report-template-delete-4')).not.toBeInTheDocument();
   });
 
   it('внутри общежития нет кнопки настроек таблиц', async () => {
@@ -70,6 +81,8 @@ describe('Действия, закрытые должности', () => {
     );
     expect(screen.queryByTestId('dormitory-settings-button')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Настроить' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('report-save-template')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Сохранить как шаблон' })).not.toBeInTheDocument();
   });
 
   it('в размещении персонала нет добавления и удаления хостела', async () => {

@@ -13,6 +13,7 @@ import { api, ApiError } from '../../api/client';
 import type { ReportLink, ReportRow } from '../../api/client';
 import { BUILTIN_BLOCK_NAMES } from '../../api/dashboardBlocks';
 import type { BuiltinMetric } from '../../api/dashboardBlocks';
+import { useExchangePermissions } from '../../auth/exchangePermissions';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import { useEditorPreview } from '../../components/EditorSurface';
 import { EditorSection } from '../../components/EditorSection';
@@ -681,6 +682,8 @@ function SaveTemplateDialog({
 }
 
 export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
+  const permissions = useExchangePermissions();
+  const canEditTableSettings = permissions.table_settings_enabled !== false;
   const settings = useSettingsNavigation();
   const settingsRevision = settings?.revision;
   const [rows, setRows] = useState<ReportRow[]>([]);
@@ -805,15 +808,17 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
         </div>
       }
       secondary={
-        <button
-          className="btn btn--ghost btn--compact"
-          type="button"
-          onClick={() => setTemplateDialogOpen(true)}
-          disabled={status !== 'ready' || outline.length === 0}
-          data-testid="report-save-template"
-        >
-          Сохранить как шаблон
-        </button>
+        canEditTableSettings && (
+          <button
+            className="btn btn--ghost btn--compact"
+            type="button"
+            onClick={() => setTemplateDialogOpen(true)}
+            disabled={status !== 'ready' || outline.length === 0}
+            data-testid="report-save-template"
+          >
+            Сохранить как шаблон
+          </button>
+        )
       }
       addRow={
         <button
