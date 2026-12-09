@@ -14,6 +14,7 @@ from app.models.personnel_import_job import PersonnelImportJob, PersonnelImportP
 from app.models.resident import Resident
 from app.personnel_import import apply_personnel_import, build_template, read_rows
 from tests.conftest import add_colleague, login, sign_in
+from tests.test_personnel import legacy_merge
 from tests.test_reports import create_dormitory
 
 API = "/api/personnel"
@@ -313,6 +314,38 @@ def test_patch_does_not_change_personnel_number(client: TestClient, db_session: 
     employee = db_session.get(Employee, second["employee_id"])
     assert employee.personnel_number == "T-2"
     assert first["employee_id"] != second["employee_id"]
+
+
+def test_patch_accepts_number_shown_from_a_merged_member(
+    client: TestClient, db_session: Session
+) -> None:
+    owner = sign_in(client, db_session)
+    member = card(client, personnel_number="007", full_name="Участник")
+    root = card(client, personnel_number="R-1", full_name="Корень")
+    db_session.expire_all()
+    # Корень без своего номера: карточка показывает номер присоединённого участника.
+    stored_root = db_session.get(Employee, root["employee_id"])
+    stored_root.personnel_number = None
+    stored_root.personnel_number_norm = ""
+    db_session.commit()
+    legacy_merge(db_session, member["employee_id"], root["employee_id"], owner.id)
+
+    saved = client.patch(
+        f"{API}/employees/{root['employee_id']}",
+        json={"personnel_number": " 007 ", "phone": "+7 900 555-44-33"},
+    )
+    assert saved.status_code == 200, saved.text
+    db_session.expire_all()
+    stored_root = db_session.get(Employee, root["employee_id"])
+    assert stored_root.phone == "+7 900 555-44-33"
+    # Номер не переписывается в корень: значение остаётся у участника.
+    assert stored_root.personnel_number is None
+    assert db_session.get(Employee, member["employee_id"]).personnel_number == "007"
+
+    rejected = client.patch(
+        f"{API}/employees/{root['employee_id']}", json={"personnel_number": "008"}
+    )
+    assert rejected.status_code == 422, rejected.text
 
 
 def test_owner_can_correct_personnel_number(client: TestClient, db_session: Session) -> None:

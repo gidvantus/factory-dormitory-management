@@ -1001,9 +1001,18 @@ def update_employee(
         organization_id=membership.organization_id,
     )
     before = {field: getattr(item, field) for field in IDENTITY_FIELDS}
-    if "personnel_number" in payload.model_fields_set and normalized_personnel_number(
-        payload.personnel_number
-    ) != normalized_personnel_number(item.personnel_number):
+    # Сравниваем с номерами всей группы: карточка показывает номер участника
+    # слияния (`group_identities`), и форма присылает именно его (#339).
+    numbers = {
+        normalized_personnel_number(value)
+        for value in db.scalars(
+            select(Employee.personnel_number).where(Employee.id.in_(group_ids(db, item.id)))
+        )
+    }
+    if (
+        "personnel_number" in payload.model_fields_set
+        and normalized_personnel_number(payload.personnel_number) not in numbers
+    ):
         # Реальная смена номера — только owner-ручкой с проверкой уникальности
         # (#339). Совпадающее значение клиент может присылать: форма правки
         # отправляет все поля карточки, и это не должно ломать сохранение.
