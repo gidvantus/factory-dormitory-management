@@ -41,7 +41,7 @@ def normalized_personnel_number(value: str | None) -> str:
     """Табельный номер в форме сравнения (#339): trim, пробелы и регистр не важны.
 
     Ведущие нули значимы (`007` ≠ `7`), поэтому значение остаётся строкой: это
-    не число, а ключ. Ту же форму считает миграция `0091_employee_personnel_numbers`.
+    не число, а ключ. Ту же форму считает миграция `0093_employee_personnel_numbers`.
     """
     return " ".join((value or "").casefold().split())
 

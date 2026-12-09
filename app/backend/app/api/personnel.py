@@ -64,6 +64,7 @@ from app.personnel import (
     get_employee,
     group_ids,
     identity_lock,
+    organization_identity_lock,
     page_selection,
     record_changed,
     source_columns_response,
@@ -356,7 +357,7 @@ def create_employee(
     Ключ — табельный номер в пределах организации: совпадение возвращает `409`
     с уже существующей карточкой, новая не создаётся.
     """
-    identity_lock(db)
+    organization_identity_lock(db, membership.organization_id)
     matches = conflicting_cards(db, membership.organization_id, payload.personnel_number)
     if matches:
         raise HTTPException(
@@ -413,7 +414,7 @@ def correct_personnel_number(
     """
     if membership.role != "owner":
         raise HTTPException(403, "Табельный номер исправляет владелец организации")
-    identity_lock(db)
+    organization_identity_lock(db, membership.organization_id)
     employee = employee_in_scope(
         db,
         str(employee_id),
@@ -706,7 +707,12 @@ def employee_by_source(
 def export_selected(
     payload: PersonnelExportInput, user: ExportUser, membership: Membership, db: DbSession
 ) -> Response:
-    data = workspace(db, user, dormitory_scope(db, membership))
+    data = workspace(
+        db,
+        user,
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
     return Response(
         export_people(data, payload),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -995,7 +1001,16 @@ def update_employee(
         organization_id=membership.organization_id,
     )
     before = {field: getattr(item, field) for field in IDENTITY_FIELDS}
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    if "personnel_number" in payload.model_fields_set:
+        # Номер меняется только owner-ручкой с проверкой уникальности (#339);
+        # явная передача в обычной правке — ошибка, чтобы клиент не решил,
+        # что значение сохранено.
+        raise HTTPException(
+            422,
+            "Табельный номер меняет только владелец организации отдельным действием",
+        )
+    changes = payload.model_dump(exclude_unset=True)
+    for field, value in changes.items():
         setattr(item, field, value)
     add_aliases(db, item.id, {field: getattr(item, field) for field in IDENTITY_FIELDS})
     event(
@@ -1004,7 +1019,7 @@ def update_employee(
         "identity",
         "Уточнены данные карточки сотрудника",
         user.id,
-        snapshot={"before": before, "after": payload.model_dump()},
+        snapshot={"before": before, "after": changes},
     )
     db.commit()
     return {"ok": True}

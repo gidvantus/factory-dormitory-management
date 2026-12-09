@@ -1,18 +1,23 @@
 """Создание карточки по табельному номеру и импорт персонала (#339)."""
 
 from io import BytesIO
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 from openpyxl import Workbook, load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import personnel_import_queue
 from app.models.personnel import Employee
+from app.models.personnel_import_job import PersonnelImportJob, PersonnelImportProgress
+from app.models.resident import Resident
 from app.personnel_import import apply_personnel_import, build_template, read_rows
-from tests.conftest import login, sign_in
+from tests.conftest import add_colleague, login, sign_in
 from tests.test_reports import create_dormitory
 
 API = "/api/personnel"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def card(client: TestClient, **values: object) -> dict:
@@ -218,3 +223,198 @@ def test_import_template_and_endpoint(client: TestClient, db_session: Session) -
 def test_template_builds_and_reads_back() -> None:
     content = build_template()
     assert read_rows(content) == []
+
+
+def test_foreign_organization_card_with_local_row_is_hidden(
+    client: TestClient, db_session: Session
+) -> None:
+    owner = sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    other = sign_in(client, db_session, email="foreign-339-row@example.com")
+    assert other.active_organization_id is not None
+    foreign = Employee(
+        organization_id=other.active_organization_id,
+        full_name="Чужой Сотрудник",
+        personnel_number="B-1",
+    )
+    db_session.add(foreign)
+    db_session.flush()
+    # Строка-источник в общежитии чужой организации — повод для утечки.
+    db_session.add(Resident(dormitory_id=dorm, employee_id=foreign.id, full_name="Чужой Сотрудник"))
+    db_session.commit()
+
+    login(client, owner.email)
+    assert foreign.id not in {item["id"] for item in client.get(f"{API}/cards").json()["employees"]}
+    full = client.get(API).json()
+    assert foreign.id not in {item["id"] for item in full["employees"]}
+    frame = client.get(f"{API}?employees=none").json()
+    assert frame["counts"]["all"] == 0
+    export = client.post(
+        f"{API}/export",
+        json={"name": "Проверка", "employee_ids": [foreign.id], "columns": []},
+    )
+    assert export.status_code == 404, export.text
+
+
+def enqueue(client: TestClient, content: bytes, key: str) -> dict:
+    response = client.post(
+        f"{API}/import/jobs",
+        files={"file": ("employees.xlsx", content, XLSX)},
+        headers={"Idempotency-Key": key},
+    )
+    assert response.status_code == 202, response.text
+    return response.json()
+
+
+def test_patch_does_not_change_personnel_number(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session)
+    first = card(client, personnel_number="T-1", full_name="Первый")
+    second = card(client, personnel_number="T-2", full_name="Второй")
+
+    bypass = client.patch(
+        f"{API}/employees/{second['employee_id']}", json={"personnel_number": "T-1"}
+    )
+    assert bypass.status_code == 422, bypass.text
+    db_session.expire_all()
+    assert db_session.get(Employee, second["employee_id"]).personnel_number == "T-2"
+
+    unchanged = client.patch(
+        f"{API}/employees/{second['employee_id']}",
+        json={"personnel_number": " T-2 ", "full_name": "Второй Второй"},
+    )
+    assert unchanged.status_code == 422, unchanged.text
+    db_session.expire_all()
+    assert db_session.get(Employee, second["employee_id"]).personnel_number == "T-2"
+
+    renamed = client.patch(
+        f"{API}/employees/{second['employee_id']}", json={"full_name": "Второй Второй"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    db_session.expire_all()
+    employee = db_session.get(Employee, second["employee_id"])
+    assert employee.personnel_number == "T-2"
+    assert employee.full_name == "Второй Второй"
+    assert first["employee_id"] != second["employee_id"]
+
+
+def test_owner_can_correct_personnel_number(client: TestClient, db_session: Session) -> None:
+    owner = sign_in(client, db_session)
+    assert owner.active_organization_id is not None
+    first = card(client, personnel_number="T-1", full_name="Первый")
+    second = card(client, personnel_number="T-2", full_name="Второй")
+
+    add_colleague(
+        db_session, owner.active_organization_id, email="manager-339@example.com", role="admin"
+    )
+    login(client, "manager-339@example.com")
+    forbidden = client.post(
+        f"{API}/employees/{second['employee_id']}/personnel-number",
+        json={"personnel_number": "T-3"},
+    )
+    assert forbidden.status_code == 403, forbidden.text
+
+    login(client, owner.email)
+    conflict = client.post(
+        f"{API}/employees/{second['employee_id']}/personnel-number",
+        json={"personnel_number": " t-1 "},
+    )
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["detail"]["employee"]["id"] == first["employee_id"]
+
+    changed = client.post(
+        f"{API}/employees/{second['employee_id']}/personnel-number",
+        json={"personnel_number": " 007 "},
+    )
+    assert changed.status_code == 200, changed.text
+    db_session.expire_all()
+    employee = db_session.get(Employee, second["employee_id"])
+    assert employee.personnel_number == "007"
+    assert employee.personnel_number_norm == "007"
+
+
+def test_import_reports_too_long_row_and_keeps_the_rest(
+    client: TestClient, db_session: Session
+) -> None:
+    user = sign_in(client, db_session)
+    assert user.active_organization_id is not None
+    content = workbook(
+        [
+            ("Слишком длинный", "X" * 41, ""),
+            ("Валидный", "L-1", ""),
+        ]
+    )
+    outcome = apply_personnel_import(
+        db_session, user.active_organization_id, content, actor_id=user.id
+    )
+    db_session.commit()
+    assert outcome.errors == 1
+    assert outcome.created == 1
+    reason = next(item for item in outcome.report if item["kind"] == "error")["reason"]
+    assert "длиннее" in reason
+    assert db_session.scalar(select(Employee).where(Employee.personnel_number == "L-1"))
+
+
+def test_import_worker_applies_job(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session)
+    queued = enqueue(
+        client,
+        workbook([("Работник", "W-1", "")]),
+        "00000000-0000-0000-0000-000000000601",
+    )
+    db_session.commit()
+    assert personnel_import_queue.run_next_personnel_import() is True
+    db_session.expire_all()
+    job = db_session.get(PersonnelImportJob, UUID(queued["id"]))
+    assert job is not None and job.status == "completed"
+    assert (job.total_rows, job.created, job.errors) == (1, 1, 0)
+    assert db_session.scalar(select(Employee).where(Employee.personnel_number == "W-1"))
+
+    status = client.get(f"{API}/import/jobs/{queued['id']}")
+    assert status.status_code == 200, status.text
+    assert status.json()["status"] == "completed"
+
+
+def test_import_worker_cancels_without_creating_rows(
+    client: TestClient, db_session: Session
+) -> None:
+    user = sign_in(client, db_session)
+    assert user.active_organization_id is not None
+    queued = enqueue(
+        client,
+        workbook([("Отменённый", "C-1", "")]),
+        "00000000-0000-0000-0000-000000000602",
+    )
+    db_session.expire_all()
+    progress = db_session.get(PersonnelImportProgress, UUID(queued["id"]))
+    assert progress is not None
+    progress.cancel_requested = True
+    db_session.commit()
+
+    assert personnel_import_queue.run_next_personnel_import() is True
+    db_session.expire_all()
+    job = db_session.get(PersonnelImportJob, UUID(queued["id"]))
+    assert job is not None and job.status == "cancelled"
+    assert db_session.scalar(select(Employee).where(Employee.personnel_number == "C-1")) is None
+
+
+def test_import_worker_marks_failed_without_hanging(
+    client: TestClient, db_session: Session, monkeypatch
+) -> None:
+    sign_in(client, db_session)
+    queued = enqueue(
+        client,
+        workbook([("Сломанный", "F-1", "")]),
+        "00000000-0000-0000-0000-000000000603",
+    )
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(personnel_import_queue, "apply_personnel_import", broken)
+    db_session.commit()
+    assert personnel_import_queue.run_next_personnel_import() is True
+    db_session.expire_all()
+    job = db_session.get(PersonnelImportJob, UUID(queued["id"]))
+    assert job is not None and job.status == "failed"
+    assert job.detail
+    assert db_session.scalar(select(Employee).where(Employee.personnel_number == "F-1")) is None

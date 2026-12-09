@@ -77,6 +77,20 @@ def identity_lock(db: Session) -> None:
         db.execute(text("SELECT pg_advisory_xact_lock(723190031)"))
 
 
+def organization_identity_lock(db: Session, organization_id: int | None) -> None:
+    """Замок проверки и создания карточки в пределах организации (#339).
+
+    Дедуп табельного номера нужен только внутри организации, поэтому длинный
+    импорт не должен блокировать правку карточек других организаций. Ключ
+    двухкомпонентный: он не пересекается с общим `identity_lock`.
+    """
+    if organization_id is not None and db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(:namespace, :organization)"),
+            {"namespace": 723190031, "organization": int(organization_id)},
+        )
+
+
 def normalized(field: str, value: str | None) -> str:
     value = value or ""
     if field == "phone":
@@ -1151,6 +1165,10 @@ def employee_cards(db: Session, context: WorkspaceContext) -> list[dict[str, Any
     result = []
     with stage("assemble"):
         for id in sorted(targets):
+            if id in context.foreign_roots:
+                # Карточка чужой организации не показывается, даже если у неё
+                # есть строка-источник в общежитии этой организации (#339).
+                continue
             item = context.employees[id]
             rows = sources[id]
             if not rows and id not in history_ids and id not in context.organization_roots:

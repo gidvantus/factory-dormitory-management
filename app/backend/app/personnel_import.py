@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any
+from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException
 from openpyxl import Workbook, load_workbook
@@ -24,9 +25,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.personnel import Employee, normalized_personnel_number
-from app.personnel import add_aliases, event, identity_lock
+from app.personnel import add_aliases, event, organization_identity_lock
 
 MAX_BYTES = 20 * 1024 * 1024
+MAX_UNCOMPRESSED = 100 * 1024 * 1024
 MAX_ROWS = 10_000
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 SHEET_TITLE = "Сотрудники"
@@ -53,6 +55,12 @@ REASON_EMPTY = "Не заполнен табельный номер"
 REASON_DUPLICATE = "Дубль в файле"
 REASON_EXISTING = "Номер уже есть в базе"
 REASON_CONFLICT = "Конфликт: номер совпал у нескольких карточек"
+FIELD_LIMITS: Mapping[str, tuple[str, int]] = {
+    "full_name": ("ФИО", 255),
+    "personnel_number": ("Табельный номер", 40),
+    "phone": ("Телефон", 30),
+}
+LONG_FIELD = "{label} длиннее {limit} символов"
 
 RowProgress = Callable[[int, int], None]
 
@@ -112,18 +120,34 @@ def build_template() -> bytes:
     return buffer.getvalue()
 
 
-def _open_sheet(content: bytes) -> Worksheet:
+def _open_sheet(content: bytes) -> Any:
+    _check_zip(content)
     try:
-        workbook = load_workbook(BytesIO(content), data_only=True)
+        workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
     except Exception as error:  # любое повреждение файла — «не шаблон»
         raise TemplateError(TEMPLATE_ERROR) from error
     sheet = workbook.active
-    if not isinstance(sheet, Worksheet):
+    if sheet is None:
         raise TemplateError(TEMPLATE_ERROR)
     return sheet
 
 
-def _columns(sheet: Worksheet) -> dict[str, int]:
+def _check_zip(content: bytes) -> None:
+    """Потолок распакованного размера: `.xlsx` — zip, и 20 МБ могут раздуться.
+
+    `MAX_BYTES` ограничивает сжатый файл, но не его содержимое. Без проверки
+    небольшой архив разворачивался бы в гигабайты и ронял процесс API.
+    """
+    try:
+        with ZipFile(BytesIO(content)) as archive:
+            total = sum(item.file_size for item in archive.infolist())
+    except BadZipFile as error:
+        raise TemplateError(TEMPLATE_ERROR) from error
+    if total > MAX_UNCOMPRESSED:
+        raise HTTPException(422, "Файл слишком большой в распакованном виде")
+
+
+def _columns(sheet: Any) -> dict[str, int]:
     """Колонки шаблона по шапке: имя поля → номер колонки (с единицы)."""
     header = next(sheet.iter_rows(min_row=1, max_row=1, values_only=True), ())
     columns: dict[str, int] = {}
@@ -164,8 +188,10 @@ def read_rows(content: bytes) -> list[ParsedRow]:
         if not (full_name or personnel_number or phone):
             continue
         rows.append(ParsedRow(number, full_name, personnel_number, phone))
-    if len(rows) > MAX_ROWS:
-        raise HTTPException(422, MAX_ROWS_ERROR)
+        if len(rows) > MAX_ROWS:
+            # Прерываемся до накопления всего листа: файл с лишними строками
+            # не должен занимать память целиком (#339).
+            raise HTTPException(422, MAX_ROWS_ERROR)
     return rows
 
 
@@ -180,7 +206,7 @@ def apply_personnel_import(
     rows = read_rows(content)
     if not rows:
         raise HTTPException(422, TOTAL_ROWS_ERROR)
-    identity_lock(db)
+    organization_identity_lock(db, organization_id)
     existing: dict[str, list[Employee]] = defaultdict(list)
     for employee in db.scalars(
         select(Employee).where(
@@ -204,7 +230,24 @@ def apply_personnel_import(
             "personnel_number": number,
             "phone": parsed.phone,
         }
-        if not norm:
+        too_long = [
+            LONG_FIELD.format(label=label, limit=limit)
+            for field, (label, limit) in FIELD_LIMITS.items()
+            if len(str(base[field] or "")) > limit
+        ]
+        if too_long:
+            # Колонки карточки — VARCHAR(255/40/30): слишком длинная ячейка
+            # не должна ронять весь файл на PostgreSQL (#339).
+            errors += 1
+            report.append(
+                {
+                    **base,
+                    "kind": KIND_ERROR,
+                    "reason": "; ".join(too_long),
+                    "employee_id": None,
+                }
+            )
+        elif not norm:
             errors += 1
             report.append({**base, "kind": KIND_ERROR, "reason": REASON_EMPTY, "employee_id": None})
         elif norm in seen:

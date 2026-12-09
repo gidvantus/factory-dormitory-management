@@ -160,7 +160,12 @@ def add_employee_to_arrival(
     db: DbSession,
 ) -> dict[str, Any]:
     dormitories = [dorm.id for dorm in scoped_dormitories(db, membership.organization_id)]
-    employee = employee_in_scope(db, str(employee_id), dormitories)
+    employee = employee_in_scope(
+        db,
+        str(employee_id),
+        dormitories,
+        organization_id=membership.organization_id,
+    )
     member_ids = group_ids(db, employee.id)
     config = lock_configuration(db, membership.organization_id)
     writable_dormitory(db, payload.dormitory_id, membership)

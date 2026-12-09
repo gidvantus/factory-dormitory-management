@@ -17,11 +17,7 @@ from app.access import require_subscribed_user
 from app.api.organization import require_organization_membership
 from app.models.personnel_import_job import PersonnelImportJob, PersonnelImportProgress
 from app.models.user import User
-from app.personnel_import import (
-    MAX_BYTES,
-    apply_personnel_import,
-    read_rows,
-)
+from app.personnel_import import apply_personnel_import
 from app.role_permissions import require_import_user
 from app.security import require_active_user
 
@@ -31,13 +27,6 @@ IMPORT_FAILED = "Не удалось выполнить импорт. Попро
 
 class ImportCancelled(Exception):
     """Запрос отмены прерывает обработку и откатывает строки файла."""
-
-
-def validate_content(content: bytes) -> None:
-    """Проверить файл до постановки в очередь: формат, размер и число строк."""
-    if not content or len(content) > MAX_BYTES:
-        raise HTTPException(422, "Загрузите непустой файл .xlsx размером до 20 МБ")
-    read_rows(content)
 
 
 def lock_progress(db: Session, job_id: UUID) -> PersonnelImportProgress:
