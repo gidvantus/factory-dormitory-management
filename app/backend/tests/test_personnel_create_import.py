@@ -282,9 +282,28 @@ def test_patch_does_not_change_personnel_number(client: TestClient, db_session: 
         f"{API}/employees/{second['employee_id']}",
         json={"personnel_number": " T-2 ", "full_name": "Второй Второй"},
     )
-    assert unchanged.status_code == 422, unchanged.text
+    assert unchanged.status_code == 200, unchanged.text
     db_session.expire_all()
-    assert db_session.get(Employee, second["employee_id"]).personnel_number == "T-2"
+    employee = db_session.get(Employee, second["employee_id"])
+    assert employee.personnel_number == "T-2"
+    assert employee.full_name == "Второй Второй"
+
+    # Карточка без номера: форма присылает `null`, сохранение не блокируется.
+    nameless = card(client, personnel_number="T-9", full_name="Без номера")
+    db_session.expire_all()
+    stored = db_session.get(Employee, nameless["employee_id"])
+    stored.personnel_number = None
+    stored.personnel_number_norm = ""
+    db_session.commit()
+    null_number = client.patch(
+        f"{API}/employees/{nameless['employee_id']}",
+        json={"personnel_number": None, "phone": "+7 900 111-22-33"},
+    )
+    assert null_number.status_code == 200, null_number.text
+    db_session.expire_all()
+    stored = db_session.get(Employee, nameless["employee_id"])
+    assert stored.personnel_number is None
+    assert stored.phone == "+7 900 111-22-33"
 
     renamed = client.patch(
         f"{API}/employees/{second['employee_id']}", json={"full_name": "Второй Второй"}
@@ -293,7 +312,6 @@ def test_patch_does_not_change_personnel_number(client: TestClient, db_session: 
     db_session.expire_all()
     employee = db_session.get(Employee, second["employee_id"])
     assert employee.personnel_number == "T-2"
-    assert employee.full_name == "Второй Второй"
     assert first["employee_id"] != second["employee_id"]
 
 

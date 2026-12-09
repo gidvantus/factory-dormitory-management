@@ -1001,15 +1001,17 @@ def update_employee(
         organization_id=membership.organization_id,
     )
     before = {field: getattr(item, field) for field in IDENTITY_FIELDS}
-    if "personnel_number" in payload.model_fields_set:
-        # Номер меняется только owner-ручкой с проверкой уникальности (#339);
-        # явная передача в обычной правке — ошибка, чтобы клиент не решил,
-        # что значение сохранено.
+    if "personnel_number" in payload.model_fields_set and normalized_personnel_number(
+        payload.personnel_number
+    ) != normalized_personnel_number(item.personnel_number):
+        # Реальная смена номера — только owner-ручкой с проверкой уникальности
+        # (#339). Совпадающее значение клиент может присылать: форма правки
+        # отправляет все поля карточки, и это не должно ломать сохранение.
         raise HTTPException(
             422,
             "Табельный номер меняет только владелец организации отдельным действием",
         )
-    changes = payload.model_dump(exclude_unset=True)
+    changes = payload.model_dump(exclude_unset=True, exclude={"personnel_number"})
     for field, value in changes.items():
         setattr(item, field, value)
     add_aliases(db, item.id, {field: getattr(item, field) for field in IDENTITY_FIELDS})

@@ -83,7 +83,7 @@ def test_backfill_organization_and_number_form() -> None:
         connection.execute(
             sa.text(
                 "INSERT INTO employee_events (employee_id, dormitory_id) "
-                "VALUES ('e2', 2), ('e3', NULL)"
+                "VALUES ('e2', 2), ('e3', NULL), ('e1', 2)"
             )
         )
         connection.execute(
