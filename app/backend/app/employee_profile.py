@@ -87,6 +87,26 @@ def employee_groups(db: Session, ids: set[str]) -> dict[str, dict[str, Employee]
     return groups
 
 
+def _visible(
+    db: Session,
+    organization_id: int,
+    members: dict[str, Employee],
+    dormitory_ids: list[int],
+) -> bool:
+    """Видимость группы: организация карточки (#339) или строка в области.
+
+    Карточка известной чужой организации не видна, даже если у неё есть строка
+    в общежитии этой области. Старые карточки без организации видны по строке
+    или событию, как раньше.
+    """
+    known = {item.organization_id for item in members.values() if item.organization_id is not None}
+    if known and organization_id not in known:
+        return False
+    if organization_id in known:
+        return True
+    return employee_group_in_scope(db, list(members), dormitory_ids)
+
+
 def load_profile(
     db: Session,
     organization_id: int,
@@ -100,7 +120,7 @@ def load_profile(
     groups = [
         (root, members)
         for root, members in employee_groups(db, candidates).items()
-        if employee_group_in_scope(db, list(members), dormitory_ids)
+        if _visible(db, organization_id, members, dormitory_ids)
     ]
     if not groups:
         raise HTTPException(404, "Карточка сотрудника не найдена.")

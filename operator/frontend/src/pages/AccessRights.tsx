@@ -24,6 +24,9 @@ const RIGHTS = [
   { key: 'organization_enabled', label: 'Организация' },
   { key: 'members_enabled', label: 'Сотрудники' },
   { key: 'profile_enabled', label: 'Личные данные' },
+  { key: 'dormitory_manage_enabled', label: 'Управление общежитием' },
+  { key: 'hostel_manage_enabled', label: 'Управление хостелами' },
+  { key: 'table_settings_enabled', label: 'Настройки таблиц' },
 ] as const;
 
 export function AccessRights(): JSX.Element {

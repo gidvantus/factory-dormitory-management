@@ -14,6 +14,7 @@ from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
 from app.cell_fill import assign_fill, checked_fill_changes
 from app.custom_tab_options import options_for
 from app.db import get_db
+from app.dormitory_operation_conflict import log_preview_conflict
 from app.dormitory_row_deletion import (
     DeletionPreview,
     DeletionRequest,
@@ -272,7 +273,8 @@ def preview_row_deletion(
     db: DbSession,
     dormitory: OwnDormitory,
 ) -> DeletionPreview:
-    row, plans = prepare_deletion(db, dormitory, table_key, row_id)
+    with log_preview_conflict("row_deletion", dormitory_id, table_key, row_id):
+        row, plans = prepare_deletion(db, dormitory, table_key, row_id)
     result = DeletionPreview(
         options=[plan.option for plan in plans], row_label=getattr(row, "full_name", None)
     )

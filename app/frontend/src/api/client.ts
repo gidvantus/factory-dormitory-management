@@ -92,11 +92,24 @@ export interface ActivationInfo {
   terms_required: boolean;
 }
 
+export interface Curator {
+  id: number;
+  full_name: string;
+  email: string;
+}
+
+/** Кандидат в кураторы: активный комендант организации. */
+export interface CuratorCandidate extends Curator {
+  is_active: boolean;
+}
+
 export interface Dormitory {
   id: number;
   name: string;
   client_name: string;
   is_archived: boolean;
+  /** Курирующий комендант; `null` или отсутствует — не назначен. */
+  curator?: Curator | null;
   section_states?: Record<string, 'active' | 'hidden' | 'deleted'>;
   section_parents?: Record<string, string | null>;
   exchange_options?: Record<string, ExchangeOptions>;
@@ -1046,7 +1059,7 @@ function validationErrorsText(detail: unknown): string {
 export type BuiltinTableKey =
   'residents' | 'inflow' | 'outflow' | 'advance' | 'settlement' | 'archive';
 export type TableKey = BuiltinTableKey | `custom_${number}`;
-export type RowDeletionMode = 'delete' | 'cancel_departure' | 'delete_stay';
+export type RowDeletionMode = 'delete' | 'delete_inflow_only' | 'cancel_departure' | 'delete_stay';
 export interface RowDeletionEffect {
   table: string;
   dormitory_name: string;
@@ -1738,6 +1751,14 @@ export const api = {
     return request<UserProfile>('/me');
   },
 
+  /** Своё ФИО: единственное, что человек меняет в профиле сам (email — логин). */
+  updateMe(input: { full_name: string }): Promise<UserProfile> {
+    return request<UserProfile>('/me', {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  },
+
   /**
    * Пробный период кабинета.
    *
@@ -2067,6 +2088,22 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(input),
     });
+  },
+
+  /** Назначить (`curatorId`) или снять (`null`) курирующего коменданта. */
+  putDormitoryCurator(id: string, curatorId: number | null): Promise<Dormitory> {
+    return request<Dormitory>(`/dormitories/${encodeURIComponent(id)}/curator`, {
+      method: 'PUT',
+      body: JSON.stringify({ curator_id: curatorId }),
+    });
+  },
+
+  /** Активные коменданты организации — кандидаты в кураторы общежития. */
+  curatorCandidates(id: string, signal?: AbortSignal): Promise<CuratorCandidate[]> {
+    return request<CuratorCandidate[]>(
+      `/dormitories/${encodeURIComponent(id)}/curator-candidates`,
+      { signal },
+    );
   },
 
   reportTemplates(signal?: AbortSignal): Promise<ReportTemplate[]> {

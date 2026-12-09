@@ -1,0 +1,215 @@
+"""Курирующий комендант общежития: назначение, снятие, права и кандидаты."""
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.dormitory import Dormitory
+from app.models.organization import OrganizationMember
+from app.models.user import User
+from tests.conftest import add_colleague, create_user, login, organizations_for, sign_in
+
+PAYLOAD = {"name": "Северное", "client_name": "Стройкомплект"}
+CURATOR_LIST_KEYS = {"id", "full_name", "email"}
+
+
+def _create_dormitory(client: TestClient) -> dict[str, object]:
+    response = client.post("/api/dormitories", json=PAYLOAD)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _add_inactive_commandant(db_session: Session, organization_id: int, email: str) -> User:
+    user = create_user(db_session, email=email, is_active=False)
+    db_session.add(
+        OrganizationMember(organization_id=organization_id, user_id=user.id, role="commandant")
+    )
+    user.active_organization_id = organization_id
+    db_session.commit()
+    db_session.refresh(user)
+    return user
+
+
+def test_assign_curator_is_shown_in_list_and_details(
+    client: TestClient, db_session: Session
+) -> None:
+    owner = sign_in(client, db_session, email="owner@example.com")
+    dormitory = _create_dormitory(client)
+    assert dormitory["curator"] is None
+
+    commandant = add_colleague(
+        db_session, owner.active_organization_id or 0, email="com@example.com", role="commandant"
+    )
+    response = client.put(
+        f"/api/dormitories/{dormitory['id']}/curator", json={"curator_id": commandant.id}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["curator"] == {
+        "id": commandant.id,
+        "full_name": commandant.full_name,
+        "email": "com@example.com",
+    }
+    assert set(body["curator"]) == CURATOR_LIST_KEYS
+
+    db_session.expire_all()
+    stored = db_session.get(Dormitory, dormitory["id"])
+    assert stored is not None
+    assert stored.curator_id == commandant.id
+    assert client.get(f"/api/dormitories/{dormitory['id']}").json()["curator"] == body["curator"]
+    assert client.get("/api/dormitories").json()[0]["curator"] == body["curator"]
+
+
+def test_replace_and_clear_curator(client: TestClient, db_session: Session) -> None:
+    owner = sign_in(client, db_session, email="owner@example.com")
+    dormitory = _create_dormitory(client)
+    first = add_colleague(
+        db_session, owner.active_organization_id or 0, email="first@example.com", role="commandant"
+    )
+    second = add_colleague(
+        db_session, owner.active_organization_id or 0, email="second@example.com", role="commandant"
+    )
+    url = f"/api/dormitories/{dormitory['id']}/curator"
+
+    assert client.put(url, json={"curator_id": first.id}).json()["curator"]["id"] == first.id
+    assert client.put(url, json={"curator_id": second.id}).json()["curator"]["id"] == second.id
+    cleared = client.put(url, json={"curator_id": None})
+    assert cleared.status_code == 200
+    assert cleared.json()["curator"] is None
+    assert client.get(f"/api/dormitories/{dormitory['id']}").json()["curator"] is None
+
+
+def test_foreign_organization_and_non_commandant_are_rejected(
+    client: TestClient, db_session: Session
+) -> None:
+    owner = sign_in(client, db_session, email="owner@example.com")
+    dormitory = _create_dormitory(client)
+    url = f"/api/dormitories/{dormitory['id']}/curator"
+
+    # Участник чужой организации.
+    stranger = create_user(db_session, email="stranger@example.com")
+    organizations_for(db_session, stranger)
+    foreign = client.put(url, json={"curator_id": stranger.id})
+    assert foreign.status_code == 422
+    assert foreign.json()["detail"] == "Выберите коменданта этой организации"
+
+    # Участник своей организации, но не комендант.
+    admin = add_colleague(
+        db_session, owner.active_organization_id or 0, email="admin@example.com", role="admin"
+    )
+    wrong_role = client.put(url, json={"curator_id": admin.id})
+    assert wrong_role.status_code == 422
+    assert wrong_role.json()["detail"] == "Выберите коменданта этой организации"
+
+    # Комендант, ещё не принявший приглашение.
+    invited = _add_inactive_commandant(
+        db_session, owner.active_organization_id or 0, "invited@example.com"
+    )
+    assert client.put(url, json={"curator_id": invited.id}).status_code == 422
+
+    # Отказы не назначили никого.
+    assert client.get(f"/api/dormitories/{dormitory['id']}").json()["curator"] is None
+
+
+@pytest.mark.parametrize(
+    ("role", "code"),
+    [
+        ("owner", 200),
+        ("admin", 200),
+        ("manager", 200),
+        ("commandant", 403),
+        ("member", 403),
+    ],
+)
+def test_curator_roles(client: TestClient, db_session: Session, role: str, code: int) -> None:
+    user = create_user(db_session, email=f"{role}-actor@example.com")
+    organization, _ = organizations_for(db_session, user, role=role)
+    assert login(client, user.email).status_code == 200
+    dormitory = _create_dormitory(client)
+    commandant = add_colleague(
+        db_session, organization.id, email=f"{role}-com@example.com", role="commandant"
+    )
+    response = client.put(
+        f"/api/dormitories/{dormitory['id']}/curator", json={"curator_id": commandant.id}
+    )
+    assert response.status_code == code
+    if code == 403:
+        assert response.json()["detail"] == "Недостаточно прав"
+        assert client.get(f"/api/dormitories/{dormitory['id']}").json()["curator"] is None
+    else:
+        assert response.json()["curator"]["id"] == commandant.id
+
+
+def test_role_change_masks_curator_on_read(client: TestClient, db_session: Session) -> None:
+    owner = sign_in(client, db_session, email="owner@example.com")
+    dormitory = _create_dormitory(client)
+    commandant = add_colleague(
+        db_session, owner.active_organization_id or 0, email="com@example.com", role="commandant"
+    )
+    url = f"/api/dormitories/{dormitory['id']}/curator"
+    assert client.put(url, json={"curator_id": commandant.id}).status_code == 200
+
+    membership = db_session.scalar(
+        select(OrganizationMember).where(
+            OrganizationMember.organization_id == owner.active_organization_id,
+            OrganizationMember.user_id == commandant.id,
+        )
+    )
+    assert membership is not None
+    membership.role = "manager"
+    db_session.commit()
+    db_session.expire_all()
+
+    assert client.get(f"/api/dormitories/{dormitory['id']}").json()["curator"] is None
+    assert client.get("/api/dormitories").json()[0]["curator"] is None
+    # Ссылка в строке осталась — маска живёт на чтении, а не переписывает данные.
+    stored = db_session.get(Dormitory, dormitory["id"])
+    assert stored is not None
+    assert stored.curator_id == commandant.id
+
+
+def test_curator_candidates_only_active_commandants_of_organization(
+    client: TestClient, db_session: Session
+) -> None:
+    owner = sign_in(client, db_session, email="owner@example.com")
+    organization_id = owner.active_organization_id or 0
+    dormitory = _create_dormitory(client)
+
+    first = add_colleague(db_session, organization_id, email="a-com@example.com", role="commandant")
+    second = add_colleague(
+        db_session, organization_id, email="b-com@example.com", role="commandant"
+    )
+    add_colleague(db_session, organization_id, email="manager@example.com", role="manager")
+    _add_inactive_commandant(db_session, organization_id, "invited@example.com")
+
+    outsider = create_user(db_session, email="outsider@example.com")
+    other_organization, _ = organizations_for(db_session, outsider)
+    add_colleague(db_session, other_organization.id, email="alien@example.com", role="commandant")
+
+    response = client.get(f"/api/dormitories/{dormitory['id']}/curator-candidates")
+    assert response.status_code == 200, response.text
+    candidates = response.json()
+    assert {item["id"] for item in candidates} == {first.id, second.id}
+    assert all(item["is_active"] is True for item in candidates)
+
+
+def test_empty_candidates_and_contract_validation(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session, email="owner@example.com")
+    dormitory = _create_dormitory(client)
+    base = f"/api/dormitories/{dormitory['id']}"
+
+    assert client.get(f"{base}/curator-candidates").json() == []
+
+    assert client.put(f"{base}/curator", json={}).status_code == 422
+    assert client.put(f"{base}/curator", json={"curator_id": 1, "extra": 1}).status_code == 422
+    assert client.put(f"{base}/curator", json={"curator_id": 999999}).status_code == 422
+    assert (
+        client.put("/api/dormitories/999999/curator", json={"curator_id": None}).status_code == 404
+    )
+    assert client.get("/api/dormitories/999999/curator-candidates").status_code == 404
+
+
+def test_curator_routes_require_authentication(client: TestClient) -> None:
+    assert client.put("/api/dormitories/1/curator", json={"curator_id": None}).status_code == 401
+    assert client.get("/api/dormitories/1/curator-candidates").status_code == 401

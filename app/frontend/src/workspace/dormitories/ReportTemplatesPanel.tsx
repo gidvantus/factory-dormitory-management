@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { api, ApiError } from '../../api/client';
 import type { ReportTemplate, ReportTemplateDetail } from '../../api/client';
+import { useExchangePermissions } from '../../auth/exchangePermissions';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import styles from './Dormitories.module.css';
 
@@ -89,6 +90,8 @@ function TemplatePreview({
 }
 
 export function ReportTemplatesPanel(): JSX.Element {
+  const permissions = useExchangePermissions();
+  const canManageTemplates = permissions.table_settings_enabled !== false;
   const [templates, setTemplates] = useState<ReportTemplate[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -161,38 +164,40 @@ export function ReportTemplatesPanel(): JSX.Element {
               >
                 <strong>{template.name}</strong> <span>· {template.row_count} строк</span>
               </button>
-              {confirmId === template.id ? (
-                <div className={styles.templateActions}>
+              {canManageTemplates &&
+                (confirmId === template.id ? (
+                  <div className={styles.templateActions}>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--compact"
+                      onClick={() => setConfirmId(null)}
+                      disabled={deletingId !== null}
+                    >
+                      Отмена
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--danger btn--compact"
+                      onClick={() => void remove(template.id)}
+                      aria-busy={deletingId === template.id}
+                      disabled={deletingId !== null}
+                      aria-label={`Подтвердить удаление шаблона ${template.name}`}
+                    >
+                      Подтвердить удаление
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
                     className="btn btn--ghost btn--compact"
-                    onClick={() => setConfirmId(null)}
+                    onClick={() => setConfirmId(template.id)}
+                    aria-label={`Удалить шаблон ${template.name}`}
+                    data-testid={`report-template-delete-${template.id}`}
                     disabled={deletingId !== null}
                   >
-                    Отмена
+                    Удалить
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn--danger btn--compact"
-                    onClick={() => void remove(template.id)}
-                    aria-busy={deletingId === template.id}
-                    disabled={deletingId !== null}
-                    aria-label={`Подтвердить удаление шаблона ${template.name}`}
-                  >
-                    Подтвердить удаление
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--compact"
-                  onClick={() => setConfirmId(template.id)}
-                  aria-label={`Удалить шаблон ${template.name}`}
-                  disabled={deletingId !== null}
-                >
-                  Удалить
-                </button>
-              )}
+                ))}
             </li>
           ))}
         </ul>
