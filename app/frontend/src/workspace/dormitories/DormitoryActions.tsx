@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { api, ApiError } from '../../api/client';
 import type { CuratorCandidate, Dormitory } from '../../api/client';
 import { useSession } from '../../auth/SessionProvider';
+import { useExchangePermissions } from '../../auth/exchangePermissions';
 import { Modal } from '../../components/Modal';
 import styles from './Dormitories.module.css';
 
@@ -20,6 +21,8 @@ export function DormitoryActions({
   onUpdated: (dormitory: Dormitory) => void;
 }): JSX.Element {
   const { user } = useSession();
+  const permissions = useExchangePermissions();
+  const canManage = permissions.dormitory_manage_enabled !== false;
   const [dialog, setDialog] = useState<'edit' | 'archive' | null>(null);
   const [name, setName] = useState(dormitory.name);
   const [clientName, setClientName] = useState(dormitory.client_name);
@@ -149,40 +152,46 @@ export function DormitoryActions({
   return (
     <>
       <div className={styles.dormitoryActions} aria-label={`Действия: ${dormitory.name}`}>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={(event) => {
-            trigger.current = event.currentTarget;
-            setName(dormitory.name);
-            setClientName(dormitory.client_name);
-            setCuratorId(dormitory.curator?.id ?? null);
-            setCandidates([]);
-            setCandidatesStatus('idle');
-            setCandidatesError('');
-            setError('');
-            setDialog('edit');
-            if (canEditCurator) void loadCandidates();
-          }}
-        >
-          Редактировать
-        </button>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={(event) => {
-            trigger.current = event.currentTarget;
-            setError('');
-            if (dormitory.is_archived) void update({ is_archived: false });
-            else setDialog('archive');
-          }}
-        >
-          {saving && !dialog
-            ? 'Восстанавливаем…'
-            : dormitory.is_archived
-              ? 'Восстановить'
-              : 'В архив'}
-        </button>
+        {canManage && (
+          <button
+            type="button"
+            data-testid="dormitory-edit-button"
+            disabled={saving}
+            onClick={(event) => {
+              trigger.current = event.currentTarget;
+              setName(dormitory.name);
+              setClientName(dormitory.client_name);
+              setCuratorId(dormitory.curator?.id ?? null);
+              setCandidates([]);
+              setCandidatesStatus('idle');
+              setCandidatesError('');
+              setError('');
+              setDialog('edit');
+              if (canEditCurator) void loadCandidates();
+            }}
+          >
+            Редактировать
+          </button>
+        )}
+        {canManage && (
+          <button
+            type="button"
+            data-testid="dormitory-archive-button"
+            disabled={saving}
+            onClick={(event) => {
+              trigger.current = event.currentTarget;
+              setError('');
+              if (dormitory.is_archived) void update({ is_archived: false });
+              else setDialog('archive');
+            }}
+          >
+            {saving && !dialog
+              ? 'Восстанавливаем…'
+              : dormitory.is_archived
+                ? 'Восстановить'
+                : 'В архив'}
+          </button>
+        )}
       </div>
       {error && !dialog && (
         <p role="alert" className={styles.actionError}>

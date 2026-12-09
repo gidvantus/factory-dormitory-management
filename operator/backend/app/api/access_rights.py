@@ -35,6 +35,9 @@ class RolePermissionResponse(BaseModel):
     organization_enabled: bool = True
     members_enabled: bool = True
     profile_enabled: bool = True
+    dormitory_manage_enabled: bool = True
+    hostel_manage_enabled: bool = True
+    table_settings_enabled: bool = True
 
 
 @router.get("", response_model=list[RolePermissionResponse])
