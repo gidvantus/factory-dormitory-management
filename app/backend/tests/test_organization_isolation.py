@@ -159,6 +159,9 @@ def test_personnel_rows_are_isolated_by_dormitory_and_organization(
     )
     assert foreign_employee_row.status_code == 404, foreign_employee_row.text
 
+    lookup = client.get("/api/personnel/lookup?query=Чужой").json()["items"]
+    assert lookup == []
+
 
 def test_foreign_dormitory_in_body_is_not_found(client: TestClient, cabinets: Cabinets) -> None:
     """`dormitory_id` приходит телом — зависимость на путь такие ручки не закрывает."""
@@ -250,9 +253,22 @@ def test_transfer_to_a_foreign_dormitory_is_not_found(
 ) -> None:
     own = cabinets.own
     foreign = cabinets.foreign
-    created = client.post(f"/api/dormitories/{own}/residents")
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Свой Сотрудник", "personnel_number": "ISO-TR"},
+    )
+    assert employee.status_code == 201, employee.text
+    created = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": own,
+            "table_key": "residents",
+            "employee_id": employee.json()["employee_id"],
+            "values": {},
+        },
+    )
     assert created.status_code == 201, created.text
-    resident = created.json()["id"]
+    resident = created.json()["row_id"]
 
     response = client.post(
         f"/api/dormitories/{own}/residents/{resident}/transfer",
@@ -300,7 +316,20 @@ def test_personnel_workspace_shows_only_the_own_organization(
 ) -> None:
     own = cabinets.own
     # Строка персонала в своём общежитии: карточка сотрудника видна только в нём.
-    created = client.post(f"/api/dormitories/{own}/residents")
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Свой Сотрудник", "personnel_number": "ISO-WS"},
+    )
+    assert employee.status_code == 201, employee.text
+    created = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": own,
+            "table_key": "residents",
+            "employee_id": employee.json()["employee_id"],
+            "values": {},
+        },
+    )
     assert created.status_code == 201, created.text
 
     workspace = client.get("/api/personnel").json()

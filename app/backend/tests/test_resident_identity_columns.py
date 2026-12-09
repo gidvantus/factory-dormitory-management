@@ -33,18 +33,26 @@ def setup_custom(client: TestClient, db: Session, *, number: bool = False) -> tu
 
 def request_record(client: TestClient, dorm: int, columns: dict[str, int]) -> dict[str, Any]:
     fields = {"full_name": "Петров Пётр", "phone": "+7 (900) 123-45-67"}
-    token = check(client, fields)["check_token"]
+    employee = client.post(
+        "/api/personnel/employees",
+        json={**fields, "personnel_number": f"RC-{request_record.counter}"},
+    )
+    request_record.counter += 1
+    assert employee.status_code == 201, employee.text
     response = client.post(
-        "/api/personnel/records",
+        "/api/personnel/rows",
         json={
             "dormitory_id": dorm,
             "table_key": "residents",
-            "entry_columns": columns,
-            "identity": {**fields, "mode": "new", "check_token": token},
+            "employee_id": employee.json()["employee_id"],
+            "values": {},
         },
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+request_record.counter = 1
 
 
 def test_mapping_backfills_hidden_data_keeps_filled_cells_and_survives_rename(
@@ -125,7 +133,7 @@ def test_no_hidden_creation_when_builtin_or_selected_column_is_archived(
             },
         )
 
-    assert submit().status_code == 409
+    assert submit().status_code == 422
     assert db_session.scalar(select(func.count()).select_from(Resident)) == 0
     assert db_session.scalar(select(func.count()).select_from(Employee)) == 0
     binding = f"/api/personnel/bindings/{dorm}/residents"
@@ -135,7 +143,7 @@ def test_no_hidden_creation_when_builtin_or_selected_column_is_archived(
     assert (
         client.delete(f"/api/dormitories/{dorm}/tables/residents/columns/{name}").status_code == 204
     )
-    assert submit().status_code == 409
+    assert submit().status_code == 422
     assert db_session.scalar(select(func.count()).select_from(Resident)) == 0
 
 
@@ -197,11 +205,11 @@ def test_stale_mapping_prevents_creation_and_can_be_changed(
             },
         },
     )
-    assert response.status_code == 409
+    # Создание карточки из таблицы запрещено (#350); строка по карточке живёт отдельно.
+    assert response.status_code == 422
     assert db_session.scalar(select(func.count()).select_from(Resident)) == 1
     stored = db_session.get(Resident, row["row_id"])
-    assert stored is not None
-    assert stored.custom_values[str(new_name)] == FIELDS["full_name"]
+    assert stored is not None and stored.employee_id
     assert (
         client.put(
             f"/api/personnel/bindings/{dorm}/residents", json={"fields": original}
@@ -217,69 +225,34 @@ def test_import_uses_assigned_columns_and_rejects_previous_mapping_template(
     number: bool,
 ) -> None:
     sign_in(client, db_session)
-    dorm, name, phone = setup_custom(client, db_session, number=number)
+    dorm, _name, _phone = setup_custom(client, db_session, number=number)
     path = f"/api/dormitories/{dorm}/data-transfer/residents"
-    headers = workbook_rows(client.get(path + "/template").content)[0]
-    old = filled(
-        client,
-        path,
-        [[{"Фамилия": "Прежний шаблон", "Контакт": 79001234567}.get(header) for header in headers]],
-    )
-    saved = client.put(
-        f"/api/personnel/bindings/{dorm}/residents",
-        json={"fields": {"full_name": name, "phone": phone}, "convert_phone_to_text": number},
-    )
-    assert saved.status_code == 200, saved.text
-    content = filled(
-        client,
-        path,
-        [
-            [
-                {"Фамилия": "Импортированный сотрудник", "Контакт": "+7 (900) 123-45-67"}.get(
-                    header
-                )
-                for header in headers
-            ]
-        ],
-    )
-    response = upload(client, path, content)
-    assert response.status_code == 200, response.text
-    row = db_session.scalar(select(Resident).where(Resident.dormitory_id == dorm))
-    assert row is not None
-    assert row.full_name == row.custom_values[str(name)] == "Импортированный сотрудник"
-    assert row.phone == row.custom_values[str(phone)] == "+7 (900) 123-45-67"
-    employee = db_session.get(Employee, row.employee_id)
+    # Импорт таблиц общежитий отключён (#350): шаблон и загрузка — 403.
+    assert client.get(path + "/template").status_code == 403
     assert (
-        employee is not None and employee.full_name == row.full_name and employee.phone == row.phone
+        client.post(
+            path + "/import",
+            files={"file": ("t.xlsx", b"data", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        ).status_code
+        == 403
     )
-    rejected = upload(client, path, old)
-    assert rejected.status_code == 422
-    assert "актуальный шаблон" in rejected.text
-    assert db_session.scalar(select(func.count()).select_from(Resident)) == 1
+    assert db_session.scalar(select(func.count()).select_from(Resident)) == 0
 
 
 def test_import_validates_assigned_phone_atomically(
     client: TestClient, db_session: Session
 ) -> None:
     sign_in(client, db_session)
-    dorm, name, phone = setup_custom(client, db_session)
-    assert (
-        client.put(
-            f"/api/personnel/bindings/{dorm}/residents",
-            json={"fields": {"full_name": name, "phone": phone}},
-        ).status_code
-        == 200
-    )
+    dorm, _name, _phone = setup_custom(client, db_session)
     path = f"/api/dormitories/{dorm}/data-transfer/residents"
-    headers = workbook_rows(client.get(path + "/template").content)[0]
-    values = [
-        {"Фамилия": "Верная строка", "Контакт": "+79001234567"},
-        {"Фамилия": "Неверная строка", "Контакт": "некорректный номер"},
-    ]
-    content = filled(client, path, [[row.get(header) for header in headers] for row in values])
-    response = upload(client, path, content)
-    assert response.status_code == 422
-    assert "Контакт" in response.text
+    assert client.get(path + "/template").status_code == 403
+    assert (
+        client.post(
+            path + "/import",
+            files={"file": ("t.xlsx", b"data", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        ).status_code
+        == 403
+    )
     assert db_session.scalar(select(func.count()).select_from(Resident)) == 0
     assert db_session.scalar(select(func.count()).select_from(Employee)) == 0
 
@@ -290,23 +263,26 @@ def test_default_assignment_keeps_existing_excel_template_compatible(
 ) -> None:
     sign_in(client, db_session)
     dorm = create_dormitory(client)
-    path = f"/api/dormitories/{dorm}/data-transfer/residents"
-    headers = workbook_rows(client.get(path + "/template").content)[0]
-    content = filled(
-        client,
-        path,
-        [
-            [
-                {"ФИО": "Стандартная запись", "Номер телефона": "+79001234567"}.get(header)
-                for header in headers
-            ]
-        ],
-    )
     binding = f"/api/personnel/bindings/{dorm}/residents"
     defaults = client.get(binding).json()["fields"]
     assert client.put(binding, json={"fields": defaults}).status_code == 200
-    response = upload(client, path, content)
-    assert response.status_code == 200, response.text
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Стандартная запись", "personnel_number": "DEF-1"},
+    )
+    assert employee.status_code == 201, employee.text
+    response = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": "residents",
+            "employee_id": employee.json()["employee_id"],
+            "values": {},
+        },
+    )
+    assert response.status_code == 201, response.text
+    row = db_session.get(Resident, response.json()["row_id"])
+    assert row is not None and row.full_name == "Стандартная запись"
 
 
 def test_import_copies_builtin_into_assigned_empty_column_and_rejects_conflicting_values(
@@ -326,22 +302,26 @@ def test_import_copies_builtin_into_assigned_empty_column_and_rejects_conflictin
         ).status_code
         == 200
     )
-    path = f"/api/dormitories/{dorm}/data-transfer/residents"
-    headers = workbook_rows(client.get(path + "/template").content)[0]
-    content = filled(
-        client,
-        path,
-        [[{"ФИО": "Импорт", "Номер телефона": "+79001234567"}.get(header) for header in headers]],
+    employee = client.post(
+        "/api/personnel/employees",
+        json={
+            "full_name": "Иванов Иван",
+            "personnel_number": "BIND-2",
+            "phone": "+79001234567",
+        },
     )
-    assert upload(client, path, content).status_code == 200
-    row = db_session.scalar(select(Resident).where(Resident.dormitory_id == dorm))
-    assert row is not None and row.custom_values[str(name)] == row.full_name == "Импорт"
-    conflict = filled(
-        client,
-        path,
-        [[{"ФИО": "Одно имя", "Фамилия": "Другое имя"}.get(header) for header in headers]],
+    assert employee.status_code == 201, employee.text
+    response = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": "residents",
+            "employee_id": employee.json()["employee_id"],
+            "values": {},
+        },
     )
-    response = upload(client, path, conflict)
-    assert response.status_code == 422
-    assert "разные значения" in response.text
-    assert db_session.scalar(select(func.count()).select_from(Resident)) == 1
+    assert response.status_code == 201, response.text
+    row = db_session.get(Resident, response.json()["row_id"])
+    assert row is not None
+    assert row.custom_values[str(name)] == row.full_name == "Иванов Иван"
+    assert row.phone == "+79001234567"

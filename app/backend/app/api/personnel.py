@@ -631,7 +631,7 @@ def lookup_employees(
     membership: Membership,
     db: DbSession,
     query: Annotated[str, Query(max_length=255)] = "",
-    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    limit: Annotated[int, Query(ge=1, le=20)] = 20,
 ) -> dict[str, Any]:
     """Узкий поиск карточек для пикера строки общежития (#350).
 
@@ -1003,6 +1003,10 @@ def create_row(
         )
     db.add(row)
     db.flush()
+    if isinstance(row, Resident):
+        # Столбцы личности, назначенные в окне добавления строки, получают данные карточки (#350).
+        write_entry_identity(db, row, {"full_name", "phone"})
+        db.flush()
     record_changed(db, row, user.id)
     if isinstance(row, Resident):
         fulfill_arrival(db, row, user.id)

@@ -415,11 +415,8 @@ def test_excel_uses_custom_manual_rows_and_exports_calculated_values(
     path = dorm + "/data-transfer/places"
     query = f"?from={month}&to={month}"
     template = client.get(path + "/template" + query)
-    assert template.status_code == 200, template.text
-    assert [row[:2] for row in workbook_rows(template.content)[1:] if row[0]] == [
-        ["Корпус", "Лимит"]
-    ]
-    content = filled(client, path, [["Корпус", "Лимит", 8]], query)
+    assert template.status_code == 403, template.text
+    content = b"not a workbook"
     rows = client.get(f"{base}/settings?month={month}").json()["hostels"][0]["rows"]
     rows[-1]["display_percent"] = True
     changed = client.put(
@@ -427,9 +424,11 @@ def test_excel_uses_custom_manual_rows_and_exports_calculated_values(
         json={"month": month, "name": "Корпус", "rows": rows, "version": 0},
     )
     assert changed.status_code == 204, changed.text
-    result = upload(client, path, content, query)
-    assert result.status_code == 200, result.text
-    assert upload(client, path, content, query).status_code == 422
+    # Импорт отключён (#350): значение вводится обычной ячейкой.
+    assert (
+        client.put(f"{base}/{hostel}/cells/{month}/{manual}", json={"value": 8}).status_code == 200
+    )
+    assert upload(client, path, content, query).status_code == 403
     assert (
         client.put(f"{base}/{hostel}/cells/{month}/{derived}", json={"value": 1}).status_code == 422
     )

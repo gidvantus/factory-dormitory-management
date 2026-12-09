@@ -79,10 +79,10 @@ def test_live_tab_follows_status_date_and_extra_fields_without_copying(
                 "identity": {**identity_fields, "mode": "new", "check_token": check_token},
             },
         ).status_code
-        == 409
+        == 422
     )
     exchange = f"/api/dormitories/{dorm}/data-transfer/{tab['table_key']}"
-    assert client.get(exchange + "/template").status_code == 409
+    assert client.get(exchange + "/template").status_code == 403
     exported = client.get(exchange + "/export" + query)
     assert exported.status_code == 200, exported.text
     sheet = load_workbook(BytesIO(exported.content)).active

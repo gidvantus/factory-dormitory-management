@@ -22,19 +22,28 @@ from tests.test_reports import create_dormitory
 def setup(client: TestClient, db: Session) -> tuple[int, int]:
     sign_in(client, db)
     dorm = create_dormitory(client)
-    row = client.post(f"/api/dormitories/{dorm}/inflow").json()
-    saved = client.patch(
-        f"/api/dormitories/{dorm}/inflow/{row['id']}",
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Иванов Иван", "personnel_number": "ACT-1"},
+    )
+    assert employee.status_code == 201, employee.text
+    response = client.post(
+        "/api/personnel/rows",
         json={
-            "full_name": "Иванов Иван",
-            "settlement_date": "2026-10-14",
-            "shift_count": 30,
-            "citizenship": "РФ",
-            "notes": "Сведения из притока",
+            "dormitory_id": dorm,
+            "table_key": "inflow",
+            "employee_id": employee.json()["employee_id"],
+            "values": {
+                "full_name": "Иванов Иван",
+                "settlement_date": "2026-10-14",
+                "shift_count": 30,
+                "citizenship": "РФ",
+                "notes": "Сведения из притока",
+            },
         },
     )
-    assert saved.status_code == 200, saved.text
-    return dorm, row["id"]
+    assert response.status_code == 201, response.text
+    return dorm, response.json()["row_id"]
 
 
 def column(

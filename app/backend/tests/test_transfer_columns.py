@@ -46,13 +46,23 @@ def test_saved_mapping_copies_renamed_name(
         ).status_code
         == 200
     )
-    row = client.post(f"{url}/{source}").json()["id"]
     name = "Иванов Иван Иванович"
-    edit_url = f"{url}/{source}/{row}"
-    if source == "residents":
-        edit_url += "?month=2026-11-01"
-    saved = client.patch(edit_url, json={"full_name": name})
-    assert saved.status_code == 200, saved.text
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": name, "personnel_number": f"TR-{source}-{target}-{action}"[:40]},
+    )
+    assert employee.status_code == 201, employee.text
+    created = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": source,
+            "employee_id": employee.json()["employee_id"],
+            "values": {"full_name": name},
+        },
+    )
+    assert created.status_code == 201, created.text
+    row = created.json()["row_id"]
 
     movement = f"{url}/{source}/{row}/{action}"
     mapping_url = f"{url}/settings/transfer-columns?source={source}&target={target}"

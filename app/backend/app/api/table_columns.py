@@ -335,17 +335,8 @@ def list_archive(
 def create_archive(
     dormitory_id: DormitoryId, _user: SubscribedUser, db: DbSession, _dormitory: OwnDormitory
 ) -> ArchiveEntry:
-    lock_dormitory(db, dormitory_id)
-    require_standard_add_row(db, dormitory_id, "archive")
-    row = ArchiveEntry(dormitory_id=dormitory_id)
-    db.add(row)
-    db.commit()
-    db.refresh(row)
-    # Legacy-маршрут для внутренних сценариев; карточку не создаёт (#350).
-    notification_rules.notify_row_written(
-        db, dormitory_id=dormitory_id, table_key="archive", row_id=row.id, actor_id=_user.id
-    )
-    return row
+    # Единственный путь создания — по существующей карточке (#350).
+    raise HTTPException(422, "Создайте строку по карточке сотрудника")
 
 
 @router.delete("/archive/rows/{row_id}", status_code=204)

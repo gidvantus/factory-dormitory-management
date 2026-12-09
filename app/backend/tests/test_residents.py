@@ -19,19 +19,29 @@ def test_residents_are_shared_and_deleted_only_after_request(
         f"/api/dormitories/{dormitory}/hostels",
         json={"name": "Хостел 1", "month": "2026-09-01"},
     ).json()["id"]
-    row = client.post(base)
+    row = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Иванов Иван", "personnel_number": "RES-1"},
+    )
     assert row.status_code == 201, row.text
-    resident_id = row.json()["id"]
-    assert row.json()["full_name"] is None
+    created = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dormitory,
+            "table_key": "residents",
+            "employee_id": row.json()["employee_id"],
+            "values": {},
+        },
+    )
+    assert created.status_code == 201, created.text
+    resident_id = created.json()["row_id"]
     assert (
         client.patch(
             f"{base}/{resident_id}?month=2026-10-01",
             json={
-                "full_name": "Иванов Иван",
                 "gender": "М",
                 "hostel_id": hostel,
                 "shift_count": 12,
-                "phone": "+7 (999) 123-45-67",
             },
         ).status_code
         == 200

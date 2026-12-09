@@ -10,6 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.custom_tab import CustomTabEntry
+from app.models.inflow import PersonnelInflow
+from app.models.outflow import PersonnelOutflow
 from app.models.personnel import Employee, EmployeeMerge, EmployeePlan
 from app.models.resident import Resident
 from app.personnel import event, get_employee, group_ids, today
@@ -290,16 +292,8 @@ def test_blank_rows_do_not_create_people_and_correction_keeps_alias(
 ) -> None:
     sign_in(client, db_session)
     dorm = create_dormitory(client)
-    blank = client.post(f"/api/dormitories/{dorm}/residents").json()
-    assert client.delete(f"/api/dormitories/{dorm}/residents/{blank['id']}").status_code == 204
-    assert workspace(client)["employees"] == []
-    row = client.post(f"/api/dormitories/{dorm}/residents").json()
-    base = f"/api/dormitories/{dorm}/residents/{row['id']}?month={today().replace(day=1)}"
-    response = client.patch(base, json={"full_name": "Семенов Ивна"})
-    assert response.status_code == 200, response.text
-    # Заполнение ячейки legacy-строки не создаёт карточку (#350).
-    assert response.json()["employee_id"] is None
-    assert client.patch(base, json={"full_name": "Семенов Иван"}).status_code == 200
+    # Пустая строка без карточки больше не создаётся (#350).
+    assert client.post(f"/api/dormitories/{dorm}/residents").status_code == 422
     assert workspace(client)["employees"] == []
 
 
@@ -621,6 +615,117 @@ def test_row_by_card_fills_bound_identity_columns(client: TestClient, db_session
     row = db_session.get(CustomTabEntry, response.json()["row_id"])
     assert row is not None
     assert row.custom_values[str(column["id"])] == "Связанный Сотрудник"
+
+
+def test_lookup_returns_empty_for_blank_query_and_finds_card(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    create(client, dorm)
+    assert client.get(API + "/lookup?query=").json() == {"items": []}
+    found = client.get(API + "/lookup?query=Семёнов").json()["items"]
+    assert [item["full_name"] for item in found] == ["Семёнов Иван Иванович"]
+    assert client.get(API + "/lookup?query=Семёнов&limit=21").status_code == 422
+
+
+def test_card_edit_syncs_rows_and_bound_identity_columns(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    columns_path = f"/api/dormitories/{dorm}/tables/residents/columns"
+    name_column = client.post(columns_path, json={"name": "ФИО из карточки", "kind": "text"}).json()
+    phone_column = client.post(
+        columns_path, json={"name": "Телефон из карточки", "kind": "text"}
+    ).json()
+    binding = f"{API}/bindings/{dorm}/residents"
+    assert (
+        client.put(
+            binding,
+            json={"fields": {"full_name": name_column["id"], "phone": phone_column["id"]}},
+        ).status_code
+        == 200
+    )
+    created = client.post(
+        "/api/personnel/employees",
+        json={
+            "full_name": "Старое Имя",
+            "personnel_number": "SYNC-1",
+            "phone": "+7 900 111-11-11",
+        },
+    )
+    assert created.status_code == 201, created.text
+    employee_id = created.json()["employee_id"]
+    rows: dict[str, int] = {}
+    for table in ("residents", "inflow", "outflow"):
+        response = client.post(
+            API + "/rows",
+            json={
+                "dormitory_id": dorm,
+                "table_key": table,
+                "employee_id": employee_id,
+                "values": {},
+            },
+        )
+        assert response.status_code == 201, response.text
+        rows[table] = response.json()["row_id"]
+
+    item = tab(client, dorm)
+    _base, custom_table = create_table(client, dorm, item)
+    custom_column = next(
+        col for col in client.get(custom_table + "/columns").json() if col["name"] == "ФИО"
+    )
+    assert (
+        client.put(
+            f"{API}/bindings/{dorm}/{item['table_key']}",
+            json={"fields": {"full_name": custom_column["id"]}},
+        ).status_code
+        == 200
+    )
+    custom_row = client.post(
+        API + "/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": item["table_key"],
+            "employee_id": employee_id,
+            "values": {},
+        },
+    )
+    assert custom_row.status_code == 201, custom_row.text
+
+    patched = client.patch(
+        f"{API}/employees/{employee_id}",
+        json={"full_name": "Новое Имя", "phone": "+7 900 222-22-22"},
+    )
+    assert patched.status_code == 200, patched.text
+    db_session.expire_all()
+    resident = db_session.get(Resident, rows["residents"])
+    assert resident is not None
+    assert resident.full_name == "Новое Имя"
+    assert resident.phone == "+7 900 222-22-22"
+    assert resident.custom_values[str(name_column["id"])] == "Новое Имя"
+    assert resident.custom_values[str(phone_column["id"])] == "+7 900 222-22-22"
+    inflow = db_session.get(PersonnelInflow, rows["inflow"])
+    outflow = db_session.get(PersonnelOutflow, rows["outflow"])
+    assert inflow is not None and inflow.full_name == "Новое Имя"
+    assert outflow is not None and outflow.full_name == "Новое Имя"
+    custom = db_session.get(CustomTabEntry, custom_row.json()["row_id"])
+    assert custom is not None
+    assert custom.custom_values[str(custom_column["id"])] == "Новое Имя"
+
+    renumbered = client.post(
+        f"{API}/employees/{employee_id}/personnel-number",
+        json={"personnel_number": "SYNC-2"},
+    )
+    assert renumbered.status_code == 200, renumbered.text
+    db_session.expire_all()
+    resident = db_session.get(Resident, rows["residents"])
+    inflow = db_session.get(PersonnelInflow, rows["inflow"])
+    outflow = db_session.get(PersonnelOutflow, rows["outflow"])
+    assert resident is not None and resident.personnel_number == "SYNC-2"
+    assert inflow is not None and inflow.personnel_number == "SYNC-2"
+    assert outflow is not None and outflow.personnel_number == "SYNC-2"
 
 
 def test_relink_residence_keeps_source_and_history_with_new_card(

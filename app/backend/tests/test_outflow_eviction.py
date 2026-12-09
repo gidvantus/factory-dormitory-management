@@ -26,12 +26,22 @@ from tests.test_reports import create_dormitory
 def prepare(client: TestClient, db: Session) -> tuple[int, int, int]:
     sign_in(client, db)
     dorm = create_dormitory(client)
-    resident_id = client.post(f"/api/dormitories/{dorm}/residents").json()["id"]
-    response = client.patch(
-        f"/api/dormitories/{dorm}/residents/{resident_id}?month=2026-10-01",
-        json={"full_name": "Иванов Иван", "personnel_number": "123"},
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Иванов Иван", "personnel_number": "EVICT-1"},
     )
-    assert response.status_code == 200, response.text
+    assert employee.status_code == 201, employee.text
+    response = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": "residents",
+            "employee_id": employee.json()["employee_id"],
+            "values": {},
+        },
+    )
+    assert response.status_code == 201, response.text
+    resident_id = response.json()["row_id"]
     resident = db.get(Resident, resident_id)
     assert resident and resident.employee_id
     row = PersonnelOutflow(

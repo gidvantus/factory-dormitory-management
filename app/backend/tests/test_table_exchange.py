@@ -1,11 +1,13 @@
 """Обмен таблиц общежитий: импорт отключён (#350), экспорт работает."""
 
+from collections.abc import Callable
 from io import BytesIO
 from typing import Any
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
+from openpyxl.worksheet.worksheet import Worksheet
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,6 +18,40 @@ from app.models.table_import_job import TableImportJob, TableImportProgress
 from app.table_import_queue import cancel_unfinished_imports
 from tests.conftest import sign_in
 from tests.test_reports import create_dormitory
+
+
+def edit_file(content: bytes, edit: Callable[[Worksheet], None]) -> bytes:
+    workbook = load_workbook(BytesIO(content))
+    edit(workbook["Данные"])
+    stream = BytesIO()
+    workbook.save(stream)
+    workbook.close()
+    return stream.getvalue()
+
+
+def filled(client: TestClient, path: str, rows: list[list[Any]], query: str = "") -> bytes:
+    response = client.get(path + "/template" + query)
+    assert response.status_code == 200, response.text
+
+    def fill(sheet: Worksheet) -> None:
+        for row_index, values in enumerate(rows, 2):
+            for col_index, value in enumerate(values, 1):
+                sheet.cell(row_index, col_index, value)
+
+    return edit_file(response.content, fill)
+
+
+def upload(client: TestClient, path: str, content: bytes, query: str = "") -> Any:
+    return client.post(
+        path + "/import" + query,
+        files={
+            "file": (
+                "Отпуск.xlsx",
+                content,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
 
 
 def setup(client: TestClient, db: Session, **options: Any) -> tuple[int, dict[str, Any], str]:

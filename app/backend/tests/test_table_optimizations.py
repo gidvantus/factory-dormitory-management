@@ -184,26 +184,29 @@ def test_excel_import_shows_newest_rows_first_in_working_table(
 ) -> None:
     sign_in(client, db_session)
     dorm = create_dormitory(client)
-    columns = client.get(f"/api/dormitories/{dorm}/tables/{table}/columns").json()
-    writable = [
-        column
-        for column in columns
-        if column["kind"] not in ("action", "hostel") and not column["archived"]
-    ]
     names = [f"Работник {number}" for number in range(1, 7)]
-    rows = [
-        [name if column["builtin_key"] == "full_name" else None for column in writable]
-        for name in names
-    ]
     path = f"/api/dormitories/{dorm}/data-transfer/{table}"
-    response = upload(client, path, filled(client, path, rows))
-    assert response.status_code == 200, response.text
+    # Импорт отключён (#350): строки создаются по карточкам.
+    assert client.get(path + "/template").status_code == 403
+    for number, name in enumerate(names, 1):
+        employee = client.post(
+            "/api/personnel/employees",
+            json={"full_name": name, "personnel_number": f"OPT-{table}-{number}"},
+        )
+        assert employee.status_code == 201, employee.text
+        created = client.post(
+            "/api/personnel/rows",
+            json={
+                "dormitory_id": dorm,
+                "table_key": table,
+                "employee_id": employee.json()["employee_id"],
+                "values": {},
+            },
+        )
+        assert created.status_code == 201, created.text
     query = "?month=2026-11-01" if table == "residents" else "?from=2026-11-01&to=2026-11-30"
     result = client.get(f"/api/dormitories/{dorm}/{table}{query}")
     assert result.status_code == 200, result.text
     loaded = result.json()["residents"] if table == "residents" else result.json()
-    # Импорт создаёт строки в последовательности файла, а список отдаёт записи по
-    # убыванию идентификатора: новые строки показываются первыми, поэтому на
-    # экране импортированный файл читается снизу вверх (docs/table-optimizations.md).
-    # Экспорт xlsx при этом остаётся в прямом порядке файла.
+    # Новые строки показываются первыми: список отдаёт записи по убыванию ID.
     assert [row["full_name"] for row in loaded] == list(reversed(names))
