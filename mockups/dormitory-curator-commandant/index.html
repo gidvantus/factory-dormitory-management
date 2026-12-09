@@ -13,7 +13,7 @@
 
          Что здесь новое и обсуждается:
          - `.curator-line` — строка куратора в подвале карточки списка;
-         - `.curator-block`, `.select-menu`, `.option*` — блок «Комендант»
+         - `.curator-fields`, `.select-menu`, `.option*` — поле «Комендант»
            в модалке «Редактировать общежитие» и раскрытый список кандидатов.
          Остальное — существующая оболочка кабинета и компоненты продукта.
          ========================================================================== */
@@ -34,9 +34,6 @@
         --mint-700: #26654f;
 
         --peach-100: #fbe0d2;
-        --butter-100: #fcefc7;
-        --butter-200: #f2d793;
-        --butter-700: #7a5c0d;
         --blue-600: #34679e;
 
         --color-bg-page: var(--cream-50);
@@ -647,38 +644,10 @@
         text-decoration: underline;
       }
 
-      .curator-block {
+      /* Комендант — обычное поле формы: сохраняется вместе с названиями. */
+      .curator-fields {
         display: grid;
-        gap: 12px;
-        padding-top: 16px;
-        border-top: 1px solid var(--color-border);
-      }
-      .curator-selected-note {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 6px 8px;
-      }
-      .tag {
-        display: inline-flex;
-        align-items: center;
-        padding: 2px 7px;
-        border-radius: var(--radius-pill);
-        font-size: 11px;
-        font-weight: 700;
-        line-height: 1.5;
-      }
-      .tag--butter {
-        background: var(--butter-100);
-        color: var(--butter-700);
-      }
-      .curator-save-row {
-        display: grid;
-        gap: 8px;
-        justify-items: stretch;
-      }
-      .curator-save-row .btn {
-        justify-self: end;
+        gap: 16px;
       }
       .dialog-actions {
         display: flex;
@@ -874,13 +843,6 @@
         .modal-panel {
           padding: 24px 20px;
           border-radius: var(--radius-md);
-        }
-        .curator-save-row {
-          grid-template-columns: minmax(0, 1fr);
-        }
-        .curator-save-row .btn {
-          width: 100%;
-          justify-self: stretch;
         }
         .dialog-actions > * {
           flex: 1;
@@ -1137,9 +1099,8 @@
       <div class="block-head">
         <h2 id="modal-heading">Модалка «Редактировать общежитие»</h2>
         <p>
-          Шесть состояний поля «Комендант». Блок отделён линией от названий и
-          сохраняется своей кнопкой: основной «Сохранить» отправляет только название
-          общежития и клиента.
+          Шесть состояний поля «Комендант». Поле стоит в общей форме и сохраняется
+          вместе с названиями по кнопке «Сохранить».
         </p>
       </div>
 
@@ -1148,7 +1109,7 @@
         <div class="state">
           <div class="state-head">
             <h3>Комендант назначен</h3>
-            <p>Выбрано текущее значение, поэтому отдельное сохранение недоступно.</p>
+            <p>Ничего не изменено — «Сохранить» недоступно.</p>
           </div>
           <div class="modal-panel">
             <div class="modal-head">
@@ -1165,33 +1126,22 @@
                 <input class="field-input" id="edit-client-a" value="Северсталь-Метиз" />
               </div>
 
-              <div class="curator-block">
+              <div class="curator-fields">
                 <div class="field">
                   <label class="field-label" for="curator-a">Комендант</label>
                   <select class="field-input" id="curator-a" data-testid="curator-select">
                     <option>Не назначен</option>
                     <option selected>Соколова Марина Александровна</option>
                     <option>Петров Пётр Сергеевич</option>
-                    <option>Агафонова Ольга Ильинична</option>
+                    <option>Громов Илья Андреевич</option>
                   </select>
                   <p class="hint">m.sokolova@severstal-metiz.ru</p>
-                </div>
-                <div class="curator-save-row">
-                  <p class="hint">Комендант сохраняется отдельно от названий.</p>
-                  <button
-                    class="btn btn--ink btn--compact"
-                    type="button"
-                    data-testid="curator-save"
-                    disabled
-                  >
-                    Сохранить коменданта
-                  </button>
                 </div>
               </div>
 
               <div class="dialog-actions">
                 <button class="btn btn--outline" type="button">Отмена</button>
-                <button class="btn btn--primary" type="submit">Сохранить</button>
+                <button class="btn btn--primary" type="submit" disabled>Сохранить</button>
               </div>
             </form>
           </div>
@@ -1218,26 +1168,15 @@
                 <input class="field-input" id="edit-client-b" value="Северсталь-Метиз" />
               </div>
 
-              <div class="curator-block">
+              <div class="curator-fields">
                 <div class="field">
                   <label class="field-label" for="curator-b">Комендант</label>
                   <select class="field-input" id="curator-b" data-testid="curator-select">
                     <option selected>Не назначен</option>
                     <option>Соколова Марина Александровна</option>
                     <option>Петров Пётр Сергеевич</option>
-                    <option>Агафонова Ольга Ильинична</option>
+                    <option>Громов Илья Андреевич</option>
                   </select>
-                </div>
-                <div class="curator-save-row">
-                  <p class="hint">Комендант сохраняется отдельно от названий.</p>
-                  <button
-                    class="btn btn--ink btn--compact"
-                    type="button"
-                    data-testid="curator-save"
-                    disabled
-                  >
-                    Сохранить коменданта
-                  </button>
                 </div>
               </div>
 
@@ -1254,8 +1193,8 @@
           <div class="state-head">
             <h3>Список кандидатов раскрыт</h3>
             <p>
-              Кандидаты — только коменданты этой организации. Почта отличает одинаковые
-              ФИО; непринятое приглашение видно сразу.
+              Кандидаты — только коменданты этой организации, принявшие приглашение и
+              ставшие активными. Почта отличает одинаковые ФИО.
             </p>
           </div>
           <div class="modal-panel">
@@ -1273,7 +1212,7 @@
                 <input class="field-input" id="edit-client-c" value="Северсталь-Метиз" />
               </div>
 
-              <div class="curator-block">
+              <div class="curator-fields">
                 <div class="field">
                   <label class="field-label" for="curator-c">Комендант</label>
                   <select
@@ -1286,7 +1225,7 @@
                     <option>Не назначен</option>
                     <option selected>Соколова Марина Александровна</option>
                     <option>Петров Пётр Сергеевич</option>
-                    <option>Агафонова Ольга Ильинична</option>
+                    <option>Громов Илья Андреевич</option>
                   </select>
 
                   <div
@@ -1319,25 +1258,11 @@
                     </button>
                     <button class="option" type="button" role="option" aria-selected="false">
                       <span class="option-copy">
-                        <span class="option-name">Агафонова Ольга Ильинична</span>
-                        <span class="option-meta">
-                          o.agafonova@severstal-metiz.ru
-                          <span class="tag tag--butter">приглашение не принято</span>
-                        </span>
+                        <span class="option-name">Громов Илья Андреевич</span>
+                        <span class="option-meta">i.gromov@severstal-metiz.ru</span>
                       </span>
                     </button>
                   </div>
-                </div>
-                <div class="curator-save-row">
-                  <p class="hint">Комендант сохраняется отдельно от названий.</p>
-                  <button
-                    class="btn btn--ink btn--compact"
-                    type="button"
-                    data-testid="curator-save"
-                    disabled
-                  >
-                    Сохранить коменданта
-                  </button>
                 </div>
               </div>
 
@@ -1354,8 +1279,8 @@
           <div class="state-head">
             <h3>Кандидатов нет</h3>
             <p>
-              Остаётся только «Не назначен». Подсказка объясняет, где выдать роль; кнопка
-              сохранения недоступна.
+              Остаётся только «Не назначен», поле неактивно. Подсказка объясняет, где
+              выдать роль.
             </p>
           </div>
           <div class="modal-panel">
@@ -1373,27 +1298,16 @@
                 <input class="field-input" id="edit-client-d" value="Вологда-Кабель" />
               </div>
 
-              <div class="curator-block">
+              <div class="curator-fields">
                 <div class="field">
                   <label class="field-label" for="curator-d">Комендант</label>
                   <select class="field-input" id="curator-d" data-testid="curator-select" disabled>
                     <option selected>Не назначен</option>
                   </select>
                   <p class="hint">
-                    В организации нет сотрудников с ролью «Комендант». Назначьте роль в
-                    разделе <a href="#">Сотрудники</a>.
+                    В организации нет активных сотрудников с ролью «Комендант». Выдайте роль
+                    в разделе <a href="#">Сотрудники</a>.
                   </p>
-                </div>
-                <div class="curator-save-row">
-                  <p class="hint">Комендант сохраняется отдельно от названий.</p>
-                  <button
-                    class="btn btn--ink btn--compact"
-                    type="button"
-                    data-testid="curator-save"
-                    disabled
-                  >
-                    Сохранить коменданта
-                  </button>
                 </div>
               </div>
 
@@ -1410,8 +1324,8 @@
           <div class="state-head">
             <h3>Ошибка сохранения</h3>
             <p>
-              Текст берётся из `detail` без переписывания. Для 403 в том же блоке —
-              «Недостаточно прав».
+              «Сохранить» отклонил коменданта; текст берётся из `detail` без переписывания.
+              Для 403 в том же блоке — «Недостаточно прав».
             </p>
           </div>
           <div class="modal-panel">
@@ -1429,26 +1343,20 @@
                 <input class="field-input" id="edit-client-e" value="Северсталь-Метиз" />
               </div>
 
-              <div class="curator-block">
+              <div class="curator-fields">
                 <div class="field">
                   <label class="field-label" for="curator-e">Комендант</label>
                   <select class="field-input" id="curator-e" data-testid="curator-select">
                     <option>Не назначен</option>
                     <option>Соколова Марина Александровна</option>
                     <option selected>Петров Пётр Сергеевич</option>
-                    <option>Агафонова Ольга Ильинична</option>
+                    <option>Громов Илья Андреевич</option>
                   </select>
                   <p class="hint">p.petrov@severstal-metiz.ru</p>
                 </div>
                 <p class="alert alert--error" role="alert" data-testid="curator-error">
                   Выберите коменданта этой организации
                 </p>
-                <div class="curator-save-row">
-                  <p class="hint">Комендант сохраняется отдельно от названий.</p>
-                  <button class="btn btn--ink btn--compact" type="button" data-testid="curator-save">
-                    Сохранить коменданта
-                  </button>
-                </div>
               </div>
 
               <div class="dialog-actions">
@@ -1465,7 +1373,7 @@
             <h3>Роль без прав: селекта нет</h3>
             <p>
               Комендант показан текстом. Изменять его могут владелец, администратор и
-              менеджер — им селект и кнопка и не показываются.
+              менеджер — остальным поле не показывается.
             </p>
           </div>
           <div class="modal-panel">
@@ -1483,7 +1391,7 @@
                 <input class="field-input" id="edit-client-f" value="Северсталь-Метиз" />
               </div>
 
-              <div class="curator-block">
+              <div class="curator-fields">
                 <div class="readonly-curator">
                   <span class="field-label">Комендант</span>
                   <p class="readonly-name">Соколова Марина Александровна</p>
