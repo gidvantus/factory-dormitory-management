@@ -145,7 +145,7 @@ def test_cancellation_follows_linked_transfer_and_payments_but_skips_manual_entr
 
 
 def test_closed_settlement_requires_review_instead_of_guessing_its_links(
-    client: TestClient, db_session: Session
+    client: TestClient, db_session: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
     dorm, _ = setup(client, db_session)
     base = f"/api/dormitories/{dorm}"
@@ -160,6 +160,17 @@ def test_closed_settlement_requires_review_instead_of_guessing_its_links(
     blocked = client.post(f"{base}/inflow/{inflow_id}/settlement/cancel/preview")
     assert blocked.status_code == 409
     assert "уже закрыто или удалено" in blocked.json()["detail"]
+    assert [
+        (record.levelname, record.getMessage())
+        for record in caplog.records
+        if record.name == "app.dormitory_operation_conflict"
+    ] == [
+        (
+            "WARNING",
+            f"preview_conflict operation=settlement_cancellation dormitory_id={dorm} "
+            f"table=inflow row_id={inflow_id} reason=closed_departure_mismatch",
+        )
+    ]
 
 
 @pytest.mark.parametrize("legacy", [False, True])

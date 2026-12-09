@@ -93,6 +93,75 @@ describe('Приток', () => {
     await waitFor(() => expect(screen.queryByTestId('inflow-row-5')).not.toBeInTheDocument());
   });
 
+  it('предлагает удалить только строку притока, если связанное проживание проверить нельзя', async () => {
+    let row: InflowRow | null = {
+      ...blank,
+      full_name: 'Иванов Иван',
+      processed_as: 'residents',
+      processed_row_id: 15,
+    };
+    const token = 'b'.repeat(64);
+    const blockedReason = 'Не удалось однозначно определить связанное проживание.';
+    const warning = 'Остальные записи сохранятся. Показатели по Притоку пересчитаются.';
+    const deletion = vi.fn();
+    mockFetch((url, init) => {
+      if (url.includes('/api/dormitories/7/inflow?') && !init?.method)
+        return { status: 200, body: { rows: row ? [row] : [], total: row ? 1 : 0, page: 1 } };
+      if (url.endsWith('/tables/inflow/rows/5/deletion/preview'))
+        return {
+          status: 200,
+          body: {
+            row_label: row?.full_name,
+            options: [
+              { mode: 'delete', preview_token: null, blocked_reason: blockedReason, effects: [] },
+              {
+                ...simpleRowDeletion('inflow').options[0],
+                mode: 'delete_inflow_only',
+                preview_token: token,
+                warnings: [warning],
+              },
+            ],
+          },
+        };
+      if (url.endsWith('/tables/inflow/rows/5/deletion') && init?.method === 'POST') {
+        deletion(JSON.parse(String(init.body)));
+        row = null;
+        return { status: 204 };
+      }
+      return { status: 404 };
+    });
+
+    render(
+      <SettingsContext.Provider value={{ open: vi.fn(), revision: 0, readOnly: false }}>
+        <InflowTable dormitoryId="7" range={{ from: '2026-10-01', to: '2026-10-31' }} />
+      </SettingsContext.Provider>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Действия, строка 5' }));
+    const menu = await screen.findByRole('group', { name: 'Действия, строка 5' });
+    await user.click(within(menu).getByRole('button', { name: 'Удалить строку' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Удалить строку притока?' }));
+    const inflowOnly = await dialog.findByRole('radio', { name: 'Удалить только строку притока' });
+    expect(
+      dialog.getByRole('radio', { name: /Удалить строку и связанное проживание/ }),
+    ).toBeDisabled();
+    expect(dialog.getByText(blockedReason)).toBeVisible();
+    expect(inflowOnly).not.toBeChecked();
+    expect(dialog.getByRole('button', { name: 'Подтвердить' })).toBeDisabled();
+
+    await user.click(inflowOnly);
+    expect(dialog.getByText(warning)).toBeVisible();
+    expect(dialog.getByText('Удаление · Приток (Северное) · 1')).toBeVisible();
+    expect(deletion).not.toHaveBeenCalled();
+
+    await user.click(dialog.getByRole('button', { name: 'Удалить только строку притока' }));
+    await waitFor(() => expect(screen.queryByTestId('inflow-row-5')).not.toBeInTheDocument());
+    expect(deletion).toHaveBeenCalledExactlyOnceWith({
+      mode: 'delete_inflow_only',
+      preview_token: token,
+    });
+  });
+
   it('создаёт строку по полям проживающих, сохраняет поля и использует верхний период', async () => {
     let row: InflowRow | null = null;
     const created: IdentityChoice[] = [];
