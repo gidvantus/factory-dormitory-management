@@ -224,6 +224,25 @@ def test_import_template_and_endpoint(client: TestClient, db_session: Session) -
 def test_template_builds_and_reads_back() -> None:
     content = build_template()
     assert read_rows(content) == []
+    sheet = load_workbook(BytesIO(content)).active
+    # Номер и телефон — текстовый формат, иначе Excel съедает ведущие нули и `+`.
+    assert sheet.cell(2, 2).number_format == "@"
+    assert sheet.cell(2, 3).number_format == "@"
+    assert sheet.cell(2, 1).number_format != "@"
+
+
+def test_template_keeps_leading_zeros_when_filled(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session)
+    workbook = load_workbook(BytesIO(build_template()))
+    sheet = workbook.active
+    sheet.cell(2, 1, "Иванов")
+    sheet.cell(2, 2, "007")
+    sheet.cell(2, 3, "+7 900 000-00-00")
+    buffer = BytesIO()
+    workbook.save(buffer)
+    rows = read_rows(buffer.getvalue())
+    assert rows[0].personnel_number == "007"
+    assert rows[0].phone == "+7 900 000-00-00"
 
 
 def test_foreign_organization_card_with_local_row_is_hidden(
@@ -446,6 +465,51 @@ def test_import_worker_cancels_without_creating_rows(
     job = db_session.get(PersonnelImportJob, UUID(queued["id"]))
     assert job is not None and job.status == "cancelled"
     assert db_session.scalar(select(Employee).where(Employee.personnel_number == "C-1")) is None
+
+
+def test_import_worker_cancels_midway_and_rolls_back(
+    client: TestClient, db_session: Session, monkeypatch
+) -> None:
+    """Отмена посреди файла: savepoint откатывает уже созданные строки.
+
+    Задание остаётся `cancelled`, карточек по обработанным и необработанным
+    строкам не остаётся — частичного «полуимпорта» нет.
+    """
+    sign_in(client, db_session)
+    queued = enqueue(
+        client,
+        workbook(
+            [("Раз", "M-1", ""), ("Два", "M-2", ""), ("Три", "M-3", ""), ("Четыре", "M-4", "")]
+        ),
+        "00000000-0000-0000-0000-000000000604",
+    )
+    real = personnel_import_queue.apply_personnel_import
+
+    def partial(
+        db: Session,
+        organization_id: int,
+        content: bytes,
+        actor_id: int | None = None,
+        on_progress: object = None,
+    ) -> object:
+        del on_progress
+
+        def progress(processed: int, _total: int) -> None:
+            if processed == 2:
+                raise personnel_import_queue.ImportCancelled
+
+        return real(db, organization_id, content, actor_id, on_progress=progress)
+
+    monkeypatch.setattr(personnel_import_queue, "apply_personnel_import", partial)
+    db_session.commit()
+    assert personnel_import_queue.run_next_personnel_import() is True
+
+    db_session.expire_all()
+    job = db_session.get(PersonnelImportJob, UUID(queued["id"]))
+    assert job is not None and job.status == "cancelled"
+    assert job.created == 0
+    numbers = set(db_session.scalars(select(Employee.personnel_number)))
+    assert not {"M-1", "M-2", "M-3", "M-4"} & numbers
 
 
 def test_import_worker_marks_failed_without_hanging(

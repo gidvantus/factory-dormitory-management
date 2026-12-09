@@ -114,6 +114,10 @@ def build_template() -> bytes:
     for row in range(2, 202):
         for column in range(1, 4):
             sheet.cell(row, column).protection = Protection(locked=False)
+        # Табельный номер и телефон хранятся текстом: иначе Excel превращает
+        # `007` в число `7`, а `+7…` теряет плюс ещё при заполнении шаблона (#339).
+        for column in (2, 3):
+            sheet.cell(row, column).number_format = "@"
     sheet.protection.sheet = True
     buffer = BytesIO()
     workbook.save(buffer)
