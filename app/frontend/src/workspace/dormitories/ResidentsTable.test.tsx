@@ -6,7 +6,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { api, ApiError } from '../../api/client';
 import type { PaymentKind, Resident, ResidentPaymentResult } from '../../api/client';
 import { personnelApi } from '../../api/personnel';
-import type { Employee, IdentityChoice, PersonnelData, Source } from '../../api/personnel';
+import type { Employee, PersonnelData, Source } from '../../api/personnel';
 import {
   defaultColumns,
   mockTableFetch as mockFetch,
@@ -77,7 +77,7 @@ it('показывает назначенные пользовательские
   expect(row).not.toBeVisible();
 });
 
-it('ищет ФИО с ё/е, телефон без форматирования и актуальный табельный номер после сохранения', async () => {
+it('ищет ФИО с ё/е, телефон без форматирования и табельный номер, не редактируя карточку', async () => {
   const user = userEvent.setup();
   const resident = {
     ...blank,
@@ -87,10 +87,6 @@ it('ищет ФИО с ё/е, телефон без форматирования
   };
   vi.spyOn(api, 'tableColumns').mockResolvedValue(defaultColumns('residents'));
   vi.spyOn(api, 'residents').mockResolvedValue({ residents: [resident], hostels: [] });
-  vi.spyOn(api, 'updateResident').mockImplementation(async (_dorm, _id, _month, field, value) => ({
-    ...resident,
-    [field]: value,
-  }));
   render(
     <MemoryRouter>
       <ResidentsTable dormitoryId="7" />
@@ -104,14 +100,12 @@ it('ищет ФИО с ё/е, телефон без форматирования
   expect(screen.getByTestId('resident-3')).toBeInTheDocument();
   await user.clear(search);
   await user.type(search, '0001');
-  const number = within(screen.getByTestId('resident-3')).getByLabelText('Т/н, строка 1');
-  await user.clear(number);
-  await user.type(number, '0002');
-  await user.click(search);
-  await waitFor(() => expect(screen.getByTestId('resident-3')).not.toBeVisible());
-  await user.clear(search);
-  await user.type(search, '0002');
-  expect(await screen.findByTestId('resident-3')).toBeInTheDocument();
+  const row = screen.getByTestId('resident-3');
+  expect(row).toBeInTheDocument();
+  // Табельный номер, ФИО и телефон — из карточки и не редактируются в строке (#350).
+  expect(within(row).queryByRole('textbox', { name: 'Т/н, строка 1' })).not.toBeInTheDocument();
+  expect(within(row).getByText('0001')).toBeInTheDocument();
+  expect(within(row).getByText('+7 (900) 111-22-33')).toBeInTheDocument();
 });
 
 describe('Проживающие', () => {
@@ -189,35 +183,36 @@ describe('Проживающие', () => {
     );
   });
 
-  it('редактирует ФИО карандашом, сохраняет черновик при ошибке и повторяет сохранение по Enter', async () => {
+  it('показывает ФИО ссылкой без карандаша и не даёт править его в строке', async () => {
     const resident = { ...blank, full_name: 'Иванов Иван', employee_id: 'first' };
     vi.spyOn(api, 'tableColumns').mockResolvedValue(defaultColumns('residents'));
     vi.spyOn(api, 'residents').mockResolvedValue({ residents: [resident], hostels: [] });
-    const save = vi
-      .spyOn(api, 'updateResident')
-      .mockRejectedValueOnce(new ApiError(503, 'Ошибка сохранения'))
-      .mockResolvedValueOnce({ ...resident, full_name: 'Иванов Илья' });
+    const save = vi.spyOn(api, 'updateResident');
     render(<ResidentsTable dormitoryId="7" />);
-    const user = userEvent.setup();
     const row = await screen.findByTestId('resident-3');
-    await user.click(within(row).getByRole('button', { name: 'Редактировать ФИО, строка 1' }));
-    const input = within(row).getByRole('textbox', { name: 'ФИО, строка 1' });
-    expect(input).toHaveFocus();
-    await user.clear(input);
-    await user.type(input, 'Иванов Илья');
-    await user.tab();
-    expect(await within(row).findByRole('alert')).toHaveAttribute('title', 'Ошибка сохранения');
-    expect(input).toHaveValue('Иванов Илья');
-    await user.click(input);
-    await user.keyboard('{Enter}');
-    expect(await within(row).findByRole('link', { name: 'Иванов Илья' })).toBeInTheDocument();
-    expect(save).toHaveBeenCalledTimes(2);
-    expect(save).toHaveBeenLastCalledWith('7', 3, expect.any(String), 'full_name', 'Иванов Илья');
+    expect(
+      within(row).queryByRole('button', { name: 'Редактировать ФИО, строка 1' }),
+    ).not.toBeInTheDocument();
+    expect(within(row).queryByRole('textbox', { name: 'ФИО, строка 1' })).not.toBeInTheDocument();
+    expect(within(row).getByRole('link', { name: 'Иванов Иван' })).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
   });
 
-  it('создаёт строку по ФИО и телефону без табельного номера, сохраняет поля и удаляет после подтверждения', async () => {
+  it('создаёт строку по существующей карточке и удаляет после подтверждения', async () => {
     let resident: Resident | null = null;
-    const created: IdentityChoice[] = [];
+    const employee = {
+      id: '00000000-0000-4000-8000-000000000001',
+      full_name: 'Иванова Мария',
+      personnel_number: 'T-42',
+      phone: '+7 (900) 123-45-67',
+      identity_status: 'confirmed',
+      member_ids: ['00000000-0000-4000-8000-000000000001'],
+      current: [],
+      sources: [],
+      history_dormitory_ids: [7],
+      variants: {},
+    };
+    const createdRows: string[] = [];
     const fetchMock = mockFetch((url, init) => {
       if (url.includes('/api/dormitories/7/residents?') && !init?.method) {
         return {
@@ -225,20 +220,28 @@ describe('Проживающие', () => {
           body: { residents: resident ? [resident] : [], hostels: [{ id: 9, name: 'Хостел 1' }] },
         };
       }
-      if (url.endsWith('/api/personnel/check'))
-        return { status: 200, body: { candidates: [], check_token: 'a'.repeat(64) } };
-      if (url.endsWith('/api/personnel/records') && init?.method === 'POST') {
-        const { identity } = JSON.parse(String(init.body)) as { identity: IdentityChoice };
-        created.push(identity);
+      if (url.includes('/api/personnel/employees?')) {
+        return {
+          status: 200,
+          body: { items: [employee], total: 1, page: 1, per_page: 20, pages: 1 },
+        };
+      }
+      if (url.endsWith('/api/personnel/rows') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as {
+          employee_id: string;
+          values: Record<string, unknown>;
+        };
+        createdRows.push(body.employee_id);
         resident = {
           ...blank,
-          full_name: identity.full_name,
-          phone: identity.phone,
-          personnel_number: identity.personnel_number,
+          full_name: employee.full_name,
+          phone: employee.phone,
+          personnel_number: employee.personnel_number,
+          employee_id: body.employee_id,
         };
         return {
           status: 201,
-          body: { row_id: 3, employee_id: '00000000-0000-4000-8000-000000000001' },
+          body: { row_id: 3, employee_id: body.employee_id },
         };
       }
       if (url.includes('/api/dormitories/7/residents/3?') && init?.method === 'PATCH') {
@@ -261,42 +264,25 @@ describe('Проживающие', () => {
     const user = userEvent.setup();
     render(<ResidentsTable dormitoryId="7" />);
     await user.click(await screen.findByRole('button', { name: /Добавить строку/ }));
-    const identity = await screen.findByRole('dialog');
-    expect(within(identity).queryByLabelText('Табельный номер')).not.toBeInTheDocument();
-    await user.type(within(identity).getByLabelText('ФИО'), 'Иванова Мария');
-    await user.type(within(identity).getByLabelText('Телефон'), '+7 (900) 123-45-67');
-    const saveIdentity = within(identity).getByRole('button', {
-      name: 'Создать новую карточку',
-    });
-    await waitFor(() => expect(saveIdentity).toBeEnabled());
-    await user.click(saveIdentity);
+    const picker = await screen.findByTestId('employee-picker');
+    expect(within(picker).queryByLabelText('Табельный номер')).not.toBeInTheDocument();
+    await user.type(within(picker).getByTestId('employee-picker-search'), 'Иванова');
+    await waitFor(() => expect(within(picker).getByText('Иванова Мария')).toBeInTheDocument());
+    await user.click(within(picker).getByTestId('employee-picker-submit'));
     const row = await screen.findByTestId('resident-3');
-    expect(created).toEqual([
-      expect.objectContaining({
-        full_name: 'Иванова Мария',
-        phone: '+7 (900) 123-45-67',
-        personnel_number: null,
-      }),
-    ]);
+    expect(createdRows).toEqual([employee.id]);
     expect(within(row).getByRole('link', { name: 'Иванова Мария' })).toBeInTheDocument();
-    expect(within(row).getByRole('textbox', { name: 'Т/н, строка 1' })).toHaveValue('');
+    expect(within(row).getByText('T-42')).toBeInTheDocument();
+    expect(within(row).queryByRole('textbox', { name: 'Т/н, строка 1' })).not.toBeInTheDocument();
+    expect(within(row).queryByRole('textbox', { name: 'ФИО, строка 1' })).not.toBeInTheDocument();
     expect(within(row).getByRole('rowheader')).toHaveTextContent('1');
     await user.selectOptions(within(row).getByRole('combobox', { name: 'Пол, строка 1' }), 'Ж');
-    await user.type(within(row).getByRole('textbox', { name: 'Т/н, строка 1' }), '123');
-    await user.click(within(row).getByRole('button', { name: 'Редактировать ФИО, строка 1' }));
-    await user.clear(within(row).getByRole('textbox', { name: 'ФИО, строка 1' }));
-    await user.type(
-      within(row).getByRole('textbox', { name: 'ФИО, строка 1' }),
-      'Иванова Мария Петровна',
-    );
-    await user.tab();
     await user.selectOptions(
       within(row).getByRole('combobox', { name: 'Место проживания, строка 1' }),
       '9',
     );
     await waitFor(() => expect(resident?.hostel_id).toBe(9));
-    expect((resident as Resident | null)?.full_name).toBe('Иванова Мария Петровна');
-    expect((resident as Resident | null)?.personnel_number).toBe('123');
+    expect((resident as Resident | null)?.full_name).toBe('Иванова Мария');
     const headers = screen.getAllByRole('columnheader').map((header) => header.textContent);
     expect(headers.indexOf('Запись на расчёт')).toBe(headers.indexOf('Запись на аванс') + 1);
     const registrationButtons = within(row).getAllByRole('button', { name: /Записать на/ });
@@ -389,31 +375,21 @@ describe('Проживающие', () => {
     expect(registration).toHaveBeenCalledTimes(3);
   });
 
-  it('дожидается сохранения ФИО перед записью и блокирует повторное нажатие во время запроса', async () => {
+  it('записывает на аванс без ожидания сохранения ячейки ФИО', async () => {
     mockResident();
-    let finishSave!: (resident: Resident) => void;
-    vi.spyOn(api, 'updateResident').mockImplementation(
-      () => new Promise((resolve) => (finishSave = resolve)),
-    );
-    let finishRegistration!: (result: ResidentPaymentResult) => void;
     const registration = vi
       .spyOn(api, 'registerResidentPayment')
-      .mockImplementation(() => new Promise((resolve) => (finishRegistration = resolve)));
+      .mockResolvedValue(paymentResult());
     const user = userEvent.setup();
     render(<ResidentsTable dormitoryId="7" />);
     const row = await screen.findByTestId('resident-3');
-    await user.type(within(row).getByRole('textbox', { name: 'ФИО, строка 1' }), 'Новое имя');
+    expect(
+      within(row).queryByRole('button', { name: 'Редактировать ФИО, строка 1' }),
+    ).not.toBeInTheDocument();
     const button = within(row).getByRole('button', { name: 'Записать на аванс, строка 1' });
     await user.click(button);
-    expect(registration).not.toHaveBeenCalled();
-    expect(button).toBeDisabled();
-    await act(async () => finishSave({ ...blank, full_name: 'Новое имя' }));
     await waitFor(() => expect(registration).toHaveBeenCalledTimes(1));
-    await user.click(button);
-    expect(registration).toHaveBeenCalledTimes(1);
-    await act(async () => finishRegistration(paymentResult()));
     expect(await within(row).findByRole('status')).toHaveTextContent('Записан на аванс.');
-    expect(button).toBeEnabled();
   });
 
   it('дожидается добавленной ячейки, блокирует запись после ошибки сохранения и сообщает о пропущенных значениях', async () => {
