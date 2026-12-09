@@ -1,0 +1,2283 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Макет #339 — Персонал: карточка и импорт XLS по табельному номеру</title>
+    <style>
+      /* Токены и приёмы взяты из app/frontend/src/index.css,
+         workspace/Workspace.module.css, workspace/personnel/*.module.css
+         и workspace/dormitories/ImportPlacesDialog.module.css. */
+      :root {
+        --cream-50: #fffdf9;
+        --cream-100: #fbf6ec;
+        --cream-200: #f4ebdc;
+        --cream-300: #e8dcc7;
+        --ink-900: #27313d;
+        --ink-700: #3f4c5c;
+        --ink-500: #4a5a6b;
+        --ink-300: #7b8794;
+        --muted: #5c6a78;
+        --muted-2: #6a756f;
+        --mint-100: #dceee4;
+        --mint-200: #a9d6c1;
+        --mint-600: #2f7d62;
+        --mint-700: #26654f;
+        --peach-100: #fbe0d2;
+        --clay-600: #c4623c;
+        --clay-700: #97431f;
+        --butter-100: #fcefc7;
+        --butter-700: #7a5c0d;
+        --sky-100: #dce9f7;
+        --blue-600: #34679e;
+        --lilac-100: #e6e1f5;
+        --violet-600: #5b4b9e;
+        --danger: #9c3d24;
+        --danger-bg: #fff1eb;
+        --line: #e5e8df;
+        --line-soft: #edf0e8;
+        --field-line: #dfe6da;
+        --font-display: 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        --font-body: 'Nunito Sans', 'Nunito', 'Segoe UI', system-ui, sans-serif;
+        --font-mono: ui-monospace, 'Cascadia Code', 'Segoe UI Mono', monospace;
+        --r-4xs: 9px;
+        --r-sm: 12px;
+        --r-md: 18px;
+        --r-pill: 999px;
+        --shadow-sm: 0 1px 2px rgba(39, 49, 61, 0.05);
+        --shadow-lg: 0 26px 60px -30px rgba(39, 49, 61, 0.32);
+        --focus: var(--blue-600);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        -webkit-text-size-adjust: 100%;
+      }
+      body {
+        margin: 0;
+        background: var(--cream-100);
+        color: var(--ink-900);
+        font: 14px/1.55 var(--font-body);
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      svg {
+        display: block;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      :focus-visible {
+        outline: 1px solid var(--focus);
+        outline-offset: 3px;
+      }
+
+      /* ---- обвязка артефакта: не часть продукта ---- */
+      .doc {
+        max-width: 1220px;
+        margin: 0 auto;
+        padding: 40px 28px 8px;
+      }
+      .doc-kicker {
+        margin: 0 0 8px;
+        font: 800 11px var(--font-display);
+        letter-spacing: 1.6px;
+        text-transform: uppercase;
+        color: var(--mint-600);
+      }
+      .doc h1 {
+        margin: 0 0 10px;
+        max-width: 26ch;
+        font: 900 30px/1.15 var(--font-display);
+        letter-spacing: -0.6px;
+      }
+      .doc-lead {
+        max-width: 78ch;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .doc-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 20px;
+        margin: 14px 0 0;
+        padding: 0;
+        list-style: none;
+        color: var(--muted-2);
+        font-size: 12px;
+      }
+      .doc-meta b {
+        color: var(--ink-900);
+        font-weight: 700;
+      }
+      main {
+        max-width: 1220px;
+        margin: 0 auto;
+        padding: 6px 28px 64px;
+      }
+      .shot + .shot {
+        margin-top: 40px;
+      }
+      .shot-cap {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        margin: 0 0 12px;
+        font: 800 16px/1.3 var(--font-display);
+      }
+      .shot-cap span {
+        color: var(--mint-600);
+        font-size: 11px;
+        letter-spacing: 0.1em;
+      }
+      .shot-note {
+        max-width: 96ch;
+        margin: 10px 0 0;
+        color: var(--muted-2);
+        font-size: 12px;
+      }
+
+      /* ---- оболочка кабинета ---- */
+      .app {
+        border: 1px solid var(--cream-300);
+        border-radius: var(--r-md);
+        overflow: hidden;
+        background: var(--cream-50);
+        box-shadow: var(--shadow-lg);
+      }
+      .screen {
+        position: relative;
+        display: grid;
+        grid-template-columns: 248px minmax(0, 1fr);
+        background: var(--cream-50);
+      }
+      .sidebar {
+        display: flex;
+        flex-direction: column;
+        min-height: 800px;
+        padding: 18px 18px 16px;
+        background: var(--cream-100);
+        border-right: 1px solid var(--cream-200);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        padding: 0 12px;
+        text-decoration: none;
+        color: var(--ink-900);
+      }
+      .brand-mark {
+        width: 34px;
+        height: 34px;
+      }
+      .brand-name {
+        font: 900 24px/1.15 var(--font-display);
+        letter-spacing: -0.6px;
+      }
+      .nav-label {
+        margin: 26px 12px 8px;
+        color: var(--muted);
+        font-size: 11px;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        font-weight: 700;
+      }
+      .nav-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 4px;
+      }
+      .nav-link {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        padding: 7px 13px;
+        border: 1px solid transparent;
+        border-radius: 12px;
+        color: var(--ink-500);
+        text-decoration: none;
+        font-size: 14px;
+      }
+      .nav-link svg {
+        width: 18px;
+        height: 18px;
+        flex: none;
+        opacity: 0.75;
+      }
+      .nav-link[aria-current='page'] {
+        background: #fff;
+        border-color: var(--cream-200);
+        box-shadow: var(--shadow-sm);
+        color: var(--ink-900);
+        font-weight: 800;
+      }
+      .nav-link[aria-current='page'] svg {
+        color: var(--mint-700);
+        opacity: 1;
+      }
+      .sidebar-bottom {
+        display: grid;
+        gap: 10px;
+        margin-top: auto;
+        padding-top: 24px;
+      }
+      .tariff {
+        display: grid;
+        gap: 2px;
+        padding: 10px;
+        border: 1px solid var(--cream-300);
+        border-radius: var(--r-sm);
+        background: #fff;
+      }
+      .tariff-overline {
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 700;
+      }
+      .tariff-name {
+        font: 900 16px/1.2 var(--font-display);
+      }
+      .tariff-date {
+        color: var(--mint-700);
+        font: 900 13px/1.3 var(--font-display);
+      }
+      .tariff-rest {
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .account {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 6px 4px;
+      }
+      .account-avatar {
+        display: grid;
+        place-items: center;
+        width: 34px;
+        height: 34px;
+        border-radius: var(--r-pill);
+        background: var(--mint-100);
+        color: var(--mint-700);
+        font-size: 12px;
+        font-weight: 800;
+      }
+      .account-name {
+        font-size: 13px;
+        font-weight: 800;
+        line-height: 1.2;
+      }
+      .account-role {
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .workspace {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        background: var(--cream-50);
+      }
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        height: 76px;
+        flex: none;
+        padding: 0 40px;
+        border-bottom: 1px solid var(--cream-200);
+        background: var(--cream-50);
+      }
+      .menu-toggle {
+        display: none;
+        padding: 9px;
+        border: 1px solid var(--cream-200);
+        border-radius: 10px;
+        background: #fff;
+        color: var(--ink-900);
+      }
+      .menu-toggle svg {
+        width: 18px;
+        height: 18px;
+      }
+      .breadcrumbs {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .breadcrumbs svg {
+        width: 14px;
+        height: 14px;
+        color: #9ba3a9;
+      }
+      .breadcrumbs strong {
+        color: var(--ink-900);
+        font-weight: 700;
+      }
+      .org {
+        padding: 5px 11px;
+        border: 1px solid var(--cream-300);
+        border-radius: var(--r-pill);
+        background: #fff;
+        color: var(--muted);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .workspace-main {
+        min-width: 0;
+        padding: 36px 40px 48px;
+      }
+
+      /* ---- страница «Персонал» ---- */
+      .page-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 24px;
+        margin-bottom: 25px;
+      }
+      .eyebrow {
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 1.6px;
+        color: #6a7869;
+      }
+      .page-head h1 {
+        margin: 6px 0;
+        font: 900 36px/1.25 var(--font-display);
+        letter-spacing: -0.7px;
+      }
+      .page-head p {
+        color: var(--muted-2);
+        font-size: 12px;
+      }
+      .head-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 39px;
+        padding: 8px 15px;
+        border: 1px solid transparent;
+        border-radius: var(--r-4xs);
+        background: none;
+        color: var(--ink-900);
+        font: 800 13px/1.25 var(--font-display);
+        white-space: nowrap;
+        text-decoration: none;
+      }
+      .btn svg {
+        width: 16px;
+        height: 16px;
+        flex: none;
+      }
+      .btn--primary {
+        background: var(--mint-600);
+        color: #fff;
+        box-shadow: 0 10px 24px -14px rgba(39, 49, 61, 0.22);
+      }
+      .btn--ghost {
+        background: #fff;
+        border-color: var(--cream-300);
+        color: var(--ink-900);
+      }
+      .btn--icon {
+        width: 39px;
+        padding: 0;
+      }
+      .btn--compact {
+        min-height: 32px;
+        padding: 5px 12px;
+        font-size: 12px;
+      }
+      .btn--danger-text {
+        color: var(--danger);
+      }
+      .btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+        box-shadow: none;
+      }
+
+      .tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 15px;
+        margin-bottom: 22px;
+        border-bottom: 1px solid var(--line);
+      }
+      .tab {
+        padding: 13px 3px;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        border-radius: 0;
+        background: none;
+        color: var(--ink-500);
+        font-size: 14px;
+      }
+      .tab[aria-selected='true'] {
+        color: #2f7658;
+        border-bottom-color: #2f7658;
+        font-weight: 800;
+      }
+
+      .hero {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        padding: 20px 24px;
+        margin-bottom: 18px;
+        border-radius: var(--r-md);
+        background: var(--mint-100);
+      }
+      .hero h2 {
+        margin-bottom: 6px;
+        font: 900 22px/1.25 var(--font-display);
+      }
+      .hero p {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .stats {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 22px;
+        margin-top: 14px;
+        color: var(--ink-700);
+        font-size: 13px;
+      }
+      .stats span {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .stats b {
+        font-size: 15px;
+      }
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--mint-600);
+      }
+      .dot--butter {
+        background: var(--butter-700);
+      }
+
+      .toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin: 18px 0;
+      }
+      .toolbar-left {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .field-inline {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: #627067;
+        font-size: 12px;
+      }
+      .select,
+      .input {
+        min-width: 0;
+        padding: 10px 11px;
+        border: 1px solid #e1e7dd;
+        border-radius: 8px;
+        background: #fff;
+        color: var(--ink-900);
+        font-size: 13px;
+      }
+      .range {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        white-space: nowrap;
+      }
+      .range svg {
+        width: 15px;
+        height: 15px;
+        color: var(--muted);
+      }
+      .search {
+        width: 270px;
+      }
+
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 14px 0;
+      }
+      .chip {
+        padding: 6px 10px;
+        border: 1px solid #e4e6df;
+        border-radius: var(--r-4xs);
+        background: #fff;
+        color: #42584d;
+        font-size: 11px;
+      }
+      .chip[aria-pressed='true'] {
+        background: #edf4e6;
+        border-color: #d8e6cb;
+        font-weight: 800;
+      }
+      .bulk {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 9px;
+        padding: 10px 12px;
+        margin: 14px 0;
+        border-radius: 10px;
+        background: #f5f8ef;
+        font-size: 12px;
+      }
+      .bulk strong {
+        margin-right: auto;
+        font-size: 13px;
+      }
+      .bulk-note {
+        color: var(--muted);
+      }
+      .notice {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 11px 14px;
+        margin: 12px 0;
+        border-radius: var(--r-4xs);
+        background: #eef4e9;
+        color: #4a684b;
+        font-size: 12px;
+      }
+      .link-button {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--mint-600);
+        font-size: 12px;
+        font-weight: 800;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      .list {
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: var(--r-md);
+        background: #fff;
+      }
+      .table-scroll {
+        overflow-x: auto;
+      }
+      table.people {
+        width: 100%;
+        min-width: 760px;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      .people th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--line);
+        background: var(--cream-100);
+        color: var(--muted);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.065em;
+        text-transform: uppercase;
+        text-align: left;
+        white-space: nowrap;
+      }
+      .people td {
+        padding: 13px 14px;
+        border-bottom: 1px solid var(--line-soft);
+        vertical-align: middle;
+      }
+      .people tbody tr:last-child td {
+        border-bottom: 0;
+      }
+      .people .cb {
+        width: 34px;
+        padding-right: 0;
+      }
+      .people input[type='checkbox'] {
+        width: 16px;
+        height: 16px;
+        accent-color: #377c5c;
+      }
+      .person {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 190px;
+      }
+      .initials {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 39px;
+        height: 39px;
+        border-radius: var(--r-sm);
+        background: var(--sky-100);
+        color: var(--blue-600);
+        font-size: 13px;
+        font-weight: 700;
+      }
+      .people tbody tr:nth-child(3n + 2) .initials {
+        background: var(--lilac-100);
+        color: var(--violet-600);
+      }
+      .people tbody tr:nth-child(3n) .initials {
+        background: var(--butter-100);
+        color: var(--butter-700);
+      }
+      .person b {
+        display: block;
+        color: #344d3f;
+        font-size: 13px;
+        font-weight: 800;
+      }
+      .person small {
+        display: block;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .num {
+        font: 600 13px/1.4 var(--font-mono);
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+      }
+      .num--missing {
+        color: #9ba3a9;
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 7px;
+        border-radius: 6px;
+        font-size: 10px;
+        font-weight: 800;
+        line-height: 1.5;
+        white-space: nowrap;
+      }
+      .tag--none {
+        background: var(--cream-200);
+        color: var(--muted);
+      }
+      .tag--ok {
+        background: var(--mint-100);
+        color: var(--mint-700);
+      }
+      .tag--dup {
+        background: var(--butter-100);
+        color: var(--butter-700);
+      }
+      .tag--file {
+        background: var(--sky-100);
+        color: var(--blue-600);
+      }
+      .tag--error {
+        background: var(--peach-100);
+        color: var(--danger);
+      }
+      .tag--conflict {
+        background: var(--lilac-100);
+        color: var(--violet-600);
+      }
+      .stay b {
+        display: block;
+        font-weight: 700;
+      }
+      .stay small {
+        display: block;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .phone {
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-top: 15px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line-soft);
+        color: #75806c;
+        font-size: 11px;
+      }
+      .pagination {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 12px;
+      }
+
+      /* ---- галерея диалогов ---- */
+      .stage {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: start;
+        gap: 20px;
+        padding: 24px;
+        border: 1px solid var(--cream-300);
+        border-radius: var(--r-md);
+        background: var(--cream-200);
+      }
+      .stage--one {
+        grid-template-columns: minmax(0, 1fr);
+        justify-items: center;
+      }
+      .cell {
+        display: grid;
+        gap: 8px;
+        min-width: 0;
+      }
+      .cell--wide {
+        width: 100%;
+        max-width: 1000px;
+      }
+      .cell-cap {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        color: var(--muted-2);
+        font-size: 11px;
+        line-height: 1.45;
+      }
+      .cell-cap b {
+        color: var(--ink-900);
+        font-weight: 800;
+      }
+      .panel {
+        display: grid;
+        gap: 16px;
+        min-width: 0;
+        padding: 24px;
+        border-radius: var(--r-md);
+        background: #fff;
+        box-shadow: var(--shadow-lg);
+      }
+      .panel-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .panel h2 {
+        font: 900 20px/1.25 var(--font-display);
+      }
+      .panel-close {
+        flex: none;
+        width: 32px;
+        height: 32px;
+        border: 1px solid var(--cream-300);
+        border-radius: var(--r-pill);
+        background: var(--cream-100);
+        color: var(--ink-900);
+        font-size: 14px;
+        line-height: 1;
+      }
+      .lead {
+        color: var(--ink-500);
+        font-size: 13px;
+        line-height: 1.55;
+      }
+      .form {
+        display: grid;
+        gap: 14px;
+      }
+      .field {
+        display: grid;
+        gap: 6px;
+      }
+      .field-label {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        color: #53685b;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .field-label em {
+        color: var(--muted-2);
+        font-size: 11px;
+        font-style: normal;
+        font-weight: 400;
+      }
+      .field-input {
+        width: 100%;
+        padding: 10px 11px;
+        border: 1px solid var(--field-line);
+        border-radius: 8px;
+        background: #fff;
+        color: var(--ink-900);
+        font-size: 13px;
+      }
+      .field-input::placeholder {
+        color: #9ba3a9;
+      }
+      .field-input.mono {
+        font-family: var(--font-mono);
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+      }
+      .field-input[aria-invalid='true'] {
+        border-color: var(--danger);
+        box-shadow: 0 0 0 1px var(--danger);
+      }
+      .field-hint {
+        color: var(--muted-2);
+        font-size: 11px;
+        line-height: 1.5;
+      }
+      .field-hint code {
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--cream-200);
+        font-family: var(--font-mono);
+        font-size: 10px;
+      }
+      .field-hint--error {
+        color: var(--danger);
+        font-weight: 700;
+      }
+      .panel-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 2px;
+        padding-top: 14px;
+        border-top: 1px solid #f0f1eb;
+      }
+      .panel-actions--split {
+        justify-content: space-between;
+      }
+      .panel-actions--split .actions-right {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .alert {
+        display: grid;
+        gap: 4px;
+        padding: 11px 13px;
+        border-radius: 10px;
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .alert b {
+        font-size: 13px;
+      }
+      .alert--error {
+        background: var(--danger-bg);
+        color: var(--danger);
+      }
+      .alert--ok {
+        background: #eef4e9;
+        color: var(--mint-700);
+      }
+      .found {
+        display: grid;
+        gap: 12px;
+        padding: 14px;
+        border: 1px solid var(--line);
+        border-radius: var(--r-sm);
+        background: #fff;
+      }
+      .found-head {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .found-head strong {
+        font-size: 14px;
+      }
+      .facts {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px 14px;
+        margin: 0;
+      }
+      .facts .wide {
+        grid-column: 1 / -1;
+      }
+      .facts dt {
+        color: #798571;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .facts dd {
+        margin: 3px 0 0;
+        color: #3d5747;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .facts dd.mono {
+        font-family: var(--font-mono);
+      }
+      .found .btn {
+        justify-self: start;
+      }
+
+      /* ---- импорт ---- */
+      .template-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 14px;
+        padding: 12px 14px;
+        border: 1px solid var(--line);
+        border-radius: var(--r-sm);
+        background: var(--cream-100);
+      }
+      .template-row b {
+        font-size: 13px;
+      }
+      .dropzone {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 14px;
+        border: 1px dashed var(--mint-200);
+        border-radius: var(--r-sm);
+        background: #f7fbf8;
+      }
+      .file-icon {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        background: var(--mint-100);
+        color: var(--mint-700);
+      }
+      .file-icon svg {
+        width: 18px;
+        height: 18px;
+      }
+      .dropzone b {
+        display: block;
+        font-size: 13px;
+      }
+      .dropzone small {
+        display: block;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .dropzone .btn {
+        margin-left: auto;
+      }
+      .progress-wrap {
+        display: grid;
+        gap: 8px;
+      }
+      .progress-label {
+        font-size: 12px;
+        color: var(--ink-500);
+      }
+      .progress {
+        height: 10px;
+        overflow: hidden;
+        border-radius: var(--r-pill);
+        background: var(--cream-200);
+      }
+      .progress span {
+        display: block;
+        width: 68%;
+        height: 100%;
+        border-radius: var(--r-pill);
+        background: var(--mint-600);
+      }
+
+      .file-meta {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .counters {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 1px;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: var(--line);
+      }
+      .counters div {
+        padding: 14px 16px;
+        background: #fff;
+      }
+      .counters b {
+        display: block;
+        font: 900 26px/1.1 var(--font-display);
+      }
+      .counters span {
+        color: #68766b;
+        font-size: 11px;
+      }
+      .counters .ok b {
+        color: var(--mint-700);
+      }
+      .counters .err b {
+        color: var(--danger);
+      }
+      .counters .warn b {
+        color: var(--violet-600);
+      }
+      .report {
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: #fff;
+      }
+      .report-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--line);
+        background: var(--cream-100);
+      }
+      .report-head h3 {
+        font: 800 14px/1.3 var(--font-display);
+      }
+      .report-head span {
+        color: #68766b;
+        font-size: 11px;
+      }
+      .report-scroll {
+        overflow-x: auto;
+      }
+      .report-table {
+        width: 100%;
+        min-width: 820px;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      .report-table th {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--line-soft);
+        background: #fff;
+        color: var(--muted);
+        font-size: 10px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        text-align: left;
+        white-space: nowrap;
+      }
+      .report-table td {
+        padding: 11px 14px;
+        border-bottom: 1px solid var(--line-soft);
+        vertical-align: middle;
+      }
+      .report-table tbody tr:last-child td {
+        border-bottom: 0;
+      }
+      .row-num {
+        color: var(--muted-2);
+        font-family: var(--font-mono);
+        font-size: 11px;
+      }
+      .name-empty {
+        color: #9ba3a9;
+      }
+      .card-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        color: var(--mint-600);
+        font-weight: 800;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .card-link svg {
+        width: 12px;
+        height: 12px;
+      }
+      .card-link:hover {
+        text-decoration: underline;
+      }
+
+      @media (max-width: 980px) {
+        .stage {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .screen {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .sidebar {
+          display: none;
+        }
+        .menu-toggle {
+          display: inline-flex;
+        }
+        .topbar {
+          padding: 0 20px;
+        }
+        .workspace-main {
+          padding: 24px 20px 36px;
+        }
+        .page-head {
+          flex-direction: column;
+          gap: 14px;
+        }
+        .hero {
+          align-items: flex-start;
+        }
+        .counters {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+
+      @media (max-width: 560px) {
+        .doc {
+          padding: 24px 12px 4px;
+        }
+        .doc h1 {
+          font-size: 24px;
+        }
+        main {
+          padding: 4px 12px 40px;
+        }
+        .shot-cap {
+          font-size: 14px;
+        }
+        .app {
+          border-radius: var(--r-sm);
+        }
+        .topbar {
+          height: 60px;
+          padding: 0 14px;
+        }
+        .org {
+          display: none;
+        }
+        .breadcrumbs {
+          gap: 7px;
+          font-size: 12px;
+        }
+        .workspace-main {
+          padding: 18px 14px 28px;
+        }
+        .page-head h1 {
+          font-size: 28px;
+        }
+        .head-actions {
+          width: 100%;
+        }
+        .head-actions .btn:not(.btn--icon) {
+          flex: 1 1 auto;
+        }
+        .tabs {
+          flex-wrap: wrap;
+          overflow: visible;
+          padding-bottom: 0;
+        }
+        .tab {
+          white-space: nowrap;
+        }
+        .hero {
+          padding: 16px;
+        }
+        .toolbar-left,
+        .search {
+          width: 100%;
+        }
+        .field-inline {
+          width: 100%;
+          justify-content: space-between;
+        }
+        .field-inline .select {
+          flex: 1 1 auto;
+        }
+        .stage {
+          gap: 14px;
+          padding: 12px;
+        }
+        .panel {
+          gap: 14px;
+          padding: 16px;
+          border-radius: 14px;
+        }
+        .panel h2 {
+          font-size: 18px;
+        }
+        .counters {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .counters div {
+          padding: 12px;
+        }
+        .counters b {
+          font-size: 22px;
+        }
+        .facts {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .panel-actions {
+          justify-content: stretch;
+        }
+        .panel-actions .btn {
+          flex: 1 1 auto;
+        }
+        .panel-actions--split {
+          flex-direction: column;
+          align-items: stretch;
+        }
+        .panel-actions--split .actions-right {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .notice {
+          align-items: flex-start;
+        }
+
+        /* Таблица сотрудников на узком экране показывает ключ: имя и номер.
+           Проживание и телефон доступны в карточке, колонки не вытесняют номер. */
+        table.people {
+          min-width: 0;
+        }
+        .people th,
+        .people td {
+          padding: 10px 8px;
+        }
+        .people th {
+          white-space: normal;
+        }
+        .initials {
+          width: 34px;
+          height: 34px;
+          flex-basis: 34px;
+          font-size: 12px;
+        }
+        .people .col-stay,
+        .people .col-phone {
+          display: none;
+        }
+        .person {
+          min-width: 0;
+        }
+        .person b {
+          font-size: 12px;
+        }
+
+        /* Отчёт импорта на 375 — две строки на запись: ФИО и номер, причина и ссылка.
+           Номер строки и телефон остаются в XLSX с пропущенными. */
+        .report-table {
+          min-width: 0;
+        }
+        .report-table thead {
+          display: none;
+        }
+        .report-table tbody tr {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 3px 10px;
+          padding: 10px 12px;
+          border-bottom: 1px solid var(--line-soft);
+        }
+        .report-table tbody tr:last-child {
+          border-bottom: 0;
+        }
+        .report-table td {
+          padding: 0;
+          border: 0;
+        }
+        .report-table td:nth-child(1),
+        .report-table td:nth-child(4) {
+          display: none;
+        }
+        .report-table td:nth-child(2) {
+          color: var(--ink-900);
+          font-weight: 700;
+        }
+        .report-table td:nth-child(3) {
+          justify-self: end;
+        }
+        .report-table td:nth-child(5) {
+          grid-column: 1;
+        }
+        .report-table td:nth-child(6) {
+          grid-column: 2;
+          align-self: center;
+          justify-self: end;
+        }
+        .report-table .tag {
+          white-space: normal;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc">
+      <p class="doc-kicker">Макет · задача #339</p>
+      <h1>Персонал: карточка сотрудника и импорт XLS по табельному номеру</h1>
+      <p class="doc-lead">
+        Табельный номер — единственный ключ в пределах организации. Номер обязателен в новой
+        карточке и в импорте, ФИО и телефон — нет. Строка с уже занятым номером не создаёт вторую
+        карточку, а попадает в отчёт импорта. Макет показывает, как это выглядит в существующем
+        разделе «Персонал».
+      </p>
+      <ul class="doc-meta">
+        <li><b>Токены:</b> app/frontend/src/index.css, Workspace.module.css, personnel/*.module.css</li>
+        <li><b>Ширины:</b> 1440 — рабочая, проверено 1180 и 375</li>
+        <li><b>Статус:</b> макет, не реализация</li>
+      </ul>
+    </header>
+
+    <main>
+      <!-- ============ 01. Список сотрудников ============ -->
+      <section class="shot">
+        <p class="shot-cap">
+          <span>01</span> Сотрудники: «Добавить сотрудника» и «Импорт из Excel» — рядом, номер стал
+          колонкой
+        </p>
+        <div class="app">
+          <div class="screen">
+            <aside class="sidebar">
+              <a class="brand" href="#" aria-label="Домовой — главная">
+                <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+                  <rect width="40" height="40" rx="12" fill="#DCEEE4" />
+                  <g
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                  </g>
+                </svg>
+                <span class="brand-name">Домовой</span>
+              </a>
+              <nav aria-label="Основные разделы">
+                <p class="nav-label">Рабочее пространство</p>
+                <ul class="nav-list">
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                        <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                        <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                      </svg>
+                      Обзор
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M3 10 12 3l9 7M5 9v11h14V9M10 20v-6h4v6" />
+                      </svg>
+                      Общежития
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+                        <path d="M14 3v5h5M9 13h6M9 17h4" />
+                      </svg>
+                      Документы
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#" aria-current="page">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <circle cx="9" cy="8" r="3.2" />
+                        <path d="M3 20c0-3.3 2.7-5.4 6-5.4s6 2.1 6 5.4M16 5.2A3 3 0 0 1 16 11" />
+                        <path d="M17.5 14.6c2.1.5 3.5 1.9 3.5 4.1" />
+                      </svg>
+                      Персонал
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+                      </svg>
+                      Статистика
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M4 6h16M4 12h16M4 18h10" />
+                      </svg>
+                      Журнал
+                    </a>
+                  </li>
+                </ul>
+              </nav>
+              <div class="sidebar-bottom">
+                <div class="tariff">
+                  <span class="tariff-overline">Тариф</span>
+                  <strong class="tariff-name">Расширенный</strong>
+                  <span class="tariff-date">оплачен до 02.12.2026</span>
+                  <span class="tariff-rest">осталось 23 дня</span>
+                </div>
+                <div class="account">
+                  <span class="account-avatar" aria-hidden="true">ЕК</span>
+                  <div>
+                    <div class="account-name">Елена Ковалёва</div>
+                    <div class="account-role">Владелец</div>
+                  </div>
+                </div>
+              </div>
+            </aside>
+
+            <div class="workspace">
+              <header class="topbar">
+                <button class="menu-toggle" type="button" aria-label="Открыть меню">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M4 6h16M4 12h16M4 18h16" />
+                  </svg>
+                </button>
+                <nav class="breadcrumbs" aria-label="Хлебные крошки">
+                  Кабинет
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m9 6 6 6-6 6" />
+                  </svg>
+                  Персонал
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m9 6 6 6-6 6" />
+                  </svg>
+                  <strong>Сотрудники</strong>
+                </nav>
+                <span class="org">Северный завод</span>
+              </header>
+
+              <div class="workspace-main">
+                <div class="page-head">
+                  <div>
+                    <span class="eyebrow">ЛЮДИ И ИХ ИСТОРИЯ</span>
+                    <h1>Персонал</h1>
+                    <p>Проживание, вахты и контакты — в одном месте.</p>
+                  </div>
+                  <div class="head-actions">
+                    <button class="btn btn--ghost btn--icon" type="button" aria-label="Настройки персонала">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <circle cx="12" cy="12" r="3" />
+                        <path
+                          d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6h.09A1.7 1.7 0 0 0 10 3.05V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z"
+                        />
+                      </svg>
+                    </button>
+                    <button class="btn btn--ghost" type="button">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 3v12M7 10l5 5 5-5M4 21h16" />
+                      </svg>
+                      Импорт из Excel
+                    </button>
+                    <button class="btn btn--primary" type="button">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 5v14M5 12h14" />
+                      </svg>
+                      Добавить сотрудника
+                    </button>
+                  </div>
+                </div>
+
+                <div class="tabs" role="tablist" aria-label="Раздел персонала">
+                  <button class="tab" role="tab" aria-selected="false">Рабочая поверхность</button>
+                  <button class="tab" role="tab" aria-selected="true">Сотрудники</button>
+                  <button class="tab" role="tab" aria-selected="false">План заездов</button>
+                </div>
+
+                <div class="hero">
+                  <div>
+                    <h2>Сотрудники</h2>
+                    <p>Люди, проживание и вахты — всё под рукой.</p>
+                    <div class="stats">
+                      <span><b>1 248</b> В списке</span>
+                      <span><i class="dot" aria-hidden="true"></i><b>1 196</b> Проживает</span>
+                      <span><i class="dot dot--butter" aria-hidden="true"></i><b>37</b> Завершают вахту</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="toolbar">
+                  <div class="toolbar-left">
+                    <label class="field-inline">
+                      Общежитие
+                      <select class="select">
+                        <option>Все общежития</option>
+                        <option>Северное</option>
+                        <option>Индилайн</option>
+                      </select>
+                    </label>
+                    <button class="select range" type="button">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <rect x="3" y="5" width="18" height="16" rx="2" />
+                        <path d="M8 3v4M16 3v4M3 10h18" />
+                      </svg>
+                      01.12.2026 — 31.12.2026
+                    </button>
+                  </div>
+                  <input
+                    class="input search"
+                    type="search"
+                    aria-label="Поиск сотрудника"
+                    placeholder="Имя, табельный номер, телефон"
+                  />
+                </div>
+
+                <div class="chips" role="group" aria-label="Статус сотрудников">
+                  <button class="chip" type="button" aria-pressed="true">Проживают · 1 196</button>
+                  <button class="chip" type="button" aria-pressed="false">Завершают вахту · 37</button>
+                  <button class="chip" type="button" aria-pressed="false">Закончили вахту</button>
+                </div>
+
+                <div class="bulk">
+                  <strong>Список: 1 248</strong>
+                  <button class="btn btn--primary btn--compact" type="button" disabled>
+                    Список выбранных
+                  </button>
+                  <span class="bulk-note">Нажмите на имя, чтобы открыть карточку</span>
+                </div>
+
+                <p class="notice">
+                  <span>
+                    У 12 карточек нет табельного номера. Они остаются в списке, но проверка дублей
+                    их не касается — номер обязателен только для новых записей.
+                  </span>
+                  <button class="link-button" type="button">Показать эти карточки</button>
+                </p>
+
+                <div class="list">
+                  <div class="table-scroll">
+                    <table class="people" aria-label="Список сотрудников">
+                      <thead>
+                        <tr>
+                          <th class="cb">
+                            <input type="checkbox" aria-label="Выбрать всех на странице" />
+                          </th>
+                          <th>Сотрудник</th>
+                          <th>Табельный номер</th>
+                          <th class="col-stay">Проживание</th>
+                          <th class="col-phone">Телефон</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td class="cb">
+                            <input type="checkbox" aria-label="Выбрать сотрудника Иванов Иван Петрович" />
+                          </td>
+                          <td>
+                            <span class="person">
+                              <span class="initials" aria-hidden="true">ИИ</span>
+                              <span><b>Иванов Иван Петрович</b><small>Вахта с 14.10.2026</small></span>
+                            </span>
+                          </td>
+                          <td><span class="num">00417</span></td>
+                          <td class="col-stay"><span class="stay"><b>Северное</b><small>комната 214</small></span></td>
+                          <td class="col-phone phone">+7 912 345-67-89</td>
+                        </tr>
+                        <tr>
+                          <td class="cb">
+                            <input type="checkbox" aria-label="Выбрать сотрудника Петрова Мария Сергеевна" />
+                          </td>
+                          <td>
+                            <span class="person">
+                              <span class="initials" aria-hidden="true">ПМ</span>
+                              <span><b>Петрова Мария Сергеевна</b><small>Вахта с 02.12.2026</small></span>
+                            </span>
+                          </td>
+                          <td><span class="num">00418</span></td>
+                          <td class="col-stay"><span class="stay"><b>Северное</b><small>комната 108</small></span></td>
+                          <td class="col-phone phone">+7 922 118-40-12</td>
+                        </tr>
+                        <tr>
+                          <td class="cb">
+                            <input type="checkbox" aria-label="Выбрать сотрудника Сидоров Сергей Артёмович" />
+                          </td>
+                          <td>
+                            <span class="person">
+                              <span class="initials" aria-hidden="true">СС</span>
+                              <span><b>Сидоров Сергей Артёмович</b><small>Вахта с 21.11.2026</small></span>
+                            </span>
+                          </td>
+                          <td><span class="num">01002</span></td>
+                          <td class="col-stay"><span class="stay"><b>Индилайн</b><small>комната 37</small></span></td>
+                          <td class="col-phone phone">+7 950 771-02-33</td>
+                        </tr>
+                        <tr>
+                          <td class="cb">
+                            <input
+                              type="checkbox"
+                              aria-label="Выбрать сотрудника Гайнутдинов Ринат Маратович"
+                            />
+                          </td>
+                          <td>
+                            <span class="person">
+                              <span class="initials" aria-hidden="true">ГР</span>
+                              <span><b>Гайнутдинов Ринат Маратович</b><small>Вахта с 05.09.2026</small></span>
+                            </span>
+                          </td>
+                          <td><span class="num">007</span></td>
+                          <td class="col-stay"><span class="stay"><b>Северное</b><small>комната 302</small></span></td>
+                          <td class="col-phone phone">+7 917 003-55-17</td>
+                        </tr>
+                        <tr>
+                          <td class="cb">
+                            <input type="checkbox" aria-label="Выбрать сотрудника Кузнецова Анна Ильинична" />
+                          </td>
+                          <td>
+                            <span class="person">
+                              <span class="initials" aria-hidden="true">КА</span>
+                              <span><b>Кузнецова Анна Ильинична</b><small>Вахта с 30.11.2026</small></span>
+                            </span>
+                          </td>
+                          <td><span class="num">01003</span></td>
+                          <td class="col-stay"><span class="stay"><b>Индилайн</b><small>комната 12</small></span></td>
+                          <td class="col-phone phone">+7 908 442-19-05</td>
+                        </tr>
+                        <tr>
+                          <td class="cb">
+                            <input type="checkbox" aria-label="Выбрать сотрудника Дьяченко Ольга Викторовна" />
+                          </td>
+                          <td>
+                            <span class="person">
+                              <span class="initials" aria-hidden="true">ДО</span>
+                              <span><b>Дьяченко Ольга Викторовна</b><small>Вахта с 12.08.2025</small></span>
+                            </span>
+                          </td>
+                          <td><span class="num num--missing">—</span> <span class="tag tag--none">нет номера</span></td>
+                          <td class="col-stay"><span class="stay"><b>Индилайн</b><small>комната 41</small></span></td>
+                          <td class="col-phone phone">+7 927 655-31-08</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div class="footer">
+                  <span>Сведения из таблиц общежитий · 9 декабря 2026</span>
+                  <div class="pagination">
+                    <span>1–6 из 1 248</span>
+                    <button class="btn btn--ghost btn--compact" type="button" disabled>Назад</button>
+                    <button class="btn btn--ghost btn--compact" type="button">Далее</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="shot-note">
+          Номер вынесен в отдельную колонку, чтобы дубль и пропуск были видны без открытия карточки:
+          моноширинный шрифт, ведущие нули сохраняются, у старой карточки — «—» и пометка. Обе новые
+          точки входа стоят в шапке раздела, рядом с настройками; выбор ключевого поля отсутствует.
+        </p>
+      </section>
+
+      <!-- ============ 02. Диалог создания ============ -->
+      <section class="shot">
+        <p class="shot-cap"><span>02</span> Новый сотрудник: обычная форма, занятый номер, пустое поле и успех</p>
+        <div class="stage">
+          <div class="cell">
+            <p class="cell-cap"><b>Обычное состояние</b> — три поля, номер обязателен</p>
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Новый сотрудник</h2>
+                <button class="panel-close" type="button" aria-label="Закрыть окно">✕</button>
+              </div>
+              <p class="lead">
+                Карточка появится в разделе «Персонал». Табельный номер — ключ: по нему проверяем,
+                нет ли уже такого человека в организации.
+              </p>
+              <div class="form">
+                <label class="field">
+                  <span class="field-label">ФИО <em>необязательно</em></span>
+                  <input class="field-input" type="text" placeholder="Иванов Иван Петрович" />
+                </label>
+                <label class="field">
+                  <span class="field-label">Табельный номер <em>обязательно</em></span>
+                  <input class="field-input mono" type="text" value="00419" inputmode="numeric" />
+                  <span class="field-hint">
+                    Уникален в пределах организации. Ведущие нули значимы:
+                    <code>007</code> и <code>7</code> — разные номера.
+                  </span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Телефон <em>необязательно</em></span>
+                  <input class="field-input" type="tel" placeholder="+7 912 345-67-89" />
+                  <span class="field-hint">Можно в любом формате: +7, 8, скобки. На ключ не влияет.</span>
+                </label>
+              </div>
+              <div class="panel-actions">
+                <button class="btn btn--ghost" type="button">Отмена</button>
+                <button class="btn btn--primary" type="button">Создать карточку</button>
+              </div>
+            </article>
+          </div>
+
+          <div class="cell">
+            <p class="cell-cap"><b>409 — номер уже занят</b> — карточка не создаётся, сохранение заблокировано</p>
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Новый сотрудник</h2>
+                <button class="panel-close" type="button" aria-label="Закрыть окно">✕</button>
+              </div>
+              <div class="form">
+                <label class="field">
+                  <span class="field-label">ФИО <em>необязательно</em></span>
+                  <input class="field-input" type="text" placeholder="Иванов Иван Петрович" />
+                </label>
+                <label class="field">
+                  <span class="field-label">Табельный номер <em>обязательно</em></span>
+                  <input
+                    class="field-input mono"
+                    type="text"
+                    value="00417"
+                    aria-invalid="true"
+                    inputmode="numeric"
+                  />
+                </label>
+              </div>
+              <div class="alert alert--error" role="alert">
+                <b>Табельный номер 00417 уже занят</b>
+                <p>Карточка не создана. Откройте существующую или введите другой номер.</p>
+              </div>
+              <div class="found">
+                <div class="found-head">
+                  <span class="tag tag--ok">Проживает</span>
+                  <strong>Иванов Иван Петрович</strong>
+                </div>
+                <dl class="facts">
+                  <div>
+                    <dt>Табельный номер</dt>
+                    <dd class="mono">00417</dd>
+                  </div>
+                  <div>
+                    <dt>Телефон</dt>
+                    <dd>+7 912 345-67-89</dd>
+                  </div>
+                  <div class="wide">
+                    <dt>Общежития</dt>
+                    <dd>
+                      Северное — с 14.10.2026<br />
+                      Заречное — 01.03.2026 – 30.06.2026
+                    </dd>
+                  </div>
+                </dl>
+                <button class="btn btn--primary btn--compact" type="button">Открыть карточку</button>
+              </div>
+              <div class="panel-actions">
+                <button class="btn btn--ghost" type="button">Отмена</button>
+                <button class="btn btn--primary" type="button" disabled>Создать карточку</button>
+              </div>
+            </article>
+          </div>
+
+          <div class="cell">
+            <p class="cell-cap"><b>Номер не заполнен</b> — кнопка недоступна, ошибка у поля</p>
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Новый сотрудник</h2>
+                <button class="panel-close" type="button" aria-label="Закрыть окно">✕</button>
+              </div>
+              <div class="form">
+                <label class="field">
+                  <span class="field-label">ФИО <em>необязательно</em></span>
+                  <input class="field-input" type="text" value="Кравцов Пётр Сергеевич" />
+                </label>
+                <label class="field">
+                  <span class="field-label">Табельный номер <em>обязательно</em></span>
+                  <input class="field-input mono" type="text" placeholder="Например, 00420" aria-invalid="true" />
+                  <span class="field-hint field-hint--error">
+                    Укажите табельный номер — без него карточку не создать.
+                  </span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Телефон <em>необязательно</em></span>
+                  <input class="field-input" type="tel" value="+7 903 118-22-40" />
+                </label>
+              </div>
+              <div class="panel-actions">
+                <button class="btn btn--ghost" type="button">Отмена</button>
+                <button class="btn btn--primary" type="button" disabled>Создать карточку</button>
+              </div>
+            </article>
+          </div>
+
+          <div class="cell">
+            <p class="cell-cap"><b>Карточка создана</b> — 201, видно, кого именно завели</p>
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Сотрудник добавлен</h2>
+                <button class="panel-close" type="button" aria-label="Закрыть окно">✕</button>
+              </div>
+              <div class="alert alert--ok" role="status">
+                <b>Карточка создана</b>
+                <p>Кравцов Пётр Сергеевич · табельный номер 00420</p>
+              </div>
+              <p class="field-hint">
+                Номер не редактируется в карточке: он остаётся ключом. Если номер ввели с ошибкой,
+                карточку нужно завести заново.
+              </p>
+              <div class="panel-actions">
+                <button class="btn btn--ghost" type="button">Добавить ещё</button>
+                <button class="btn btn--primary" type="button">Открыть карточку</button>
+              </div>
+            </article>
+          </div>
+        </div>
+        <p class="shot-note">
+          Проверка номера идёт под существующим `identity_lock`: совпадение — 409 с данными найденной
+          карточки (ФИО, номер, телефон, общежития). «Открыть карточку» — единственное активное
+          действие, кроме «Отмены». Кнопка создания при пустом номере неактивна, ошибка стоит у поля.
+        </p>
+      </section>
+
+      <!-- ============ 03. Импорт: выбор файла и загрузка ============ -->
+      <section class="shot">
+        <p class="shot-cap"><span>03</span> Импорт сотрудников: шаблон, файл и ход проверки</p>
+        <div class="stage">
+          <div class="cell">
+            <p class="cell-cap"><b>Выбор файла</b> — шаблон, лимиты, частичный импорт</p>
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Импорт сотрудников</h2>
+                <button class="panel-close" type="button" aria-label="Закрыть окно">✕</button>
+              </div>
+              <p class="lead">
+                Скачайте шаблон, заполните и загрузите. Создаются только новые карточки: строки с уже
+                известным номером попадут в отчёт, существующие данные не изменятся.
+              </p>
+              <div class="template-row">
+                <div>
+                  <b>Шаблон XLSX</b>
+                  <p class="field-hint">Колонки: ФИО, табельный номер, телефон. Номер обязателен.</p>
+                </div>
+                <button class="btn btn--ghost btn--compact" type="button">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 3v12M7 10l5 5 5-5M4 21h16" />
+                  </svg>
+                  Скачать шаблон
+                </button>
+              </div>
+              <div class="dropzone">
+                <span class="file-icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+                    <path d="M14 3v5h5M9 13h6M9 17h4" />
+                  </svg>
+                </span>
+                <div>
+                  <b>personal_december.xlsx</b>
+                  <small>2,4 МБ · 1 248 строк · готов к проверке</small>
+                </div>
+                <button class="btn btn--ghost btn--compact" type="button">Другой файл</button>
+              </div>
+              <p class="field-hint">
+                Файл до 20 МБ и 10 000 строк. Импорт частичный: валидные строки создаются, проблемные
+                остаются в отчёте и не мешают остальным.
+              </p>
+              <div class="panel-actions">
+                <button class="btn btn--ghost" type="button">Отмена</button>
+                <button class="btn btn--primary" type="button">Загрузить и проверить</button>
+              </div>
+            </article>
+          </div>
+
+          <div class="cell">
+            <p class="cell-cap"><b>Загрузка и проверка</b> — окно можно закрыть, импорт не прервётся</p>
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Импорт сотрудников</h2>
+                <button class="panel-close" type="button" aria-label="Закрыть окно">✕</button>
+              </div>
+              <p class="lead">Файл загружен, проверяем строки и ищем совпадения номеров.</p>
+              <div class="progress-wrap">
+                <p class="progress-label" role="status">Обработано строк: 847 из 1 248 · 68%</p>
+                <div
+                  class="progress"
+                  role="progressbar"
+                  aria-label="Выполнение импорта"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="68"
+                >
+                  <span></span>
+                </div>
+              </div>
+              <p class="field-hint">
+                Окно можно закрыть: импорт продолжится в фоне, отчёт появится в разделе «Персонал» и
+                в уведомлениях.
+              </p>
+              <div class="panel-actions">
+                <button class="btn btn--ghost btn--danger-text" type="button">Отменить импорт</button>
+              </div>
+            </article>
+          </div>
+        </div>
+        <p class="shot-note">
+          Механика и разметка повторяют импорт общежитий: сначала шаблон, затем файл, затем отчёт.
+          Отличие в текстах и лимитах: 20 МБ и 10 000 строк, частичный импорт, а не «всё или ничего».
+        </p>
+      </section>
+
+      <!-- ============ 04. Отчёт импорта ============ -->
+      <section class="shot">
+        <p class="shot-cap"><span>04</span> Отчёт импорта: что создано, что пропущено и почему</p>
+        <div class="stage stage--one">
+          <div class="cell cell--wide">
+            <p class="cell-cap"><b>Готовый отчёт</b> — счётчики, причины пропуска, ссылка на карточку</p>
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Импорт сотрудников</h2>
+                <button class="panel-close" type="button" aria-label="Закрыть окно">✕</button>
+              </div>
+              <p class="file-meta">
+                personal_december.xlsx · 2,4 МБ · 1 248 строк · завершён 9 декабря, 14:32
+              </p>
+              <div class="counters">
+                <div><b>1 248</b><span>Всего строк</span></div>
+                <div class="ok"><b>1 190</b><span>Создано</span></div>
+                <div><b>41</b><span>Дубль в базе</span></div>
+                <div><b>9</b><span>Дубль в файле</span></div>
+                <div class="err"><b>5</b><span>Ошибки</span></div>
+                <div class="warn"><b>3</b><span>Конфликты</span></div>
+              </div>
+              <div class="report">
+                <div class="report-head">
+                  <h3>Пропущенные строки</h3>
+                  <span>58 из 1 248 — без изменений в карточках</span>
+                </div>
+                <div class="report-scroll">
+                  <table class="report-table" aria-label="Пропущенные строки импорта">
+                    <thead>
+                      <tr>
+                        <th>Строка</th>
+                        <th>ФИО</th>
+                        <th>Табельный номер</th>
+                        <th>Телефон</th>
+                        <th>Причина</th>
+                        <th>Карточка</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td class="row-num">14</td>
+                        <td>Смирнова Елена Олеговна</td>
+                        <td><span class="num">00417</span></td>
+                        <td class="col-phone phone">+7 912 345-67-89</td>
+                        <td><span class="tag tag--dup">Дубль в базе</span></td>
+                        <td>
+                          <a class="card-link" href="#">
+                            Иванов И. П.
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="2.4"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="m9 6 6 6-6 6" />
+                            </svg>
+                          </a>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td class="row-num">27</td>
+                        <td>Гайнутдинов Ринат Маратович</td>
+                        <td><span class="num">007</span></td>
+                        <td class="col-phone phone">+7 917 003-55-17</td>
+                        <td><span class="tag tag--file">Дубль в файле · строка 12</span></td>
+                        <td>
+                          <a class="card-link" href="#">
+                            Открыть
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="2.4"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="m9 6 6 6-6 6" />
+                            </svg>
+                          </a>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td class="row-num">41</td>
+                        <td class="name-empty">ФИО не заполнено</td>
+                        <td><span class="num num--missing">—</span></td>
+                        <td class="col-phone phone">+7 909 112-45-77</td>
+                        <td><span class="tag tag--error">Не заполнен номер</span></td>
+                        <td class="name-empty">—</td>
+                      </tr>
+                      <tr>
+                        <td class="row-num">63</td>
+                        <td>Морозов Пётр Ильич</td>
+                        <td><span class="num">0231</span></td>
+                        <td class="col-phone phone">8 (912) 004-18-22</td>
+                        <td><span class="tag tag--conflict">Номер у двух карточек</span></td>
+                        <td>
+                          <a class="card-link" href="#">
+                            Выбрать карточку
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="2.4"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="m9 6 6 6-6 6" />
+                            </svg>
+                          </a>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td class="row-num">88</td>
+                        <td>Юсупова Алина Ринатовна</td>
+                        <td><span class="num">01002</span></td>
+                        <td class="col-phone phone">+7 950 771-02-33</td>
+                        <td><span class="tag tag--dup">Дубль в базе</span></td>
+                        <td>
+                          <a class="card-link" href="#">
+                            Сидоров С. А.
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="2.4"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="m9 6 6 6-6 6" />
+                            </svg>
+                          </a>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td class="row-num">102</td>
+                        <td>Ткаченко Илья Викторович</td>
+                        <td><span class="num">4,17E+11</span></td>
+                        <td class="col-phone phone">+7 961 220-19-44</td>
+                        <td><span class="tag tag--error">Номер в научной нотации</span></td>
+                        <td class="name-empty">—</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="panel-actions panel-actions--split">
+                <span class="field-hint">Созданные карточки уже в списке сотрудников.</span>
+                <div class="actions-right">
+                  <button class="btn btn--ghost" type="button">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 3v12M7 10l5 5 5-5M4 21h16" />
+                    </svg>
+                    Скачать пропущенные (XLSX)
+                  </button>
+                  <button class="btn btn--primary" type="button">Готово</button>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+        <p class="shot-note">
+          Счётчики сходятся: 1 190 создано + 41 дубль в базе + 9 дублей в файле + 5 ошибок + 3
+          конфликта = 1 248 строк. Телефонные форматы вроде «8 (912)…» не считаются ошибкой — они
+          нормализуются для показа и на ключ не влияют. Число в научной нотации Excel показывает,
+          зачем сохранять номер строкой.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>
