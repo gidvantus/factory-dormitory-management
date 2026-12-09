@@ -80,13 +80,6 @@ class SetCuratorRequest(BaseModel):
 
     curator_id: int | None
 
-    @field_validator("curator_id")
-    @classmethod
-    def positive_id(cls, value: int | None) -> int | None:
-        if value is not None and value < 1:
-            raise ValueError("Некорректный идентификатор коменданта")
-        return value
-
 
 class DormitoryResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)

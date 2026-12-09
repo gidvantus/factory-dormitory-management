@@ -109,14 +109,14 @@ export function DormitoryActions({
     setSaving(true);
     setError('');
     try {
-      let updated = dormitory;
       if (Object.keys(nameChanges).length > 0) {
-        updated = await api.updateDormitory(String(dormitory.id), nameChanges);
+        // Применяем названия сразу: если следующий `PUT` упадёт, карточка уже
+        // покажет сохранённое название, а не разойдётся с базой.
+        onUpdated(await api.updateDormitory(String(dormitory.id), nameChanges));
       }
       if (curatorChanged) {
-        updated = await api.putDormitoryCurator(String(dormitory.id), curatorId);
+        onUpdated(await api.putDormitoryCurator(String(dormitory.id), curatorId));
       }
-      onUpdated(updated);
       setDialog(null);
     } catch (caught) {
       setError(

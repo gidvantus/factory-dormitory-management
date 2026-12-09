@@ -192,9 +192,6 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.page .curatorLine strong {
-  color: var(--color-text);
-}
 .page .status {
   margin-top: 24px;
   color: var(--color-text-muted);
