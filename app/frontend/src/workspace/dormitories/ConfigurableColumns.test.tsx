@@ -92,7 +92,7 @@ it('показывает целое число, сортирует и сохра
   expect(input.closest('td')).toHaveAttribute('data-sort-value', '3.25');
 });
 
-it('создаёт список, сохраняет выбор, переименовывает вариант и восстанавливает удалённый столбец с данными', async () => {
+it('создаёт список, сохраняет выбор, переименовывает вариант и показывает скрытый столбец с данными', async () => {
   let columns: TableColumn[] = [{ ...existing }];
   const row = { id: 8, custom_values: {} as Record<string, CellValue> };
   mockFetch((url, init) => {

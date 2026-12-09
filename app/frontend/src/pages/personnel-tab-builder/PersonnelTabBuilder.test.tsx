@@ -226,7 +226,7 @@ describe('Конструктор подвкладок персонала', () =>
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Настроить подвкладку' }));
     await user.click(screen.getByRole('tab', { name: /Скрытые столбцы/ }));
-    await user.click(screen.getByRole('button', { name: 'Восстановить столбец' }));
+    await user.click(screen.getByRole('button', { name: 'Показать столбец' }));
     await user.click(screen.getByRole('button', { name: 'Сохранить настройки' }));
     expect(
       within(screen.getByRole('table', { name: 'Учёт документов' })).getByText(

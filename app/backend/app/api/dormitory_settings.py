@@ -51,6 +51,7 @@ from app.table_data import (
     ensure_columns,
     ensure_columns_bulk,
     require_column_type_change,
+    require_system_named_unchanged,
     require_writable_table,
 )
 from app.transfer_columns import TransferColumns
@@ -297,6 +298,7 @@ def save_table(
             names.add(name)
         column = existing.get(item.id) if item.id else None
         if column:
+            require_system_named_unchanged(column, name=item.name, kind=item.kind)
             require_column_type_change(db, column, item.kind)
             if (
                 item.archived

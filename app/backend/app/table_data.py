@@ -222,14 +222,38 @@ def required_missing(table_key: str, columns: list[TableColumn]) -> set[str]:
     return missing - present
 
 
+def _system_name(value: str) -> str:
+    return " ".join(value.split()).casefold()
+
+
 def _system_named_missing(table_key: str, columns: list[TableColumn]) -> list[str]:
     """Системные столбцы без `builtin_key`, которых нет по имени (#349)."""
-    present = {" ".join(column.name.split()).casefold() for column in columns}
+    present = {_system_name(column.name) for column in columns}
     return [
-        name
-        for name, _kind in SYSTEM_NAMED.get(table_key, ())
-        if " ".join(name.split()).casefold() not in present
+        name for name, _kind in SYSTEM_NAMED.get(table_key, ()) if _system_name(name) not in present
     ]
+
+
+def system_named_column(column: TableColumn) -> bool:
+    """Столбец из `SYSTEM_NAMED`: имя — его единственный стабильный признак."""
+    return column.builtin_key is None and any(
+        _system_name(name) == _system_name(column.name)
+        for name, _kind in SYSTEM_NAMED.get(column.table_key, ())
+    )
+
+
+def require_system_named_unchanged(column: TableColumn, *, name: str, kind: str) -> None:
+    """Системный named-столбец нельзя переименовать или сменить ему тип (#349).
+
+    Имя для него — идентификатор: после переименования `ensure_columns` добавит
+    новый пустой столбец, а данные останутся под старым id.
+    """
+    if not system_named_column(column):
+        return
+    if name != column.name:
+        raise HTTPException(409, f"Системный столбец «{column.name}» нельзя переименовать")
+    if kind != column.kind:
+        raise HTTPException(409, f"Тип системного столбца «{column.name}» изменить нельзя")
 
 
 def _default_definition(table_key: str, builtin_key: str) -> tuple[str, str]:

@@ -123,6 +123,29 @@ def test_absent_system_columns_are_restored_with_kind_and_key(
             assert not phone["archived"]
 
 
+def test_system_named_phone_rejects_rename_and_kind_change(
+    client: TestClient, db_session: Session
+) -> None:
+    _dorm, bases = setup(client, db_session)
+    for table in ("inflow", "outflow"):
+        phone = next(item for item in columns(client, bases[table]) if item["name"] == "Телефон")
+        renamed = client.patch(
+            f"{bases[table]}/columns/{phone['id']}", json={"name": "Мобильный", "kind": "text"}
+        )
+        assert renamed.status_code == 409, renamed.text
+        assert "нельзя переименовать" in renamed.json()["detail"]
+
+        retyped = client.patch(
+            f"{bases[table]}/columns/{phone['id']}", json={"name": "Телефон", "kind": "number"}
+        )
+        assert retyped.status_code == 409, retyped.text
+        assert "изменить нельзя" in retyped.json()["detail"]
+
+        again = columns(client, bases[table])
+        assert [item["id"] for item in again if item["name"] == "Телефон"] == [phone["id"]]
+        assert next(item for item in again if item["id"] == phone["id"])["kind"] == "text"
+
+
 def test_export_skips_hidden_system_column(client: TestClient, db_session: Session) -> None:
     dormitory_id, bases = setup(client, db_session)
     phone = next(
@@ -137,3 +160,16 @@ def test_export_skips_hidden_system_column(client: TestClient, db_session: Sessi
     workbook.close()
     assert "ФИО" in headers and "Т/н" in headers
     assert "Номер телефона" not in headers
+
+    for table in ("inflow", "outflow"):
+        phone_column = next(
+            item for item in columns(client, bases[table]) if item["name"] == "Телефон"
+        )
+        assert client.delete(f"{bases[table]}/columns/{phone_column['id']}").status_code == 204
+        exported = client.get(f"/api/dormitories/{dormitory_id}/data-transfer/{table}/export")
+        assert exported.status_code == 200, exported.text
+        workbook = load_workbook(BytesIO(exported.content), data_only=False)
+        headers = list(next(workbook["Данные"].iter_rows(values_only=True)))
+        workbook.close()
+        assert "ФИО" in headers and "Т/н" in headers
+        assert "Телефон" not in headers
