@@ -30,6 +30,7 @@ from app.personnel import (
     identity_lock,
     record_changed,
 )
+from app.preview_conflicts import CancellationConflictCode, PreviewConflict
 from app.resident_history import cancel_history
 from app.schemas.inflow import SettlementCancellationImpact, SettlementCancellationPreview
 from app.schemas.payment import PaymentKind
@@ -57,9 +58,9 @@ class CancellationPlan:
     preview: SettlementCancellationPreview
 
 
-def closed_conflict() -> HTTPException:
-    return HTTPException(
-        409,
+def closed_conflict(code: str) -> PreviewConflict:
+    return PreviewConflict(
+        code,
         "Проживание уже закрыто или удалено. Для отмены нужно отдельно проверить связанные записи.",
     )
 
@@ -75,7 +76,7 @@ def closed_settlement(
 ) -> ClosedSettlement:
     resident_id = source.processed_row_id
     if resident_id is None or source.employee_id is None:
-        raise closed_conflict()
+        raise closed_conflict(CancellationConflictCode.CLOSED_MISSING_LINK)
     employee_ids = group_ids(db, source.employee_id)
     if db.scalar(
         select(EmployeeEvent.id)
@@ -90,7 +91,7 @@ def closed_settlement(
         )
         .limit(1)
     ):
-        raise closed_conflict()
+        raise closed_conflict(CancellationConflictCode.CLOSED_TRANSFER)
 
     events = read_cache.residence_events(db, dormitory.id)
     resident_events = [
@@ -104,12 +105,12 @@ def closed_settlement(
         or departure.title != RESIDENT_OUTFLOW_TITLE
         or departure.employee_id not in employee_ids
     ):
-        raise closed_conflict()
+        raise closed_conflict(CancellationConflictCode.CLOSED_NOT_OUTFLOW)
     outflow_ids = [
         outflow_id for outflow_id, origin in outflow_links(events).items() if origin == resident_id
     ]
     if len(outflow_ids) != 1:
-        raise closed_conflict()
+        raise closed_conflict(CancellationConflictCode.CLOSED_OUTFLOW_AMBIGUOUS)
     outflow_id = outflow_ids[0]
     outflow = db.get(PersonnelOutflow, outflow_id, populate_existing=True)
     if outflow is not None and (
@@ -117,7 +118,7 @@ def closed_settlement(
         or outflow.employee_id not in employee_ids
         or outflow.evicted_at is not None
     ):
-        raise closed_conflict()
+        raise closed_conflict(CancellationConflictCode.CLOSED_OUTFLOW_MISMATCH)
 
     arrival = next(
         (
@@ -141,7 +142,7 @@ def closed_settlement(
         None,
     )
     if arrival is None:
-        raise closed_conflict()
+        raise closed_conflict(CancellationConflictCode.CLOSED_SOURCE_EVENT_MISSING)
 
     first_day = min(
         as_date(arrival.snapshot["settlement_date"]) or arrival.happened_on, arrival.happened_on
@@ -159,7 +160,10 @@ def closed_settlement(
         .limit(1)
     ):
         # После удаления проживающего FK плана обнуляется, точную связь не проверить.
-        raise HTTPException(409, "Возможна связь с планом заездов. Проверьте его перед отменой.")
+        raise PreviewConflict(
+            CancellationConflictCode.CLOSED_ARRIVAL_PLAN_LINK,
+            "Возможна связь с планом заездов. Проверьте его перед отменой.",
+        )
 
     history = list(
         db.scalars(
@@ -184,7 +188,7 @@ def closed_settlement(
             .limit(1)
         )
     ):
-        raise closed_conflict()
+        raise closed_conflict(CancellationConflictCode.CLOSED_OTHER_DORMITORY)
 
     balance: Counter[tuple[int, str, str]] = Counter()
     for item in occupancy:
@@ -217,8 +221,8 @@ def closed_settlement(
             )
         )
     ):
-        raise HTTPException(
-            409,
+        raise PreviewConflict(
+            CancellationConflictCode.CLOSED_OCCUPANCY_UNLINKED,
             "История размещения за этот период не связана с конкретным заселением. "
             "Её нужно проверить отдельно.",
         )
@@ -231,7 +235,10 @@ def prepare_cancellation(db: Session, dormitory: Dormitory, row_id: int) -> Canc
         if source is None or source.dormitory_id != dormitory.id:
             raise HTTPException(404, "Строка притока не найдена")
         if source.processed_as != "residents" or source.processed_row_id is None:
-            raise HTTPException(409, "По этой строке нет заселения для отмены")
+            raise PreviewConflict(
+                CancellationConflictCode.NOT_SETTLED,
+                "По этой строке нет заселения для отмены",
+            )
         resident = db.get(Resident, source.processed_row_id, populate_existing=True)
         if resident is None:
             return source, None, []
@@ -259,18 +266,35 @@ def prepare_cancellation(db: Session, dormitory: Dormitory, row_id: int) -> Canc
         )
     }
     if allowed.keys() != identifiers:
-        raise HTTPException(409, "Часть связанных записей недоступна в этой организации")
+        raise PreviewConflict(
+            CancellationConflictCode.RECORDS_UNAVAILABLE,
+            "Часть связанных записей недоступна в этой организации",
+        )
     for identifier in sorted(identifiers):
         locked_dormitory(db, identifier)
     identity_lock(db)
     source, resident, payments = linked_rows()
-    require_section_writable(db, dormitory.id, "inflow")
+    try:
+        require_section_writable(db, dormitory.id, "inflow")
+    except HTTPException as error:
+        if error.status_code != 409:
+            raise
+        raise PreviewConflict(
+            CancellationConflictCode.TABLE_NOT_WRITABLE, str(error.detail)
+        ) from error
     impact: Counter[tuple[int, Literal["residents", "advance", "settlement", "outflow"]]] = (
         Counter()
     )
     closed = None
     if resident is None:
-        require_section_writable(db, dormitory.id, "residents")
+        try:
+            require_section_writable(db, dormitory.id, "residents")
+        except HTTPException as error:
+            if error.status_code != 409:
+                raise
+            raise PreviewConflict(
+                CancellationConflictCode.TABLE_NOT_WRITABLE, str(error.detail)
+            ) from error
         closed = closed_settlement(db, dormitory, source)
         if closed.outflow is not None:
             impact[dormitory.id, "outflow"] = 1
@@ -279,16 +303,21 @@ def prepare_cancellation(db: Session, dormitory: Dormitory, row_id: int) -> Canc
         if resident.dormitory_id not in allowed or any(
             item.dormitory_id not in allowed for item in payments
         ):
-            raise HTTPException(409, "Связанные записи изменились. Повторите проверку.")
+            raise PreviewConflict(
+                CancellationConflictCode.RECORDS_CHANGED,
+                "Связанные записи изменились. Повторите проверку.",
+            )
         if source.employee_id is None or resident.employee_id not in group_ids(
             db, source.employee_id
         ):
-            raise HTTPException(
-                409, "Связь с карточкой сотрудника изменилась. Проверьте заселение."
+            raise PreviewConflict(
+                CancellationConflictCode.EMPLOYEE_MISMATCH,
+                "Связь с карточкой сотрудника изменилась. Проверьте заселение.",
             )
         if db.scalar(select(ArrivalVisit.id).where(ArrivalVisit.resident_id == resident.id)):
-            raise HTTPException(
-                409, "Проживание связано с планом заездов. Проверьте его перед отменой."
+            raise PreviewConflict(
+                CancellationConflictCode.ARRIVAL_PLAN_LINK,
+                "Проживание связано с планом заездов. Проверьте его перед отменой.",
             )
         impact[resident.dormitory_id, "residents"] = 1
         today = hostel_occupancy.occupancy_today()
@@ -301,7 +330,14 @@ def prepare_cancellation(db: Session, dormitory: Dormitory, row_id: int) -> Canc
         assert item.kind in ("advance", "settlement")
         impact[item.dormitory_id, cast(PaymentKind, item.kind)] += 1
     for scope, table in impact:
-        require_section_writable(db, scope, table)
+        try:
+            require_section_writable(db, scope, table)
+        except HTTPException as error:
+            if error.status_code != 409:
+                raise
+            raise PreviewConflict(
+                CancellationConflictCode.TABLE_NOT_WRITABLE, str(error.detail)
+            ) from error
 
     def snapshot(
         row: PersonnelInflow

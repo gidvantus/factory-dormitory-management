@@ -1,3 +1,4 @@
+import logging
 from datetime import date
 
 import pytest
@@ -145,7 +146,7 @@ def test_cancellation_follows_linked_transfer_and_payments_but_skips_manual_entr
 
 
 def test_closed_settlement_requires_review_instead_of_guessing_its_links(
-    client: TestClient, db_session: Session
+    client: TestClient, db_session: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
     dorm, _ = setup(client, db_session)
     base = f"/api/dormitories/{dorm}"
@@ -157,9 +158,23 @@ def test_closed_settlement_requires_review_instead_of_guessing_its_links(
     inflow_id = entered.json()["id"]
     resident_id = settle(client, dorm, inflow_id)["row_id"]
     assert client.delete(f"{base}/residents/{resident_id}").status_code == 204
-    blocked = client.post(f"{base}/inflow/{inflow_id}/settlement/cancel/preview")
+    with caplog.at_level(logging.WARNING, logger="app.api.inflow"):
+        blocked = client.post(f"{base}/inflow/{inflow_id}/settlement/cancel/preview")
     assert blocked.status_code == 409
     assert "уже закрыто или удалено" in blocked.json()["detail"]
+    records = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING and record.name == "app.api.inflow"
+    ]
+    assert len(records) == 1, caplog.text
+    message = records[0].getMessage()
+    assert message.startswith("preview conflict endpoint=settlement_cancel_preview")
+    assert f"dormitory_id={dorm}" in message
+    assert "table=inflow" in message
+    assert f"row_id={inflow_id}" in message
+    assert "code=settlement.closed." in message
+    assert blocked.json()["detail"] in message
 
 
 @pytest.mark.parametrize("legacy", [False, True])

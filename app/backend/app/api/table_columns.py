@@ -1,5 +1,6 @@
 """Настройки столбцов, типизированные дополнительные ячейки и записи архива."""
 
+import logging
 from datetime import date, datetime
 from typing import Annotated, Any
 from uuid import uuid4
@@ -43,6 +44,8 @@ from app.table_data import (
     require_writable_table,
 )
 from app.table_pagination import Paging, TablePage, record_page
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/dormitories/{dormitory_id}/tables",
@@ -270,7 +273,21 @@ def preview_row_deletion(
     db: DbSession,
     dormitory: OwnDormitory,
 ) -> DeletionPreview:
-    row, plans = prepare_deletion(db, dormitory, table_key, row_id)
+    try:
+        row, plans = prepare_deletion(db, dormitory, table_key, row_id)
+    except HTTPException as error:
+        if error.status_code != 409:
+            raise
+        logger.warning(
+            "preview conflict endpoint=%s dormitory_id=%s table=%s row_id=%s code=%s detail=%s",
+            "deletion_preview",
+            dormitory.id,
+            table_key,
+            row_id,
+            getattr(error, "code", None) or "deletion.unclassified",
+            error.detail,
+        )
+        raise
     result = DeletionPreview(
         options=[plan.option for plan in plans], row_label=getattr(row, "full_name", None)
     )
