@@ -173,6 +173,8 @@ EXCLUDED_TABLES = frozenset(
         "personnel_builders",
         "table_import_jobs",
         "table_import_progress",
+        "personnel_import_jobs",
+        "personnel_import_progress",
     }
 )
 

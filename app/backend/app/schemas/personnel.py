@@ -63,6 +63,43 @@ class EmployeeUpdate(IdentityFields):
     identity_status: Literal["pending", "confirmed"] = "confirmed"
 
 
+class EmployeeCreate(StrictModel):
+    """Новая карточка напрямую из раздела «Персонал» (#339).
+
+    Табельный номер обязателен: он ключ в пределах организации. ФИО и телефон
+    необязательны.
+    """
+
+    full_name: str | None = Field(default=None, max_length=255)
+    personnel_number: str = Field(min_length=1, max_length=40)
+    phone: str | None = Field(default=None, max_length=30)
+
+    @field_validator("full_name", "phone")
+    @classmethod
+    def nonempty(cls, value: str | None) -> str | None:
+        return value or None
+
+    @field_validator("personnel_number")
+    @classmethod
+    def number_required(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Укажите табельный номер")
+        return value
+
+
+class PersonnelNumberInput(StrictModel):
+    """Исправление табельного номера владельцем организации (#339)."""
+
+    personnel_number: str = Field(min_length=1, max_length=40)
+
+    @field_validator("personnel_number")
+    @classmethod
+    def number_required(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Укажите табельный номер")
+        return value
+
+
 CardIdentityField = Literal["full_name", "personnel_number", "phone"]
 
 

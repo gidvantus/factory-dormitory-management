@@ -77,6 +77,7 @@ from app.api.audit import router as journal_router
 from app.config import get_settings
 from app.db import engine, get_db
 from app.file_access import can_read, content_type_for, normalize_key
+from app.personnel_import_queue import process_personnel_import_queue
 from app.schemas.user import ErrorResponse
 from app.section_permissions import require_section_access
 from app.security import OptionalUser
@@ -272,11 +273,13 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
         return
     stop = asyncio.Event()
     import_worker = asyncio.create_task(process_import_queue(stop))
+    personnel_worker = asyncio.create_task(process_personnel_import_queue(stop))
     try:
         yield
     finally:
         stop.set()
         await import_worker
+        await personnel_worker
 
 
 def create_app() -> FastAPI:
