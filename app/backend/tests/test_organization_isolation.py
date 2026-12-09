@@ -116,6 +116,50 @@ def test_foreign_dormitory_cannot_be_changed(client: TestClient, cabinets: Cabin
     )
 
 
+def test_personnel_rows_are_isolated_by_dormitory_and_organization(
+    client: TestClient, cabinets: Cabinets
+) -> None:
+    own_card = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Свой Сотрудник", "personnel_number": "ISO-1"},
+    )
+    assert own_card.status_code == 201, own_card.text
+    own_employee = own_card.json()["employee_id"]
+
+    foreign_dorm = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": cabinets.foreign,
+            "table_key": "residents",
+            "employee_id": own_employee,
+            "values": {},
+        },
+    )
+    assert foreign_dorm.status_code == 404, foreign_dorm.text
+
+    client.post("/api/auth/logout")
+    assert login(client, str(cabinets.second.email)).status_code == 200
+    foreign_card = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Чужой Сотрудник", "personnel_number": "ISO-2"},
+    )
+    assert foreign_card.status_code == 201, foreign_card.text
+    foreign_employee = foreign_card.json()["employee_id"]
+    client.post("/api/auth/logout")
+    assert login(client, str(cabinets.first.email)).status_code == 200
+
+    foreign_employee_row = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": cabinets.own,
+            "table_key": "residents",
+            "employee_id": foreign_employee,
+            "values": {},
+        },
+    )
+    assert foreign_employee_row.status_code == 404, foreign_employee_row.text
+
+
 def test_foreign_dormitory_in_body_is_not_found(client: TestClient, cabinets: Cabinets) -> None:
     """`dormitory_id` приходит телом — зависимость на путь такие ручки не закрывает."""
     foreign = cabinets.foreign

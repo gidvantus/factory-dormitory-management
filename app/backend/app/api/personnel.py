@@ -68,6 +68,7 @@ from app.personnel import (
     page_selection,
     record_changed,
     source_columns_response,
+    sync_card_identity,
     today,
     workspace,
     workspace_context,
@@ -437,6 +438,7 @@ def correct_personnel_number(
     if employee.personnel_number != payload.personnel_number:
         before = employee.personnel_number
         employee.personnel_number = payload.personnel_number
+        sync_card_identity(db, employee.id, {"personnel_number": payload.personnel_number})
         add_aliases(
             db,
             employee.id,
@@ -621,6 +623,48 @@ def download_personnel_import_skipped(
     """Проблемные строки импорта в XLSX — то же, что показывает отчёт."""
     job = owned_personnel_job(job_id, user, membership, db)
     return personnel_import_file(make_skipped_workbook(job.report or []), "Пропущенные-строки.xlsx")
+
+
+@router.get("/lookup")
+def lookup_employees(
+    _user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+    query: Annotated[str, Query(max_length=255)] = "",
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> dict[str, Any]:
+    """Узкий поиск карточек для пикера строки общежития (#350).
+
+    Доступен роли с разделом «Общежития» без «Персонал»: отдаёт только
+    идентификаторы и ФИО/номер/телефон, без полного реестра и фильтров.
+    """
+    if not query.strip():
+        return {"items": []}
+    ids = dormitory_scope(db, membership, active_only=True)
+    context = workspace_context(db, ids, membership.organization_id)
+    criteria = personnel_page.ListCriteria(filter="all", query=query.strip())
+    selected, _total = page_selection(
+        db,
+        context,
+        criteria,
+        day=today(),
+        number=1,
+        per_page=limit,
+        dormitories=dormitory_list(context),
+        source_columns=[],
+    )
+    cards = cards_by_ids(db, context, selected)
+    return {
+        "items": [
+            {
+                "id": card["id"],
+                "full_name": card.get("full_name"),
+                "personnel_number": card.get("personnel_number"),
+                "phone": card.get("phone"),
+            }
+            for card in cards
+        ]
+    }
 
 
 @router.get("/finished-shifts", response_model=TablePage[FinishedShift])
@@ -932,6 +976,17 @@ def create_row(
             if column is None:
                 raise HTTPException(422, "Выберите столбцы этой таблицы для новых значений")
             custom[str(column.id)] = normalize_value(column, value)
+        binding = db.scalar(
+            select(PersonnelBinding).where(
+                PersonnelBinding.dormitory_id == payload.dormitory_id,
+                PersonnelBinding.table_key == payload.table_key,
+            )
+        )
+        if binding:
+            for field, column_id in binding.fields.items():
+                column = available.get(str(column_id))
+                if column is not None and field in IDENTITY_FIELDS:
+                    custom[str(column_id)] = normalize_value(column, getattr(employee, field))
         row = (
             CustomTabEntry(
                 dormitory_id=payload.dormitory_id,
@@ -1138,6 +1193,7 @@ def update_employee(
     changes = payload.model_dump(exclude_unset=True, exclude={"personnel_number"})
     for field, value in changes.items():
         setattr(item, field, value)
+    sync_card_identity(db, item.id, changes)
     add_aliases(db, item.id, {field: getattr(item, field) for field in IDENTITY_FIELDS})
     event(
         db,

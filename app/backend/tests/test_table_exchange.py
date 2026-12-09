@@ -247,6 +247,49 @@ def test_export_flag_still_blocks_export(client: TestClient, db_session: Session
     assert client.get(path + "/export").status_code == 409
 
 
+def test_export_renders_scalar_types_and_select_labels(
+    client: TestClient, db_session: Session
+) -> None:
+    dorm, tab, path = setup(client, db_session)
+    columns_path = f"/api/dormitories/{dorm}/tables/{tab['table_key']}/columns"
+    number = client.post(columns_path, json={"name": "Сумма", "kind": "number"}).json()
+    flag = client.post(columns_path, json={"name": "Допуск", "kind": "checkbox"}).json()
+    pick = client.post(
+        columns_path,
+        json={
+            "name": "Отдел",
+            "kind": "select",
+            "options": [{"label": "Цех"}],
+        },
+    ).json()
+    columns = client.get(columns_path).json()
+    by_name = {column["name"]: column for column in columns}
+    option_id = pick["options"][0]["id"]
+    db_session.add(
+        CustomTabEntry(
+            dormitory_id=dorm,
+            tab_id=tab["id"],
+            custom_values={
+                str(by_name["ФИО"]["id"]): "Иванов",
+                str(by_name["Дата отпуска"]["id"]): "2026-11-03",
+                str(number["id"]): 42,
+                str(flag["id"]): True,
+                str(pick["id"]): option_id,
+            },
+        )
+    )
+    db_session.commit()
+    exported = client.get(path + "/export?from=2026-01-01&to=2026-01-31")
+    assert exported.status_code == 200, exported.text
+    rows = workbook_rows(exported.content)
+    header = rows[0]
+    row = rows[1]
+    assert row[header.index("Сумма")] == "42"
+    assert row[header.index("Допуск")] == "Да"
+    assert row[header.index("Отдел")] == "Цех"
+    assert row[header.index("Дата отпуска")] == "2026-11-03"
+
+
 def test_unfinished_imports_are_cancelled(client: TestClient, db_session: Session) -> None:
     dorm, tab, _path = setup(client, db_session)
     job = TableImportJob(

@@ -220,7 +220,7 @@ describe('Проживающие', () => {
           body: { residents: resident ? [resident] : [], hostels: [{ id: 9, name: 'Хостел 1' }] },
         };
       }
-      if (url.includes('/api/personnel/employees?')) {
+      if (url.includes('/api/personnel/lookup?')) {
         return {
           status: 200,
           body: { items: [employee], total: 1, page: 1, per_page: 20, pages: 1 },

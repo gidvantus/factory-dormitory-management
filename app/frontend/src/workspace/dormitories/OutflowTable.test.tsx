@@ -42,7 +42,7 @@ describe('Отток', () => {
     const fetchMock = mockFetch((url, init) => {
       if (url.includes('/api/dormitories/7/outflow?') && !init?.method)
         return { status: 200, body: row ? [row] : [] };
-      if (url.includes('/api/personnel/employees?'))
+      if (url.includes('/api/personnel/lookup?'))
         return {
           status: 200,
           body: { items: [employee], total: 1, page: 1, per_page: 20, pages: 1 },

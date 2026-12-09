@@ -594,6 +594,35 @@ def test_custom_binding_uses_column_id_and_does_not_merge(
     assert len(workspace(client)["employees"]) == 1
 
 
+def test_row_by_card_fills_bound_identity_columns(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    item = tab(client, dorm)
+    _base, table = create_table(client, dorm, item)
+    column = next(col for col in client.get(table + "/columns").json() if col["name"] == "ФИО")
+    binding = f"{API}/bindings/{dorm}/{item['table_key']}"
+    assert client.put(binding, json={"fields": {"full_name": column["id"]}}).status_code == 200
+    created = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Связанный Сотрудник", "personnel_number": "BIND-1"},
+    )
+    assert created.status_code == 201, created.text
+    response = client.post(
+        API + "/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": item["table_key"],
+            "employee_id": created.json()["employee_id"],
+            "values": {},
+        },
+    )
+    assert response.status_code == 201, response.text
+    db_session.expire_all()
+    row = db_session.get(CustomTabEntry, response.json()["row_id"])
+    assert row is not None
+    assert row.custom_values[str(column["id"])] == "Связанный Сотрудник"
+
+
 def test_relink_residence_keeps_source_and_history_with_new_card(
     client: TestClient, db_session: Session
 ) -> None:

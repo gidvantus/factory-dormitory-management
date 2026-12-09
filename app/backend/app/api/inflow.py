@@ -139,6 +139,7 @@ def create_inflow(
     db.add(row)
     db.commit()
     db.refresh(row)
+    # Legacy-маршрут для внутренних сценариев; карточку не создаёт (#350).
     notification_rules.notify_row_written(
         db, dormitory_id=dormitory_id, table_key="inflow", row_id=row.id, actor_id=_user.id
     )

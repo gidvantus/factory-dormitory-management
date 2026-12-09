@@ -431,6 +431,48 @@ def event(
     )
 
 
+def sync_card_identity(db: Session, employee_id: str, fields: dict[str, Any]) -> None:
+    """Переносит актуальные поля карточки во все её строки (#350).
+
+    Read-only ФИО/Т·н/телефон в строках не должны расходиться с карточкой после
+    правки в «Персонале». Обновляются стандартные поля и связанные столбцы
+    пользовательских таблиц/архива.
+    """
+    changes = {field: value for field, value in fields.items() if field in IDENTITY_FIELDS}
+    if not changes:
+        return
+    from app.table_data import normalize_value
+
+    ids = group_ids(db, employee_id)
+    standard_models: tuple[type[Any], ...] = (Resident, PersonnelInflow, PersonnelOutflow)
+    for model in standard_models:
+        rows: list[Any] = list(db.scalars(select(model).where(model.employee_id.in_(ids))))
+        for row in rows:
+            for field, value in changes.items():
+                if hasattr(row, field):
+                    setattr(row, field, value)
+    bindings = {
+        (item.dormitory_id, item.table_key): item
+        for item in db.scalars(
+            select(PersonnelBinding).where(PersonnelBinding.table_key != "residents")
+        )
+    }
+    linked_models: tuple[type[Any], ...] = (CustomTabEntry, ArchiveEntry)
+    for model in linked_models:
+        linked_rows: list[Any] = list(db.scalars(select(model).where(model.employee_id.in_(ids))))
+        for row in linked_rows:
+            key = f"custom_{row.tab_id}" if isinstance(row, CustomTabEntry) else "archive"
+            binding = bindings.get((row.dormitory_id, key))
+            if binding is None:
+                continue
+            custom: dict[str, Any] = dict(row.custom_values)
+            for field, column_id in binding.fields.items():
+                column = db.get(TableColumn, column_id)
+                if field in changes and column is not None and not column.archived:
+                    custom[str(column_id)] = normalize_value(column, changes[field])
+            row.custom_values = custom
+
+
 def record_changed(
     db: Session,
     row: Row,
