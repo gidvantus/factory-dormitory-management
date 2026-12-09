@@ -371,3 +371,32 @@ it.each([
   expect(await screen.findByTestId('curator-error')).toHaveTextContent(text);
   expect(screen.getByRole('dialog')).toBeInTheDocument();
 });
+
+it('применяет сохранённое название, даже когда PUT коменданта отвечает ошибкой', async () => {
+  const fetchMock = curatorSetup({
+    putStatus: 422,
+    putDetail: 'Выберите коменданта этой организации',
+  });
+  const user = userEvent.setup();
+  renderApp('/cabinet/dormitories');
+  const card = await screen.findByTestId('dormitory-card-7');
+  await user.click(within(card).getByRole('button', { name: 'Редактировать' }));
+  const dialog = screen.getByRole('dialog');
+  await within(dialog).findByRole('option', { name: 'Соколова Марина Александровна' });
+  await user.clear(within(dialog).getByLabelText('Название общежития'));
+  await user.type(within(dialog).getByLabelText('Название общежития'), 'Новое');
+  await user.selectOptions(within(dialog).getByTestId('curator-select'), '42');
+  await user.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+
+  expect(await screen.findByTestId('curator-error')).toHaveTextContent(
+    'Выберите коменданта этой организации',
+  );
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  expect(card).toHaveTextContent('Новое');
+  const patches = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH');
+  expect(patches).toHaveLength(1);
+  expect(JSON.parse(String(patches[0][1]!.body))).toEqual({ name: 'Новое' });
+  const puts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+  expect(puts).toHaveLength(1);
+  expect(JSON.parse(String(puts[0][1]!.body))).toEqual({ curator_id: 42 });
+});
