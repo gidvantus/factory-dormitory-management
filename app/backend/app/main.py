@@ -323,7 +323,9 @@ def create_app() -> FastAPI:
         дописывается здесь, уже после ответа, с настоящим `status`.
         """
         settings = get_settings()
-        if not settings.audit_enabled:
+        if not settings.audit_enabled or organization.is_presence_heartbeat(
+            request.url.path, request.method
+        ):
             try:
                 return await call_next(request)
             except ClientDisconnect:

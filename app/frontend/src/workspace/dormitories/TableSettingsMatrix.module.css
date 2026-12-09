@@ -6,6 +6,10 @@
   border-radius: var(--radius-sm);
 }
 
+.frame:has(.matrix[data-manual-widths='true']) {
+  overflow-x: auto;
+}
+
 .matrix {
   width: 100%;
   table-layout: fixed;

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -114,6 +114,7 @@ const INVITED: OrganizationMember = {
 };
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -138,6 +139,9 @@ function mountMembers(
     }
     if (url.endsWith('/api/organization/members')) {
       return extra?.(url, init) ?? membersResponse;
+    }
+    if (url.endsWith('/api/organization/members/presence')) {
+      return extra?.(url, init) ?? { status: 200, body: { online_member_ids: [] } };
     }
     return { status: 404, body: { detail: 'Не найдено' } };
   });
@@ -180,6 +184,59 @@ describe('экран сотрудников', () => {
 
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(screen.getByTestId('member-role')).toHaveTextContent('Менеджер');
+  });
+
+  it('обновляет индикаторы по отдельному запросу на видимой странице и сразу после возврата', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let visibility: DocumentVisibilityState = 'visible';
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    let online = OWNER.id;
+    const activeMember = { ...INVITED, is_active: true };
+    const fetchMock = mountMembers({ status: 200, body: [OWNER, activeMember] }, (url) =>
+      url.endsWith('/presence') ? { status: 200, body: { online_member_ids: [online] } } : null,
+    );
+    const requests = (path: string): number =>
+      fetchMock.mock.calls.filter(([url]) => String(url).endsWith(path)).length;
+    const page = renderApp('/cabinet/organization/members');
+
+    await screen.findByTestId('members-table');
+    const ownerName = within(within(rowFor(OWNER.email)).getByTestId('member-name'));
+    const memberName = within(within(rowFor(activeMember.email)).getByTestId('member-name'));
+    expect(await ownerName.findByRole('img', { name: 'Онлайн' })).toHaveAttribute(
+      'data-presence',
+      'online',
+    );
+    expect(memberName.getByRole('img', { name: 'Офлайн' })).toHaveAttribute(
+      'data-presence',
+      'offline',
+    );
+    expect(within(rowFor(activeMember.email)).getByTestId('member-status')).toHaveTextContent(
+      'Активирован',
+    );
+    expect(requests('/api/organization/members/presence')).toBe(1);
+
+    online = activeMember.id;
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(await memberName.findByRole('img', { name: 'Онлайн' })).toBeVisible();
+    expect(ownerName.getByRole('img', { name: 'Офлайн' })).toBeVisible();
+    expect(requests('/api/organization/members/presence')).toBe(2);
+
+    visibility = 'hidden';
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    online = OWNER.id;
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(requests('/api/organization/members/presence')).toBe(2);
+
+    visibility = 'visible';
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(await ownerName.findByRole('img', { name: 'Онлайн' })).toBeVisible();
+    expect(requests('/api/organization/members/presence')).toBe(3);
+    expect(requests('/api/organization/members')).toBe(1);
+
+    page.unmount();
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(requests('/api/organization/members/presence')).toBe(3);
   });
 
   it('отправляет приглашение с выбранной ролью и добавляет сотрудника в список', async () => {

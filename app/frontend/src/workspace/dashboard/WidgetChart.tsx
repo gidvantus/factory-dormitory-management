@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WidgetResult } from '../../api/dashboardBlocks';
+import { ResizableTable } from '../../components/ResizableTable';
 import { CHART, chartX } from './chart';
 import { formatCount, showsPercentOnDate } from './data';
 import { dateNumber, formatDate, isCalendarDate, rangeTicks } from './dates';
@@ -8,17 +9,19 @@ import styles from './WidgetChart.module.css';
 
 const compactNumber = new Intl.NumberFormat('ru-RU', {
   notation: 'compact',
-  maximumFractionDigits: 1,
+  maximumFractionDigits: 0,
 });
 
 export function WidgetChart({
   result,
   range,
   name,
+  widgetId,
 }: {
   result: WidgetResult;
   range: DateRange;
   name: string;
+  widgetId?: number;
 }): JSX.Element {
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(480);
@@ -210,7 +213,10 @@ export function WidgetChart({
       <details className={styles.dailyDetails}>
         <summary>Данные по дням</summary>
         <div className={styles.tableScroll}>
-          <table>
+          <ResizableTable
+            resizeKey={widgetId === undefined ? undefined : `dashboard/widget/${widgetId}/daily`}
+            columnKeys={['date', ...visible.map((line) => line.key)]}
+          >
             <caption className={styles.srOnly}>{name} по датам</caption>
             <thead>
               <tr>
@@ -237,7 +243,7 @@ export function WidgetChart({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ResizableTable>
         </div>
       </details>
     </>

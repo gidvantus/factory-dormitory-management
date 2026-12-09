@@ -15,7 +15,7 @@ describe('Размещение персонала', () => {
     const fetchMock = mockFetch((url, init) => {
       if (url.includes('/api/dormitories/7/hostels?') && !init?.method) {
         const snapshots = [
-          { paid: 10, free: 4, total: 9 },
+          { paid: 10, free: 4.25, total: 9.25 },
           { paid: 12, free: 6, total: 11 },
           { paid: undefined, free: -6, total: -1 },
         ];
@@ -63,6 +63,10 @@ describe('Размещение персонала', () => {
     expect(within(men).queryByRole('textbox')).not.toBeInTheDocument();
     expect(within(women).queryByRole('textbox')).not.toBeInTheDocument();
     expect(within(men).getByRole('status')).toHaveTextContent('4');
+    expect(within(men).getByRole('status').closest('td')).toHaveAttribute(
+      'data-sort-value',
+      '4.25',
+    );
     expect(within(women).getByRole('status')).toHaveTextContent('5');
     expect(within(total).getByRole('status')).toHaveTextContent('9');
     expect(within(men).getByRole('status')).toHaveAttribute(

@@ -233,6 +233,11 @@
   --notification-source-card-min-width: 200px;
   --notification-content-max: 1600px;
   --notification-chat-min-height: 320px;
+
+  /* Новогодние снежные шапки кабинета (#330): градиент шапки и её тень. */
+  --snow-cap-highlight: #ffffff;
+  --snow-cap-base: #d8ebf8;
+  --snow-shadow: rgb(52 103 158 / 24%);
 }
 
 /* ==========================================================================
@@ -2508,6 +2513,10 @@ table.working-table > :is(thead, tbody, tfoot) > tr > :is(th, td) {
   min-width: 0;
   max-width: none;
   white-space: nowrap;
+}
+table.working-table[data-has-manual-width] > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 table.working-table input:is([type='checkbox'], [type='radio']) {
   width: auto;

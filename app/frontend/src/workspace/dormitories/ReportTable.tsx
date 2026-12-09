@@ -1,6 +1,7 @@
 import { AutoGrowTextarea } from '../../components/AutoGrowTextarea';
 import { FormulaResultFormat } from '../../components/FormulaResultFormat';
 import { formatPercent } from '../../components/formatPercent';
+import { formatWholeNumber } from '../../components/formatWholeNumber';
 import { WorkingTable } from '../../components/WorkingTable';
 import { ungroupClipboardNumber } from '../../components/tablePaste';
 import type { TablePasteCell } from '../../components/tablePaste';
@@ -23,6 +24,7 @@ import { ReportLinkEditor } from './ReportLinkEditor';
 import { useSettingsNavigation } from './settingsContext';
 import { DormitoryTableFrame } from './DormitoryTableFrame';
 import { useDormitoryPages } from './useDormitoryPages';
+import { WholeNumberInput } from './WholeNumberInput';
 
 interface Props {
   dormitoryId: string;
@@ -166,28 +168,31 @@ function ReportCellInput({
   }
 
   return (
-    <div className={styles.cellEditor} data-save-state={state}>
-      <input
-        ref={input}
-        aria-label={`${row.name}, ${formatDate(date)}`}
-        data-testid={`report-cell-${row.id}-${date}`}
-        value={draft}
-        onChange={(event) => change(event.target.value)}
-        onBlur={() => void commit()}
-        disabled={disabled}
-        maxLength={200}
-        title={
-          state === 'error'
-            ? 'Не удалось сохранить — измените значение или выйдите из ячейки'
-            : undefined
-        }
-      />
-      {state === 'error' && (
-        <span className={styles.cellState} title="Ошибка сохранения">
-          !
-        </span>
-      )}
-    </div>
+    <td data-report-date={date} data-sort-value={draft}>
+      <div className={styles.cellEditor} data-save-state={state}>
+        <WholeNumberInput
+          inferDecimal
+          ref={input}
+          aria-label={`${row.name}, ${formatDate(date)}`}
+          data-testid={`report-cell-${row.id}-${date}`}
+          value={draft}
+          onChange={(event) => change(event.target.value)}
+          onBlur={() => void commit()}
+          disabled={disabled}
+          maxLength={200}
+          title={
+            state === 'error'
+              ? 'Не удалось сохранить — измените значение или выйдите из ячейки'
+              : undefined
+          }
+        />
+        {state === 'error' && (
+          <span className={styles.cellState} title="Ошибка сохранения">
+            !
+          </span>
+        )}
+      </div>
+    </td>
   );
 }
 
@@ -939,40 +944,39 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
                         </span>
                       </div>
                     </th>
-                    {days.map((day) => (
-                      <td key={day} data-report-date={day}>
-                        {row.formula || row.link ? (
+                    {days.map((day) => {
+                      const value = row.values[day];
+                      const error = row.errors[day];
+                      return row.formula || row.link ? (
+                        <td key={day} data-report-date={day} data-sort-value={error ? '' : value}>
                           <output
-                            className={row.errors[day] ? styles.formulaError : styles.formulaValue}
-                            title={
-                              row.errors[day] || row.formula || 'Количество подходящих записей'
-                            }
+                            className={error ? styles.formulaError : styles.formulaValue}
+                            title={error || row.formula || 'Количество подходящих записей'}
                           >
-                            {row.errors[day]
+                            {error || value == null
                               ? '—'
-                              : (row.display_percent || row.percent_dates?.includes(day)) &&
-                                  row.values[day] != null
-                                ? formatPercent(row.values[day])
-                                : (row.values[day] ?? '—')}
+                              : row.display_percent || row.percent_dates?.includes(day)
+                                ? formatPercent(value)
+                                : formatWholeNumber(value, false)}
                           </output>
-                        ) : (
-                          <ReportCellInput
-                            key={`${row.id}-${day}`}
-                            row={row}
-                            date={day}
-                            value={row.values[day] ?? ''}
-                            editors={editors}
-                            disabled={pasting || !!settings?.readOnly}
-                            onSave={async (value) => {
-                              await api.saveReportCell(dormitoryId, row.id, day, value);
-                              setSaveError('');
-                              refresh();
-                            }}
-                            onError={() => setSaveError('Не удалось сохранить ячейку.')}
-                          />
-                        )}
-                      </td>
-                    ))}
+                        </td>
+                      ) : (
+                        <ReportCellInput
+                          key={day}
+                          row={row}
+                          date={day}
+                          value={value ?? ''}
+                          editors={editors}
+                          disabled={pasting || !!settings?.readOnly}
+                          onSave={async (value) => {
+                            await api.saveReportCell(dormitoryId, row.id, day, value);
+                            setSaveError('');
+                            refresh();
+                          }}
+                          onError={() => setSaveError('Не удалось сохранить ячейку.')}
+                        />
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>

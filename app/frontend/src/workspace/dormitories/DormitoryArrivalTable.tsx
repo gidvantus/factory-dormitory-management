@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { CellValue, CustomTab } from '../../api/client';
 import { WorkingTable } from '../../components/WorkingTable';
+import { formatWholeNumber } from '../../components/formatWholeNumber';
 import type { DateRange } from '../dashboard/dates';
 import { formatDate } from '../dashboard/dates';
 import { ColumnsControls } from './ConfigurableColumns';
@@ -16,7 +17,7 @@ function display(value: CellValue | undefined, kind: string): string {
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
   if (kind === 'date' && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value))
     return formatDate(value);
-  return String(value);
+  return kind === 'number' ? formatWholeNumber(value, false) : String(value);
 }
 
 export function DormitoryArrivalTable({
@@ -28,7 +29,7 @@ export function DormitoryArrivalTable({
   tab: CustomTab;
   range: DateRange;
 }): JSX.Element {
-  const { columns, loading: columnsLoading, error: columnsError } = useColumns();
+  const { columns, loading: columnsLoading, error: columnsError, personnelFields } = useColumns();
   const visible = columns.filter((column) => !column.archived && column.kind !== 'action');
   const [rows, setRows] = useState<ArrivalRow[] | null>(null);
   const [error, setError] = useState('');
@@ -167,7 +168,10 @@ export function DormitoryArrivalTable({
                           : String(row.custom_values[String(column.id)])
                       }
                     >
-                      {display(row.custom_values[String(column.id)], column.kind)}
+                      {display(
+                        row.custom_values[String(column.id)],
+                        personnelFields?.personnel_number === column.id ? 'text' : column.kind,
+                      )}
                     </td>
                   ))}
                 </tr>

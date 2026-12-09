@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Modal, ModalCancelButton } from '../../../components/Modal';
+import { ResizableTable } from '../../../components/ResizableTable';
 import { dateLabel } from '../helpers';
 import type { Arrival, Field, Value } from './data';
 import { PEOPLE_PAGE_SIZE, isEmpty, namesOf, personCount, printable } from './data';
@@ -22,6 +23,7 @@ export function ArrivalDetailsDialog({
   busy,
   error,
   readOnly = false,
+  resizeKey,
 }: {
   arrival: Arrival;
   fields: Field[];
@@ -32,6 +34,7 @@ export function ArrivalDetailsDialog({
   busy?: boolean;
   error?: string;
   readOnly?: boolean;
+  resizeKey?: string;
 }): JSX.Element {
   const [page, setPage] = useState(0);
   const count = personCount(arrival.count);
@@ -128,7 +131,11 @@ export function ArrivalDetailsDialog({
               role="region"
               aria-label="Все заполненные личные поля"
             >
-              <table className={`${s.peopleReadTable} ${s.fullPeopleTable}`}>
+              <ResizableTable
+                className={`${s.peopleReadTable} ${s.fullPeopleTable}`}
+                resizeKey={resizeKey}
+                columnKeys={['names', ...personalFields.map((field) => field.id)]}
+              >
                 <thead>
                   <tr>
                     <th scope="col">ФИО</th>
@@ -155,7 +162,7 @@ export function ArrivalDetailsDialog({
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </ResizableTable>
             </div>
           )
         ) : (

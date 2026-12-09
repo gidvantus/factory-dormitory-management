@@ -1,11 +1,9 @@
 import {
   Children,
-  createContext,
   Fragment,
   cloneElement,
   isValidElement,
   useCallback,
-  useContext,
   useEffect,
   useRef,
   useState,
@@ -34,7 +32,7 @@ import type { SourceTable } from '../../api/personnel';
 import { EmployeeNameCell } from './EmployeeNameCell';
 import { personnelCellFields } from './personnelCellFields';
 import styles from './ConfigurableColumns.module.css';
-import { ColumnsContext, useColumns, useTableCellDraft } from './tableColumnsContext';
+import { ColumnsContext, useColumns } from './tableColumnsContext';
 import type { ColumnsDialog, TableColumnsContext } from './tableColumnsContext';
 import { columnKinds as kinds } from './columnKinds';
 import { useSettingsNavigation } from './settingsContext';
@@ -48,8 +46,7 @@ import { ColumnArchiveTabs } from '../../components/ColumnArchiveTabs';
 import { WorkingTable } from '../../components/WorkingTable';
 import type { PagedTableRows } from '../../components/WorkingTable';
 import { useWorkingColumns } from '../../components/workingTableContext';
-import { TableLayoutContext } from './tableLayoutContext';
-import { EmptyRowDeleteButton } from './EmptyRowDeleteButton';
+import { WholeNumberInput } from './WholeNumberInput';
 
 export function TableColumnsProvider({
   dormitoryId,
@@ -58,7 +55,6 @@ export function TableColumnsProvider({
   showActions = true,
   showDates = true,
   pageScoped = false,
-  deleteEmptyRowEnabled,
 }: {
   dormitoryId: string;
   table: TableKey;
@@ -66,15 +62,9 @@ export function TableColumnsProvider({
   showActions?: boolean;
   showDates?: boolean;
   pageScoped?: boolean;
-  deleteEmptyRowEnabled?: boolean;
 }): JSX.Element {
   const [columns, setColumns] = useState<TableColumn[]>([]);
   const settings = useSettingsNavigation();
-  const layout = useContext(TableLayoutContext);
-  const canDeleteEmptyRow =
-    (deleteEmptyRowEnabled ?? layout.deleteEmptyRowEnabled) &&
-    !settings?.readOnly &&
-    !layout.readOnly;
   const revision = settings?.revision;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -91,16 +81,6 @@ export function TableColumnsProvider({
   const pendingSaves = useRef(new Map<Promise<unknown>, string>());
   const failedSaves = useRef(new Set<string>());
   const [saveStatus, setSaveStatus] = useState({ pending: 0, failed: 0, touched: false });
-  const [dirtyCells, setDirtyCells] = useState<ReadonlySet<string>>(new Set());
-  const markCellDirty = useCallback((key: string, dirty: boolean) => {
-    setDirtyCells((current) => {
-      if (current.has(key) === dirty) return current;
-      const next = new Set(current);
-      if (dirty) next.add(key);
-      else next.delete(key);
-      return next;
-    });
-  }, []);
   function updateSaveStatus(): void {
     setSaveStatus({
       pending: pendingSaves.current.size,
@@ -130,7 +110,7 @@ export function TableColumnsProvider({
     return tracked;
   }
 
-  async function waitForRowSaves(rowId: number, exceptKey?: string): Promise<void> {
+  const waitForRowSaves = useCallback(async (rowId: number, exceptKey?: string): Promise<void> => {
     const prefix = `${rowId}:`;
     let pending: Promise<unknown>[];
     while (
@@ -143,7 +123,7 @@ export function TableColumnsProvider({
     if ([...failedSaves.current].some((key) => key.startsWith(prefix) && key !== exceptKey)) {
       throw new ApiError(422, 'Сначала исправьте ошибки сохранения в этой строке.');
     }
-  }
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -227,9 +207,6 @@ export function TableColumnsProvider({
   const context: TableColumnsContext = {
     dormitoryId,
     table,
-    deleteEmptyRowEnabled: canDeleteEmptyRow,
-    dirtyCells,
-    markCellDirty: canDeleteEmptyRow ? markCellDirty : undefined,
     columns: columns.filter(
       (column) => (showActions || !isRowAction(column)) && (showDates || column.kind !== 'date'),
     ),
@@ -709,72 +686,58 @@ function isRowAction(column: TableColumn): boolean {
   return column.kind === 'action' && !!column.builtin_key?.startsWith('action_');
 }
 
-const emptyRowColumn = {
-  id: 'empty-row-delete',
-  label: 'Удаление пустых строк',
-  compact: true,
-  sortable: false,
-};
-const EmptyRowDeletion = createContext<((id: number) => void) | null>(null);
-
 export function ConfiguredTable({
   className,
   children,
   trailingColumns = 0,
   trailing,
   pagedRows,
-  onEmptyRowDeleted,
 }: {
   className: string;
   children: ReactNode;
   trailingColumns?: number;
   trailing?: { id: string; label: string; sortable?: boolean }[];
   pagedRows?: PagedTableRows;
-  onEmptyRowDeleted?: (id: number) => void;
 }): JSX.Element {
-  const { columns, dormitoryId, table, deleteEmptyRowEnabled } = useColumns();
+  const { columns, dormitoryId, table } = useColumns();
   const settings = useSettingsNavigation();
   const visible = columns.filter(
     (column) => !column.archived && (!settings || !isRowAction(column)),
   );
   const actions = !!settings && columns.some((column) => !column.archived && isRowAction(column));
-  const deleteEmptyRow = deleteEmptyRowEnabled ? (onEmptyRowDeleted ?? null) : null;
   return (
-    <EmptyRowDeletion.Provider value={deleteEmptyRow}>
-      <WorkingTable
-        className={className}
-        configured
-        pasteCells
-        pagedRows={pagedRows}
-        readOnly={settings?.readOnly}
-        viewKey={
-          location.pathname.startsWith('/preview/')
-            ? undefined
-            : `dormitories/${dormitoryId}/table-views/${table}`
-        }
-        revisionKey={columns
-          .map((column) => `${column.id}:${column.position}:${column.archived}`)
-          .join('|')}
-        columns={[
-          ...(deleteEmptyRow ? [emptyRowColumn] : []),
-          ...visible.map((column) => ({
-            id: String(column.id),
-            label: column.name,
-            kind: column.kind,
-          })),
-          ...(actions ? [{ id: 'actions', label: 'Действия' }] : []),
-          ...(
-            trailing ??
-            Array.from({ length: trailingColumns }, (_, index) => ({
-              id: `day-${index}`,
-              label: `День ${index + 1}`,
-            }))
-          ).map((column) => ({ ...column, compact: true })),
-        ]}
-      >
-        {children}
-      </WorkingTable>
-    </EmptyRowDeletion.Provider>
+    <WorkingTable
+      className={className}
+      configured
+      pasteCells
+      pagedRows={pagedRows}
+      readOnly={settings?.readOnly}
+      viewKey={
+        location.pathname.startsWith('/preview/')
+          ? undefined
+          : `dormitories/${dormitoryId}/table-views/${table}`
+      }
+      revisionKey={columns
+        .map((column) => `${column.id}:${column.position}:${column.archived}`)
+        .join('|')}
+      columns={[
+        ...visible.map((column) => ({
+          id: String(column.id),
+          label: column.name,
+          kind: column.kind,
+        })),
+        ...(actions ? [{ id: 'actions', label: 'Действия' }] : []),
+        ...(
+          trailing ??
+          Array.from({ length: trailingColumns }, (_, index) => ({
+            id: `day-${index}`,
+            label: `День ${index + 1}`,
+          }))
+        ).map((column) => ({ ...column, compact: true })),
+      ]}
+    >
+      {children}
+    </WorkingTable>
   );
 }
 
@@ -809,19 +772,14 @@ export function ConfiguredHeaders({ extra = [] }: { extra?: ExtraCell[] } = {}):
   const context = useColumns();
   const columns = useWorkingColumns(context.columns);
   const settings = useSettingsNavigation();
-  const deleteEmptyRow = useContext(EmptyRowDeletion);
   const ids = columns
     .filter((column) => !column.archived && (!settings || !isRowAction(column)))
     .map((column) => String(column.id));
   if (settings && columns.some((column) => !column.archived && isRowAction(column)))
     ids.push('actions');
-  if (deleteEmptyRow) ids.unshift(emptyRowColumn.id);
   return (
     <OrderedTableCells ids={ids} extras={extra}>
       <>
-        {deleteEmptyRow && (
-          <th scope="col" className={styles.emptyRowAction} aria-label={emptyRowColumn.label} />
-        )}
         {columns
           .filter((column) => !column.archived && (!settings || !isRowAction(column)))
           .map((column) => (
@@ -859,8 +817,6 @@ export function ConfiguredCells({
   readOnly = false,
   onPersonnelLinked,
   actionResult,
-  emptyRowDraft,
-  emptyRowDisabled = false,
   extra = [],
 }: {
   fields: string[];
@@ -869,20 +825,19 @@ export function ConfiguredCells({
   readOnly?: boolean;
   onPersonnelLinked?: (id: string) => void;
   actionResult?: string | undefined;
-  emptyRowDraft?: object;
-  emptyRowDisabled?: boolean;
   extra?: ExtraCell[];
 }): JSX.Element {
   const context = useColumns();
   const columns = useWorkingColumns(context.columns);
   const settings = useSettingsNavigation();
-  const deleteEmptyRow = useContext(EmptyRowDeletion);
   const cells = Children.toArray(children);
+  const fill = context.fillRows?.[row.id] ?? row;
   const actionColumns = columns.filter((column) => !column.archived && isRowAction(column));
   const actionsReadOnly = readOnly || !!settings?.readOnly;
-  const menuItems =
-    settings && !actionResult
-      ? actionColumns.flatMap((column) =>
+  const menuItems = settings
+    ? actionColumns
+        .filter((column) => !actionResult || column.builtin_key === 'action_delete')
+        .flatMap((column) =>
           Children.toArray(
             actionParts(
               cells[fields.indexOf(column.builtin_key ?? '')],
@@ -892,41 +847,40 @@ export function ConfiguredCells({
             ),
           ).map((item, position) => <Fragment key={`${column.id}:${position}`}>{item}</Fragment>),
         )
-      : [];
-  const actions = menuItems.length ? (
+    : [];
+  const actions = menuItems.length > 0 && (
     <RowActionsMenu label={`Действия, строка ${row.id}`}>{menuItems}</RowActionsMenu>
-  ) : (
-    actionResult && <span className={styles.rowActionResult}>{actionResult}</span>
   );
+  const status = actionResult && <span className={styles.rowActionResult}>{actionResult}</span>;
   const ids = columns
     .filter((column) => !column.archived && (!settings || !isRowAction(column)))
     .map((column) => String(column.id));
   if (settings && actionColumns.length) ids.push('actions');
-  if (deleteEmptyRow) ids.unshift(emptyRowColumn.id);
   return (
     <OrderedTableCells ids={ids} extras={extra}>
       <>
-        {deleteEmptyRow && (
-          <td className={styles.emptyRowAction}>
-            {!actionsReadOnly && (
-              <EmptyRowDeleteButton
-                row={row}
-                draft={emptyRowDraft}
-                disabled={emptyRowDisabled}
-                onDeleted={deleteEmptyRow}
-              />
-            )}
-          </td>
-        )}
         {columns
           .filter((column) => !column.archived && (!settings || !isRowAction(column)))
           .map((column) =>
             actionResult && isRowAction(column) ? (
               <td key={column.id} className={styles.rowActions}>
-                {column.id === actionColumns[0]?.id && actions}
+                {column.id === actionColumns[0]?.id && status}
+                {column.builtin_key === 'action_delete' &&
+                  actionParts(
+                    cells[fields.indexOf('action_delete')],
+                    column,
+                    actionsReadOnly,
+                    true,
+                  )}
               </td>
             ) : column.fill ? (
-              <td key={column.id} className={styles.customCell}>
+              <td
+                key={column.id}
+                className={styles.customCell}
+                data-sort-value={
+                  column.kind === 'number' ? String(fill.fill_values?.[column.id] ?? '') : undefined
+                }
+              >
                 <CellFillCell
                   column={column}
                   row={row}
@@ -936,18 +890,18 @@ export function ConfiguredCells({
             ) : column.builtin_key ? (
               <Fragment key={column.id}>{cells[fields.indexOf(column.builtin_key)]}</Fragment>
             ) : (
-              <td key={column.id} className={styles.customCell}>
-                <CustomCell
-                  column={column}
-                  row={row}
-                  readOnly={readOnly || !!settings?.readOnly}
-                  onPersonnelLinked={onPersonnelLinked}
-                />
-              </td>
+              <CustomCell
+                key={column.id}
+                column={column}
+                row={row}
+                readOnly={readOnly || !!settings?.readOnly}
+                onPersonnelLinked={onPersonnelLinked}
+              />
             ),
           )}
         {settings && actionColumns.length > 0 && (
           <td className={styles.rowActions}>
+            {status}
             {actions}
             {actionColumns.map((column) => (
               <Fragment key={column.id}>
@@ -1019,7 +973,6 @@ function CustomCell({
   const initial = key in values ? values[key] : (row.custom_values?.[column.id] ?? null);
   const [draft, setDraft] = useState<CellValue>(initial);
   const [committed, setCommitted] = useState<CellValue>(initial);
-  useTableCellDraft(key, draft !== committed);
   useUnsavedChanges(draft !== committed);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -1049,7 +1002,10 @@ function CustomCell({
     }
   }
   const label = `${column.name}, строка ${row.id}`;
-  return (
+  const numeric = column.kind === 'number';
+  const CellInput =
+    numeric && personnelFields?.personnel_number !== column.id ? WholeNumberInput : 'input';
+  const contents = (
     <div className={styles.cell}>
       {column.kind === 'text' && personnelFields?.full_name === column.id ? (
         <EmployeeNameCell
@@ -1124,10 +1080,10 @@ function CustomCell({
           }}
         />
       ) : (
-        <input
+        <CellInput
           aria-label={label}
-          type={column.kind === 'date' ? 'date' : column.kind === 'number' ? 'number' : 'text'}
-          step={column.kind === 'number' ? 'any' : undefined}
+          type={column.kind === 'date' ? 'date' : numeric ? 'number' : 'text'}
+          step={numeric ? 'any' : undefined}
           value={String(draft ?? '')}
           maxLength={5000}
           disabled={saving || readOnly}
@@ -1155,5 +1111,10 @@ function CustomCell({
         </span>
       )}
     </div>
+  );
+  return (
+    <td className={styles.customCell} data-sort-value={numeric ? String(draft ?? '') : undefined}>
+      {contents}
+    </td>
   );
 }

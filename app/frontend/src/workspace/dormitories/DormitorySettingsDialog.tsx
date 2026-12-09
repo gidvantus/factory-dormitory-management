@@ -16,12 +16,7 @@ import type {
 } from '../../api/client';
 import { CustomTabOptionsEditor } from './CustomTabOptionsEditor';
 import { defaultTabOptions } from './customTabOptions';
-import {
-  deleteEmptyRowSetting,
-  standardAddRowTables,
-  standardClearListDefaults,
-  standardDeleteEmptyRowTables,
-} from './tabStructure';
+import { standardAddRowTables, standardClearListDefaults } from './tabStructure';
 import { Modal } from '../../components/Modal';
 import { columnKinds } from './columnKinds';
 import { RowDialog } from './ReportTable';
@@ -54,7 +49,6 @@ interface Node {
   exchange?: ExchangeOptions;
   clearList?: boolean;
   addRow?: boolean;
-  deleteEmptyRow?: boolean;
   periodFilter?: StandardPeriodFilterView;
   dateColumnName?: string | null;
 }
@@ -85,6 +79,7 @@ function standardSettingsGroups(
   node: Node,
   periodFilter: StandardPeriodFilterView | undefined,
   updateNode: (patch: Partial<Node>) => void,
+  deleteAction?: TableSettingsGroup['rows'][number],
 ): TableSettingsGroup[] {
   const groups: TableSettingsGroup[] = [];
   if (periodFilter?.source === 'column' && periodFilter.column_id !== null) {
@@ -111,13 +106,7 @@ function standardSettingsGroups(
       onChange: (addRow) => updateNode({ addRow }),
     });
   }
-  if (node.deleteEmptyRow !== undefined) {
-    actions.push({
-      ...deleteEmptyRowSetting,
-      checked: node.deleteEmptyRow,
-      onChange: (deleteEmptyRow) => updateNode({ deleteEmptyRow }),
-    });
-  }
+  if (deleteAction) actions.push(deleteAction);
   if (node.clearList !== undefined) {
     actions.push({
       label: 'Очистить список',
@@ -217,9 +206,6 @@ export function DormitorySettingsDialog({
         addRow: standardAddRowTables.has(item.key)
           ? (data.standard_add_row?.[item.key] ?? true)
           : undefined,
-        deleteEmptyRow: standardDeleteEmptyRowTables.has(item.key)
-          ? (data.standard_delete_empty_row?.[item.key] ?? false)
-          : undefined,
         periodFilter: data.standard_period_filters?.[item.key],
         reason: item.delete_block_reason,
       })),
@@ -238,7 +224,14 @@ export function DormitorySettingsDialog({
       Object.fromEntries(
         Object.entries(data.tables).map(([key, columns]) => [
           key,
-          columns.map((column) => ({ ...column, local: ++sequence.current })),
+          columns.map((column) => ({
+            ...column,
+            name:
+              column.builtin_key === 'action_delete' && column.name === 'Удалить'
+                ? 'Удалить строку'
+                : column.name,
+            local: ++sequence.current,
+          })),
         ]),
       ),
     );
@@ -308,6 +301,7 @@ export function DormitorySettingsDialog({
     };
   });
   const fillColumns = columns.map((column) => ({ ...column, id: column.id ?? -column.local }));
+  const rowDelete = columns.find((column) => column.builtin_key === 'action_delete');
   const fillSources: CellFillSource[] = [
     personnelFillSource,
     ...Object.entries(tables)
@@ -436,14 +430,6 @@ export function DormitorySettingsDialog({
             item.addRow !== undefined &&
             item.addRow !== (snapshot.standard_add_row?.[item.key] ?? true)
               ? [[item.key, item.addRow]]
-              : [],
-          ),
-        ),
-        standard_delete_empty_row: Object.fromEntries(
-          nodes.flatMap((item) =>
-            item.deleteEmptyRow !== undefined &&
-            item.deleteEmptyRow !== (snapshot.standard_delete_empty_row?.[item.key] ?? false)
-              ? [[item.key, item.deleteEmptyRow]]
               : [],
           ),
         ),
@@ -877,7 +863,20 @@ export function DormitorySettingsDialog({
                       <EditorSection title="Фильтр и действия">
                         <div className={styles.tableOptions}>
                           <TableSettingsMatrix
-                            groups={standardSettingsGroups(node, periodFilter, updateNode)}
+                            resizeKey="dormitories/settings/actions"
+                            groups={standardSettingsGroups(
+                              node,
+                              periodFilter,
+                              updateNode,
+                              rowDelete && {
+                                label: 'Удалить строку',
+                                description:
+                                  'Добавляет пункт в меню «Действия» с проверкой связанных записей.',
+                                checked: !rowDelete.archived,
+                                onChange: (enabled) =>
+                                  changeColumn(rowDelete.local, { archived: !enabled }),
+                              },
+                            )}
                             disabled={blocked || busy}
                           />
                         </div>

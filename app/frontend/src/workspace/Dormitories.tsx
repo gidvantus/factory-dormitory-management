@@ -59,6 +59,7 @@ export function Dormitories(): JSX.Element {
         <div
           className={listStyles.dormitoryCard}
           data-testid={`dormitory-card-${dormitory.id}`}
+          data-snow-cap="true"
           data-archived={dormitory.is_archived ? 'true' : 'false'}
         >
           <Link to={`/cabinet/dormitories/${dormitory.id}`} className={listStyles.cardLink}>

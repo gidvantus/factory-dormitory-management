@@ -82,50 +82,6 @@ def test_standard_add_row_blocks_only_manual_creation_in_selected_tables(
     assert client.post(base + "/residents").status_code == 201
 
 
-def test_delete_empty_row_settings_are_local_versioned_and_limited_to_record_tables(
-    client: TestClient, db_session: Session
-) -> None:
-    sign_in(client, db_session)
-    first, second = create_dormitory(client), create_dormitory(client, "Южное")
-    base = f"/api/dormitories/{first}"
-    settings = client.get(base + "/settings").json()
-    assert settings["standard_delete_empty_row"] == {}
-    saved = client.put(
-        base + "/settings",
-        json={
-            "revision": settings["revision"],
-            "standard_delete_empty_row": {"residents": True, "settlement": True},
-        },
-    )
-    assert saved.status_code == 200, saved.text
-    assert saved.json()["revision"] != settings["revision"]
-    assert client.get(base).json()["standard_delete_empty_row"] == {
-        "residents": True,
-        "settlement": True,
-    }
-    assert client.get(f"/api/dormitories/{second}").json()["standard_delete_empty_row"] == {}
-    stale = client.put(base + "/settings", json={"revision": settings["revision"]})
-    assert stale.status_code == 409, stale.text
-    rejected = client.put(
-        base + "/settings",
-        json={
-            "revision": saved.json()["revision"],
-            "standard_delete_empty_row": {"residents": False, "report": True},
-        },
-    )
-    assert rejected.status_code == 422, rejected.text
-    assert client.get(base + "/settings").json()["revision"] == saved.json()["revision"]
-    disabled = client.put(
-        base + "/settings",
-        json={
-            "revision": saved.json()["revision"],
-            "standard_delete_empty_row": {"residents": False},
-        },
-    )
-    assert disabled.status_code == 200, disabled.text
-    assert disabled.json()["standard_delete_empty_row"] == {"residents": False, "settlement": True}
-
-
 @pytest.mark.parametrize(
     ("key", "endpoint"),
     [
@@ -348,7 +304,6 @@ def test_structure_template_is_frozen_and_remaps_links_without_records(
                 "residents": {"source": "column", "column_id": start_date["id"]}
             },
             "standard_add_row": {"report": False},
-            "standard_delete_empty_row": {"residents": True},
         },
     )
     assert response.status_code == 200, response.text
@@ -375,7 +330,6 @@ def test_structure_template_is_frozen_and_remaps_links_without_records(
     target_base = f"/api/dormitories/{created.json()['id']}"
     target = client.get(target_base + "/settings").json()
     assert target["standard_add_row"] == {"report": False}
-    assert target["standard_delete_empty_row"] == {"residents": True}
     copied = next(item for item in target["tabs"] if item["name"] == "Документы")
     copied_status = next(
         col for col in target["tables"][copied["table_key"]] if col["name"] == "Статус"

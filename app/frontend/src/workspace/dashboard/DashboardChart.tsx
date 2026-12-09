@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
+import { ResizableTable } from '../../components/ResizableTable';
 import { WorkspaceIcon } from '../WorkspaceIcon';
 import { CHART, chartSegments, chartX, chartY, filteredDays } from './chart';
 import { formatCount, METRICS } from './data';
@@ -60,7 +61,12 @@ export function DashboardChart({
   const max = Math.max(step, Math.ceil(largest / step) * step);
 
   return (
-    <section className={styles.card} aria-labelledby="dynamics-title" aria-busy={loading}>
+    <section
+      className={styles.card}
+      aria-labelledby="dynamics-title"
+      aria-busy={loading}
+      data-snow-cap="inset"
+    >
       <div className={styles.cardHead}>
         <div>
           <h2 className={styles.cardTitle} id="dynamics-title">
@@ -252,7 +258,10 @@ export function DashboardChart({
         <details className={styles.dailyDetails}>
           <summary>Данные по дням</summary>
           <div className={styles.tableScroll}>
-            <table>
+            <ResizableTable
+              resizeKey="dashboard/dynamics/daily"
+              columnKeys={['date', ...series.map((metric) => metric.key)]}
+            >
               <caption className={styles.srOnly}>Числовые значения выбранных показателей</caption>
               <thead>
                 <tr>
@@ -276,7 +285,7 @@ export function DashboardChart({
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResizableTable>
           </div>
         </details>
       )}

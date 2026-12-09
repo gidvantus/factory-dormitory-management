@@ -400,6 +400,7 @@ export function ArrivalPlanningBoard({
                 return plan && plan.count > 0 ? (
                   <ArrivalCard
                     key={dorm.id}
+                    resizeKey={`personnel/arrival-card/${dorm.id}`}
                     arrival={viewOf(plan, dorm.name)}
                     settings={configuration}
                     onOpen={() => setDetailsId(plan.id)}
@@ -450,6 +451,7 @@ export function ArrivalPlanningBoard({
       )}
       {details && !draft && !settingsEditor && !employeeProfile && (
         <ArrivalDetailsDialog
+          resizeKey="personnel/arrivals/details"
           arrival={viewOf(details, dormName(details.dormitory_id))}
           fields={[...configuration.fields, ...configuration.archived_fields]}
           onClose={() => setDetailsId(null)}

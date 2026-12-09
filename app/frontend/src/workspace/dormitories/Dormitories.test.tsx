@@ -609,6 +609,10 @@ describe('общежития', () => {
     expect(save).toHaveBeenCalledWith({ cells: changes });
     await waitFor(() => expect(screen.getByTestId(`report-cell-3-${second}`)).toHaveValue(''));
     expect(screen.getByTestId(`report-cell-3-${from}`)).toHaveValue('30');
+    const decimal = screen.getByTestId(`report-cell-1-${second}`);
+    expect(decimal).toHaveValue('1235');
+    await user.click(decimal);
+    expect(decimal).toHaveValue('1234,5');
     expect(screen.getByText('Вставлено ячеек: 4. Пропущено: 2.')).toBeInTheDocument();
   });
 

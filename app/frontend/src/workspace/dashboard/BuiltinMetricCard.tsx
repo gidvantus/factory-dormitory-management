@@ -103,7 +103,7 @@ export function BuiltinMetricCard({
         : `${aggregate === 'average' ? 'Среднее' : 'Сумма'} · ${formatDate(from)} — ${end}`;
   }
   return (
-    <section className={styles.card} aria-labelledby={`breakdown-${metric}`}>
+    <section className={styles.card} aria-labelledby={`breakdown-${metric}`} data-snow-cap="inset">
       <div className={styles.cardHead}>
         <div>
           <h3 className={styles.cardTitle} id={`breakdown-${metric}`}>
