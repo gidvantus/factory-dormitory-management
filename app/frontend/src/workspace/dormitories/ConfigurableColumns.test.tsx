@@ -156,11 +156,10 @@ it('создаёт список, сохраняет выбор, переимен
   await user.click(screen.getByRole('button', { name: 'Сохранить столбец' }));
   expect(await screen.findByRole('option', { name: 'Самовольно ушёл' })).toHaveValue('option-0');
   await user.click(screen.getByRole('button', { name: 'Настроить столбцы' }));
-  await user.click(screen.getByRole('button', { name: 'Удалить столбец Причина' }));
-  await user.click(screen.getByRole('button', { name: 'Подтвердить удаление столбец Причина' }));
+  await user.click(screen.getByRole('button', { name: 'Скрыть столбец Причина' }));
   await waitFor(() => expect(screen.queryByLabelText('Причина, строка 8')).not.toBeInTheDocument());
-  await user.click(screen.getByRole('tab', { name: /Архивные столбцы/ }));
-  await user.click(await screen.findByRole('button', { name: 'Восстановить столбец Причина' }));
+  await user.click(screen.getByRole('tab', { name: /Скрытые столбцы/ }));
+  await user.click(await screen.findByRole('button', { name: 'Показать столбец Причина' }));
   await waitFor(() => expect(screen.getByLabelText('Причина, строка 8')).toHaveValue('option-0'));
   view.unmount();
   render(<Harness row={row} />);
@@ -186,8 +185,7 @@ it('показывает зависимость от отчета и остав�
     expect(screen.getByRole('button', { name: 'Настроить столбцы' })).toBeEnabled(),
   );
   await user.click(screen.getByRole('button', { name: 'Настроить столбцы' }));
-  await user.click(screen.getByRole('button', { name: 'Удалить столбец ФИО' }));
-  await user.click(screen.getByRole('button', { name: 'Подтвердить удаление столбец ФИО' }));
+  await user.click(screen.getByRole('button', { name: 'Скрыть столбец ФИО' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Сначала измените их связь');
   expect(
     within(screen.getByRole('table')).getByRole('columnheader', { name: 'ФИО' }),

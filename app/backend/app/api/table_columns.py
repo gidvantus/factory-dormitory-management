@@ -164,7 +164,7 @@ def update_column(
     require_writable_table(db, dormitory_id, table_key)
     column = get_column(db, dormitory_id, table_key, column_id)
     if column.archived:
-        raise HTTPException(409, "Сначала восстановите столбец")
+        raise HTTPException(409, "Сначала покажите столбец")
     check_name(columns, payload.name, column.id)
     require_column_type_change(db, column, payload.kind)
     update_column_options(payload, column)

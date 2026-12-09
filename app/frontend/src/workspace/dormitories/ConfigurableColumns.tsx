@@ -304,7 +304,6 @@ function ManageColumns(): JSX.Element {
   const { columns, dormitoryId, table, reload, edit } = useColumns();
   const [binding, setBinding] = useState<SourceTable | null>(null);
   const [pending, setPending] = useState(false);
-  const [confirm, setConfirm] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [archived, setArchived] = useState(false);
   async function change(column: TableColumn): Promise<void> {
@@ -313,7 +312,6 @@ function ManageColumns(): JSX.Element {
     try {
       if (column.archived) await api.restoreColumn(dormitoryId, table, column.id);
       else await api.deleteColumn(dormitoryId, table, column.id);
-      setConfirm(null);
       reload();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Не удалось изменить столбец.');
@@ -343,8 +341,8 @@ function ManageColumns(): JSX.Element {
       ) : (
         <>
           <p className={styles.help}>
-            При удалении столбец исчезнет из таблицы. Его значения сохранятся и будут доступны после
-            восстановления.
+            Скрытый столбец исчезнет из таблицы. Его значения сохранятся и вернутся, когда вы
+            покажете столбец снова.
           </p>
           {(table === 'archive' || table.startsWith('custom_')) && (
             <button
@@ -371,7 +369,7 @@ function ManageColumns(): JSX.Element {
                     <strong>{column.name}</strong>
                     <small>
                       {kinds[column.kind]}
-                      {column.archived ? ' · удалён' : ''}
+                      {column.archived ? ' · скрыт' : ''}
                     </small>
                   </span>
                   {!column.archived && (
@@ -386,21 +384,13 @@ function ManageColumns(): JSX.Element {
                     </button>
                   )}
                   <button
-                    className={`btn ${column.archived ? 'btn--ghost' : 'btn--danger'} btn--compact`}
+                    className="btn btn--ghost btn--compact"
                     type="button"
                     disabled={pending}
-                    aria-label={`${column.archived ? 'Восстановить' : confirm === column.id ? 'Подтвердить удаление' : 'Удалить'} столбец ${column.name}`}
-                    onClick={() =>
-                      column.archived || confirm === column.id
-                        ? void change(column)
-                        : setConfirm(column.id)
-                    }
+                    aria-label={`${column.archived ? 'Показать' : 'Скрыть'} столбец ${column.name}`}
+                    onClick={() => void change(column)}
                   >
-                    {column.archived
-                      ? 'Восстановить'
-                      : confirm === column.id
-                        ? 'Подтвердить удаление'
-                        : 'Удалить'}
+                    {column.archived ? 'Показать' : 'Скрыть'}
                   </button>
                 </li>
               ))}

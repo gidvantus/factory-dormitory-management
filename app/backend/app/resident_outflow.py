@@ -65,7 +65,7 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
         if source.archived:
             if raw is None or raw == "":
                 continue
-            reason = "Столбец удалён в исходной таблице"
+            reason = "Столбец скрыт в исходной таблице"
         matches = mapping.matches(source)
         if not reason:
             if not matches:
