@@ -299,6 +299,19 @@ def test_twelve_changes_in_one_commit_are_cut_to_ten_plus_omitted(
     assert len(rows_of(changes, "employees")) == audit.DIFF_LIMIT
 
 
+def test_derived_personnel_number_norm_is_not_in_journal(db_session: Session) -> None:
+    """Норма номера — производная: одна установка даёт одну запись, без нормы.
+
+    Иначе каждая вставка карточки занимала бы две позиции лимита снимка (#339).
+    """
+    db_session.add(Employee(personnel_number="Т-1"))
+    commit_as_request(db_session)
+
+    fields = [record["field"] for record in rows_of(changes_of(db_session), "employees")]
+    assert "personnel_number_norm" not in fields
+    assert fields.count("personnel_number") == 1
+
+
 def test_commit_without_changes_leaves_changes_null(
     client: TestClient, db_session: Session
 ) -> None:

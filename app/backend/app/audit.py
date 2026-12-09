@@ -178,6 +178,12 @@ EXCLUDED_TABLES = frozenset(
     }
 )
 
+# Производные колонки не являются пользовательским изменением и в журнале не
+# нужны: значение считается из другого поля. Иначе одна запись номера даёт два
+# изменения (`personnel_number` и `personnel_number_norm`) и засоряет лимит
+# снимка по всему продукту (#339).
+EXCLUDED_COLUMNS = frozenset({("employees", "personnel_number_norm")})
+
 # Состояние атрибута строки (`AttributeState`) описывается как `Any`: публичного
 # экспортируемого имени у него в 2.1 нет, а параметризовать его больше нечем.
 # В снимок попадают только колонки: обход идёт по `mapper.column_attrs`, а
@@ -750,6 +756,7 @@ def _state_attributes(state: Any) -> list[Any]:
         state.attrs[prop.key]
         for prop in state.mapper.column_attrs
         if prop.key not in state.unloaded
+        and (state.mapper.local_table.name, prop.key) not in EXCLUDED_COLUMNS
     ]
 
 
