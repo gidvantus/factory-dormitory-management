@@ -1,5 +1,6 @@
 """Записи о притоке персонала."""
 
+import logging
 from datetime import UTC, date, datetime
 from typing import Annotated
 
@@ -51,6 +52,8 @@ from app.standard_period_filters import filter_period
 from app.table_data import ensure_columns, lock_dormitory
 from app.table_pagination import Paging, TablePage, record_page
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(
     prefix="/dormitories/{dormitory_id}/inflow",
     tags=["inflow"],
@@ -72,7 +75,21 @@ def get_inflow(db: Session, dormitory_id: int, row_id: int) -> PersonnelInflow:
 def preview_settlement_cancellation(
     row_id: InflowId, _user: SubscribedUser, db: DbSession, dormitory: OwnDormitory
 ) -> SettlementCancellationPreview:
-    plan = prepare_cancellation(db, dormitory, row_id)
+    try:
+        plan = prepare_cancellation(db, dormitory, row_id)
+    except HTTPException as error:
+        if error.status_code != 409:
+            raise
+        logger.warning(
+            "preview conflict endpoint=%s dormitory_id=%s table=%s row_id=%s code=%s detail=%s",
+            "settlement_cancel_preview",
+            dormitory.id,
+            "inflow",
+            row_id,
+            getattr(error, "code", None) or "cancellation.unclassified",
+            error.detail,
+        )
+        raise
     db.commit()
     return plan.preview
 
