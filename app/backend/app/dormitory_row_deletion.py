@@ -42,6 +42,7 @@ from app.personnel import (
     source_key,
 )
 from app.personnel_builder_dependencies import builder_dependencies
+from app.preview_conflicts import DeletionConflictCode, PreviewConflict
 from app.resident_history import cancel_history
 from app.table_data import (
     Record,
@@ -129,11 +130,18 @@ def inflow_sources(
 
 
 def require_deletion_action(db: Session, dormitory: Dormitory, table: str) -> str:
-    require_writable_table(db, dormitory.id, table, data=True)
-    if table.startswith("custom_"):
-        tab = get_custom_tab(
-            db, dormitory.id, int(table.removeprefix("custom_")), require_table=True
+    try:
+        require_writable_table(db, dormitory.id, table, data=True)
+        tab = (
+            get_custom_tab(db, dormitory.id, int(table.removeprefix("custom_")), require_table=True)
+            if table.startswith("custom_")
+            else None
         )
+    except HTTPException as error:
+        if error.status_code != 409:
+            raise
+        raise PreviewConflict(DeletionConflictCode.TABLE_NOT_WRITABLE, str(error.detail)) from error
+    if tab is not None:
         if options_for(tab).row_actions:
             return tab.name
     elif any(
@@ -141,7 +149,10 @@ def require_deletion_action(db: Session, dormitory: Dormitory, table: str) -> st
         for column in ensure_columns(db, dormitory.id, table)
     ):
         return table
-    raise HTTPException(409, "Включите «Удалить строку» в настройках таблицы")
+    raise PreviewConflict(
+        DeletionConflictCode.DISABLED_COLUMN,
+        "Включите «Удалить строку» в настройках таблицы",
+    )
 
 
 def effect(
@@ -238,7 +249,9 @@ def stay_deletion(
     if resident is not None:
         resident_id = resident.id
     if resident_id is None:
-        raise HTTPException(409, "Не удалось однозначно определить проживание")
+        raise PreviewConflict(
+            DeletionConflictCode.STAY_AMBIGUOUS, "Не удалось однозначно определить проживание"
+        )
     if db.scalar(
         select(EmployeeEvent.id)
         .where(
@@ -248,10 +261,16 @@ def stay_deletion(
         )
         .limit(1)
     ):
-        raise HTTPException(
-            409, "Проживание связано с переводом. Проверьте записи в обоих общежитиях."
+        raise PreviewConflict(
+            DeletionConflictCode.TRANSFER_LINKED,
+            "Проживание связано с переводом. Проверьте записи в обоих общежитиях.",
         )
-    require_writable_table(db, dormitory.id, "residents", data=True)
+    try:
+        require_writable_table(db, dormitory.id, "residents", data=True)
+    except HTTPException as error:
+        if error.status_code != 409:
+            raise
+        raise PreviewConflict(DeletionConflictCode.TABLE_NOT_WRITABLE, str(error.detail)) from error
     history = list(
         db.scalars(
             select(ResidentHistory)
@@ -273,9 +292,15 @@ def stay_deletion(
         )
         .limit(1)
     ):
-        raise HTTPException(409, "История проживания связана с другим общежитием")
+        raise PreviewConflict(
+            DeletionConflictCode.HISTORY_OTHER_DORMITORY,
+            "История проживания связана с другим общежитием",
+        )
     if resident is None and not closed_occupancy_is_linked(occupancy):
-        raise HTTPException(409, "Не удалось однозначно связать историю размещения с проживанием")
+        raise PreviewConflict(
+            DeletionConflictCode.HISTORY_UNLINKED,
+            "Не удалось однозначно связать историю размещения с проживанием",
+        )
 
     payments = list(
         db.scalars(
@@ -286,7 +311,10 @@ def stay_deletion(
         )
     )
     if any(row.dormitory_id != dormitory.id for row in payments):
-        raise HTTPException(409, "С проживанием связаны выплаты в другом общежитии")
+        raise PreviewConflict(
+            DeletionConflictCode.PAYMENTS_OTHER_DORMITORY,
+            "С проживанием связаны выплаты в другом общежитии",
+        )
     arrival = db.execute(
         select(ArrivalVisit, ArrivalPlan)
         .options(lazyload(ArrivalVisit.resident))
@@ -298,7 +326,10 @@ def stay_deletion(
     if arrival is not None:
         arrival_visit, arrival_plan = arrival
         if arrival_plan.dormitory_id != dormitory.id:
-            raise HTTPException(409, "Проживание связано с планом заездов другого общежития")
+            raise PreviewConflict(
+                DeletionConflictCode.ARRIVAL_PLAN_OTHER_DORMITORY,
+                "Проживание связано с планом заездов другого общежития",
+            )
         visit = (arrival_visit, arrival_plan)
     if departure is not None and db.scalar(
         select(ArrivalVisit.id)
@@ -311,7 +342,10 @@ def stay_deletion(
         )
         .limit(1)
     ):
-        raise HTTPException(409, "Возможна связь с планом заездов. Проверьте его перед удалением.")
+        raise PreviewConflict(
+            DeletionConflictCode.ARRIVAL_PLAN_LINK,
+            "Возможна связь с планом заездов. Проверьте его перед удалением.",
+        )
 
     sources = inflow_sources(db, dormitory, "residents", resident_id)
     if sources:
@@ -320,7 +354,10 @@ def stay_deletion(
             employee_id = resident.employee_id
         allowed = group_ids(db, employee_id) if employee_id else []
         if any(source.employee_id not in allowed for source in sources):
-            raise HTTPException(409, "Связь с исходной строкой притока изменилась")
+            raise PreviewConflict(
+                DeletionConflictCode.INFLOW_SOURCE_CHANGED,
+                "Связь с исходной строкой притока изменилась",
+            )
     last_day = occupancy_today()
     if departure is not None:
         departure_day = outflow.departure_date if outflow else None
@@ -429,18 +466,27 @@ def plan_for_processed_inflow(
 ) -> list[DeletionPlan]:
     row_id = row.processed_row_id
     if row_id is None:
-        raise HTTPException(409, "Строка притока не связана с конкретной записью")
+        raise PreviewConflict(
+            DeletionConflictCode.INFLOW_UNLINKED,
+            "Строка притока не связана с конкретной записью",
+        )
     if row.processed_as == "outflow":
         target = db.get(PersonnelOutflow, row_id, with_for_update=True)
         if target is None:
             return [DeletionPlan(DeletionOption(mode="delete"), [row])]
         if target.dormitory_id != dormitory.id:
-            raise HTTPException(409, "Связанный отток находится в другом общежитии")
+            raise PreviewConflict(
+                DeletionConflictCode.OUTFLOW_OTHER_DORMITORY,
+                "Связанный отток находится в другом общежитии",
+            )
         return outflow_plans(db, dormitory, target, from_inflow=True)
     resident = db.get(Resident, row_id, with_for_update=True)
     if resident is not None:
         if resident.dormitory_id != dormitory.id:
-            raise HTTPException(409, "Проживание связано с переводом в другое общежитие")
+            raise PreviewConflict(
+                DeletionConflictCode.RESIDENT_OTHER_DORMITORY,
+                "Проживание связано с переводом в другое общежитие",
+            )
         return [stay_deletion(db, dormitory, "delete", resident, None)]
 
     links = outflow_links(read_cache.residence_events(db, dormitory.id))
