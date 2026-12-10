@@ -633,7 +633,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
         ))}
         {extension?.tabs}
       </div>
-      {!extension?.active && importRunning && !importOpen && (
+      {!extension?.active && view === 'list' && importRunning && !importOpen && (
         <div className={x.runningBar} data-testid="personnel-import-running" role="status">
           <strong>{importJob?.filename || 'Файл импорта'}</strong>
           <span>
