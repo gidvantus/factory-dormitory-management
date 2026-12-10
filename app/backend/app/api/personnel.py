@@ -81,6 +81,7 @@ from app.personnel_import import (
     read_rows,
 )
 from app.personnel_import_queue import lock_progress as lock_personnel_progress
+from app.personnel_legacy import apply_backfill, build_report, page_report
 from app.resident_identity import (
     checked_entry_fields,
     entry_fields_from,
@@ -100,6 +101,7 @@ from app.schemas.personnel import (
     EmployeeUpdate,
     FinishedShift,
     IdentityFields,
+    LegacyBackfillInput,
     ListFilter,
     NoteInput,
     PersonnelExportInput,
@@ -624,6 +626,49 @@ def download_personnel_import_skipped(
     """Проблемные строки импорта в XLSX — то же, что показывает отчёт."""
     job = owned_personnel_job(job_id, user, membership, db)
     return personnel_import_file(make_skipped_workbook(job.report or []), "Пропущенные-строки.xlsx")
+
+
+@router.get("/legacy", response_model=dict[str, Any])
+def legacy_report(
+    _user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> Response:
+    """Legacy-строки без карточки по общежитиям организации (#348).
+
+    Отчёт собирается на каждый запрос, поэтому после перезагрузки страницы он
+    строится заново по текущим данным — отдельного сохранённого снимка нет.
+    Строки без номера и с неоднозначным номером остаются здесь для ручного
+    разбора; backfill связывает только однозначные.
+    """
+    items, summary = build_report(db, membership.organization_id)
+    return json_response(page_report(items, summary, page, per_page))
+
+
+@router.post("/legacy/backfill", response_model=dict[str, Any])
+def legacy_backfill(
+    payload: LegacyBackfillInput,
+    user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Связать legacy-строки с карточкой по однозначному номеру (#348).
+
+    По умолчанию (`dry_run`) транзакция откатывается: это отчёт о том, что
+    изменилось бы. Подтверждённый прогон доступен только владельцу организации;
+    карточки не создаются, история и снимки строк не переписываются.
+    """
+    if membership.role != "owner":
+        raise HTTPException(403, "Привязку старых строк выполняет владелец организации")
+    identity_lock(db)
+    result = apply_backfill(db, membership.organization_id)
+    if payload.dry_run:
+        db.rollback()
+    else:
+        db.commit()
+    return {**result, "dry_run": payload.dry_run}
 
 
 @router.get("/lookup")

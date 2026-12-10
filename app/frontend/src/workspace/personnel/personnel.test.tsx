@@ -253,6 +253,7 @@ it('оставляет три фильтра, поиск и карточку б�
     'Рабочая поверхность',
     'Сотрудники',
     'План заездов',
+    'Старые строки',
   ]);
   expect(screen.queryByTestId('personnel-matches')).not.toBeInTheDocument();
   const workspacePeriod = within(screen.getByRole('form', { name: 'Период персонала' }));

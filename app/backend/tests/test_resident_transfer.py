@@ -290,8 +290,24 @@ def test_preview_auth_scope_duplicate_and_invalid_destination(
     duplicate_row = Resident(dormitory_id=target, personnel_number="123")
     db_session.add(duplicate_row)
     db_session.commit()
-    duplicate = duplicate_row.id
-    assert duplicate > 0
+    # Тот же номер у другой карточки перевод не блокирует: с #348 человек
+    # определяется карточкой, а не изменяемым номером.
+    assert (
+        client.post(url, json={"target_dormitory_id": target, "month": "2026-10-01"}).status_code
+        == 200
+    )
+    source_row = db_session.get(Resident, resident)
+    assert source_row and source_row.employee_id
+    duplicate_row.employee_id = source_row.employee_id
+    db_session.commit()
+    assert (
+        client.post(url, json={"target_dormitory_id": target, "month": "2026-10-01"}).status_code
+        == 409
+    )
+    # Legacy-строка без карточки: ключа, кроме номера, нет — дубль Т/н снова блокирует.
+    duplicate_row.employee_id = None
+    source_row.employee_id = None
+    db_session.commit()
     assert (
         client.post(url, json={"target_dormitory_id": target, "month": "2026-10-01"}).status_code
         == 409
