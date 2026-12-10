@@ -287,14 +287,11 @@ def test_preview_auth_scope_duplicate_and_invalid_destination(
             client.post(url, json={"target_dormitory_id": destination, "month": month}).status_code
             == expected
         )
-    duplicate = client.post(f"/api/dormitories/{target}/residents").json()["id"]
-    assert (
-        client.patch(
-            f"/api/dormitories/{target}/residents/{duplicate}?month=2026-10-01",
-            json={"personnel_number": "123"},
-        ).status_code
-        == 200
-    )
+    duplicate_row = Resident(dormitory_id=target, personnel_number="123")
+    db_session.add(duplicate_row)
+    db_session.commit()
+    duplicate = duplicate_row.id
+    assert duplicate > 0
     assert (
         client.post(url, json={"target_dormitory_id": target, "month": "2026-10-01"}).status_code
         == 409

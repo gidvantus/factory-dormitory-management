@@ -1097,6 +1097,7 @@ export interface TableColumn {
   archived: boolean;
   fill?: CellFillConfig | null;
   type_change_reason?: string | null;
+  system_named?: boolean;
 }
 export type ColumnInput = Pick<TableColumn, 'name' | 'kind' | 'options' | 'fill'> & {
   client_id?: number;
@@ -2344,7 +2345,7 @@ export const api = {
   createInflowEntry(
     id: string,
     payload: {
-      identity: import('./personnel').IdentityChoice;
+      employee_id: string;
       month: string;
       schema_token: string;
       values: Record<string, CellValue>;

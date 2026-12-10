@@ -48,6 +48,17 @@ import type { PagedTableRows } from '../../components/WorkingTable';
 import { useWorkingColumns } from '../../components/workingTableContext';
 import { WholeNumberInput } from './WholeNumberInput';
 
+/**
+ * Системный named-столбец «Телефон» притока/оттока (#350).
+ *
+ * У этих таблиц телефона нет в модели строки — он лежит в `custom_values`
+ * и всегда подтягивается из карточки, поэтому в ячейке только для чтения.
+ * Признак приходит с сервера (`ColumnResponse.system_named`).
+ */
+function isSystemNamedPhone(column: TableColumn): boolean {
+  return column.system_named === true;
+}
+
 export function TableColumnsProvider({
   dormitoryId,
   table,
@@ -879,6 +890,14 @@ export function ConfiguredCells({
               </td>
             ) : column.builtin_key ? (
               <Fragment key={column.id}>{cells[fields.indexOf(column.builtin_key)]}</Fragment>
+            ) : isSystemNamedPhone(column) ? (
+              <td
+                key={column.id}
+                className={styles.customCell}
+                data-testid={`system-phone-${row.id}`}
+              >
+                {String(row.custom_values?.[column.id] ?? '') || '—'}
+              </td>
             ) : (
               <CustomCell
                 key={column.id}

@@ -61,6 +61,12 @@ def test_standard_add_row_blocks_only_manual_creation_in_selected_tables(
     ]
     for path, body in attempts:
         response = client.post(path, json=body)
+        if path.endswith("/inflow/entries") or path.endswith("/personnel/records"):
+            # Карточку из таблицы создать нельзя (#350): составляющие карточку данные
+            # отклоняются до проверки запрета на добавление строки.
+            assert response.status_code == 422, (path, response.text)
+            assert "Создайте" in response.text
+            continue
         assert response.status_code == 409, (path, response.text)
         assert "Добавление строк отключено" in response.json()["detail"]
 

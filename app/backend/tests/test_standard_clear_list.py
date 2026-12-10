@@ -25,7 +25,10 @@ def test_enable_clear_on_existing_tab_without_touching_other_lists(
     dorm = create_dormitory(client, "Северное")
     other = create_dormitory(client, "Южное")
     base = f"/api/dormitories/{dorm}"
-    current = Resident(dormitory_id=dorm, full_name="Иванов Иван")
+    employee = Employee(full_name="Иванов Иван", identity_status="confirmed")
+    db_session.add(employee)
+    db_session.flush()
+    current = Resident(dormitory_id=dorm, full_name="Иванов Иван", employee_id=employee.id)
     other_resident = Resident(dormitory_id=other, full_name="Петров Пётр")
     db_session.add_all([current, other_resident, PersonnelInflow(dormitory_id=dorm)])
     db_session.commit()

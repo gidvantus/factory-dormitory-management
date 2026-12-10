@@ -25,18 +25,38 @@ const blank: OutflowRow = {
 };
 
 describe('Отток', () => {
-  it('создаёт строку, сохраняет поля и удаляет после подтверждения', async () => {
+  it('создаёт строку по карточке, сохраняет поля и удаляет после подтверждения', async () => {
     let row: OutflowRow | null = null;
+    const employee = {
+      id: '00000000-0000-4000-8000-000000000001',
+      full_name: 'Иванов Иван',
+      personnel_number: 'T-8',
+      phone: null,
+      identity_status: 'confirmed',
+      member_ids: ['00000000-0000-4000-8000-000000000001'],
+      current: [],
+      sources: [],
+      history_dormitory_ids: [7],
+      variants: {},
+    };
     const fetchMock = mockFetch((url, init) => {
       if (url.includes('/api/dormitories/7/outflow?') && !init?.method)
         return { status: 200, body: row ? [row] : [] };
-      if (url.endsWith('/api/personnel/check'))
-        return { status: 200, body: { candidates: [], check_token: 'a'.repeat(64) } };
-      if (url.endsWith('/api/personnel/records') && init?.method === 'POST') {
-        row = { ...blank };
+      if (url.includes('/api/personnel/lookup?'))
+        return {
+          status: 200,
+          body: { items: [employee], total: 1, page: 1, per_page: 20, pages: 1 },
+        };
+      if (url.endsWith('/api/personnel/rows') && init?.method === 'POST') {
+        row = {
+          ...blank,
+          employee_id: employee.id,
+          full_name: employee.full_name,
+          personnel_number: employee.personnel_number,
+        };
         return {
           status: 201,
-          body: { row_id: 8, employee_id: '00000000-0000-4000-8000-000000000001' },
+          body: { row_id: 8, employee_id: employee.id },
         };
       }
       if (url.endsWith('/api/dormitories/7/outflow/8') && init?.method === 'PATCH') {
@@ -54,23 +74,23 @@ describe('Отток', () => {
     const user = userEvent.setup();
     render(<OutflowTable dormitoryId="7" range={{ from: '2026-10-01', to: '2026-10-31' }} />);
     await user.click(await screen.findByRole('button', { name: /Добавить строку/ }));
-    const identity = await screen.findByRole('dialog');
-    await user.type(within(identity).getByLabelText('Табельный номер'), '123');
-    const saveIdentity = within(identity).getByRole('button', {
-      name: 'Создать новую карточку',
-    });
-    await waitFor(() => expect(saveIdentity).toBeEnabled());
-    await user.click(saveIdentity);
+    const picker = await screen.findByTestId('employee-picker');
+    await user.type(within(picker).getByTestId('employee-picker-search'), 'Иванов');
+    await waitFor(() => expect(within(picker).getByText('Иванов Иван')).toBeInTheDocument());
+    await user.click(within(picker).getByTestId('employee-picker-submit'));
     const tableRow = await screen.findByTestId('outflow-row-8');
     expect(within(screen.getByRole('table')).getAllByRole('columnheader')).toHaveLength(9);
+    expect(within(tableRow).getByRole('link', { name: 'Иванов Иван' })).toBeInTheDocument();
+    expect(
+      within(tableRow).queryByRole('textbox', { name: 'ФИО, строка 8' }),
+    ).not.toBeInTheDocument();
+    expect(within(tableRow).getByText('T-8')).toBeInTheDocument();
     fireEvent.change(within(tableRow).getByLabelText('Дата выезда, строка 8'), {
       target: { value: '2026-10-15' },
     });
     fireEvent.change(within(tableRow).getByLabelText('Начало вахты, строка 8'), {
       target: { value: '2026-09-01' },
     });
-    await user.type(within(tableRow).getByLabelText('ФИО, строка 8'), 'Иванов Иван');
-    await user.tab();
     await user.type(within(tableRow).getByLabelText('Причина, строка 8'), 'Завершил вахту');
     await user.tab();
     await user.type(within(tableRow).getByLabelText('Доп. информация, строка 8'), 'Возврат домой');

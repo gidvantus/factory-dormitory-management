@@ -214,7 +214,8 @@ def test_employee_directory_excludes_archived_dormitories_until_they_are_restore
     }
     archived_card = client.get(f"{API}/employees/{archived_id}")
     assert archived_card.status_code == 200, archived_card.text
-    assert {row["dormitory_id"] for row in archived_card.json()["events"]} == {archived}
+    # Создание карточки в «Персонале» пишет событие без общежития (#339/#350).
+    assert {row["dormitory_id"] for row in archived_card.json()["events"]} == {archived, None}
     registry = client.get(f"{API}/cards")
     assert registry.status_code == 200, registry.text
     assert {item["id"] for item in registry.json()["employees"]} == {archived_id, shared_id}

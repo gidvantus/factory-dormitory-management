@@ -47,19 +47,22 @@ def payload(
         for col in definition["columns"]
     }
     identity = {key: values.get(key) for key in ("full_name", "personnel_number", "phone")}
-    checked = client.post("/api/personnel/check", json=identity)
-    assert checked.status_code == 200, checked.text
+    employee_id = employee
+    if employee_id is None:
+        identity["personnel_number"] = identity.get("personnel_number") or f"IN-{payload.counter}"
+        payload.counter += 1
+        created = client.post("/api/personnel/employees", json=identity)
+        assert created.status_code == 201, created.text
+        employee_id = created.json()["employee_id"]
     return {
         "month": definition["month"],
         "schema_token": definition["schema_token"],
         "values": cells,
-        "identity": {
-            **identity,
-            "mode": "existing" if employee else "new",
-            "employee_id": employee,
-            "check_token": checked.json()["check_token"],
-        },
+        "employee_id": employee_id,
     }
+
+
+payload.counter = 1
 
 
 def settle(client: TestClient, dorm: int, row: int) -> dict[str, Any]:
@@ -124,7 +127,10 @@ def test_all_resident_values_survive_creation_reload_and_settlement(
     assert resident.phone == values["phone"] and resident.hostel_id == hostel
     assert resident.gender == "М" and resident.medical_book == "Есть"
     assert resident.shift_start == date(2026, 10, 15) and resident.shift_end == date(2026, 11, 14)
-    assert resident.shift_count == 31 and resident.personnel_number is None
+    assert resident.shift_count == 31
+    assert (
+        resident.personnel_number == db_session.get(Employee, row["employee_id"]).personnel_number
+    )
     assert resident.notes == "Комната 205"
     assert resident.custom_values == {
         str(checkbox["id"]): False,
@@ -233,6 +239,45 @@ def test_custom_name_field_populates_inflow_and_accepts_updated_name_at_settleme
     assert resident and resident.custom_values[str(name_column["id"])] == updated_name
 
 
+def test_settle_clears_phone_removed_from_card(client: TestClient, db_session: Session) -> None:
+    dorm, _hostel = setup(client, db_session)
+    base = f"/api/dormitories/{dorm}"
+    phone = "+79001112233"
+    employee = client.post(
+        "/api/personnel/employees",
+        json={
+            "full_name": "Телефонов Телефон",
+            "personnel_number": "CLEAR-1",
+            "phone": phone,
+        },
+    )
+    assert employee.status_code == 201, employee.text
+    employee_id = employee.json()["employee_id"]
+    created = client.post(
+        f"{base}/inflow/entries",
+        json=payload(client, form(client, dorm), {"phone": phone}, employee_id),
+    )
+    assert created.status_code == 201, created.text
+    row = created.json()
+    stored = db_session.get(PersonnelInflow, row["id"])
+    assert stored is not None
+    assert phone in str(stored.resident_values)
+
+    cleared = client.patch(f"/api/personnel/employees/{employee_id}", json={"phone": None})
+    assert cleared.status_code == 200, cleared.text
+    db_session.expire_all()
+    columns = client.get(f"{base}/tables/inflow/columns").json()
+    phone_column = next(column for column in columns if column["name"] == "Телефон")
+    stored = db_session.get(PersonnelInflow, row["id"])
+    assert stored is not None
+    assert stored.custom_values.get(str(phone_column["id"])) in (None, "")
+
+    processed = settle(client, dorm, row["id"])
+    resident = db_session.get(Resident, processed["row_id"])
+    assert resident is not None
+    assert resident.phone is None
+
+
 def test_schema_change_during_entry_creates_nothing(
     client: TestClient, db_session: Session
 ) -> None:
@@ -241,7 +286,8 @@ def test_schema_change_during_entry_creates_nothing(
     column(client, dorm, "residents", "Новые сведения", "text")
     result = client.post(f"/api/dormitories/{dorm}/inflow/entries", json=body)
     assert result.status_code == 409, result.text
-    assert not list(db_session.scalars(sa.select(Employee)))
+    # Карточка создана заранее в «Персонале», но строка притока — нет.
+    assert len(list(db_session.scalars(sa.select(Employee)))) == 1
     assert not list(db_session.scalars(sa.select(PersonnelInflow)))
 
 
@@ -262,7 +308,7 @@ def test_invalid_values_are_atomic(
     body = payload(client, form(client, dorm), {"full_name": "Иванов Иван", **values})
     result = client.post(f"/api/dormitories/{dorm}/inflow/entries", json=body)
     assert result.status_code == 422, result.text
-    assert not list(db_session.scalars(sa.select(Employee)))
+    assert len(list(db_session.scalars(sa.select(Employee)))) == 1
     assert not list(db_session.scalars(sa.select(PersonnelInflow)))
 
 
@@ -270,15 +316,18 @@ def test_existing_employee_does_not_get_a_second_card(
     client: TestClient, db_session: Session
 ) -> None:
     dorm, _hostel = setup(client, db_session)
-    employee = Employee(full_name="Иванов Иван", identity_status="confirmed")
-    db_session.add(employee)
-    db_session.commit()
+    created = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Иванов Иван", "personnel_number": "IN-EXISTING"},
+    )
+    assert created.status_code == 201, created.text
+    employee_id = created.json()["employee_id"]
     result = client.post(
         f"/api/dormitories/{dorm}/inflow/entries",
-        json=payload(client, form(client, dorm), {"full_name": "Иванов Иван"}, employee.id),
+        json=payload(client, form(client, dorm), {"full_name": "Иванов Иван"}, employee_id),
     )
     assert result.status_code == 201, result.text
-    assert result.json()["employee_id"] == employee.id
+    assert result.json()["employee_id"] == employee_id
     assert len(list(db_session.scalars(sa.select(Employee)))) == 1
 
 

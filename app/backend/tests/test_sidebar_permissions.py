@@ -102,10 +102,12 @@ def test_closed_personnel_does_not_block_adding_a_dormitory_resident(
     from tests.test_personnel import create
 
     dorm, _ = setup_role(client, db_session, "commandant")
+    employee_id = create(client, dorm)["employee_id"]
     db_session.add(RolePermission(role="commandant", personnel_enabled=False))
     db_session.commit()
     assert client.get("/api/personnel").status_code == 403
-    row = create(client, dorm)
+    assert client.get("/api/personnel/lookup?query=Иванов").status_code == 200
+    row = create(client, dorm, employee=employee_id)
     assert row["row_id"] > 0
     assert client.get(f"/api/personnel/employees/{row['employee_id']}").status_code == 403
     assert client.get(f"/api/dormitories/{dorm}/residents?month=2026-11-01").status_code == 200

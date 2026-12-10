@@ -26,8 +26,15 @@ def request_sections(path: str, method: str) -> tuple[str, ...]:
         return ()
     if path.startswith("/api/personnel/bindings/"):
         return ("dormitories", "personnel")
-    if path in ("/api/personnel/check", "/api/personnel/records", "/api/personnel/link"):
+    if path in (
+        "/api/personnel/check",
+        "/api/personnel/records",
+        "/api/personnel/link",
+        "/api/personnel/rows",
+        "/api/personnel/lookup",
+    ):
         # Проверка ФИО, добавление и привязка строки нужны рабочим таблицам общежития.
+        # `/lookup` — узкий поиск карточки для пикера без доступа к разделу «Персонал».
         return ("dormitories", "personnel")
     if path.startswith("/api/personnel"):
         return ("personnel",)
