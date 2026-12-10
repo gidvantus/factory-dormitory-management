@@ -56,7 +56,7 @@ export function PersonnelCreateDialog({
 
   async function submit(): Promise<void> {
     setTouched(true);
-    if (emptyNumber || busy) return;
+    if (emptyNumber || busy || conflict) return;
     setBusy(true);
     setError('');
     setConflict(null);
@@ -145,7 +145,11 @@ export function PersonnelCreateDialog({
               required
               aria-invalid={touched && emptyNumber}
               data-testid="personnel-create-number"
-              onChange={(event) => setNumber(event.target.value)}
+              onChange={(event) => {
+                setNumber(event.target.value);
+                // Занятый номер блокирует сохранение до правки: новый номер снимает конфликт.
+                setConflict(null);
+              }}
               onBlur={() => setTouched(true)}
             />
             <small className={styles.hint}>Уникален в пределах организации.</small>
@@ -219,7 +223,7 @@ export function PersonnelCreateDialog({
               type="submit"
               className="btn btn--primary btn--compact"
               data-testid="personnel-create-submit"
-              disabled={busy || emptyNumber}
+              disabled={busy || emptyNumber || conflict !== null}
               aria-busy={busy}
             >
               Создать карточку

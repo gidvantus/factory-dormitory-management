@@ -70,9 +70,9 @@ describe('PersonnelCreateDialog', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('на 409 показывает занятый номер и открывает существующую карточку', async () => {
+  it('на 409 показывает занятый номер, блокирует сохранение и открывает карточку', async () => {
     const user = userEvent.setup();
-    vi.spyOn(personnelApi, 'createEmployee').mockRejectedValue(
+    const create = vi.spyOn(personnelApi, 'createEmployee').mockRejectedValue(
       new ApiError(409, 'Сотрудник с таким табельным номером уже есть', false, {
         message: 'Сотрудник с таким табельным номером уже есть',
         employee: brief,
@@ -89,7 +89,20 @@ describe('PersonnelCreateDialog', () => {
     expect(conflict).toHaveTextContent('Табельный номер 00417 уже занят');
     expect(conflict).toHaveTextContent('Петров Пётр');
     expect(conflict).toHaveTextContent('Северное');
+    expect(screen.getByTestId('personnel-create-submit')).toBeDisabled();
+    expect(create).toHaveBeenCalledTimes(1);
     expect(onCreated).not.toHaveBeenCalled();
+
+    // Правка номера снимает конфликт и снова разрешает сохранение.
+    await user.clear(screen.getByTestId('personnel-create-number'));
+    await user.type(screen.getByTestId('personnel-create-number'), '00418');
+    expect(screen.queryByTestId('personnel-create-conflict')).not.toBeInTheDocument();
+    expect(screen.getByTestId('personnel-create-submit')).toBeEnabled();
+
+    await user.clear(screen.getByTestId('personnel-create-number'));
+    await user.type(screen.getByTestId('personnel-create-number'), '00417');
+    await user.click(screen.getByTestId('personnel-create-submit'));
+    await screen.findByTestId('personnel-create-conflict');
     await user.click(screen.getByTestId('personnel-create-open-card'));
     expect(onOpen).toHaveBeenCalledWith('existing-card');
   });
