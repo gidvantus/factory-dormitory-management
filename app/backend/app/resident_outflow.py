@@ -7,13 +7,13 @@ from typing import Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.payment import PaymentEntry
 from app.models.resident import Resident
 from app.outflow_fields import manual_outflow_columns, outflow_fields
-from app.personnel import resident_number_is_ambiguous
+from app.personnel import legacy_payments_with_number, resident_number_is_ambiguous
 from app.schemas.outflow import UpdateOutflowRequest
 from app.schemas.resident import UpdateResidentRequest
 from app.schemas.resident_outflow import ResidentOutflowPreview
@@ -116,13 +116,11 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
     if (number := resident.personnel_number) and not resident_number_is_ambiguous(
         db, dormitory_id, number, exclude_id=resident.id
     ):
-        conditions.append(
-            and_(
-                PaymentEntry.source_resident_id.is_(None),
-                PaymentEntry.employee_id.is_(None),
-                func.lower(func.trim(PaymentEntry.personnel_number)) == number.strip().lower(),
-            )
+        legacy = legacy_payments_with_number(
+            db, dormitory_id, number, ("advance", "settlement"), for_update=True
         )
+    else:
+        legacy = []
     payments = list(
         db.scalars(
             select(PaymentEntry)
@@ -136,6 +134,7 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
             .execution_options(populate_existing=True)
         )
     )
+    payments.extend(legacy)
     for kind in {payment.kind for payment in payments}:
         require_section_writable(db, dormitory_id, kind)
     snapshot = {

@@ -4,12 +4,12 @@ from typing import Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.payment import PaymentEntry
 from app.models.resident import Resident
-from app.personnel import resident_number_is_ambiguous
+from app.personnel import legacy_payments_with_number, resident_number_is_ambiguous
 from app.schemas.payment import PaymentKind, UpdatePaymentRequest
 from app.schemas.transfer_columns import TransferColumnChoice
 from app.table_data import ensure_columns, record_value
@@ -84,17 +84,7 @@ def existing_payment(
                 PaymentEntry.employee_id == resident.employee_id,
             )
         )
-    if (personnel_number := fields.get("personnel_number")) and not resident_number_is_ambiguous(
-        db, dormitory_id, personnel_number, exclude_id=resident.id
-    ):
-        conditions.append(
-            and_(
-                PaymentEntry.source_resident_id.is_(None),
-                PaymentEntry.employee_id.is_(None),
-                func.lower(func.trim(PaymentEntry.personnel_number)) == personnel_number.lower(),
-            )
-        )
-    return db.scalar(
+    found = db.scalar(
         select(PaymentEntry)
         .where(
             PaymentEntry.dormitory_id == dormitory_id,
@@ -103,3 +93,12 @@ def existing_payment(
         )
         .order_by(PaymentEntry.id)
     )
+    if found is not None:
+        return found
+    personnel_number = fields.get("personnel_number")
+    if not personnel_number or resident_number_is_ambiguous(
+        db, dormitory_id, personnel_number, exclude_id=resident.id
+    ):
+        return None
+    legacy = legacy_payments_with_number(db, dormitory_id, personnel_number, (kind,))
+    return legacy[0] if legacy else None

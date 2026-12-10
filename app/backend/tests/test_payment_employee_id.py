@@ -156,6 +156,34 @@ def test_eviction_keeps_manual_payment_when_number_duplicated_among_residents(
     assert db_session.get(PaymentEntry, manual.id) is not None
 
 
+def test_eviction_matches_legacy_number_ignoring_inner_spaces(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm, _resident_id, employee_id = resident_with_card(client, db_session, number="A 1")
+    manual = PaymentEntry(
+        dormitory_id=dorm,
+        kind="advance",
+        personnel_number=" a   1 ",
+        advance_amount=Decimal("500"),
+    )
+    outflow = PersonnelOutflow(dormitory_id=dorm, employee_id=employee_id)
+    db_session.add_all([manual, outflow])
+    db_session.commit()
+
+    preview = client.post(f"/api/dormitories/{dorm}/outflow/{outflow.id}/evict/preview")
+    assert preview.status_code == 200, preview.text
+    result = client.post(
+        f"/api/dormitories/{dorm}/outflow/{outflow.id}/evict",
+        json={"preview_token": preview.json()["preview_token"]},
+    )
+    assert result.status_code == 200, result.text
+    db_session.expire_all()
+    # Единственный проживающий с этим номером — выселяемый, поэтому старая
+    # ручная строка с тем же номером в другом регистре/с пробелами удаляется.
+    assert db_session.get(PaymentEntry, manual.id) is None
+
+
 def test_ambiguous_number_leaves_manual_payment_without_card(
     client: TestClient, db_session: Session
 ) -> None:
@@ -229,6 +257,29 @@ def test_prepare_outflow_keeps_foreign_manual_payment_with_one_duplicate(
     assert moved.status_code == 201, moved.text
     db_session.expire_all()
     assert db_session.get(PaymentEntry, manual.id) is not None
+
+
+def test_register_payment_matches_legacy_number_ignoring_inner_spaces(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm, resident_id, _employee_id = resident_with_card(client, db_session, number="A 1")
+    manual = PaymentEntry(
+        dormitory_id=dorm,
+        kind="advance",
+        personnel_number="  a   1 ",
+        advance_amount=Decimal("500"),
+    )
+    db_session.add(manual)
+    db_session.commit()
+
+    response = client.post(f"/api/dormitories/{dorm}/residents/{resident_id}/payments/advance")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    # Регистр и внутренние пробелы не разделяют один табельный номер: старая
+    # ручная строка считается выплатой этого проживания, новой не создаётся.
+    assert body["created"] is False
+    assert body["payment"]["id"] == manual.id
 
 
 def test_patch_payment_does_not_link_when_number_duplicated_among_residents(

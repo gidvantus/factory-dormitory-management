@@ -4,13 +4,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models.outflow import PersonnelOutflow
 from app.models.payment import PaymentEntry
+from app.models.personnel import normalized_personnel_number
 from app.models.resident import Resident
-from app.personnel import digest, group_ids, identity_lock
+from app.personnel import digest, group_ids, identity_lock, legacy_payments_with_number
 from app.schemas.outflow import OutflowEvictionPreview
 from app.section_state import require_section_writable
 from app.table_data import lock_dormitory
@@ -60,19 +61,18 @@ def prepare_eviction(db: Session, dormitory_id: int, row_id: int) -> EvictionPla
     # Выплаты связаны с конкретным проживанием. Для старых ручных строк допустим
     # табельный номер, только если у другого проживающего этого номера нет.
     numbers = {
-        resident.personnel_number.strip().lower()
+        number
         for resident in residents
-        if resident.personnel_number and resident.personnel_number.strip()
+        if (number := normalized_personnel_number(resident.personnel_number))
     }
     if numbers:
-        conflicting = db.scalars(
+        others = db.scalars(
             select(Resident.personnel_number).where(
                 Resident.dormitory_id == dormitory_id,
                 Resident.id.not_in([resident.id for resident in residents]),
-                func.lower(func.trim(Resident.personnel_number)).in_(numbers),
             )
         )
-        numbers -= {number.strip().lower() for number in conflicting if number}
+        numbers -= {normalized_personnel_number(value) for value in others}
     payments = list(
         db.scalars(
             select(PaymentEntry)
@@ -82,11 +82,6 @@ def prepare_eviction(db: Session, dormitory_id: int, row_id: int) -> EvictionPla
                 or_(
                     PaymentEntry.source_resident_id.in_([resident.id for resident in residents]),
                     PaymentEntry.employee_id.in_(ids),
-                    and_(
-                        PaymentEntry.source_resident_id.is_(None),
-                        PaymentEntry.employee_id.is_(None),
-                        func.lower(func.trim(PaymentEntry.personnel_number)).in_(numbers),
-                    ),
                 ),
             )
             .order_by(PaymentEntry.id)
@@ -94,6 +89,12 @@ def prepare_eviction(db: Session, dormitory_id: int, row_id: int) -> EvictionPla
             .execution_options(populate_existing=True)
         )
     )
+    for number in numbers:
+        payments.extend(
+            legacy_payments_with_number(
+                db, dormitory_id, number, ("advance", "settlement"), for_update=True
+            )
+        )
     for kind in {payment.kind for payment in payments}:
         require_section_writable(db, dormitory_id, kind)
 
