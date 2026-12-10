@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.custom_tab import CustomTabEntry
+from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
 from app.models.role_permission import RolePermission
 from tests.conftest import sign_in
@@ -93,6 +94,9 @@ def test_live_tab_follows_status_date_and_extra_fields_without_copying(
     )
     assert member is not None
     member.role = "commandant"
+    stored = db_session.get(Dormitory, dorm)
+    assert stored is not None
+    stored.curator_id = user.id
     db_session.add(RolePermission(role="commandant", personnel_enabled=False))
     db_session.commit()
     assert client.get(API).status_code == 403

@@ -8,10 +8,11 @@ from sqlalchemy.orm import Session
 
 from app.cell_fill import FillResolver
 from app.models.custom_tab import CustomTabEntry
+from app.models.dormitory import Dormitory
 from app.models.personnel import Employee
 from app.models.resident import Resident
 from app.table_data import record_value
-from tests.conftest import sign_in
+from tests.conftest import add_colleague, login, sign_in
 from tests.test_custom_tabs import tab
 from tests.test_reports import create_dormitory
 
@@ -432,6 +433,73 @@ def test_report_template_copies_cell_sources_with_new_identifiers(
     assert column.fill["match_column_id"] == mapping[data["target_columns"][0]["id"]]
     # Повторная строка шаблона переиспользует структуру, не меняя ID ещё раз.
     assert restore_link(db_session, target.id, snapshot, mapping, sources) == restored
+
+
+def test_commandant_sees_only_his_dormitory_in_personnel_source(
+    client: TestClient, db_session: Session
+) -> None:
+    """Каталог источников коменданта не отдаёт жителей чужих домов."""
+    owner = sign_in(client, db_session)
+    home = create_dormitory(client)
+    other = create_dormitory(client, "Южное")
+    own_employee = Employee(full_name="Свой Иван", personnel_number="101")
+    other_employee = Employee(full_name="Чужой Пётр", personnel_number="102")
+    db_session.add_all([own_employee, other_employee])
+    db_session.flush()
+    db_session.add_all(
+        [
+            Resident(
+                dormitory_id=home, employee_id=own_employee.id, full_name=own_employee.full_name
+            ),
+            Resident(
+                dormitory_id=other,
+                employee_id=other_employee.id,
+                full_name=other_employee.full_name,
+            ),
+        ]
+    )
+    db_session.commit()
+    base = f"/api/dormitories/{home}/cell-fill"
+    params = {"source": "personnel", "field": "full_name"}
+    owner_records = client.get(base + "/records", params=params).json()["records"]
+    assert {item["id"] for item in owner_records} == {own_employee.id, other_employee.id}
+
+    target = tab(client, home, "Связанные")
+    created = client.post(
+        f"/api/dormitories/{home}/tabs/{target['id']}/table",
+        json={
+            "columns": [
+                {
+                    "name": "ФИО",
+                    "kind": "text",
+                    "client_id": -1,
+                    "fill": {"mode": "pick", "source": "personnel", "field": "full_name"},
+                }
+            ]
+        },
+    )
+    assert created.status_code == 201, created.text
+    columns = client.get(f"/api/dormitories/{home}/tables/{target['table_key']}/columns").json()
+    row = client.post(f"/api/dormitories/{home}/tabs/{target['id']}/rows").json()
+    selection = (
+        f"/api/dormitories/{home}/cell-fill/{target['table_key']}"
+        f"/rows/{row['id']}/selection/{columns[0]['id']}"
+    )
+
+    commandant = add_colleague(
+        db_session, owner.active_organization_id or 0, email="com@example.com", role="commandant"
+    )
+    stored = db_session.get(Dormitory, home)
+    assert stored is not None
+    stored.curator_id = commandant.id
+    db_session.commit()
+    assert login(client, commandant.email).status_code == 200
+
+    records = client.get(base + "/records", params=params).json()["records"]
+    assert [item["id"] for item in records] == [own_employee.id]
+    # Явный выбор чужой карточки в своей таблице тоже недоступен.
+    assert client.put(selection, json={"record_id": other_employee.id}).status_code == 409
+    assert client.put(selection, json={"record_id": own_employee.id}).status_code == 200
 
 
 def test_foreign_organization_cannot_read_or_choose_sources(
