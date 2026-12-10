@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.payment import PaymentEntry
@@ -62,14 +62,52 @@ def copy_payment_values(
     return fields, custom, copied, skipped, choices
 
 
+def legacy_number_is_unambiguous(
+    db: Session, dormitory_id: int, resident: Resident, number: str
+) -> bool:
+    """Номер однозначен среди проживающих общежития — можно искать старую выплату."""
+    duplicate = db.scalar(
+        select(Resident.id)
+        .where(
+            Resident.dormitory_id == dormitory_id,
+            Resident.id != resident.id,
+            func.lower(func.trim(Resident.personnel_number)) == number.lower(),
+        )
+        .limit(1)
+    )
+    return duplicate is None
+
+
 def existing_payment(
-    db: Session, dormitory_id: int, resident_id: int, kind: PaymentKind, fields: dict[str, Any]
+    db: Session,
+    dormitory_id: int,
+    resident: Resident,
+    kind: PaymentKind,
+    fields: dict[str, Any],
 ) -> PaymentEntry | None:
-    conditions = [PaymentEntry.source_resident_id == resident_id]
-    # Учитываем также строки, ранее добавленные вручную по тому же табельному номеру.
-    if personnel_number := fields.get("personnel_number"):
+    """Уже записанная выплата этого проживания или ручная строка его карточки.
+
+    Связанная строка узнаётся по проживанию. Ручная — по `employee_id` (#348);
+    только совсем старые ручные строки без карточки ищутся по номеру, и лишь
+    когда этот номер не принадлежит другому проживающему общежития.
+    """
+    conditions = [PaymentEntry.source_resident_id == resident.id]
+    if resident.employee_id:
         conditions.append(
-            func.lower(func.trim(PaymentEntry.personnel_number)) == personnel_number.lower()
+            and_(
+                PaymentEntry.source_resident_id.is_(None),
+                PaymentEntry.employee_id == resident.employee_id,
+            )
+        )
+    if (personnel_number := fields.get("personnel_number")) and legacy_number_is_unambiguous(
+        db, dormitory_id, resident, personnel_number
+    ):
+        conditions.append(
+            and_(
+                PaymentEntry.source_resident_id.is_(None),
+                PaymentEntry.employee_id.is_(None),
+                func.lower(func.trim(PaymentEntry.personnel_number)) == personnel_number.lower(),
+            )
         )
     return db.scalar(
         select(PaymentEntry)

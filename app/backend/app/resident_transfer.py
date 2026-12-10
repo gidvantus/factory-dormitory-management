@@ -8,12 +8,13 @@ from typing import Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel
 from app.models.resident import Resident
+from app.personnel import group_ids
 from app.schemas.resident import UpdateResidentRequest
 from app.schemas.resident_transfer import TransferPreviewResponse, TransferWarning
 from app.schemas.table_column import ColumnResponse
@@ -156,16 +157,16 @@ def prepare_transfer(
         for col in targets
         if not col.archived and col.kind != "action" and col.id not in used
     ]
-    if (number := fields.get("personnel_number")) and (
-        db.scalar(
+    # Тот же человек узнаётся по карточке, а не по изменяемому номеру (#348).
+    if resident.employee_id:
+        taken = db.scalar(
             select(Resident.id).where(
                 Resident.dormitory_id == target_id,
-                func.lower(func.trim(Resident.personnel_number)) == number.lower(),
+                Resident.employee_id.in_(group_ids(db, resident.employee_id)),
             )
         )
-        is not None
-    ):
-        raise HTTPException(409, "В новом общежитии уже есть проживающий с этим Т/н")
+        if taken is not None:
+            raise HTTPException(409, "В новом общежитии уже есть проживание этого сотрудника")
     snapshot = {
         "source": source_id,
         "resident_id": resident_id,

@@ -10,7 +10,9 @@ from sqlalchemy.orm import Session
 from app import notification_rules
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
 from app.db import get_db
+from app.models.dormitory import Dormitory
 from app.models.payment import PaymentEntry
+from app.personnel import employee_by_number
 from app.schemas.payment import PaymentKind, PaymentResponse, UpdatePaymentRequest
 from app.section_state import require_clear_list, require_section_writable, require_standard_add_row
 from app.standard_period_filters import filter_period
@@ -113,6 +115,15 @@ def update_payment(
         )
     for field, value in changes.items():
         setattr(row, field, value)
+    # Ручная выплата сверяется по карточке: номер её только находит (#348).
+    if row.source_resident_id is None and "personnel_number" in changes:
+        dormitory = db.get(Dormitory, dormitory_id)
+        employee = (
+            employee_by_number(db, dormitory.organization_id, changes["personnel_number"])
+            if dormitory is not None and dormitory.organization_id is not None
+            else None
+        )
+        row.employee_id = employee.id if employee else None
     db.commit()
     db.refresh(row)
     notification_rules.notify_row_written(

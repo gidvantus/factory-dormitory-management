@@ -22,6 +22,7 @@ import { PersonnelEmployeeFocus } from './personnel/PersonnelEmployeeFocus';
 import { FinishedShifts } from './personnel/FinishedShifts';
 import { BlockDialog, SaveListDialog } from './personnel/Dialogs';
 import type { Mutate } from './personnel/Forms';
+import { PersonnelLegacy } from './personnel/PersonnelLegacy';
 import { PersonnelProfile } from './personnel/PersonnelProfile';
 import type { ProfileTab } from './personnel/PersonnelProfile';
 import {
@@ -62,7 +63,7 @@ import listStyles from './personnel/EmployeeList.module.css';
 import f from './personnel/PersonnelFocus.module.css';
 import type { PersonnelPageExtension } from './personnel/PersonnelPageExtension';
 
-type View = 'workspace' | 'list' | 'planning';
+type View = 'workspace' | 'list' | 'planning' | 'legacy';
 type OpenPerson = (id: string, tab?: ProfileTab) => void;
 type Criteria = Omit<SavedList, 'id' | 'name'>;
 
@@ -109,7 +110,9 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
       ? 'planning'
       : params.get('view') === 'list'
         ? 'list'
-        : 'workspace',
+        : params.get('view') === 'legacy'
+          ? 'legacy'
+          : 'workspace',
   );
   const extended = !!extension,
     customActive = !!extension?.active;
@@ -486,6 +489,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
             ['workspace', 'Рабочая поверхность'],
             ['list', 'Сотрудники'],
             ['planning', 'План заездов'],
+            ['legacy', 'Старые строки'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -538,6 +542,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
               </div>
             </div>
           )}
+          {view !== 'legacy' && (
           <div className={`${s.toolbar} ${w.toolbar}`}>
             <div className={s.actions}>
               <label>
@@ -586,6 +591,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
               <span className={s.hint}>Нажмите на имя, чтобы открыть карточку</span>
             ) : null}
           </div>
+          )}
           {error && (
             <p role="alert" className={s.error}>
               {error} <button onClick={() => setAttempt((n) => n + 1)}>Обновить данные</button>
@@ -599,7 +605,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
               <Link to="/cabinet/personnel?view=list">Открыть список сотрудников</Link>
             </p>
           )}
-          {!data.dormitories.length && view !== 'planning' && (
+          {!data.dormitories.length && view !== 'planning' && view !== 'legacy' && (
             <p className={s.notice}>
               Сначала <Link to="/cabinet/dormitories">создайте общежитие</Link>, затем добавьте
               сотрудника в его таблицу.
@@ -703,6 +709,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           {view === 'planning' && (
             <ArrivalPlanningBoard data={data} dormitory={dormitory} mutate={mutate} />
           )}
+          {view === 'legacy' && <PersonnelLegacy />}
           {view === 'list' && (
             <section className={`${s.board} ${f.employeeBoard}`} data-testid="personnel-list">
               <div className={s.saved}>

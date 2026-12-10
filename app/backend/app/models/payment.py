@@ -21,6 +21,9 @@ class PaymentEntry(CustomValuesMixin, Base):
     source_resident_id: Mapped[int | None] = mapped_column(
         ForeignKey("residents.id", ondelete="SET NULL"), index=True
     )
+    # Карточка сотрудника — единый ключ выплаты (#348). У старых ручных строк
+    # поле пустое, и только для них номер остаётся запасным ключом.
+    employee_id: Mapped[str | None] = mapped_column(ForeignKey("employees.id"), index=True)
     personnel_number: Mapped[str | None] = mapped_column(String(40))
     full_name: Mapped[str | None] = mapped_column(String(255))
     advance_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))

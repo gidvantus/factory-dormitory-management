@@ -1,0 +1,188 @@
+"""Карточка в выплатах: сверка по employee_id и смена номера владельцем (#348)."""
+
+from decimal import Decimal
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+
+import sqlalchemy as sa
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from app.models.outflow import PersonnelOutflow
+from app.models.payment import PaymentEntry
+from app.models.personnel import Employee
+from app.models.resident import Resident
+from tests.conftest import sign_in
+from tests.test_reports import create_dormitory
+
+
+def resident_with_card(client: TestClient, db: Session, number: str = "123") -> tuple[int, int, str]:
+    dorm = create_dormitory(client)
+    resident_id = client.post(f"/api/dormitories/{dorm}/residents").json()["id"]
+    assert (
+        client.patch(
+            f"/api/dormitories/{dorm}/residents/{resident_id}?month=2026-10-01",
+            json={"full_name": "Иванов Иван", "personnel_number": number},
+        ).status_code
+        == 200
+    )
+    resident = db.get(Resident, resident_id)
+    assert resident and resident.employee_id
+    return dorm, resident_id, resident.employee_id
+
+
+def test_manual_payment_follows_card_after_owner_changes_number(
+    client: TestClient, db_session: Session
+) -> None:
+    user = sign_in(client, db_session)
+    dorm, resident_id, employee_id = resident_with_card(client, db_session)
+
+    manual_id = client.post(f"/api/dormitories/{dorm}/payments/advance").json()["id"]
+    saved = client.patch(
+        f"/api/dormitories/{dorm}/payments/advance/{manual_id}",
+        json={"personnel_number": "123", "advance_amount": "500"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["employee_id"] == employee_id
+
+    changed = client.post(
+        f"/api/personnel/employees/{employee_id}/personnel-number",
+        json={"personnel_number": "456"},
+    )
+    assert changed.status_code == 200, changed.text
+
+    # Номер карточки изменился, но выплата находится по `employee_id`, а не по номеру.
+    repeated = client.post(f"/api/dormitories/{dorm}/residents/{resident_id}/payments/advance")
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["created"] is False
+    assert repeated.json()["payment"]["id"] == manual_id
+
+    detail = client.get(f"/api/personnel/employees/{employee_id}").json()
+    assert any(
+        item["title"] == "Исправлен табельный номер"
+        and item["snapshot"]["before"] == "123"
+        and item["snapshot"]["after"] == "456"
+        for item in detail["events"]
+    )
+
+
+def test_eviction_uses_card_and_deletes_manual_payment_after_number_change(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm, _resident_id, employee_id = resident_with_card(client, db_session)
+    manual = PaymentEntry(
+        dormitory_id=dorm,
+        kind="advance",
+        employee_id=employee_id,
+        personnel_number="123",
+        advance_amount=Decimal("500"),
+    )
+    outflow = PersonnelOutflow(
+        dormitory_id=dorm,
+        employee_id=employee_id,
+        full_name="Иванов Иван",
+        personnel_number="123",
+    )
+    db_session.add_all([manual, outflow])
+    db_session.commit()
+    assert (
+        client.post(
+            f"/api/personnel/employees/{employee_id}/personnel-number",
+            json={"personnel_number": "456"},
+        ).status_code
+        == 200
+    )
+
+    preview = client.post(f"/api/dormitories/{dorm}/outflow/{outflow.id}/evict/preview")
+    assert preview.status_code == 200, preview.text
+    result = client.post(
+        f"/api/dormitories/{dorm}/outflow/{outflow.id}/evict",
+        json={"preview_token": preview.json()["preview_token"]},
+    )
+    assert result.status_code == 200, result.text
+    db_session.expire_all()
+    assert db_session.get(PaymentEntry, manual.id) is None
+
+
+def test_ambiguous_number_leaves_manual_payment_without_card(
+    client: TestClient, db_session: Session
+) -> None:
+    user = sign_in(client, db_session)
+    assert user.active_organization_id is not None
+    dorm = create_dormitory(client)
+    for name in ("Первый", "Второй"):
+        db_session.add(
+            Employee(
+                organization_id=user.active_organization_id,
+                full_name=name,
+                personnel_number="777",
+            )
+        )
+    db_session.commit()
+    manual_id = client.post(f"/api/dormitories/{dorm}/payments/advance").json()["id"]
+    saved = client.patch(
+        f"/api/dormitories/{dorm}/payments/advance/{manual_id}",
+        json={"personnel_number": "777"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["employee_id"] is None
+
+
+def _migration():
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "alembic/versions/0095_payment_employee_id.py"
+    )
+    spec = spec_from_file_location("payment_employee_id_migration", path)
+    assert spec and spec.loader
+    migration = module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    return migration
+
+
+def test_migration_backfills_source_and_unique_manual_payments() -> None:
+    migration = _migration()
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "CREATE TABLE employees (id VARCHAR PRIMARY KEY, organization_id INTEGER, "
+                "personnel_number_norm VARCHAR, merged_into_id VARCHAR)"
+            )
+        )
+        connection.execute(
+            sa.text("CREATE TABLE dormitories (id INTEGER PRIMARY KEY, organization_id INTEGER)")
+        )
+        connection.execute(
+            sa.text(
+                "CREATE TABLE residents (id INTEGER PRIMARY KEY, employee_id VARCHAR)"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "CREATE TABLE payment_entries (id INTEGER PRIMARY KEY, dormitory_id INTEGER, "
+                "source_resident_id INTEGER, personnel_number VARCHAR, employee_id VARCHAR)"
+            )
+        )
+        connection.execute(sa.text("INSERT INTO dormitories VALUES (1, 10)"))
+        connection.execute(
+            sa.text("INSERT INTO employees VALUES ('src', 10, '123', NULL)")
+        )
+        connection.execute(sa.text("INSERT INTO employees VALUES ('one', 10, '555', NULL)"))
+        connection.execute(sa.text("INSERT INTO employees VALUES ('two', 10, '999', NULL)"))
+        connection.execute(sa.text("INSERT INTO employees VALUES ('three', 10, '999', NULL)"))
+        connection.execute(sa.text("INSERT INTO residents VALUES (7, 'src')"))
+        connection.execute(
+            sa.text(
+                "INSERT INTO payment_entries VALUES "
+                "(1, 1, 7, '123', NULL), (2, 1, NULL, ' 555 ', NULL), "
+                "(3, 1, NULL, '999', NULL), (4, 1, NULL, '000', NULL)"
+            )
+        )
+        migration._link_source_payments(connection)
+        migration._link_manual_payments(connection)
+        rows = dict(
+            connection.execute(sa.text("SELECT id, employee_id FROM payment_entries")).all()
+        )
+        assert rows == {1: "src", 2: "one", 3: None, 4: None}

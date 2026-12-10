@@ -103,11 +103,28 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
             )
 
     conditions = [PaymentEntry.source_resident_id == resident_id]
-    # Ручные записи сопоставляем только по табельному номеру; ФИО не уникально.
-    if number := resident.personnel_number:
+    # Ручные записи узнаём по карточке (#348). Номер — только запасной ключ для
+    # совсем старых строк без `employee_id` и лишь когда он однозначен.
+    if resident.employee_id:
         conditions.append(
             and_(
                 PaymentEntry.source_resident_id.is_(None),
+                PaymentEntry.employee_id == resident.employee_id,
+            )
+        )
+    if (number := resident.personnel_number) and db.scalar(
+        select(Resident.id)
+        .where(
+            Resident.dormitory_id == dormitory_id,
+            Resident.id != resident.id,
+            func.lower(func.trim(Resident.personnel_number)) == number.strip().lower(),
+        )
+        .limit(1)
+    ) is None:
+        conditions.append(
+            and_(
+                PaymentEntry.source_resident_id.is_(None),
+                PaymentEntry.employee_id.is_(None),
                 func.lower(func.trim(PaymentEntry.personnel_number)) == number.strip().lower(),
             )
         )

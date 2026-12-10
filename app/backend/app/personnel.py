@@ -33,6 +33,7 @@ from app.models.personnel import (
     EmployeePlan,
     PersonnelBinding,
     PersonnelPreferences,
+    normalized_personnel_number,
 )
 from app.models.resident import Resident
 from app.models.table_column import ArchiveEntry, TableColumn
@@ -192,6 +193,29 @@ def employee_group(db: Session, employee_id: str) -> tuple[Employee, list[str]]:
 
 def get_employee(db: Session, employee_id: str) -> Employee:
     return resolve_root(db, employee_id)
+
+
+def employee_by_number(db: Session, organization_id: int, number: str | None) -> Employee | None:
+    """Единственная карточка организации с этим табельным номером (#348).
+
+    Пустой номер и номер, который встречается у нескольких корней, карточку не
+    определяют: это legacy-разбор, и автоматический выбор здесь недопустим.
+    """
+    norm = normalized_personnel_number(number)
+    if not norm:
+        return None
+    matches = list(
+        db.scalars(
+            select(Employee)
+            .where(
+                Employee.organization_id == organization_id,
+                Employee.personnel_number_norm == norm,
+                Employee.merged_into_id.is_(None),
+            )
+            .limit(2)
+        )
+    )
+    return matches[0] if len(matches) == 1 else None
 
 
 def group_ids(db: Session, employee_id: str) -> list[str]:

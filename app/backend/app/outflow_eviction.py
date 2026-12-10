@@ -81,8 +81,10 @@ def prepare_eviction(db: Session, dormitory_id: int, row_id: int) -> EvictionPla
                 PaymentEntry.kind.in_(("advance", "settlement")),
                 or_(
                     PaymentEntry.source_resident_id.in_([resident.id for resident in residents]),
+                    PaymentEntry.employee_id.in_(ids),
                     and_(
                         PaymentEntry.source_resident_id.is_(None),
+                        PaymentEntry.employee_id.is_(None),
                         func.lower(func.trim(PaymentEntry.personnel_number)).in_(numbers),
                     ),
                 ),

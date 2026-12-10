@@ -70,6 +70,12 @@ class EmployeeUpdate(IdentityFields):
     identity_status: Literal["pending", "confirmed"] = "confirmed"
 
 
+class LegacyBackfillInput(StrictModel):
+    """Подтверждение backfill: по умолчанию только сухой прогон (#348)."""
+
+    dry_run: bool = True
+
+
 class EmployeeCreate(StrictModel):
     """Новая карточка напрямую из раздела «Персонал» (#339).
 
