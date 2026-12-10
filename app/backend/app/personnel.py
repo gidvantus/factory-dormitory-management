@@ -520,13 +520,20 @@ def event(
 
 
 def sync_card_identity(db: Session, employee_id: str, fields: dict[str, Any]) -> None:
-    """Переносит актуальные поля карточки во все её строки (#350).
+    """Переносит непустые поля карточки во все её строки (#350, #366).
 
     Read-only ФИО/Т·н/телефон в строках не должны расходиться с карточкой после
-    правки в «Персонале». Обновляются стандартные поля и связанные столбцы
-    проживающих, пользовательских таблиц и архива.
+    правки в «Персонале». Пустое значение не затирает непустое: очистка
+    карточки не чистит таблицу. Телефон идёт в системное поле строки
+    («Номер телефона» проживающих или named-«Телефон» притока/оттока), даже
+    если этот столбец скрыт; связанные пользовательские столбцы получают только
+    ФИО и табельный номер.
     """
-    changes = {field: value for field, value in fields.items() if field in IDENTITY_FIELDS}
+    changes = {
+        field: value
+        for field, value in fields.items()
+        if field in IDENTITY_FIELDS and str(value if value is not None else "").strip()
+    }
     if not changes:
         return
     from app.table_data import named_phone_column, normalize_value
@@ -555,15 +562,19 @@ def sync_card_identity(db: Session, employee_id: str, fields: dict[str, Any]) ->
             return
         custom: dict[str, Any] = dict(row.custom_values)
         for field, column_id in binding.fields.items():
+            # Телефон в связанные пользовательские столбцы не пишется: у него есть
+            # единственное системное поле выше (#366).
+            if field not in ("full_name", "personnel_number") or field not in changes:
+                continue
             column = db.get(TableColumn, column_id)
-            if field in changes and column is not None and not column.archived:
+            if column is not None and not column.archived:
                 custom[str(column_id)] = normalize_value(column, changes[field])
         row.custom_values = custom
 
     def apply_named_phone(row: Any, key: str) -> None:
         if "phone" not in changes:
             return
-        column = named_phone_column(columns_for_row(row.dormitory_id, key))
+        column = named_phone_column(columns_for_row(row.dormitory_id, key), include_archived=True)
         if column is None:
             return
         custom: dict[str, Any] = dict(row.custom_values or {})
@@ -602,8 +613,16 @@ def record_changed(
     happened_on: date | None = None,
     new_employee: bool = False,
     snapshot_extra: dict[str, Any] | None = None,
+    write_identity: bool = True,
 ) -> None:
-    """Вызывается в той же транзакции, что исходное изменение, до удаления строки."""
+    """Вызывается в той же транзакции, что исходное изменение, до удаления строки.
+
+    `write_identity=False` — событие и снимок пишутся, но карточка не
+    заполняется из строки. Основные таблицы (`residents`, `inflow`, `outflow`)
+    не пишут в `Employee` никогда: источник истины — карточка (#366), поэтому
+    правка строки не меняет ФИО, Т·н и телефон сотрудника. Телефон не
+    переносится в карточку ни из одной таблицы.
+    """
     identity_lock(db)
     db.flush()
     values = row_values(db, row)
@@ -637,52 +656,62 @@ def record_changed(
         # `employee_id` — legacy до релиза 5: события у неё не пишутся.
         return
     employee, ids = employee_group(db, row.employee_id)
-    kept_empty: set[tuple[str, str]] = set()
-    if not new_employee and any(
-        value and not getattr(employee, field) for field, value in mapped_fields.items()
-    ):
-        dormitory = db.get(Dormitory, row.dormitory_id)
-        if dormitory is not None:
-            kept_empty = explicitly_empty_fields(db, [employee.id], dormitory.organization_id)
-    sole_source = (
-        employee.id == row.employee_id
-        and len(ids) == 1
-        and sum(
-            db.scalar(
-                select(func.count()).select_from(model).where(model.employee_id == employee.id)
-            )
-            or 0
-            for model in (Resident, PersonnelInflow, PersonnelOutflow, CustomTabEntry, ArchiveEntry)
-        )
-        == 1
-    )
-    for field in IDENTITY_FIELDS:
-        if field in mapped_fields:
-            value = mapped_fields[field]
-            if (
-                value
-                and (employee.id, field) not in kept_empty
-                and (new_employee or not getattr(employee, field))
-            ):
-                # Пустое поле основной карточки может заполняться из присоединённой.
-                column = getattr(Employee, field)
-                has_merged_value = len(ids) > 1 and db.scalar(
-                    select(column).where(Employee.id.in_(ids), column != "").limit(1)
-                )
-                if not has_merged_value:
-                    setattr(employee, field, value)
-            continue
-        if (
-            employee.id == row.employee_id
-            and not getattr(employee, field)
-            and valid_identity.get(field)
-        ) or (
-            sole_source
-            and previous
-            and field in values
-            and getattr(employee, field) == previous.snapshot.get(field)
+    if write_identity and key not in ("residents", "inflow", "outflow"):
+        kept_empty: set[tuple[str, str]] = set()
+        if not new_employee and any(
+            value and not getattr(employee, field) for field, value in mapped_fields.items()
         ):
-            setattr(employee, field, valid_identity[field])
+            dormitory = db.get(Dormitory, row.dormitory_id)
+            if dormitory is not None:
+                kept_empty = explicitly_empty_fields(db, [employee.id], dormitory.organization_id)
+        sole_source = (
+            employee.id == row.employee_id
+            and len(ids) == 1
+            and sum(
+                db.scalar(
+                    select(func.count()).select_from(model).where(model.employee_id == employee.id)
+                )
+                or 0
+                for model in (
+                    Resident,
+                    PersonnelInflow,
+                    PersonnelOutflow,
+                    CustomTabEntry,
+                    ArchiveEntry,
+                )
+            )
+            == 1
+        )
+        for field in IDENTITY_FIELDS:
+            if field == "phone":
+                # Телефон таблицы в карточку не пишется (#366).
+                continue
+            if field in mapped_fields:
+                value = mapped_fields[field]
+                if (
+                    value
+                    and (employee.id, field) not in kept_empty
+                    and (new_employee or not getattr(employee, field))
+                ):
+                    # Пустое поле основной карточки может заполняться из присоединённой.
+                    column = getattr(Employee, field)
+                    has_merged_value = len(ids) > 1 and db.scalar(
+                        select(column).where(Employee.id.in_(ids), column != "").limit(1)
+                    )
+                    if not has_merged_value:
+                        setattr(employee, field, value)
+                continue
+            if (
+                employee.id == row.employee_id
+                and not getattr(employee, field)
+                and valid_identity.get(field)
+            ) or (
+                sole_source
+                and previous
+                and field in values
+                and getattr(employee, field) == previous.snapshot.get(field)
+            ):
+                setattr(employee, field, valid_identity[field])
     add_aliases(db, row.employee_id, identity_values)
     if not kind and previous and previous.snapshot == values:
         return
