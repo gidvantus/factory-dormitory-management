@@ -297,8 +297,8 @@ def create_entry(
     inflow_fields, inflow_custom = copy_entry_to_inflow(resident, columns, inflow_columns)
     phone_column = named_phone_column(inflow_columns)
     if phone_column is not None and employee.phone:
-        # Телефон притока — системный named-столбец, его имя не обязано совпадать
-        # с названием столбца проживающих (#350).
+        # Телефон притока — системный named-столбец; пишется только непустой
+        # телефон карточки, пустой табличный не затирает (#350, #366).
         inflow_custom[str(phone_column.id)] = normalize_value(phone_column, employee.phone)
     for field in ("full_name", "personnel_number"):
         if not inflow_fields.get(field) and any(

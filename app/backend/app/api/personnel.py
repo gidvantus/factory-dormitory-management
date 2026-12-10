@@ -1054,7 +1054,9 @@ def create_row(
         )
         phone_column = named_phone_column(columns)
         if phone_column is not None and employee.phone:
-            # Телефона нет в модели притока/оттока: пишем его в named-столбец (#350).
+            # Телефона нет в модели притока/оттока: непустой телефон карточки
+            # пишется в named-столбец «Телефон» (#350, #366). Пустой телефон
+            # карточки табличный не затирает.
             row.custom_values = {
                 **(row.custom_values or {}),
                 str(phone_column.id): normalize_value(phone_column, employee.phone),
@@ -1167,6 +1169,12 @@ def link_record(
     for entry in previous:
         entry.employee_id = employee.id
     row.employee_id = employee.id
+    db.flush()
+    # Связывание — не источник данных карточки: непустые поля карточки
+    # переносятся в строку, обратно ничего не пишется (#366).
+    sync_card_identity(
+        db, employee.id, {field: getattr(employee, field) for field in IDENTITY_FIELDS}
+    )
     record_changed(
         db,
         row,
@@ -1174,6 +1182,7 @@ def link_record(
         kind="identity",
         title="Запись связана с карточкой сотрудника",
         new_employee=payload.identity.mode != "existing",
+        write_identity=False,
     )
     event(
         db,
@@ -1254,6 +1263,7 @@ def choose_card_field(
         organization_id=membership.organization_id,
     )
     resolve_card_field(db, membership.organization_id, dormitories, employee, payload, user.id)
+    sync_card_identity(db, employee.id, {payload.field: payload.value})
     db.commit()
     return {"ok": True}
 
