@@ -151,7 +151,7 @@
   padding: 10px 14px;
   border: 1px solid var(--border, #e2e8f0);
   border-radius: 12px;
-  background: var(--surface, #fff);
+  background: var(--color-bg-surface);
 }
 
 .runningBar progress {
