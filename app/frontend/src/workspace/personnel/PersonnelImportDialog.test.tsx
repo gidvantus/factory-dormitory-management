@@ -6,8 +6,17 @@ import { MemoryRouter } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import * as session from '../../auth/SessionProvider';
 import { personnelApi } from '../../api/personnel';
-import type { Employee, PersonnelData, PersonnelImportJob } from '../../api/personnel';
-import { IMPORT_MAX_BYTES, PersonnelImportDialog } from './PersonnelImportDialog';
+import type {
+  Employee,
+  EmployeeProfileData,
+  PersonnelData,
+  PersonnelImportJob,
+} from '../../api/personnel';
+import {
+  IMPORT_MAX_BYTES,
+  PersonnelImportDialog,
+  REPORT_PREVIEW_LIMIT,
+} from './PersonnelImportDialog';
 import { EmployeeEditForm } from './Forms';
 import { Personnel } from '../Personnel';
 import { renderWithExchangePermissions as render } from '../../test/renderWithExchangePermissions';
@@ -113,6 +122,29 @@ describe('PersonnelImportDialog', () => {
     expect(props.onDownloadSkipped).toHaveBeenCalledTimes(1);
     // Повторное открытие окна показывает тот же «последний импорт».
     expect(screen.getByTestId('personnel-import-last')).toHaveTextContent('Импорт завершён');
+  });
+
+  it('рисует первые 200 пропущенных строк и говорит, где остальные', () => {
+    const report = Array.from({ length: REPORT_PREVIEW_LIMIT + 50 }, (_, index) => ({
+      row: index + 2,
+      full_name: `Строка ${index + 2}`,
+      personnel_number: '',
+      phone: '',
+      kind: 'error' as const,
+      reason: 'Не заполнен табельный номер',
+      employee_id: null,
+    }));
+    RenderImport(
+      empty(),
+      job({ status: 'completed', total_rows: report.length, errors: report.length, report }),
+    );
+
+    const table = screen.getByTestId('personnel-import-skipped');
+    // Строки таблицы плюс шапка.
+    expect(within(table).getAllByRole('row')).toHaveLength(REPORT_PREVIEW_LIMIT + 1);
+    const limit = screen.getByTestId('personnel-import-report-limit');
+    expect(limit).toHaveTextContent(`Показаны первые ${REPORT_PREVIEW_LIMIT} из 250`);
+    expect(limit).toHaveTextContent('в файле XLSX');
   });
 });
 
@@ -390,7 +422,104 @@ describe('страница персонала: импорт и реестр', ()
       'Не удалось выполнить действие. Проверьте соединение и повторите попытку.',
     );
   });
+
+  it('возобновляет опрос после сетевой ошибки и снимает её с экрана', async () => {
+    const user = userEvent.setup();
+    mockAuthenticatedSession();
+    mockPersonnelServer(pageData());
+    vi.spyOn(personnelApi, 'startImport').mockResolvedValue(job());
+    const poll = vi
+      .spyOn(personnelApi, 'importJob')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(job({ progress: { rows_processed: 1, rows_total: 2 } }));
+
+    renderPersonnelPage();
+    await user.click(await screen.findByTestId('personnel-import-open'));
+    await user.upload(screen.getByTestId('personnel-import-file'), xlsxFile());
+
+    expect(await screen.findByTestId('personnel-import-error')).toHaveTextContent(
+      'Не удалось выполнить действие',
+    );
+    // Следующий тик приходит после паузы и обновляет прогресс.
+    await waitFor(
+      () => expect(screen.getByTestId('personnel-import-progress')).toHaveTextContent('1 из 2'),
+      { timeout: 8000 },
+    );
+    expect(screen.queryByTestId('personnel-import-error')).not.toBeInTheDocument();
+    expect(poll.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('повторяет загрузку того же файла с тем же Idempotency-Key', async () => {
+    const user = userEvent.setup();
+    mockAuthenticatedSession();
+    mockPersonnelServer(pageData());
+    const start = vi
+      .spyOn(personnelApi, 'startImport')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(job());
+    const file = xlsxFile();
+
+    renderPersonnelPage();
+    await user.click(await screen.findByTestId('personnel-import-open'));
+    await user.upload(screen.getByTestId('personnel-import-file'), file);
+    await screen.findByTestId('personnel-import-error');
+    await user.upload(screen.getByTestId('personnel-import-file'), file);
+
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    expect(start.mock.calls[0][1]).toBe(start.mock.calls[1][1]);
+  });
+
+  it('открывает карточку из отчёта импорта по id, а не ищет её в списке', async () => {
+    const user = userEvent.setup();
+    mockAuthenticatedSession();
+    mockPersonnelServer(pageData());
+    vi.spyOn(personnelApi, 'startImport').mockResolvedValue(
+      job({
+        status: 'completed',
+        total_rows: 1,
+        skipped_existing: 1,
+        report: [
+          {
+            row: 2,
+            full_name: 'Сидоров Сидор',
+            personnel_number: '00999',
+            phone: '',
+            kind: 'existing',
+            reason: 'Номер уже есть в базе',
+            employee_id: 'off-page',
+          },
+        ],
+      }),
+    );
+    const profile = vi
+      .spyOn(personnelApi, 'profile')
+      .mockResolvedValue(profileData('off-page', 'Сидоров Сидор', '00999'));
+
+    renderPersonnelPage();
+    await user.click(await screen.findByTestId('personnel-import-open'));
+    await user.upload(screen.getByTestId('personnel-import-file'), xlsxFile());
+    const report = await screen.findByTestId('personnel-import-skipped');
+    await user.click(within(report).getByRole('button', { name: 'Открыть карточку' }));
+
+    const card = within(await screen.findByTestId('personnel-profile'));
+    expect(card.getByRole('heading', { name: 'Сидоров Сидор' })).toBeInTheDocument();
+    expect(profile).toHaveBeenCalledWith({ employeeId: 'off-page' }, expect.anything());
+  });
 });
+
+function profileData(id: string, name: string, number: string): EmployeeProfileData {
+  return {
+    employee: {
+      ...sourceEmployee(id),
+      full_name: name,
+      personnel_number: number,
+      current: [],
+      history_dormitory_ids: [],
+    },
+    dormitories: [],
+    detail: { employee_id: id, events: [], notes: [], merges: [] },
+  };
+}
 
 function mockAuthenticatedSession(): void {
   vi.spyOn(session, 'useSession').mockReturnValue({

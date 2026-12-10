@@ -40,6 +40,7 @@ export function PersonnelCreateDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState<EmployeeBrief | null>(null);
+  const [conflictMessage, setConflictMessage] = useState('');
   const [created, setCreated] = useState<Employee | null>(null);
 
   const emptyNumber = !number.trim();
@@ -50,6 +51,7 @@ export function PersonnelCreateDialog({
     setPhone('');
     setTouched(false);
     setConflict(null);
+    setConflictMessage('');
     setCreated(null);
     setError('');
   }
@@ -60,6 +62,7 @@ export function PersonnelCreateDialog({
     setBusy(true);
     setError('');
     setConflict(null);
+    setConflictMessage('');
     try {
       const result = await personnelApi.createEmployee({
         full_name: fullName.trim() || null,
@@ -78,8 +81,11 @@ export function PersonnelCreateDialog({
       onCreated();
     } catch (caught) {
       const found = conflictOf(caught);
-      if (found) setConflict(found);
-      else setError(message(caught));
+      if (found) {
+        setConflict(found);
+        // Текст занятого номера — дословно с сервера, данные карточки — оттуда же.
+        setConflictMessage(caught instanceof ApiError ? caught.message : '');
+      } else setError(message(caught));
     } finally {
       setBusy(false);
     }
@@ -149,6 +155,7 @@ export function PersonnelCreateDialog({
                 setNumber(event.target.value);
                 // Занятый номер блокирует сохранение до правки: новый номер снимает конфликт.
                 setConflict(null);
+                setConflictMessage('');
               }}
               onBlur={() => setTouched(true)}
             />
@@ -173,7 +180,8 @@ export function PersonnelCreateDialog({
           {conflict && (
             <div className={styles.conflict} data-testid="personnel-create-conflict" role="alert">
               <strong>
-                Табельный номер {conflict.personnel_number || number.trim()} уже занят
+                {conflictMessage ||
+                  `Табельный номер ${conflict.personnel_number || number.trim()} уже занят`}
               </strong>
               <p>Карточка не создана. Откройте существующую или введите другой номер.</p>
               <dl>

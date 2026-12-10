@@ -116,3 +116,13 @@ export function useSession(): SessionValue {
   }
   return value;
 }
+
+/**
+ * Сессия, если провайдер есть. Карточку сотрудника открывают и вне кабинета
+ * (тесты, встроенные предпросмотры таблиц), и им нельзя падать из-за
+ * отсутствующего провайдера: без сессии просто нет прав владельца.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useOptionalSession(): SessionValue | null {
+  return useContext(SessionContext);
+}

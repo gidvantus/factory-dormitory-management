@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
+import { downloadBlob } from '../api/download';
 import { personnelApi } from '../api/personnel';
 import type {
   Block,
@@ -25,6 +26,7 @@ import { FinishedShifts } from './personnel/FinishedShifts';
 import { BlockDialog, SaveListDialog } from './personnel/Dialogs';
 import type { Mutate } from './personnel/Forms';
 import { PersonnelCreateDialog } from './personnel/PersonnelCreateDialog';
+import { EmployeeProfileDialog } from './personnel/EmployeeProfileDialog';
 import { PersonnelImportDialog, IMPORT_MAX_BYTES } from './personnel/PersonnelImportDialog';
 import { PersonnelProfile } from './personnel/PersonnelProfile';
 import type { ProfileTab } from './personnel/PersonnelProfile';
@@ -70,18 +72,6 @@ import type { PersonnelPageExtension } from './personnel/PersonnelPageExtension'
 type View = 'workspace' | 'list' | 'planning';
 type OpenPerson = (id: string, tab?: ProfileTab) => void;
 type Criteria = Omit<SavedList, 'id' | 'name'>;
-
-/** Скачать полученный файл без перехода по ссылке: токен живёт в cookie. */
-function saveBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 function directoryCard(person: Employee, archived: ReadonlySet<number>): Employee | null {
   if (!archived.size) return person;
@@ -214,6 +204,14 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
    * перезаписал бы отмену и опрос пошёл бы заново.
    */
   const importRequest = useRef(0);
+  /** Пауза опроса задания: растёт при сетевых ошибках, сбрасывается успешным ответом. */
+  const importPollDelay = useRef(500);
+  const [importPollTick, setImportPollTick] = useState(0);
+  /**
+   * Ключ идемпотентности привязан к файлу, а не к клику: если ответ на старт
+   * импорта потерялся, повтор того же файла вернёт то же задание, а не второе.
+   */
+  const importKey = useRef<{ file: string; key: string } | null>(null);
   /**
    * Две ревизии вместо одной (#251): рамка обновляется ещё и по таймеру, а страница
    * сотрудников и её счётчики — только по фокусу и после сохранений. Иначе открытая
@@ -329,7 +327,13 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   useEffect(() => {
     setPage(0);
   }, [listMode, debouncedQuery, dormitoryFilter, period, scope, debouncedColumnFilters]);
-  const modalOpen = !!selectedId || !!blockEditor || savingList || selectedList !== null;
+  const modalOpen =
+    !!selectedId ||
+    !!blockEditor ||
+    savingList ||
+    selectedList !== null ||
+    createOpen ||
+    importOpen;
   useEffect(() => {
     if (!modalOpen) return;
     const previous = document.body.style.overflow;
@@ -361,12 +365,16 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
    * окна, а по завершении список перечитывается — новые карточки уже в реестре.
    * Ответ применяется только пока он не устарел: загрузка нового файла и отмена
    * поднимают `importRequest`, и запоздавший опрос прошлого задания молчит.
+   * Успешный ответ сбрасывает паузу, а сетевая ошибка не «замораживает»
+   * прогресс: следующий тик планируется с удвоенной паузой (до 8 с).
    */
-  const applyImportJob = (request: number, next: PersonnelImportJob): void => {
+  const applyImportJob = useCallback((request: number, next: PersonnelImportJob): void => {
     if (request !== importRequest.current) return;
+    importPollDelay.current = 500;
+    setImportError('');
     setImportJob(next);
     if (next.status !== 'pending') setAttempt((value) => value + 1);
-  };
+  }, []);
   useEffect(() => {
     if (!importJob || importJob.status !== 'pending') return;
     const request = importRequest.current;
@@ -378,14 +386,17 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           if (!cancelled) applyImportJob(request, next);
         })
         .catch((caught) => {
-          if (!cancelled) setImportError(message(caught));
+          if (cancelled || request !== importRequest.current) return;
+          setImportError(message(caught));
+          importPollDelay.current = Math.min(importPollDelay.current * 2, 8000);
+          setImportPollTick((value) => value + 1);
         });
-    }, 500);
+    }, importPollDelay.current);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [importJob]);
+  }, [importJob, importPollTick, applyImportJob]);
   const uploadImport = (file: File): void => {
     setImportError('');
     if (!file.name.toLowerCase().endsWith('.xlsx')) {
@@ -397,9 +408,12 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
       return;
     }
     const request = (importRequest.current += 1);
+    const fileId = `${file.name}:${file.size}:${file.lastModified}`;
+    if (importKey.current?.file !== fileId)
+      importKey.current = { file: fileId, key: crypto.randomUUID() };
     setImportBusy(true);
     void personnelApi
-      .startImport(file, crypto.randomUUID())
+      .startImport(file, importKey.current.key)
       .then((job) => applyImportJob(request, job))
       .catch((caught) => {
         if (request === importRequest.current) setImportError(message(caught));
@@ -423,7 +437,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     setImportError('');
     void personnelApi
       .importTemplate()
-      .then((blob) => saveBlob(blob, 'Шаблон-сотрудники.xlsx'))
+      .then((blob) => downloadBlob(blob, 'Шаблон-сотрудники.xlsx'))
       .catch((caught) => setImportError(message(caught)));
   };
   const downloadSkipped = (): void => {
@@ -431,7 +445,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     setImportError('');
     void personnelApi
       .importSkipped(importJob.id)
-      .then((blob) => saveBlob(blob, 'Пропущенные-строки.xlsx'))
+      .then((blob) => downloadBlob(blob, 'Пропущенные-строки.xlsx'))
       .catch((caught) => setImportError(message(caught)));
   };
   if (user?.is_active === false)
@@ -761,14 +775,6 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
               {error} <button onClick={() => setAttempt((n) => n + 1)}>Обновить данные</button>
             </p>
           )}
-          {selectedId && !employee && (
-            <p role="alert" className={s.notice}>
-              Карточка не найдена: полный список сотрудников на странице больше не загружается, и
-              карточка доступна только среди уже показанных.{' '}
-              <button onClick={closeProfile}>Закрыть</button>{' '}
-              <Link to="/cabinet/personnel?view=list">Открыть список сотрудников</Link>
-            </p>
-          )}
           {!data.dormitories.length && view !== 'planning' && (
             <p className={s.notice}>
               Сначала <Link to="/cabinet/dormitories">создайте общежитие</Link>, затем добавьте
@@ -1087,6 +1093,9 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
             cards.current.set(employee.id, { ...current, [field]: value });
           }}
         />
+      )}
+      {selectedId && !employee && (
+        <EmployeeProfileDialog employeeId={selectedId} onClose={closeProfile} />
       )}
       {settingsOpen && (
         <PersonnelSettingsDialog

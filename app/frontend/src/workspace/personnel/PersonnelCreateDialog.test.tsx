@@ -1,11 +1,20 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import * as session from '../../auth/SessionProvider';
 import { ApiError } from '../../api/client';
 import { personnelApi } from '../../api/personnel';
-import type { Employee, EmployeeBrief } from '../../api/personnel';
+import type {
+  Employee,
+  EmployeeBrief,
+  EmployeeProfileData,
+  PersonnelData,
+} from '../../api/personnel';
 import { PersonnelCreateDialog } from './PersonnelCreateDialog';
+import { Personnel } from '../Personnel';
 import { renderWithExchangePermissions as render } from '../../test/renderWithExchangePermissions';
+import { mockPersonnelServer } from '../../test/personnelServer';
 
 const employee = (overrides: Partial<Employee> = {}): Employee => ({
   id: 'new-card',
@@ -86,7 +95,8 @@ describe('PersonnelCreateDialog', () => {
     await user.click(screen.getByTestId('personnel-create-submit'));
 
     const conflict = await screen.findByTestId('personnel-create-conflict');
-    expect(conflict).toHaveTextContent('Табельный номер 00417 уже занят');
+    // Текст отказа — дословно серверный, а не собранный из номера.
+    expect(conflict).toHaveTextContent('Сотрудник с таким табельным номером уже есть');
     expect(conflict).toHaveTextContent('Петров Пётр');
     expect(conflict).toHaveTextContent('Северное');
     expect(screen.getByTestId('personnel-create-submit')).toBeDisabled();
@@ -106,4 +116,62 @@ describe('PersonnelCreateDialog', () => {
     await user.click(screen.getByTestId('personnel-create-open-card'));
     expect(onOpen).toHaveBeenCalledWith('existing-card');
   });
+
+  it('со страницы открывает карточку по id, даже если её нет в загруженном списке', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(session, 'useSession').mockReturnValue({
+      status: 'authenticated',
+      user: null,
+      setUser: vi.fn(),
+      refresh: vi.fn(),
+      logout: vi.fn(),
+    });
+    mockPersonnelServer(emptyPage());
+    vi.spyOn(personnelApi, 'createEmployee').mockRejectedValue(
+      new ApiError(409, 'Сотрудник с таким табельным номером уже есть', false, {
+        message: 'Сотрудник с таким табельным номером уже есть',
+        employee: brief,
+      }),
+    );
+    const profile = vi
+      .spyOn(personnelApi, 'profile')
+      .mockResolvedValue(profileData('existing-card', 'Петров Пётр', '00417'));
+
+    render(
+      <MemoryRouter initialEntries={['/cabinet/personnel?view=list']}>
+        <Personnel />
+      </MemoryRouter>,
+    );
+
+    await user.click(await screen.findByTestId('personnel-add-employee'));
+    await user.type(screen.getByTestId('personnel-create-number'), '00417');
+    await user.click(screen.getByTestId('personnel-create-submit'));
+    await user.click(await screen.findByTestId('personnel-create-open-card'));
+
+    const card = within(await screen.findByTestId('personnel-profile'));
+    expect(card.getByRole('heading', { name: 'Петров Пётр' })).toBeInTheDocument();
+    expect(card.getAllByText(/00417/).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Карточка не найдена')).not.toBeInTheDocument();
+    // Карточку грузим по id: в загруженной странице списка её нет.
+    expect(profile).toHaveBeenCalledWith({ employeeId: 'existing-card' }, expect.anything());
+  });
 });
+
+function emptyPage(): PersonnelData {
+  return {
+    today: '2026-10-10',
+    dormitories: [{ id: 1, name: 'Северное', client_name: 'Клиент', is_archived: false }],
+    employees: [],
+    plans: [],
+    arrival_plans: [],
+    preferences: { revision: 0, blocks: null, lists: [] },
+  };
+}
+
+function profileData(id: string, name: string, number: string): EmployeeProfileData {
+  return {
+    employee: employee({ id, member_ids: [id], full_name: name, personnel_number: number }),
+    dormitories: [],
+    detail: { employee_id: id, events: [], notes: [], merges: [] },
+  };
+}

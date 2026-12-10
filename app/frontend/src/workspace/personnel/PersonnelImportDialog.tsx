@@ -7,6 +7,8 @@ import styles from './PersonnelExchange.module.css';
 /** Лимит сжатого файла — тот же, что у импорта таблиц общежитий. */
 export const IMPORT_MAX_BYTES = 20 * 1024 * 1024;
 const MAX_MB = Math.round(IMPORT_MAX_BYTES / (1024 * 1024));
+/** Сколько пропущенных строк рисуем в окне: полный отчёт сервера — до 10 000 строк. */
+export const REPORT_PREVIEW_LIMIT = 200;
 
 function percent(job: PersonnelImportJob): number {
   const total = job.progress?.rows_total ?? 0;
@@ -163,7 +165,7 @@ export function PersonnelImportDialog({
                       </tr>
                     </thead>
                     <tbody>
-                      {job.report.map((row) => (
+                      {job.report.slice(0, REPORT_PREVIEW_LIMIT).map((row) => (
                         <tr key={row.row}>
                           <td>{row.row}</td>
                           <td>{row.full_name || '—'}</td>
@@ -190,6 +192,12 @@ export function PersonnelImportDialog({
                 </div>
               ) : (
                 <p className={styles.hint}>Пропущенных строк нет — все строки файла созданы.</p>
+              )}
+              {job.report.length > REPORT_PREVIEW_LIMIT && (
+                <p className={styles.hint} data-testid="personnel-import-report-limit">
+                  Показаны первые {REPORT_PREVIEW_LIMIT} из {job.report.length}. Полный список
+                  пропущенных строк — в файле XLSX.
+                </p>
               )}
               <button
                 type="button"
