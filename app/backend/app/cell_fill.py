@@ -22,13 +22,26 @@ PERSONNEL_FIELDS = {"full_name": "ФИО", "personnel_number": "Табельны
 FILL_KINDS = {"text", "number", "date", "checkbox"}
 
 
-def personnel_records(db: Session, dormitory_id: int) -> dict[str, dict[str, Any]]:
+def personnel_records(
+    db: Session, dormitory_id: int, dormitory_ids: list[int] | None = None
+) -> dict[str, dict[str, Any]]:
+    """Карточки, видимые в области источников.
+
+    `dormitory_ids=None` — вся организация (прежнее поведение общих разделов).
+    Комендант получает суженную область и не видит жителей чужих домов.
+    """
     from app.personnel import SOURCE_MODELS, group_identities, root_map
 
     dorm = db.get(Dormitory, dormitory_id)
     assert dorm is not None
-    scope = list(
-        db.scalars(select(Dormitory.id).where(Dormitory.organization_id == dorm.organization_id))
+    scope = (
+        list(dormitory_ids)
+        if dormitory_ids is not None
+        else list(
+            db.scalars(
+                select(Dormitory.id).where(Dormitory.organization_id == dorm.organization_id)
+            )
+        )
     )
     employees, roots = root_map(db)
     visible: set[str] = set()
@@ -50,9 +63,11 @@ def personnel_records(db: Session, dormitory_id: int) -> dict[str, dict[str, Any
 class FillResolver:
     """Один объект на операцию: столбцы и каждая таблица читаются один раз."""
 
-    def __init__(self, db: Session, dormitory_id: int):
+    def __init__(self, db: Session, dormitory_id: int, personnel_scope: list[int] | None = None):
         self.db = db
         self.dormitory_id = dormitory_id
+        # Область кадрового источника: `None` — организация, список — дома роли.
+        self.personnel_scope = personnel_scope
         self.dorm = db.get(Dormitory, dormitory_id)
         self.columns = {
             col.id: col
@@ -103,7 +118,7 @@ class FillResolver:
             raise HTTPException(409, "Таблица-источник недоступна")
         if source not in self.records:
             self.records[source] = (
-                personnel_records(self.db, self.dormitory_id)
+                personnel_records(self.db, self.dormitory_id, self.personnel_scope)
                 if source == "personnel"
                 else {str(row.id): row for row in records_for(self.db, self.dormitory_id, source)}
             )
@@ -344,11 +359,16 @@ def checked_fill_changes(db: Session, dormitory_id: int, changed: list[TableColu
 
 
 def choose_record(
-    db: Session, row: CustomTabEntry, column: TableColumn, record_id: str | None
+    db: Session,
+    row: CustomTabEntry,
+    column: TableColumn,
+    record_id: str | None,
+    *,
+    personnel_scope: list[int] | None = None,
 ) -> TabEntryResponse:
     if not column.fill or column.fill.get("mode") != "pick" or column.archived:
         raise HTTPException(409, "Этот столбец не настроен для выбора записи")
-    resolver = FillResolver(db, row.dormitory_id)
+    resolver = FillResolver(db, row.dormitory_id, personnel_scope)
     fill = CellFill.model_validate(column.fill)
     if record_id is not None:
         resolver.read(fill.source, record_id, fill.field)

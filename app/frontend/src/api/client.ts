@@ -768,11 +768,18 @@ export interface InflowRow {
   processed_as?: 'residents' | 'outflow' | null;
   processed_row_id?: number | null;
   processed_at?: string | null;
+  moved_to_outflow?: boolean;
 }
 
 export type InflowField = keyof Omit<
   InflowRow,
-  'id' | 'custom_values' | 'employee_id' | 'processed_as' | 'processed_row_id' | 'processed_at'
+  | 'id'
+  | 'custom_values'
+  | 'employee_id'
+  | 'processed_as'
+  | 'processed_row_id'
+  | 'processed_at'
+  | 'moved_to_outflow'
 >;
 
 export type InflowAction = 'settle' | 'outflow';

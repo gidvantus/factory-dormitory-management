@@ -21,7 +21,12 @@ from app.access import (
 )
 from app.api.organization import Membership
 from app.db import get_db
-from app.dormitory_curator import curator_candidates, curator_views, validate_curator
+from app.dormitory_curator import (
+    curator_candidates,
+    curator_scope_blocks,
+    curator_views,
+    validate_curator,
+)
 from app.dormitory_structure import initialize_structure
 from app.dormitory_templates import apply_snapshot, own_template
 from app.models.dormitory import Dormitory
@@ -76,6 +81,7 @@ def lookup_dormitories(
     return [
         DormitoryLookup(id=d.id, name=d.name, client_name=d.client_name, is_archived=d.is_archived)
         for d in scoped_dormitories(db, membership.organization_id)
+        if not curator_scope_blocks(membership, d)
     ]
 
 
@@ -83,7 +89,11 @@ def lookup_dormitories(
 def list_dormitories(
     _user: SubscribedUser, membership: Membership, db: DbSession
 ) -> list[DormitoryResponse]:
-    organization = scoped_dormitories(db, membership.organization_id)
+    organization = [
+        dormitory
+        for dormitory in scoped_dormitories(db, membership.organization_id)
+        if not curator_scope_blocks(membership, dormitory)
+    ]
     # Порядок витрины задаёт ручка: свежие и большие id сверху.
     ordered = sorted(organization, key=lambda item: (item.created_at, item.id), reverse=True)
     filters = period_filter_views(db, ordered)

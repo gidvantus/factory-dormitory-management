@@ -4,7 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../../api/client';
 import { personnelApi } from '../../api/personnel';
-import type { DormitorySettings, StructureTemplateDetail, TableColumn } from '../../api/client';
+import type {
+  DormitorySettings,
+  SettingsColumn,
+  StructureTemplateDetail,
+  TableColumn,
+} from '../../api/client';
 import { mockFetch } from '../../test/mockFetch';
 import { defaultTabCatalog } from '../../test/tableColumns';
 import { DormitorySettingsDialog } from './DormitorySettingsDialog';
@@ -53,6 +58,61 @@ function snapshot(): DormitorySettings {
     },
   };
 }
+
+it('помечает системные поля только в таблицах с карточкой, а выплаты — нет', async () => {
+  const data = snapshot();
+  data.sections.push(
+    {
+      key: 'advance',
+      name: 'На аванс',
+      parent_key: null,
+      status: 'active',
+      has_data: true,
+      delete_block_reason: null,
+    },
+    {
+      key: 'settlement',
+      name: 'На расчёт',
+      parent_key: null,
+      status: 'active',
+      has_data: true,
+      delete_block_reason: null,
+    },
+  );
+  const nameColumn: SettingsColumn = {
+    ...data.tables.residents[0],
+    id: 20,
+    table_key: 'advance',
+    used_by: [],
+  };
+  data.tables.advance = [
+    nameColumn,
+    {
+      ...nameColumn,
+      id: 21,
+      builtin_key: 'personnel_number',
+      name: 'Табельный номер',
+      used_by: [],
+    },
+  ];
+  data.tables.settlement = [{ ...nameColumn, id: 30, table_key: 'settlement' }];
+  vi.spyOn(api, 'dormitorySettings').mockResolvedValue(data);
+  render(
+    <DormitorySettingsDialog
+      dormitoryId="7"
+      onClose={vi.fn()}
+      onChanged={vi.fn()}
+      onOpen={vi.fn()}
+    />,
+  );
+  const user = userEvent.setup();
+  // «Проживающие» открыты по умолчанию: ФИО — системное поле с подписью.
+  expect(await screen.findByTestId(/^system-column-/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /На аванс/ }));
+  expect(screen.queryByTestId(/^system-column-/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /На расчёт/ }));
+  expect(screen.queryByTestId(/^system-column-/)).not.toBeInTheDocument();
+});
 
 it('показывает сохранённое соответствие и позволяет вернуть автоматический перенос', async () => {
   vi.spyOn(api, 'dormitorySettings').mockResolvedValue(snapshot());

@@ -74,3 +74,50 @@ it('без выбранной карточки не сохраняет и не �
   expect(screen.getByRole('button', { name: 'Использовать карточку' })).toBeDisabled();
   expect(create).not.toHaveBeenCalled();
 });
+
+it('системные поля редактируются, пока совпадение не выбрано', async () => {
+  vi.spyOn(personnelApi, 'check').mockResolvedValue({
+    check_token: 'a'.repeat(64),
+    candidates: [],
+  });
+  render(
+    <IdentityDialog
+      dormitoryId="7"
+      tableKey="outflow"
+      initial={{ full_name: 'Новый Человек' }}
+      onClose={vi.fn()}
+      onSaved={vi.fn()}
+    />,
+  );
+  const name = await screen.findByTestId('identity-field-full_name');
+  expect(name).toBeEnabled();
+  expect(name).not.toHaveAttribute('readonly');
+  expect(screen.getByTestId('identity-field-phone')).toBeEnabled();
+});
+
+it('блокирует системные поля после выбора существующей карточки', async () => {
+  vi.spyOn(personnelApi, 'check').mockResolvedValue({
+    check_token: 'a'.repeat(64),
+    candidates,
+  });
+  render(
+    <IdentityDialog
+      dormitoryId="7"
+      tableKey="outflow"
+      initial={{ full_name: 'Иванов', phone: '+7 900 000-00-00' }}
+      onClose={vi.fn()}
+      onSaved={vi.fn()}
+    />,
+  );
+  const user = userEvent.setup();
+  const name = await screen.findByTestId('identity-field-full_name');
+  expect(name).toBeEnabled();
+  expect(name).toHaveValue('Иванов');
+  await user.click(await screen.findByRole('radio', { name: /Иванов Иван/ }));
+  expect(screen.getByTestId('identity-field-full_name')).toBeDisabled();
+  expect(screen.getByTestId('identity-field-phone')).toBeDisabled();
+  expect(screen.getByTestId('identity-field-personnel_number')).toBeDisabled();
+  // После выбора поля показывают данные карточки, а не введённое значение.
+  expect(screen.getByTestId('identity-field-full_name')).toHaveValue('Иванов Иван');
+  expect(screen.getByTestId('identity-field-phone')).toHaveValue('+79001234567');
+});

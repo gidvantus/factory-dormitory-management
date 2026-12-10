@@ -437,13 +437,14 @@ def move_to_outflow(
         plan.custom,
         payload.model_dump(exclude_unset=True, include={"reason", "departure_date"}),
     )
+    departure_date = plan.fields.get("departure_date")
     record_changed(
         db,
         plan.resident,
         _user.id,
         kind="outflow",
         title=RESIDENT_OUTFLOW_TITLE,
-        happened_on=payload.departure_date,
+        happened_on=departure_date,
         snapshot_extra={
             "resident_record": resident_restore_snapshot(plan.resident),
             "deleted_payment_count": len(plan.payments),
@@ -460,7 +461,7 @@ def move_to_outflow(
     record_changed(db, row, _user.id, snapshot_extra={"source_resident_id": resident_id})
     for payment in plan.payments:
         db.delete(payment)
-    set_occupancy_day(plan.resident, payload.departure_date)
+    set_occupancy_day(plan.resident, departure_date)
     db.delete(plan.resident)
     db.commit()
     db.refresh(row)

@@ -278,6 +278,13 @@ def test_cancel_closed_settlement_leaves_later_stay_and_unrelated_outflow(
     second_resident_id = settle(client, dorm, second_inflow_id)["row_id"]
     assert second_resident_id != resident_id
 
+    inflow = client.get(f"{base}/inflow?from=2026-10-01&to=2026-10-31&page=1")
+    assert inflow.status_code == 200, inflow.text
+    assert {row["id"]: row["moved_to_outflow"] for row in inflow.json()["rows"]} == {
+        inflow_id: True,
+        second_inflow_id: False,
+    }
+
     confirmation = client.post(cancel + "/preview")
     assert confirmation.status_code == 200, confirmation.text
     impact = confirmation.json()["deletes"]

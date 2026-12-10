@@ -1,5 +1,6 @@
 """Сопоставление текущих столбцов, защита подтверждения и удаление выплат при оттоке."""
 
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -7,8 +8,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import hostel_occupancy, personnel, resident_history
+from app.api import residents as residents_api
+from app.models.dormitory import Dormitory
+from app.models.hostel import Hostel
 from app.models.outflow import PersonnelOutflow
 from app.models.payment import PaymentEntry
+from app.models.personnel import EmployeeEvent
 from app.models.resident import Resident
 from tests.test_reports import create_dormitory
 from tests.test_resident_payments import cell, column, setup
@@ -203,6 +209,107 @@ def test_departure_date_is_only_copied_from_matching_date_column(
     assert plan["departure_date"] == expected
     result = move(client, dorm, resident, plan)
     assert result.status_code == 201 and result.json()["departure_date"] == expected
+
+
+@pytest.mark.parametrize("explicit_departure", [None, "2026-10-14"])
+def test_custom_departure_mapping_uses_one_date_for_outflow_and_history(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    explicit_departure: str | None,
+) -> None:
+    start = date(2026, 10, 1)
+    current_day = start
+    monkeypatch.setattr(hostel_occupancy, "occupancy_today", lambda: current_day)
+    monkeypatch.setattr(resident_history, "occupancy_today", lambda: current_day)
+    monkeypatch.setattr(residents_api, "occupancy_today", lambda: current_day)
+    monkeypatch.setattr(personnel, "today", lambda: current_day)
+
+    dorm, resident = setup(client, db_session)
+    dormitory = db_session.get(Dormitory, dorm)
+    assert dormitory is not None
+    dormitory.resident_history_since = start
+    hostel = Hostel(dormitory_id=dorm, name="Первый корпус", active_from_month=start)
+    hostel.occupancy_since = start
+    db_session.add(hostel)
+    db_session.commit()
+    base = f"/api/dormitories/{dorm}"
+    resident_url = f"{base}/residents/{resident}"
+    planned_departure = "2026-10-12"
+    dated = client.patch(
+        resident_url,
+        params={"month": start.isoformat()},
+        json={
+            "hostel_id": hostel.id,
+            "shift_start": start.isoformat(),
+            "shift_end": planned_departure,
+        },
+    )
+    assert dated.status_code == 200, dated.text
+
+    outflow_columns = f"{base}/tables/outflow/columns"
+    columns = client.get(outflow_columns)
+    assert columns.status_code == 200, columns.text
+    builtin_departure = next(c for c in columns.json() if c["builtin_key"] == "departure_date")
+    hidden = client.delete(f"{outflow_columns}/{builtin_departure['id']}")
+    assert hidden.status_code == 204, hidden.text
+    arrival = column(client, dorm, "outflow", "Дата заселения", "date")
+    departure = column(client, dorm, "outflow", "Дата выселения", "date")
+    columns = client.get(f"{base}/tables/residents/columns")
+    assert columns.status_code == 200, columns.text
+    sources = {c["builtin_key"]: c["id"] for c in columns.json()}
+    settings_url = f"{base}/settings/transfer-columns?source=residents&target=outflow"
+    choices = client.get(settings_url)
+    assert choices.status_code == 200, choices.text
+    targets_by_source = {
+        choice["source"]["id"]: {option["id"] for option in choice["targets"]}
+        for choice in choices.json()
+    }
+    assert arrival["id"] in targets_by_source[sources["shift_start"]]
+    assert departure["id"] in targets_by_source[sources["shift_end"]]
+    configured = client.put(
+        settings_url,
+        json={
+            "mappings": {
+                str(sources["shift_start"]): arrival["id"],
+                str(sources["shift_end"]): departure["id"],
+            }
+        },
+    )
+    assert configured.status_code == 204, configured.text
+
+    current_day = date(2026, 10, 25)
+    plan = preview(client, dorm, resident)
+    assert plan["departure_date"] == planned_departure
+    assert plan["fields"]["departure_column"]["id"] == departure["id"]
+    transfer_data = {"preview_token": plan["preview_token"], "confirm_loss": True}
+    if explicit_departure is not None:
+        transfer_data["departure_date"] = explicit_departure
+    result = client.post(f"{resident_url}/outflow", json=transfer_data)
+    assert result.status_code == 201, result.text
+    expected = explicit_departure or planned_departure
+    assert result.json()["departure_date"] == expected
+    assert result.json()["custom_values"][str(arrival["id"])] == start.isoformat()
+    assert result.json()["custom_values"][str(departure["id"])] == expected
+    assert db_session.get(Resident, resident) is None
+    event = db_session.scalar(
+        select(EmployeeEvent).where(
+            EmployeeEvent.dormitory_id == dorm,
+            EmployeeEvent.kind == "outflow",
+            EmployeeEvent.source_table == "residents",
+            EmployeeEvent.source_id == resident,
+        )
+    )
+    departure_day = date.fromisoformat(expected)
+    assert event is not None and event.happened_on == departure_day
+    last_night = departure_day - timedelta(days=1)
+    for day, expected_ids in ((last_night, [resident]), (departure_day, [])):
+        roster = client.get(f"{base}/residents/history", params={"day": day.isoformat()})
+        assert roster.status_code == 200, roster.text
+        assert [row["id"] for row in roster.json()["rows"]] == expected_ids
+    occupancy = hostel_occupancy.occupancy_by_day(db_session, [hostel], [last_night, departure_day])
+    assert occupancy[hostel.id, last_night][2] == 1
+    assert occupancy[hostel.id, departure_day][2] == 0
 
 
 def test_unavailable_select_value_is_reported_and_not_copied(

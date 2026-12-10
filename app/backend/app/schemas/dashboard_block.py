@@ -62,7 +62,7 @@ class SummaryMetric(StrictModel):
 
 
 class SummaryConfig(StrictModel):
-    view: Literal["totals", "daily"] = "totals"
+    view: Literal["totals", "daily", "expandable"] = "totals"
     label: Literal["dormitory", "client"] = "dormitory"
     dormitory_ids: list[int] = Field(default_factory=list, max_length=1000)
     metrics: list[SummaryMetric] = Field(min_length=1, max_length=100)
@@ -204,9 +204,19 @@ class SummaryValue(BaseModel):
     daily: list[WidgetPoint]
 
 
+class SummaryTotal(BaseModel):
+    metric: str
+    aggregate: Literal["sum", "average", "last"]
+    value: float | None
+    display_percent: bool = False
+    daily: list[WidgetPoint] = Field(default_factory=list)
+    percent_dates: list[date] = Field(default_factory=list)
+
+
 class SummaryResult(BaseModel):
     dates: list[date]
     rows: list[SummaryValue]
+    totals: list[SummaryTotal] = Field(default_factory=list)
 
 
 class CatalogSource(BaseModel):
