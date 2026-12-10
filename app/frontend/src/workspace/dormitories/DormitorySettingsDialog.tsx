@@ -62,7 +62,10 @@ const noPeriodFilter: StandardPeriodFilterView = {
 };
 
 /** Пометка для системных полей карточки: ФИО, табельный номер, телефон (#350). */
-function systemColumnNote(column: DraftColumn): string | null {
+function systemColumnNote(column: DraftColumn, tableKey: string): string | null {
+  // Связь с карточкой есть только у этих таблиц. У выплат full_name/personnel_number —
+  // обычные ручные поля ввода, карточкой не управляются (это релиз 5).
+  if (tableKey !== 'residents' && tableKey !== 'inflow' && tableKey !== 'outflow') return null;
   if (!isSystemIdentityRole(column.builtin_key) && column.system_named !== true) return null;
   return 'Системное поле: значение берётся из карточки сотрудника и не редактируется в строке';
 }
@@ -969,7 +972,7 @@ export function DormitorySettingsDialog({
                             .map((column, index) => (
                               <div
                                 className={`${styles.column} ${column.archived ? styles.archived : ''} ${
-                                  systemColumnNote(column) ? styles.systemColumn : ''
+                                  systemColumnNote(column, selected) ? styles.systemColumn : ''
                                 }`}
                                 key={column.local}
                               >
@@ -1058,12 +1061,12 @@ export function DormitorySettingsDialog({
                                     </button>
                                   </div>
                                 </div>
-                                {systemColumnNote(column) && (
+                                {systemColumnNote(column, selected) && (
                                   <small
                                     className={styles.systemBadge}
                                     data-testid={`system-column-${column.local}`}
                                   >
-                                    {systemColumnNote(column)}
+                                    {systemColumnNote(column, selected)}
                                   </small>
                                 )}
                                 {node.custom &&

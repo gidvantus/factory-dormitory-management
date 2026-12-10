@@ -104,7 +104,7 @@ it('блокирует системные поля после выбора су�
     <IdentityDialog
       dormitoryId="7"
       tableKey="outflow"
-      initial={{ full_name: 'Иванов Иван' }}
+      initial={{ full_name: 'Иванов', phone: '+7 900 000-00-00' }}
       onClose={vi.fn()}
       onSaved={vi.fn()}
     />,
@@ -112,9 +112,12 @@ it('блокирует системные поля после выбора су�
   const user = userEvent.setup();
   const name = await screen.findByTestId('identity-field-full_name');
   expect(name).toBeEnabled();
+  expect(name).toHaveValue('Иванов');
   await user.click(await screen.findByRole('radio', { name: /Иванов Иван/ }));
   expect(screen.getByTestId('identity-field-full_name')).toBeDisabled();
   expect(screen.getByTestId('identity-field-phone')).toBeDisabled();
   expect(screen.getByTestId('identity-field-personnel_number')).toBeDisabled();
+  // После выбора поля показывают данные карточки, а не введённое значение.
   expect(screen.getByTestId('identity-field-full_name')).toHaveValue('Иванов Иван');
+  expect(screen.getByTestId('identity-field-phone')).toHaveValue('+79001234567');
 });
