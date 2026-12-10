@@ -543,54 +543,56 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
             </div>
           )}
           {view !== 'legacy' && (
-          <div className={`${s.toolbar} ${w.toolbar}`}>
-            <div className={s.actions}>
-              <label>
-                Общежитие
-                <select
-                  aria-label="Общежитие на странице"
-                  value={dormitoryFilter ?? 'all'}
-                  onChange={(event) => {
-                    setDormitory(event.target.value === 'all' ? null : Number(event.target.value));
-                    setScope([]);
-                  }}
+            <div className={`${s.toolbar} ${w.toolbar}`}>
+              <div className={s.actions}>
+                <label>
+                  Общежитие
+                  <select
+                    aria-label="Общежитие на странице"
+                    value={dormitoryFilter ?? 'all'}
+                    onChange={(event) => {
+                      setDormitory(
+                        event.target.value === 'all' ? null : Number(event.target.value),
+                      );
+                      setScope([]);
+                    }}
+                  >
+                    <option value="all">Все общежития</option>
+                    {data.dormitories
+                      .filter((dorm) => view === 'workspace' || !dorm.is_archived)
+                      .map((dorm) => (
+                        <option key={dorm.id} value={dorm.id}>
+                          {dorm.name}
+                          {dorm.is_archived ? ' · архив' : ''}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {view !== 'planning' && (
+                  <DormitoryPeriod
+                    mode="range"
+                    label="Период персонала"
+                    range={period}
+                    resetRange={monthPeriod}
+                    limitToYear={false}
+                    onChange={changePeriod}
+                  />
+                )}
+              </div>
+              {view === 'workspace' ? (
+                <button
+                  type="button"
+                  className={`btn btn--compact ${configuring ? 'btn--primary' : 'btn--outline'}`}
+                  aria-pressed={configuring}
+                  onClick={() => setConfiguring((value) => !value)}
                 >
-                  <option value="all">Все общежития</option>
-                  {data.dormitories
-                    .filter((dorm) => view === 'workspace' || !dorm.is_archived)
-                    .map((dorm) => (
-                      <option key={dorm.id} value={dorm.id}>
-                        {dorm.name}
-                        {dorm.is_archived ? ' · архив' : ''}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              {view !== 'planning' && (
-                <DormitoryPeriod
-                  mode="range"
-                  label="Период персонала"
-                  range={period}
-                  resetRange={monthPeriod}
-                  limitToYear={false}
-                  onChange={changePeriod}
-                />
-              )}
+                  <PersonnelBlockIcon name="settings" />
+                  {configuring ? 'Завершить настройку' : 'Настроить поверхность'}
+                </button>
+              ) : view !== 'planning' ? (
+                <span className={s.hint}>Нажмите на имя, чтобы открыть карточку</span>
+              ) : null}
             </div>
-            {view === 'workspace' ? (
-              <button
-                type="button"
-                className={`btn btn--compact ${configuring ? 'btn--primary' : 'btn--outline'}`}
-                aria-pressed={configuring}
-                onClick={() => setConfiguring((value) => !value)}
-              >
-                <PersonnelBlockIcon name="settings" />
-                {configuring ? 'Завершить настройку' : 'Настроить поверхность'}
-              </button>
-            ) : view !== 'planning' ? (
-              <span className={s.hint}>Нажмите на имя, чтобы открыть карточку</span>
-            ) : null}
-          </div>
           )}
           {error && (
             <p role="alert" className={s.error}>

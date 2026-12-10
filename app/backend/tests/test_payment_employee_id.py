@@ -16,25 +16,36 @@ from tests.conftest import sign_in
 from tests.test_reports import create_dormitory
 
 
-def resident_with_card(client: TestClient, db: Session, number: str = "123") -> tuple[int, int, str]:
+def resident_with_card(
+    client: TestClient, db: Session, number: str = "123"
+) -> tuple[int, int, str]:
     dorm = create_dormitory(client)
-    resident_id = client.post(f"/api/dormitories/{dorm}/residents").json()["id"]
-    assert (
-        client.patch(
-            f"/api/dormitories/{dorm}/residents/{resident_id}?month=2026-10-01",
-            json={"full_name": "Иванов Иван", "personnel_number": number},
-        ).status_code
-        == 200
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Иванов Иван", "personnel_number": number},
     )
+    assert employee.status_code == 201, employee.text
+    employee_id = employee.json()["employee_id"]
+    row = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": "residents",
+            "employee_id": employee_id,
+            "values": {},
+        },
+    )
+    assert row.status_code == 201, row.text
+    resident_id = row.json()["row_id"]
     resident = db.get(Resident, resident_id)
-    assert resident and resident.employee_id
-    return dorm, resident_id, resident.employee_id
+    assert resident and resident.employee_id == employee_id
+    return dorm, resident_id, employee_id
 
 
 def test_manual_payment_follows_card_after_owner_changes_number(
     client: TestClient, db_session: Session
 ) -> None:
-    user = sign_in(client, db_session)
+    sign_in(client, db_session)
     dorm, resident_id, employee_id = resident_with_card(client, db_session)
 
     manual_id = client.post(f"/api/dormitories/{dorm}/payments/advance").json()["id"]
@@ -130,10 +141,7 @@ def test_ambiguous_number_leaves_manual_payment_without_card(
 
 
 def _migration():
-    path = (
-        Path(__file__).resolve().parents[1]
-        / "alembic/versions/0095_payment_employee_id.py"
-    )
+    path = Path(__file__).resolve().parents[1] / "alembic/versions/0095_payment_employee_id.py"
     spec = spec_from_file_location("payment_employee_id_migration", path)
     assert spec and spec.loader
     migration = module_from_spec(spec)
@@ -155,9 +163,7 @@ def test_migration_backfills_source_and_unique_manual_payments() -> None:
             sa.text("CREATE TABLE dormitories (id INTEGER PRIMARY KEY, organization_id INTEGER)")
         )
         connection.execute(
-            sa.text(
-                "CREATE TABLE residents (id INTEGER PRIMARY KEY, employee_id VARCHAR)"
-            )
+            sa.text("CREATE TABLE residents (id INTEGER PRIMARY KEY, employee_id VARCHAR)")
         )
         connection.execute(
             sa.text(
@@ -166,9 +172,7 @@ def test_migration_backfills_source_and_unique_manual_payments() -> None:
             )
         )
         connection.execute(sa.text("INSERT INTO dormitories VALUES (1, 10)"))
-        connection.execute(
-            sa.text("INSERT INTO employees VALUES ('src', 10, '123', NULL)")
-        )
+        connection.execute(sa.text("INSERT INTO employees VALUES ('src', 10, '123', NULL)"))
         connection.execute(sa.text("INSERT INTO employees VALUES ('one', 10, '555', NULL)"))
         connection.execute(sa.text("INSERT INTO employees VALUES ('two', 10, '999', NULL)"))
         connection.execute(sa.text("INSERT INTO employees VALUES ('three', 10, '999', NULL)"))
