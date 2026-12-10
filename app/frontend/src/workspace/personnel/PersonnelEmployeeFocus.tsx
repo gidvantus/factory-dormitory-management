@@ -129,12 +129,7 @@ export function PersonnelEmployeeFocus({
                         <small>
                           Т/н {person.personnel_number ?? '—'}
                           {!person.personnel_number && (
-                            <span
-                              className={exchange.missingNumber}
-                              data-testid="personnel-missing-number"
-                            >
-                              номер не указан
-                            </span>
+                            <span className={exchange.missingNumber}>номер не указан</span>
                           )}
                         </small>
                       </span>

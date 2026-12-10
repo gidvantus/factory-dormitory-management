@@ -1,12 +1,13 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import { ApiError } from '../../api/client';
 import * as session from '../../auth/SessionProvider';
 import { personnelApi } from '../../api/personnel';
 import type { Employee, PersonnelData, PersonnelImportJob } from '../../api/personnel';
-import { PersonnelImportDialog } from './PersonnelImportDialog';
+import { IMPORT_MAX_BYTES, PersonnelImportDialog } from './PersonnelImportDialog';
 import { EmployeeEditForm } from './Forms';
 import { Personnel } from '../Personnel';
 import { renderWithExchangePermissions as render } from '../../test/renderWithExchangePermissions';
@@ -172,7 +173,7 @@ describe('страница персонала: импорт и реестр', ()
     await waitFor(() => expect(chip).toHaveTextContent('Все сотрудники · 2'));
     await user.click(chip);
     expect(await screen.findByRole('button', { name: /^Кузнецов Алексей/ })).toBeInTheDocument();
-    expect(screen.getAllByTestId('personnel-missing-number').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('номер не указан').length).toBeGreaterThan(0);
   });
 
   it('проводит импорт файлом: прогресс, опрос статуса и отчёт', async () => {
@@ -243,4 +244,174 @@ describe('страница персонала: импорт и реестр', ()
     );
     expect(screen.getByRole('textbox', { name: /Табельный номер/ })).toHaveAttribute('readonly');
   });
+
+  it('отменяет идущий импорт и больше не опрашивает задание', async () => {
+    const user = userEvent.setup();
+    mockAuthenticatedSession();
+    mockPersonnelServer(pageData());
+    vi.spyOn(personnelApi, 'startImport').mockResolvedValue(job());
+    const poll = vi.spyOn(personnelApi, 'importJob').mockResolvedValue(job());
+    const cancel = vi
+      .spyOn(personnelApi, 'cancelImport')
+      .mockResolvedValue(job({ status: 'cancelled', detail: 'Импорт отменён пользователем' }));
+
+    renderPersonnelPage();
+    await user.click(await screen.findByTestId('personnel-import-open'));
+    await user.upload(screen.getByTestId('personnel-import-file'), xlsxFile());
+    expect(await screen.findByTestId('personnel-import-progress')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('personnel-import-cancel'));
+
+    expect(cancel).toHaveBeenCalledWith('job-1');
+    const last = await screen.findByTestId('personnel-import-last');
+    expect(last).toHaveTextContent('Импорт отменён');
+    expect(last).toHaveTextContent('Импорт отменён пользователем');
+    expect(screen.queryByTestId('personnel-import-progress')).not.toBeInTheDocument();
+    // Отменённое задание опросом не возвращается и таймер не продолжает работу.
+    const afterCancel = poll.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(poll.mock.calls.length).toBe(afterCancel);
+  });
+
+  it('не возвращает отменённое задание в работу запоздавшим ответом опроса', async () => {
+    const user = userEvent.setup();
+    mockAuthenticatedSession();
+    mockPersonnelServer(pageData());
+    vi.spyOn(personnelApi, 'startImport').mockResolvedValue(job());
+    let answer: ((next: PersonnelImportJob) => void) | null = null;
+    const poll = vi.spyOn(personnelApi, 'importJob').mockImplementation(
+      () =>
+        new Promise<PersonnelImportJob>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    vi.spyOn(personnelApi, 'cancelImport').mockResolvedValue(
+      job({ status: 'cancelled', detail: 'Импорт отменён пользователем' }),
+    );
+
+    renderPersonnelPage();
+    await user.click(await screen.findByTestId('personnel-import-open'));
+    await user.upload(screen.getByTestId('personnel-import-file'), xlsxFile());
+    await waitFor(() => expect(poll).toHaveBeenCalledTimes(1), { timeout: 3000 });
+
+    await user.click(screen.getByTestId('personnel-import-cancel'));
+    expect(await screen.findByTestId('personnel-import-last')).toHaveTextContent('Импорт отменён');
+
+    // Ответ опроса на старый `pending` приходит уже после отмены.
+    await act(async () => {
+      answer?.(job({ progress: { rows_processed: 1, rows_total: 2 } }));
+    });
+
+    expect(screen.getByTestId('personnel-import-last')).toHaveTextContent('Импорт отменён');
+    expect(screen.queryByTestId('personnel-import-progress')).not.toBeInTheDocument();
+  });
+
+  it('полоса под вкладками переживает сворачивание окна и тоже умеет отменять', async () => {
+    const user = userEvent.setup();
+    mockAuthenticatedSession();
+    mockPersonnelServer(pageData());
+    vi.spyOn(personnelApi, 'startImport').mockResolvedValue(job());
+    vi.spyOn(personnelApi, 'importJob').mockResolvedValue(job());
+    vi.spyOn(personnelApi, 'cancelImport').mockResolvedValue(job({ status: 'cancelled' }));
+
+    renderPersonnelPage();
+    await user.click(await screen.findByTestId('personnel-import-open'));
+    await user.upload(screen.getByTestId('personnel-import-file'), xlsxFile());
+    await user.click(await screen.findByTestId('personnel-import-collapse'));
+
+    const bar = await screen.findByTestId('personnel-import-running');
+    expect(bar).toHaveTextContent('Сотрудники.xlsx');
+    expect(screen.queryByTestId('personnel-import-modal')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('personnel-import-running-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('personnel-import-running')).toBeNull());
+
+    await user.click(screen.getByTestId('personnel-import-open'));
+    expect(await screen.findByTestId('personnel-import-last')).toHaveTextContent('Импорт отменён');
+  });
+
+  it('не отправляет на сервер не-xlsx и файл больше 20 МБ', async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    mockAuthenticatedSession();
+    mockPersonnelServer(pageData());
+    const start = vi.spyOn(personnelApi, 'startImport');
+
+    renderPersonnelPage();
+    await user.click(await screen.findByTestId('personnel-import-open'));
+
+    await user.upload(
+      screen.getByTestId('personnel-import-file'),
+      new File(['rows'], 'Сотрудники.csv', { type: 'text/csv' }),
+    );
+    expect(await screen.findByTestId('personnel-import-error')).toHaveTextContent(
+      'Выберите файл .xlsx',
+    );
+
+    await user.upload(
+      screen.getByTestId('personnel-import-file'),
+      new File([new Uint8Array(IMPORT_MAX_BYTES + 1)], 'Большой.xlsx'),
+    );
+    expect(await screen.findByTestId('personnel-import-error')).toHaveTextContent(
+      'Файл больше 20 МБ',
+    );
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('показывает текст серверного отказа 422 при загрузке файла', async () => {
+    const user = userEvent.setup();
+    mockAuthenticatedSession();
+    mockPersonnelServer(pageData());
+    vi.spyOn(personnelApi, 'startImport').mockRejectedValue(
+      new ApiError(422, 'Файл содержит 12000 строк — предел 10 000 строк.', false, {
+        message: 'Файл содержит 12000 строк — предел 10 000 строк.',
+      }),
+    );
+
+    renderPersonnelPage();
+    await user.click(await screen.findByTestId('personnel-import-open'));
+    await user.upload(screen.getByTestId('personnel-import-file'), xlsxFile());
+
+    expect(await screen.findByTestId('personnel-import-error')).toHaveTextContent(
+      'Файл содержит 12000 строк — предел 10 000 строк.',
+    );
+  });
+
+  it('объясняет обрыв сети при загрузке файла', async () => {
+    const user = userEvent.setup();
+    mockAuthenticatedSession();
+    mockPersonnelServer(pageData());
+    vi.spyOn(personnelApi, 'startImport').mockRejectedValue(new TypeError('Failed to fetch'));
+
+    renderPersonnelPage();
+    await user.click(await screen.findByTestId('personnel-import-open'));
+    await user.upload(screen.getByTestId('personnel-import-file'), xlsxFile());
+
+    expect(await screen.findByTestId('personnel-import-error')).toHaveTextContent(
+      'Не удалось выполнить действие. Проверьте соединение и повторите попытку.',
+    );
+  });
 });
+
+function mockAuthenticatedSession(): void {
+  vi.spyOn(session, 'useSession').mockReturnValue({
+    status: 'authenticated',
+    user: null,
+    setUser: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
+  });
+}
+
+function xlsxFile(name = 'Сотрудники.xlsx'): File {
+  return new File(['xlsx'], name, {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
+function renderPersonnelPage(): void {
+  render(
+    <MemoryRouter initialEntries={['/cabinet/personnel?view=list']}>
+      <Personnel />
+    </MemoryRouter>,
+  );
+}

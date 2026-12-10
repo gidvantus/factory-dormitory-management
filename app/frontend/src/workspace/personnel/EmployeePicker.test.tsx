@@ -51,3 +51,13 @@ it('показывает ошибку сети', async () => {
   await user.type(screen.getByTestId('employee-picker-search'), 'Иванов');
   expect(await screen.findByRole('alert')).toHaveTextContent('Сервер недоступен');
 });
+
+it('объясняет обрыв соединения при поиске', async () => {
+  vi.spyOn(personnelApi, 'searchEmployees').mockRejectedValue(new TypeError('Failed to fetch'));
+  render(
+    <EmployeePicker dormitoryId="7" tableKey="residents" onClose={vi.fn()} onSaved={vi.fn()} />,
+  );
+  const user = userEvent.setup();
+  await user.type(screen.getByTestId('employee-picker-search'), 'Иванов');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось найти сотрудника.');
+});

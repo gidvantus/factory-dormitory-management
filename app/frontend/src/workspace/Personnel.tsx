@@ -209,6 +209,12 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState('');
   /**
+   * Номер последнего действия с импортом: загрузка или отмена. Ответы опроса,
+   * отправленные до действия человека, устарели — иначе запоздавший `pending`
+   * перезаписал бы отмену и опрос пошёл бы заново.
+   */
+  const importRequest = useRef(0);
+  /**
    * Две ревизии вместо одной (#251): рамка обновляется ещё и по таймеру, а страница
    * сотрудников и её счётчики — только по фокусу и после сохранений. Иначе открытая
    * вкладка раз в минуту тянула карточки списка. Поэтому общий таймер `usePageRefresh`
@@ -353,17 +359,23 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   /**
    * Задание импорта живёт на сервере (#339): опрос продолжается и после закрытия
    * окна, а по завершении список перечитывается — новые карточки уже в реестре.
+   * Ответ применяется только пока он не устарел: загрузка нового файла и отмена
+   * поднимают `importRequest`, и запоздавший опрос прошлого задания молчит.
    */
+  const applyImportJob = (request: number, next: PersonnelImportJob): void => {
+    if (request !== importRequest.current) return;
+    setImportJob(next);
+    if (next.status !== 'pending') setAttempt((value) => value + 1);
+  };
   useEffect(() => {
     if (!importJob || importJob.status !== 'pending') return;
+    const request = importRequest.current;
     let cancelled = false;
     const timer = setTimeout(() => {
       void personnelApi
         .importJob(importJob.id)
         .then((next) => {
-          if (cancelled) return;
-          setImportJob(next);
-          if (next.status !== 'pending') setAttempt((value) => value + 1);
+          if (!cancelled) applyImportJob(request, next);
         })
         .catch((caught) => {
           if (!cancelled) setImportError(message(caught));
@@ -384,21 +396,27 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
       setImportError('Файл больше 20 МБ — уменьшите его и попробуйте снова.');
       return;
     }
+    const request = (importRequest.current += 1);
     setImportBusy(true);
     void personnelApi
       .startImport(file, crypto.randomUUID())
-      .then((job) => setImportJob(job))
-      .catch((caught) => setImportError(message(caught)))
+      .then((job) => applyImportJob(request, job))
+      .catch((caught) => {
+        if (request === importRequest.current) setImportError(message(caught));
+      })
       .finally(() => setImportBusy(false));
   };
   const cancelImport = (): void => {
     if (!importJob || importBusy) return;
+    const request = (importRequest.current += 1);
     setImportBusy(true);
     setImportError('');
     void personnelApi
       .cancelImport(importJob.id)
-      .then((job) => setImportJob(job))
-      .catch((caught) => setImportError(message(caught)))
+      .then((job) => applyImportJob(request, job))
+      .catch((caught) => {
+        if (request === importRequest.current) setImportError(message(caught));
+      })
       .finally(() => setImportBusy(false));
   };
   const downloadTemplate = (): void => {
@@ -615,7 +633,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
         ))}
         {extension?.tabs}
       </div>
-      {!extension?.active && view === 'list' && importRunning && !importOpen && (
+      {!extension?.active && importRunning && !importOpen && (
         <div className={x.runningBar} data-testid="personnel-import-running" role="status">
           <strong>{importJob?.filename || 'Файл импорта'}</strong>
           <span>
@@ -642,6 +660,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           <button
             type="button"
             className="btn btn--ghost btn--compact"
+            data-testid="personnel-import-running-open"
             onClick={() => setImportOpen(true)}
           >
             Открыть окно
@@ -649,6 +668,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           <button
             type="button"
             className="btn btn--outline btn--compact"
+            data-testid="personnel-import-running-cancel"
             onClick={cancelImport}
             disabled={importBusy}
           >
