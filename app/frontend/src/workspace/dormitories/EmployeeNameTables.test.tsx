@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -218,10 +218,9 @@ it.each(['inflow', 'outflow'] as const)(
 );
 
 it.each(['archive', 'custom_9'] as const)(
-  '%s: открывает карточку по ФИО поверх таблицы и редактирует имя карандашом',
+  '%s: ФИО и связанный телефон в строке только для чтения, ФИО открывает карточку',
   async (table) => {
     fixtures(table);
-    const save = vi.spyOn(api, 'saveCustomCell').mockResolvedValue({ value: 'Иванов Илья' });
     renderTable(table);
     const user = userEvent.setup();
     const name = await screen.findByRole('link', { name: identity.full_name });
@@ -229,6 +228,11 @@ it.each(['archive', 'custom_9'] as const)(
     expect(
       within(tableRow).queryByText(/Карточка|Изменить связь|Связать с сотрудником/),
     ).not.toBeInTheDocument();
+    expect(
+      within(tableRow).queryByRole('button', { name: /Редактировать (Имя работника|Контакт)/ }),
+    ).not.toBeInTheDocument();
+    expect(within(tableRow).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(tableRow).getByTestId('system-field-20-102')).toHaveTextContent(identity.phone);
     await user.click(name);
     const card = await screen.findByTestId('personnel-profile');
     expect(within(card).getByRole('heading', { name: identity.full_name })).toBeInTheDocument();
@@ -238,19 +242,6 @@ it.each(['archive', 'custom_9'] as const)(
     expect(screen.getByTestId('location')).toHaveTextContent('/table');
     await user.click(within(card).getByRole('button', { name: /Закрыть/ }));
     expect(name).toHaveFocus();
-    const label = 'Имя работника';
-    await user.click(
-      within(tableRow).getByRole('button', { name: `Редактировать ${label}, строка 20` }),
-    );
-    const input = within(tableRow).getByRole('textbox', { name: `${label}, строка 20` });
-    expect(input).toHaveFocus();
-    await user.clear(input);
-    await user.type(input, 'Иванов Илья{Enter}');
-    expect(await within(tableRow).findByRole('link', { name: 'Иванов Илья' })).toHaveAttribute(
-      'href',
-      '/cabinet/personnel?employee=person',
-    );
-    expect(save).toHaveBeenCalledWith('7', table, 20, 101, 'Иванов Илья');
   },
 );
 
@@ -292,26 +283,4 @@ it('предлагает связать строку, если точечный 
   await user.click(await screen.findByRole('link', { name: identity.full_name }));
   expect(await screen.findByTestId('personnel-identity')).toBeInTheDocument();
   expect(personnelApi.workspace).not.toHaveBeenCalled();
-});
-
-it('не теряет черновик имени в пользовательской таблице после ошибки сохранения', async () => {
-  fixtures('custom_9');
-  const save = vi
-    .spyOn(api, 'saveCustomCell')
-    .mockRejectedValueOnce(new ApiError(503, 'Ошибка сохранения'))
-    .mockResolvedValueOnce({ value: 'Иванов Илья' });
-  renderTable('custom_9');
-  const user = userEvent.setup();
-  await user.click(
-    await screen.findByRole('button', { name: 'Редактировать Имя работника, строка 20' }),
-  );
-  const input = screen.getByRole('textbox', { name: 'Имя работника, строка 20' });
-  await user.clear(input);
-  await user.type(input, 'Иванов Илья{Enter}');
-  expect(await screen.findByRole('alert')).toHaveTextContent('Ошибка сохранения');
-  expect(input).toHaveValue('Иванов Илья');
-  await user.click(input);
-  await user.keyboard('{Enter}');
-  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
-  expect(await screen.findByRole('link', { name: 'Иванов Илья' })).toBeInTheDocument();
 });

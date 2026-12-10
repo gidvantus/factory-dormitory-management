@@ -70,6 +70,16 @@ export function IdentityDialog({
   });
   const formBusy = busy || (entrySettings && entryColumns.saving);
   const candidate = checked?.candidates.find((item) => item.id === selected);
+  // Выбранную карточку больше не редактируем в форме: поля показывают её данные
+  // и заблокированы. Пока совпадение не выбрано — поля доступны для поиска (#350).
+  const locked = !!candidate;
+  const displayFields: IdentityFields = candidate
+    ? {
+        full_name: candidate.full_name,
+        personnel_number: candidate.personnel_number,
+        phone: candidate.phone,
+      }
+    : fields;
   const entryIdentity: IdentityFields = {
     ...fields,
     full_name: fields.full_name || candidate?.full_name || null,
@@ -173,7 +183,7 @@ export function IdentityDialog({
           сведения в других общежитиях сохранятся.
         </p>
         {renderFields ? (
-          renderFields(fields, formBusy, changeIdentity)
+          renderFields(displayFields, formBusy || locked, changeIdentity)
         ) : (
           <div className={s.formGrid}>
             {(
@@ -188,9 +198,11 @@ export function IdentityDialog({
                 <label key={field}>
                   {label}
                   <input
-                    disabled={formBusy}
+                    data-testid={`identity-field-${field}`}
+                    disabled={formBusy || locked}
+                    readOnly={locked}
                     maxLength={field === 'full_name' ? 255 : field === 'phone' ? 30 : 40}
-                    value={fields[field] ?? ''}
+                    value={displayFields[field] ?? ''}
                     onChange={(event) => changeIdentity(field, event.target.value)}
                   />
                 </label>
@@ -258,11 +270,16 @@ export function IdentityDialog({
           </button>
         )}
         <div className={s.actions}>
-          <ModalCancelButton onClick={onClose} type="button" disabled={formBusy}>
+          <ModalCancelButton
+            className="btn btn--ghost btn--compact"
+            onClick={onClose}
+            type="button"
+            disabled={formBusy}
+          >
             Отмена
           </ModalCancelButton>
           <button
-            className={s.primary}
+            className="btn btn--primary btn--compact"
             disabled={formBusy || !checked || !selected || (entrySettings && !entryColumns.ready)}
           >
             {busy ? 'Сохраняем…' : (submitLabel ?? 'Использовать карточку')}

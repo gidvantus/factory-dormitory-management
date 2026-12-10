@@ -213,6 +213,17 @@
   display: block;
   margin: 8px 0 0 30px;
 }
+.systemColumn {
+  border-color: var(--color-accent);
+  background: var(--color-bg-alt);
+}
+.systemBadge {
+  display: block;
+  margin: 8px 0 0 30px;
+  color: var(--color-accent);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .archived {
   background: var(--color-bg-alt);
 }
