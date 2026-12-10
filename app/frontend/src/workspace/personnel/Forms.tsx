@@ -126,7 +126,9 @@ export function EmployeeEditForm({
             defaultValue={employee.personnel_number ?? ''}
             readOnly
           />
-          <small>Номер не редактируется здесь — исправить его может владелец организации в карточке.</small>
+          <small>
+            Номер не редактируется здесь — исправить его может владелец организации в карточке.
+          </small>
         </label>
         <label>
           Телефон

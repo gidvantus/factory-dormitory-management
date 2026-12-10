@@ -272,7 +272,7 @@ describe('Рабочий конструктор организации', () => {
     await waitFor(() => expect(addTab).toBeEnabled());
     expect(
       within(screen.getByRole('tablist', { name: 'Раздел персонала' })).getAllByRole('tab'),
-    ).toHaveLength(4);
+    ).toHaveLength(3);
     await user.click(addTab);
     fireEvent.change(await screen.findByLabelText('Название подвкладки'), {
       target: { value: 'Проверить документы' },

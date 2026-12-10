@@ -187,7 +187,11 @@ export function PersonnelCreateDialog({
                 </div>
                 <div>
                   <dt>Общежития</dt>
-                  <dd>{conflict.dormitories.length ? conflict.dormitories.join(', ') : 'Вне общежитий'}</dd>
+                  <dd>
+                    {conflict.dormitories.length
+                      ? conflict.dormitories.join(', ')
+                      : 'Вне общежитий'}
+                  </dd>
                 </div>
               </dl>
               <button

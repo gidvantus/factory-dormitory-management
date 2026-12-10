@@ -78,8 +78,8 @@ export function PersonnelImportDialog({
       closeDisabled={busy}
     >
       <p className={styles.hint}>
-        Скачайте шаблон, заполните ФИО, табельный номер и телефон. Импорт частичный: строки с
-        новыми номерами создаются, проблемные попадают в отчёт и не мешают остальным.
+        Скачайте шаблон, заполните ФИО, табельный номер и телефон. Импорт частичный: строки с новыми
+        номерами создаются, проблемные попадают в отчёт и не мешают остальным.
       </p>
       <div className={styles.templateRow}>
         <button
@@ -148,7 +148,10 @@ export function PersonnelImportDialog({
             <div className={styles.report} data-testid="personnel-import-report">
               {job.report.length > 0 ? (
                 <div className={styles.tableScroll}>
-                  <table aria-label="Пропущенные строки импорта" data-testid="personnel-import-skipped">
+                  <table
+                    aria-label="Пропущенные строки импорта"
+                    data-testid="personnel-import-skipped"
+                  >
                     <thead>
                       <tr>
                         <th>Строка</th>
@@ -235,9 +238,7 @@ export function PersonnelImportDialog({
 
       {!running && (
         <div className="dialog-actions">
-          <ModalCancelButton className="btn btn--ghost btn--compact">
-            Закрыть
-          </ModalCancelButton>
+          <ModalCancelButton className="btn btn--ghost btn--compact">Закрыть</ModalCancelButton>
         </div>
       )}
     </Modal>

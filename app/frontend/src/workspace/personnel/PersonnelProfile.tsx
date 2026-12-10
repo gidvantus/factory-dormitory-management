@@ -8,7 +8,6 @@ import type {
   Source,
 } from '../../api/personnel';
 import { Modal, ModalCancelButton } from '../../components/Modal';
-import { useSession } from '../../auth/SessionProvider';
 import { EmployeeEditForm, NoteForm } from './Forms';
 import { EmployeeArrivalAction } from './EmployeeArrivalAction';
 import type { Mutate } from './Forms';
@@ -66,6 +65,7 @@ export function PersonnelProfile({
   onReload,
   onCardFieldChoice,
   refreshError,
+  canCorrectNumber = false,
 }: {
   employee: Employee;
   data: EmployeeProfileContext;
@@ -76,6 +76,8 @@ export function PersonnelProfile({
   onReload: () => void;
   onCardFieldChoice?: (field: CardFieldConflict['field'], value: string | null) => void;
   refreshError?: string;
+  /** Владелец организации: исправление табельного номера отдельным действием (#339). */
+  canCorrectNumber?: boolean;
 }): JSX.Element {
   const [tab, setTab] = useState<ProfileTab>(initialTab);
   const [requestedDetail, setDetail] = useState<EmployeeDetail | null>(null);
@@ -86,8 +88,7 @@ export function PersonnelProfile({
   const [actionBusy, setActionBusy] = useState(false);
   const [fieldChoiceNotice, setFieldChoiceNotice] = useState('');
   const [fieldChoiceError, setFieldChoiceError] = useState('');
-  const { user } = useSession();
-  const owner = user?.role === 'owner';
+  const owner = canCorrectNumber;
   const [numberEdit, setNumberEdit] = useState<string | null>(null);
   const [numberError, setNumberError] = useState('');
   const [numberBusy, setNumberBusy] = useState(false);
