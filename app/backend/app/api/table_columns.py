@@ -41,6 +41,7 @@ from app.table_data import (
     normalize_value,
     read_columns,
     require_column_type_change,
+    require_system_named_unchanged,
     require_writable_table,
 )
 from app.table_pagination import Paging, TablePage, record_page
@@ -165,7 +166,8 @@ def update_column(
     require_writable_table(db, dormitory_id, table_key)
     column = get_column(db, dormitory_id, table_key, column_id)
     if column.archived:
-        raise HTTPException(409, "Сначала восстановите столбец")
+        raise HTTPException(409, "Сначала покажите столбец")
+    require_system_named_unchanged(column, name=payload.name, kind=payload.kind)
     check_name(columns, payload.name, column.id)
     require_column_type_change(db, column, payload.kind)
     update_column_options(payload, column)

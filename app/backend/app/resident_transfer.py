@@ -95,7 +95,7 @@ def prepare_transfer(
         if source.archived:
             if raw_value is not None and raw_value != "":
                 warnings.append(
-                    TransferWarning(column=source.name, reason="Столбец удалён в исходной таблице")
+                    TransferWarning(column=source.name, reason="Столбец скрыт в исходной таблице")
                 )
             continue
         matches = mapping.matches(source)

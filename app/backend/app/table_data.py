@@ -102,6 +102,21 @@ DEFAULT_COLUMNS: dict[str, list[tuple[str, str, str]]] = {
     "archive": [("action_delete", "Удалить", "action")],
 }
 
+# Системные поля, которые обязаны быть в стандартных таблицах (#349). У жителей
+# ФИО, табельный номер и телефон — поля модели. У притока и оттока телефона в
+# модели нет, поэтому он хранится в `custom_values` и опознаётся по имени
+# (`SYSTEM_NAMED`), а не по `builtin_key`: так он остаётся обычным столбцом для
+# записи, импорта и экспорта.
+SYSTEM_BUILTINS: dict[str, tuple[str, ...]] = {
+    "residents": ("personnel_number", "full_name", "phone"),
+    "inflow": ("personnel_number", "full_name"),
+    "outflow": ("personnel_number", "full_name"),
+}
+SYSTEM_NAMED: dict[str, tuple[tuple[str, str], ...]] = {
+    "inflow": (("Телефон", "text"),),
+    "outflow": (("Телефон", "text"),),
+}
+
 
 def lock_dormitory(db: Session, dormitory_id: int) -> None:
     locked_dormitory(db, dormitory_id)
@@ -190,18 +205,192 @@ def columns_for_dormitories(
 
 
 def required_missing(table_key: str, columns: list[TableColumn]) -> set[str]:
-    """Обязательные builtin-ключи, которых у таблицы нет (#310).
+    """Обязательные builtin-ключи, которых у таблицы нет (#310, #349).
 
     Единственное правило готовности таблицы: его использует `ensure_columns`,
     который досоздаёт недостающее, и `_needs_ensure`, который решает, нужен ли
-    вызов `ensure_columns` вовсе. Новое обязательное условие добавляется здесь.
+    вызов `ensure_columns` вовсе. Скрытый столбец остаётся в списке и потому
+    присутствует: восстановление не показывает его заново. Новое обязательное
+    условие добавляется здесь.
     """
     present = {column.builtin_key for column in columns}
+    missing = set(SYSTEM_BUILTINS.get(table_key, ()))
     if table_key == "inflow":
-        return set(INFLOW_REQUIRED_ACTIONS - present)
-    if table_key == "residents":
-        return set() if "action_settlement" in present else {"action_settlement"}
-    return set()
+        missing |= INFLOW_REQUIRED_ACTIONS
+    elif table_key == "residents":
+        missing.add("action_settlement")
+    return missing - present
+
+
+def _system_name(value: str) -> str:
+    return " ".join(value.split()).casefold()
+
+
+def _system_named_missing(table_key: str, columns: list[TableColumn]) -> list[str]:
+    """Системные столбцы без `builtin_key`, которых нет по имени (#349)."""
+    present = {_system_name(column.name) for column in columns}
+    return [
+        name for name, _kind in SYSTEM_NAMED.get(table_key, ()) if _system_name(name) not in present
+    ]
+
+
+def system_named_column(column: TableColumn) -> bool:
+    """Столбец из `SYSTEM_NAMED`: имя — его единственный стабильный признак."""
+    return column.builtin_key is None and any(
+        _system_name(name) == _system_name(column.name)
+        for name, _kind in SYSTEM_NAMED.get(column.table_key, ())
+    )
+
+
+def require_system_named_unchanged(column: TableColumn, *, name: str, kind: str) -> None:
+    """Системный named-столбец нельзя переименовать или сменить ему тип (#349).
+
+    Имя для него — идентификатор: после переименования `ensure_columns` добавит
+    новый пустой столбец, а данные останутся под старым id.
+    """
+    if not system_named_column(column):
+        return
+    if name != column.name:
+        raise HTTPException(409, f"Системный столбец «{column.name}» нельзя переименовать")
+    if kind != column.kind:
+        raise HTTPException(409, f"Тип системного столбца «{column.name}» изменить нельзя")
+
+
+def _default_definition(table_key: str, builtin_key: str) -> tuple[str, str]:
+    for key, name, kind in DEFAULT_COLUMNS[table_key]:
+        if key == builtin_key:
+            return name, kind
+    raise KeyError(builtin_key)
+
+
+def _insert_system_builtins(
+    db: Session, dormitory_id: int, table_key: str, columns: list[TableColumn], keys: set[str]
+) -> None:
+    ordered = [key for key in SYSTEM_BUILTINS[table_key] if key in keys]
+    if not ordered:
+        return
+    action = next((col for col in columns if col.kind == "action"), None)
+    position = action.position if action else max((col.position for col in columns), default=-1) + 1
+    for col in columns:
+        if col.position >= position:
+            col.position += len(ordered)
+    for offset, key in enumerate(ordered):
+        name, kind = _default_definition(table_key, key)
+        db.add(
+            TableColumn(
+                dormitory_id=dormitory_id,
+                table_key=table_key,
+                builtin_key=key,
+                name=name,
+                kind=kind,
+                position=position + offset,
+                options=[],
+            )
+        )
+
+
+def _insert_named_system(
+    db: Session, dormitory_id: int, table_key: str, columns: list[TableColumn], missing: list[str]
+) -> None:
+    definitions = [
+        (name, kind) for name, kind in SYSTEM_NAMED.get(table_key, ()) if name in missing
+    ]
+    if not definitions:
+        return
+    identity = max(
+        (col.position for col in columns if col.builtin_key in ("personnel_number", "full_name")),
+        default=None,
+    )
+    if identity is None:
+        action = next((col for col in columns if col.kind == "action"), None)
+        position = (
+            action.position if action else max((col.position for col in columns), default=-1) + 1
+        )
+    else:
+        position = identity + 1
+    for col in columns:
+        if col.position >= position:
+            col.position += len(definitions)
+    for offset, (name, kind) in enumerate(definitions):
+        db.add(
+            TableColumn(
+                dormitory_id=dormitory_id,
+                table_key=table_key,
+                builtin_key=None,
+                name=name,
+                kind=kind,
+                position=position + offset,
+                options=[],
+            )
+        )
+
+
+def _restore_actions(
+    db: Session, dormitory_id: int, table_key: str, columns: list[TableColumn], keys: set[str]
+) -> None:
+    if table_key == "inflow":
+        missing = [(key, name) for key, name, _kind in DEFAULT_COLUMNS["inflow"] if key in keys]
+        delete = next((col for col in columns if col.builtin_key == "action_delete"), None)
+        position = delete.position if delete else max(col.position for col in columns) + 1
+        for col in columns:
+            if col.position >= position:
+                col.position += len(missing)
+        for offset, (key, name) in enumerate(missing):
+            db.add(
+                TableColumn(
+                    dormitory_id=dormitory_id,
+                    table_key="inflow",
+                    builtin_key=key,
+                    name=name,
+                    kind="action",
+                    position=position + offset,
+                    archived=any(
+                        not col.archived and col.name.casefold() == name.casefold()
+                        for col in columns
+                    ),
+                    options=[],
+                )
+            )
+    elif table_key == "residents" and "action_settlement" in keys:
+        advance = next((col for col in columns if col.builtin_key == "action_advance"), None)
+        position = advance.position + 1 if advance else max(col.position for col in columns) + 1
+        for col in columns:
+            if col.position >= position:
+                col.position += 1
+        db.add(
+            TableColumn(
+                dormitory_id=dormitory_id,
+                table_key=table_key,
+                builtin_key="action_settlement",
+                name="Запись на расчёт",
+                kind="action",
+                position=position,
+                options=[],
+            )
+        )
+
+
+def _restore_columns(
+    db: Session,
+    dormitory_id: int,
+    table_key: str,
+    columns: list[TableColumn],
+    missing_keys: set[str],
+    missing_named: list[str],
+) -> None:
+    system_keys = missing_keys & set(SYSTEM_BUILTINS.get(table_key, ()))
+    if system_keys:
+        _insert_system_builtins(db, dormitory_id, table_key, columns, system_keys)
+        db.flush()
+        columns = columns_for(db, dormitory_id, table_key)
+    action_keys = missing_keys - system_keys
+    if action_keys:
+        _restore_actions(db, dormitory_id, table_key, columns, action_keys)
+        db.flush()
+        columns = columns_for(db, dormitory_id, table_key)
+    if missing_named:
+        _insert_named_system(db, dormitory_id, table_key, columns, missing_named)
+        db.flush()
 
 
 def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]:
@@ -213,51 +402,9 @@ def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[Table
     columns = columns_for(db, dormitory_id, table_key)
     if columns:
         missing_keys = required_missing(table_key, columns)
-        if table_key == "inflow" and missing_keys:
-            missing = [
-                (key, name) for key, name, _kind in DEFAULT_COLUMNS["inflow"] if key in missing_keys
-            ]
-            delete = next((col for col in columns if col.builtin_key == "action_delete"), None)
-            position = delete.position if delete else max(col.position for col in columns) + 1
-            for col in columns:
-                if col.position >= position:
-                    col.position += len(missing)
-            for offset, (key, name) in enumerate(missing):
-                db.add(
-                    TableColumn(
-                        dormitory_id=dormitory_id,
-                        table_key="inflow",
-                        builtin_key=key,
-                        name=name,
-                        kind="action",
-                        position=position + offset,
-                        archived=any(
-                            not col.archived and col.name.casefold() == name.casefold()
-                            for col in columns
-                        ),
-                        options=[],
-                    )
-                )
-            db.flush()
-            return columns_for(db, dormitory_id, table_key)
-        if table_key == "residents" and missing_keys:
-            advance = next((col for col in columns if col.builtin_key == "action_advance"), None)
-            position = advance.position + 1 if advance else max(col.position for col in columns) + 1
-            for col in columns:
-                if col.position >= position:
-                    col.position += 1
-            db.add(
-                TableColumn(
-                    dormitory_id=dormitory_id,
-                    table_key=table_key,
-                    builtin_key="action_settlement",
-                    name="Запись на расчёт",
-                    kind="action",
-                    position=position,
-                    options=[],
-                )
-            )
-            db.flush()
+        missing_named = _system_named_missing(table_key, columns)
+        if missing_keys or missing_named:
+            _restore_columns(db, dormitory_id, table_key, columns, missing_keys, missing_named)
             return columns_for(db, dormitory_id, table_key)
         return columns
     for position, (key, name, kind) in enumerate(DEFAULT_COLUMNS[table_key]):
@@ -294,11 +441,20 @@ def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[Table
                 )
             )
     db.flush()
+    columns = columns_for(db, dormitory_id, table_key)
+    missing_named = _system_named_missing(table_key, columns)
+    if missing_named:
+        _insert_named_system(db, dormitory_id, table_key, columns, missing_named)
+        db.flush()
     return columns_for(db, dormitory_id, table_key)
 
 
 def _needs_ensure(table_key: str, columns: list[TableColumn]) -> bool:
-    return not columns or bool(required_missing(table_key, columns))
+    return (
+        not columns
+        or bool(required_missing(table_key, columns))
+        or bool(_system_named_missing(table_key, columns))
+    )
 
 
 def ensure_columns_bulk(
@@ -332,7 +488,7 @@ def read_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableCo
         return columns_for(db, dormitory_id, table_key)
     require_section(db, dormitory_id, table_key)
     columns = columns_for(db, dormitory_id, table_key)
-    if columns and not required_missing(table_key, columns):
+    if columns and not _needs_ensure(table_key, columns):
         return columns
     return ensure_columns(db, dormitory_id, table_key)
 
@@ -510,7 +666,7 @@ def validate_resident_gender(
     columns = ensure_columns(db, dormitory_id, "residents")
     column = next((item for item in columns if item.builtin_key == "gender"), None)
     if column is None or column.archived:
-        raise HTTPException(422, "Для выбора пола восстановите столбец «Пол»")
+        raise HTTPException(422, "Для выбора пола покажите столбец «Пол»")
     normalize_value(column, value)
 
 
@@ -544,7 +700,7 @@ def _validate_link(db: Session, dormitory_id: int, link: ReportSourceLink) -> Re
         read_cache.custom_tab(db, dormitory_id, int(link.table_key.removeprefix("custom_")))
     column = read_cache.column(db, dormitory_id, link.table_key, link.column_id)
     if column.archived:
-        raise HTTPException(422, "Столбец удалён. Восстановите его или измените связь")
+        raise HTTPException(422, "Столбец скрыт. Покажите его или измените связь")
     if column.kind not in ("text", "number", "date", "checkbox", "select"):
         raise HTTPException(422, "Этот столбец недоступен для связи")
     value = None
