@@ -73,8 +73,9 @@ export function SummaryReportFields({
               value={summary.view}
               onChange={(event) => update({ view: event.target.value as SummaryConfig['view'] })}
             >
-              <option value="totals">Итоги за период</option>
-              <option value="daily">По дням с итогом</option>
+              <option value="totals">Только итоги</option>
+              <option value="daily">Календарная таблица</option>
+              <option value="expandable">Сводка с раскрытием</option>
             </select>
           </label>
           <label className={styles.field}>
@@ -88,10 +89,7 @@ export function SummaryReportFields({
             </select>
           </label>
         </div>
-        <p className={styles.hint}>
-          Блок занимает два места по ширине. До 31 дня — без горизонтальной прокрутки; более 31 дня
-          — с прокруткой. На узком экране дни отображаются компактными карточками.
-        </p>
+        <p className={styles.hint}>Блок занимает два места по ширине.</p>
       </EditorSection>
       <EditorSection
         title="Общежития"

@@ -186,6 +186,41 @@ def test_outflow_uses_reason_dictionary_date_and_general_report_without_touching
     }
 
 
+def test_outflow_can_use_a_mapped_custom_departure_date(
+    client: TestClient, db_session: Session
+) -> None:
+    dorm, row = setup(client, db_session)
+    base = f"/api/dormitories/{dorm}"
+    source = next(
+        col
+        for col in client.get(f"{base}/tables/inflow/columns").json()
+        if col["builtin_key"] == "settlement_date"
+    )
+    builtin = next(
+        col
+        for col in client.get(f"{base}/tables/outflow/columns").json()
+        if col["builtin_key"] == "departure_date"
+    )
+    archived = client.delete(f"{base}/tables/outflow/columns/{builtin['id']}")
+    assert archived.status_code == 204, archived.text
+    target = column(client, dorm, "outflow", "Дата выселения", "date")
+    saved = client.put(
+        f"{base}/settings/transfer-columns?source=inflow&target=outflow",
+        json={"mappings": {str(source["id"]): target["id"]}},
+    )
+    assert saved.status_code == 204, saved.text
+
+    plan = preview(client, dorm, row, "outflow")
+    assert plan["fields"]["departure_column"]["id"] == target["id"]
+    assert plan["departure_date"] == "2026-10-14"
+    response = process(client, dorm, row, "outflow", plan, reason="Не заехал")
+    assert response.status_code == 201, response.text
+    outflow = db_session.get(PersonnelOutflow, response.json()["row_id"])
+    assert outflow is not None and outflow.departure_date is not None
+    assert outflow.departure_date.isoformat() == "2026-10-14"
+    assert outflow.custom_values[str(target["id"])] == "2026-10-14"
+
+
 def test_custom_selects_use_target_option_ids_and_outflow_dropdown_is_respected(
     client: TestClient, db_session: Session
 ) -> None:

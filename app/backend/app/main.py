@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from starlette.middleware.base import RequestResponseEndpoint
+from starlette.requests import ClientDisconnect
 
 from app import audit, dormitory_history, metrics, sql_diagnostics
 from app.api import (
@@ -122,6 +123,10 @@ IP_LIMIT = 45
 # Падение ручки клиент видит как 500 от сервера: этот код и попадает в журнал.
 UNHANDLED_ERROR_STATUS = 500
 
+# Клиент закрыл соединение, не дождавшись ответа (код nginx `499`). Отправлять
+# ответ некому, но для метрик и лога это не падение сервера, а оборванный запрос.
+CLIENT_CLOSED_REQUEST_STATUS = 499
+
 
 async def read_request_body(request: Request) -> Any | None:
     """Тело запроса для журнала: только JSON и только в пределах лимита чтения.
@@ -144,7 +149,12 @@ async def read_request_body(request: Request) -> Any | None:
         return None
     if int(declared) > get_settings().audit_body_read_limit_bytes:
         return None
-    body = await request.body()
+    try:
+        body = await request.body()
+    except ClientDisconnect:
+        # Клиент оборвал соединение, не дослав тело: журналировать нечего, а
+        # ответ всё равно отправлять некому.
+        return None
     if not body:
         return None
     try:
@@ -322,7 +332,12 @@ def create_app() -> FastAPI:
         if not settings.audit_enabled or organization.is_presence_heartbeat(
             request.url.path, request.method
         ):
-            return await call_next(request)
+            try:
+                return await call_next(request)
+            except ClientDisconnect:
+                # Ответ всё равно некому отдать; не даём обрыву клиента стать
+                # `500` и шумным traceback в логе (см. ветку ниже).
+                return Response(status_code=CLIENT_CLOSED_REQUEST_STATUS)
         # Смену месяца замечает первый запрос после неё: планировщика в задаче нет.
         if audit.month_guard():
             audit.refresh_audit_storage()
@@ -347,6 +362,11 @@ def create_app() -> FastAPI:
         token = audit.start_context(context)
         try:
             response = await call_next(request)
+        except ClientDisconnect:
+            # Клиент ушёл, не дождавшись ответа: действие не выполнялось, и
+            # строки журнала нет. Ответ уйдёт в закрытое соединение.
+            audit.finish_context(token)
+            return Response(status_code=CLIENT_CLOSED_REQUEST_STATUS)
         except Exception:
             # Ответа нет: наружу это станет 500 от сервера. Пишем строку, чтобы
             # падение ручки тоже было видно в журнале, и отдаём исключение дальше.
