@@ -18,7 +18,7 @@ from app.schemas.resident import UpdateResidentRequest
 from app.schemas.resident_transfer import TransferWarning
 from app.schemas.table_column import ColumnResponse
 from app.section_state import require_section_writable
-from app.table_data import ensure_columns, lock_dormitory
+from app.table_data import ensure_columns, lock_dormitory, named_phone_column
 from app.transfer_columns import TransferColumns, matching_value
 
 InflowAction = Literal["settle", "outflow"]
@@ -55,6 +55,14 @@ def prepare_inflow_action(
         db, sources, targets, manual_outflow_columns(targets) if action == "outflow" else None
     )
     fields, custom = saved_resident_data(db, row, targets) if action == "settle" else ({}, {})
+    if action == "settle":
+        # Телефона нет в модели строки притока: актуальное значение живёт в системном
+        # named-столбце «Телефон», который sync_card_identity держит в соответствии с
+        # карточкой. Снимок `resident_values` к моменту заселения может быть старым (#350).
+        phone_column = named_phone_column(sources)
+        phone = (row.custom_values or {}).get(str(phone_column.id)) if phone_column else None
+        if phone:
+            fields["phone"] = phone
     matched: list[str] = []
     warnings: list[TransferWarning] = []
     used = {

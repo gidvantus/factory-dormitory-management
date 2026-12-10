@@ -142,6 +142,8 @@ def write_transfer_columns(
 class SettingColumn(ColumnRequest):
     id: int | None = Field(default=None, ge=1)
     archived: bool = False
+    # Признак приходит в GET-снимке; при обратной записи настроек игнорируется.
+    system_named: bool = False
 
 
 class TableSetting(BaseModel):

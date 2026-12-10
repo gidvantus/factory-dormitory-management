@@ -257,7 +257,7 @@ def named_phone_column(columns: Iterable[TableColumn]) -> TableColumn | None:
             column
             for column in columns
             if not column.archived
-            and column.kind != "action"
+            and column.kind == "text"
             and system_named_column(column)
             and _system_name(column.name) == _system_name(PHONE_NAMED)
         ),

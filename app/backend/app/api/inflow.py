@@ -34,6 +34,7 @@ from app.personnel import (
     group_ids,
     record_changed,
 )
+from app.resident_identity import write_entry_identity
 from app.schemas.inflow import (
     InflowActionPreview,
     InflowActionRequest,
@@ -317,6 +318,11 @@ def process_inflow(
         set_occupancy_day(target, settlement_date)
     db.add(target)
     db.flush()
+    if isinstance(target, Resident):
+        # Связанные столбцы личности у нового проживающего получают данные карточки
+        # даже если в снимке притока остались старые значения (#350).
+        write_entry_identity(db, target, {"full_name", "phone"})
+        db.flush()
     record_changed(db, target, user.id, happened_on=settlement_date)
     if isinstance(target, Resident):
         fulfill_arrival(db, target, user.id)
