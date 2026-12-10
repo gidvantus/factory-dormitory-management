@@ -18,12 +18,13 @@ from app.access import (
     OwnDormitory,
     SubscribedUser,
     own_dormitory,
+    role_dormitories,
     scoped_dormitories,
 )
 from app.api.organization import Membership
 from app.arrival_settings import settings_response
 from app.db import get_db
-from app.dormitory_curator import CURATOR_ROLE, curator_scope_blocks
+from app.dormitory_curator import CURATOR_ROLE
 from app.employee_card_columns import employee_card_conflicts, resolve_card_field
 from app.employee_profile import load_profile
 from app.finished_shifts import finished_shifts
@@ -146,8 +147,8 @@ def dormitory_scope(db: Session, membership: Membership, *, active_only: bool = 
     """
     return [
         item.id
-        for item in scoped_dormitories(db, membership.organization_id)
-        if not curator_scope_blocks(membership, item) and (not active_only or not item.is_archived)
+        for item in role_dormitories(db, membership)
+        if not active_only or not item.is_archived
     ]
 
 
@@ -163,11 +164,19 @@ def require_employee_in_curator_scope(
     событие в домах коменданта. Карточку без единой строки (её заводят в
     «Персонале» перед привязкой) комендант привязать может: она ещё ничья. Если
     же карточка живая в другом доме организации, для коменданта её нет — `404`,
-    как и на чтении.
+    как и на чтении. Карточка чужой организации не проходит независимо от роли:
+    граница организации здесь та же, что в `employee_in_scope`.
     """
     if membership.role != CURATOR_ROLE:
         return
     ids = group_ids(db, str(employee_id))
+    organizations = {
+        item
+        for item in db.scalars(select(Employee.organization_id).where(Employee.id.in_(ids)))
+        if item is not None
+    }
+    if organizations and membership.organization_id not in organizations:
+        raise HTTPException(404, "Карточка сотрудника не найдена")
     if employee_group_in_scope(db, ids, dormitory_scope(db, membership)):
         return
     organization_ids = [item.id for item in scoped_dormitories(db, membership.organization_id)]

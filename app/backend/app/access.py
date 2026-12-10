@@ -32,7 +32,7 @@ from app.api.organization import (
     require_organization_membership,
 )
 from app.db import get_db
-from app.dormitory_curator import curator_scope_blocks
+from app.dormitory_curator import CURATOR_ROLE, curator_scope_blocks
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
 from app.models.user import User
@@ -144,3 +144,29 @@ def scoped_dormitories(db: Session, organization_id: int) -> list[Dormitory]:
             .order_by(Dormitory.id)
         )
     )
+
+
+def role_dormitories(db: Session, membership: OrganizationMember) -> list[Dormitory]:
+    """Общежития, доступные роли: коменданту — только свои, остальным — все.
+
+    Проекция `scoped_dormitories` с тем же предикатом `curator_scope_blocks`, что
+    стоит в `own_dormitory`: ручки, которым нужен список домов (выборки кадров,
+    каталог источников ячеек), берут его здесь, а не собирают своё правило.
+    """
+    return [
+        item
+        for item in scoped_dormitories(db, membership.organization_id)
+        if not curator_scope_blocks(membership, item)
+    ]
+
+
+def curator_personnel_scope(db: Session, membership: OrganizationMember) -> list[int] | None:
+    """Область кадровых выборок: дома коменданта, у остальных — вся организация.
+
+    `None` означает прежний масштаб организации. Комендант получает список своих
+    домов, поэтому ФИО, табельные номера и телефоны жителей чужих домов не
+    попадают ни в поиск, ни в каталог источников связанных ячеек.
+    """
+    if membership.role != CURATOR_ROLE:
+        return None
+    return [item.id for item in role_dormitories(db, membership)]

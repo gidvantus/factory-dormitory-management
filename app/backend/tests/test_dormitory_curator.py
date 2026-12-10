@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
+from app.models.personnel import Employee
 from app.models.role_permission import RolePermission
 from app.models.user import User
 from tests.conftest import add_colleague, create_user, login, organizations_for, sign_in
@@ -304,6 +305,17 @@ def test_commandant_lookup_and_check_do_not_leak_other_dormitory(
     foreign_row = create(
         client, foreign["id"], fields={"full_name": "Петров Пётр Петрович", "phone": ""}
     )
+    # Карточка из «Персонала» без единой строки: она ещё ничья, её привязать можно.
+    unbound_card = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Новиков Илья", "personnel_number": "Т-777"},
+    ).json()["employee_id"]
+    # Карточка чужой организации проходит мимо области общежитий — её тоже нет.
+    stranger = create_user(db_session, email="stranger@example.com")
+    foreign_organization, _ = organizations_for(db_session, stranger)
+    alien_card = Employee(full_name="Алиен Извне", organization_id=foreign_organization.id)
+    db_session.add(alien_card)
+    db_session.commit()
     commandant = add_colleague(
         db_session, organization_id, email="com@example.com", role="commandant"
     )
@@ -385,6 +397,36 @@ def test_commandant_lookup_and_check_do_not_leak_other_dormitory(
     )
     assert accepted.status_code == 201, accepted.text
     assert accepted.json()["employee_id"] == home_row["employee_id"]
+
+    # Ещё не привязанная карточка из «Персонала» проходит: иначе коменданту не
+    # завести жителя по новой карточке.
+    unbound_token = client.post("/api/personnel/check", json={"full_name": "Новиков Илья"}).json()[
+        "check_token"
+    ]
+    unbound = client.post(
+        "/api/personnel/records",
+        json={
+            "dormitory_id": home["id"],
+            "table_key": "residents",
+            "identity": existing(unbound_card, "Новиков Илья", unbound_token),
+        },
+    )
+    assert unbound.status_code == 201, unbound.text
+
+    # Карточка чужой организации не проходит независимо от известного UUID.
+    alien_token = client.post("/api/personnel/check", json={"full_name": "Алиен Извне"}).json()[
+        "check_token"
+    ]
+    alien = client.post(
+        "/api/personnel/records",
+        json={
+            "dormitory_id": home["id"],
+            "table_key": "residents",
+            "identity": existing(alien_card.id, "Алиен Извне", alien_token),
+        },
+    )
+    assert alien.status_code == 404, alien.text
+    assert alien.json() == {"detail": "Карточка сотрудника не найдена"}
 
     # Чужой сотрудник существует — проверка скрывает его только от коменданта.
     assert login(client, "owner@example.com").status_code == 200

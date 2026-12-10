@@ -9,7 +9,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import notification_rules, read_cache
-from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser, own_dormitory
+from app.access import (
+    SUBSCRIBED_USER_RESPONSES,
+    OwnDormitory,
+    SubscribedUser,
+    curator_personnel_scope,
+    own_dormitory,
+)
 from app.api.organization import Membership
 from app.api.table_columns import prepare_options
 from app.cell_fill import (
@@ -432,6 +438,7 @@ def list_rows(
     dormitory_id: EntityId,
     tab_id: EntityId,
     _user: SubscribedUser,
+    membership: Membership,
     db: DbSession,
     dormitory: OwnDormitory,
     paging: Paging,
@@ -448,7 +455,7 @@ def list_rows(
         )
         .order_by(CustomTabEntry.id)
     )
-    resolver = FillResolver(db, dormitory_id)
+    resolver = FillResolver(db, dormitory_id, curator_personnel_scope(db, membership))
     options = options_for(tab)
     period_filter: Callable[[CustomTabEntry], bool] | None = None
     if from_date and to_date and options.table_format == "list" and options.period_mode != "none":
