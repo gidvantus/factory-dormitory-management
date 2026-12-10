@@ -1,5 +1,7 @@
 """Курирующий комендант общежития: назначение, снятие, права и кандидаты."""
 
+from typing import Any
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -328,6 +330,62 @@ def test_commandant_lookup_and_check_do_not_leak_other_dormitory(
     foreign_check = client.post("/api/personnel/check", json={"full_name": "Петров Пётр Петрович"})
     assert foreign_check.status_code == 200, foreign_check.text
     assert foreign_check.json()["candidates"] == []
+
+    # Путь записи: известный UUID чужого жителя не привязывается к своей строке.
+    own_token = own_check.json()["check_token"]
+    foreign_token = foreign_check.json()["check_token"]
+
+    def existing(employee_id: str, full_name: str, token: str) -> dict[str, Any]:
+        return {
+            "full_name": full_name,
+            "mode": "existing",
+            "employee_id": employee_id,
+            "check_token": token,
+        }
+
+    refused = client.post(
+        "/api/personnel/records",
+        json={
+            "dormitory_id": home["id"],
+            "table_key": "residents",
+            "identity": existing(foreign_row["employee_id"], "Петров Пётр Петрович", foreign_token),
+        },
+    )
+    assert refused.status_code == 404, refused.text
+    assert refused.json() == {"detail": "Карточка сотрудника не найдена"}
+    refused_link = client.post(
+        "/api/personnel/link",
+        json={
+            "dormitory_id": home["id"],
+            "table_key": "residents",
+            "row_id": home_row["row_id"],
+            "identity": existing(foreign_row["employee_id"], "Петров Пётр Петрович", foreign_token),
+        },
+    )
+    assert refused_link.status_code == 404, refused_link.text
+    assert refused_link.json() == {"detail": "Карточка сотрудника не найдена"}
+    refused_row = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": home["id"],
+            "table_key": "residents",
+            "employee_id": foreign_row["employee_id"],
+        },
+    )
+    assert refused_row.status_code == 404, refused_row.text
+
+    # Своя карточка — успех.
+    accepted = client.post(
+        "/api/personnel/records",
+        json={
+            "dormitory_id": home["id"],
+            "table_key": "residents",
+            "identity": existing(home_row["employee_id"], "Иванов Иван Иванович", own_token),
+        },
+    )
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["employee_id"] == home_row["employee_id"]
+
     # Чужой сотрудник существует — проверка скрывает его только от коменданта.
     assert login(client, "owner@example.com").status_code == 200
     visible = client.post("/api/personnel/check", json={"full_name": "Петров Пётр Петрович"})
