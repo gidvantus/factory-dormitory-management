@@ -31,6 +31,7 @@ import { BindingDialog } from '../personnel/BindingDialog';
 import type { SourceTable } from '../../api/personnel';
 import { EmployeeNameCell } from './EmployeeNameCell';
 import { personnelCellFields } from './personnelCellFields';
+import { systemColumnRole, systemColumnValue } from './systemFields';
 import styles from './ConfigurableColumns.module.css';
 import { ColumnsContext, useColumns } from './tableColumnsContext';
 import type { ColumnsDialog, TableColumnsContext } from './tableColumnsContext';
@@ -979,6 +980,7 @@ function CustomCell({
     reload,
   } = useColumns();
   const key = `${row.id}:${column.id}`;
+  const systemRole = systemColumnRole(column, personnelFields);
   const initial = key in values ? values[key] : (row.custom_values?.[column.id] ?? null);
   const [draft, setDraft] = useState<CellValue>(initial);
   const [committed, setCommitted] = useState<CellValue>(initial);
@@ -1016,7 +1018,7 @@ function CustomCell({
     numeric && personnelFields?.personnel_number !== column.id ? WholeNumberInput : 'input';
   const contents = (
     <div className={styles.cell}>
-      {column.kind === 'text' && personnelFields?.full_name === column.id ? (
+      {systemRole === 'full_name' ? (
         <EmployeeNameCell
           dormitoryId={dormitoryId}
           tableKey={table as SourceTable}
@@ -1034,8 +1036,12 @@ function CustomCell({
           onSave={(name) => save(name.trim() || null)}
           beforeOpen={() => waitForRowSaves(row.id)}
           onLinked={onPersonnelLinked}
-          readOnly={readOnly}
+          readOnly
         />
+      ) : systemRole ? (
+        <span className={styles.systemValue} data-testid={`system-field-${row.id}-${column.id}`}>
+          {systemColumnValue(systemRole, personnelCellFields(row, values, personnelFields)) || '—'}
+        </span>
       ) : table === 'outflow' &&
         column.id === outflowFields?.reason_column?.id &&
         column.kind === 'text' ? (

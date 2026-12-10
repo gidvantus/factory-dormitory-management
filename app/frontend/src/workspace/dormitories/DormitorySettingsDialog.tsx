@@ -34,6 +34,7 @@ import { TableSettingsMatrix } from './TableSettingsMatrix';
 import type { TableSettingsGroup } from './TableSettingsMatrix';
 import { cellFillError, personnelFillSource, sourceFields, supportsCellFill } from './cellFill';
 import type { CellFillSource } from '../../api/client';
+import { isSystemIdentityRole } from './systemFields';
 
 type Page = 'structure' | 'links' | 'transfers' | 'templates';
 type DraftColumn = Omit<SettingsColumn, 'id' | 'table_key'> & { id?: number; local: number };
@@ -59,6 +60,12 @@ const noPeriodFilter: StandardPeriodFilterView = {
   column_id: null,
   include_undated: false,
 };
+
+/** Пометка для системных полей карточки: ФИО, табельный номер, телефон (#350). */
+function systemColumnNote(column: DraftColumn): string | null {
+  if (!isSystemIdentityRole(column.builtin_key) && column.system_named !== true) return null;
+  return 'Системное поле: значение берётся из карточки сотрудника и не редактируется в строке';
+}
 
 function selectableDates(columns: DraftColumn[]): DraftColumn[] {
   return columns.filter((column) => column.kind === 'date' && !column.archived);
@@ -961,7 +968,9 @@ export function DormitorySettingsDialog({
                             .filter((column) => column.archived === archivedColumns)
                             .map((column, index) => (
                               <div
-                                className={`${styles.column} ${column.archived ? styles.archived : ''}`}
+                                className={`${styles.column} ${column.archived ? styles.archived : ''} ${
+                                  systemColumnNote(column) ? styles.systemColumn : ''
+                                }`}
                                 key={column.local}
                               >
                                 <div className={styles.columnLine}>
@@ -1049,6 +1058,14 @@ export function DormitorySettingsDialog({
                                     </button>
                                   </div>
                                 </div>
+                                {systemColumnNote(column) && (
+                                  <small
+                                    className={styles.systemBadge}
+                                    data-testid={`system-column-${column.local}`}
+                                  >
+                                    {systemColumnNote(column)}
+                                  </small>
+                                )}
                                 {node.custom &&
                                   !column.archived &&
                                   !column.builtin_key &&
