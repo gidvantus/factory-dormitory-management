@@ -101,11 +101,12 @@ def text_value(value: Any) -> str | None:
 
 def legacy_columns(columns: Sequence[Any], field: str) -> list[Any]:
     key = LEGACY_KEYS[field]
+    kinds = ("text", "number") if field in ("phone", "personnel_number") else ("text",)
     return [
         column
         for column in columns
         if column.builtin_key is None
-        and (column.kind == "text" if field != "personnel_number" else True)
+        and column.kind in kinds
         and (key in name_key(column.name) if field == "phone" else name_key(column.name) == key)
     ]
 
@@ -224,8 +225,7 @@ def fill_dormitory(
             if not phone:
                 if conflict:
                     stats["conflicts"] += 1
-                continue
-            if table_key == "residents":
+            elif table_key == "residents":
                 if phone != row.phone:
                     changes["phone"] = phone
             elif phone_column is not None:

@@ -55,12 +55,12 @@ def text_value(value: Any) -> str | None:
 def legacy_columns(columns: Iterable[TableColumn], field: str) -> list[TableColumn]:
     """Пользовательские столбцы, которые считаются старым источником поля."""
     key = LEGACY_NAME_KEYS[field]
-    kind = "text" if field != "personnel_number" else None
+    kinds = ("text", "number") if field in ("phone", "personnel_number") else ("text",)
     return [
         column
         for column in columns
         if column.builtin_key is None
-        and (kind is None or column.kind == kind)
+        and column.kind in kinds
         and (key in name_key(column.name) if field == "phone" else name_key(column.name) == key)
     ]
 

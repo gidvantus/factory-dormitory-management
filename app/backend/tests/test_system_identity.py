@@ -50,10 +50,12 @@ def test_ensure_columns_fills_identity_from_card_and_old_columns(
     db_session.flush()
     fallback = employee(client, personnel_number="CARD-3")
     legacy_full = {
-        table: legacy(db_session, dorm, table, "ФИО") for table in ("residents", "inflow", "outflow")
+        table: legacy(db_session, dorm, table, "ФИО")
+        for table in ("residents", "inflow", "outflow")
     }
     legacy_number = {
-        table: legacy(db_session, dorm, table, "Т/Н") for table in ("residents", "inflow", "outflow")
+        table: legacy(db_session, dorm, table, "Т/Н")
+        for table in ("residents", "inflow", "outflow")
     }
     legacy_phone = legacy(db_session, dorm, "residents", "Телефон")
 
@@ -129,12 +131,11 @@ def test_ensure_columns_fills_identity_from_card_and_old_columns(
     assert residents[fallback].phone == "+7 900 333-33-33"
 
     inflows = {
-        row.employee_id: row for row in db_session.query(PersonnelInflow).filter_by(dormitory_id=dorm)
+        row.employee_id: row
+        for row in db_session.query(PersonnelInflow).filter_by(dormitory_id=dorm)
     }
     phone_column = next(
-        column
-        for column in ensure_columns(db_session, dorm, "inflow")
-        if column.name == "Телефон"
+        column for column in ensure_columns(db_session, dorm, "inflow") if column.name == "Телефон"
     )
     assert inflows[carded].full_name == "Карточка Имя"
     assert inflows[carded].custom_values[str(phone_column.id)] == "+7 900 000-00-01"
@@ -146,12 +147,11 @@ def test_ensure_columns_fills_identity_from_card_and_old_columns(
     assert inflows[fallback].custom_values[str(phone_column.id)] == "+7 900 333-33-33"
 
     outflows = {
-        row.employee_id: row for row in db_session.query(PersonnelOutflow).filter_by(dormitory_id=dorm)
+        row.employee_id: row
+        for row in db_session.query(PersonnelOutflow).filter_by(dormitory_id=dorm)
     }
     outflow_phone = next(
-        column
-        for column in ensure_columns(db_session, dorm, "outflow")
-        if column.name == "Телефон"
+        column for column in ensure_columns(db_session, dorm, "outflow") if column.name == "Телефон"
     )
     assert outflows[fallback].full_name == "Отток Третий"
     assert outflows[fallback].custom_values[str(outflow_phone.id)] == "+7 900 333-33-33"
