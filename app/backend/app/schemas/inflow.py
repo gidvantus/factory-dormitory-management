@@ -2,8 +2,9 @@
 
 from datetime import date, datetime
 from typing import Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.outflow import OutflowFields
 from app.schemas.personnel import IdentityChoice
@@ -101,7 +102,19 @@ class InflowEntryForm(BaseModel):
 class InflowEntryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    identity: IdentityChoice
+    # Строка притока создаётся по существующей карточке (#350).
+    employee_id: UUID | None = None
+    identity: IdentityChoice | None = None
     month: date
     schema_token: str = Field(pattern=r"^[0-9a-f]{64}$")
     values: dict[str, str | bool | int | float | None] = Field(default_factory=dict, max_length=200)
+
+    @model_validator(mode="after")
+    def requires_employee(self) -> "InflowEntryRequest":
+        if self.employee_id is None and (
+            self.identity is None
+            or self.identity.mode != "existing"
+            or self.identity.employee_id is None
+        ):
+            raise ValueError("Создайте карточку в разделе «Персонал»")
+        return self

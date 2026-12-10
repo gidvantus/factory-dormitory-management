@@ -15,14 +15,20 @@ from tests.test_reports import create_dormitory, sign_in
 def setup(client: TestClient, db_session: Session) -> tuple[int, int]:
     sign_in(client, db_session)
     dorm = create_dormitory(client)
-    resident = client.post(f"/api/dormitories/{dorm}/residents").json()["id"]
-    assert (
-        client.patch(
-            f"/api/dormitories/{dorm}/residents/{resident}?month=2026-10-01",
-            json={"full_name": "Иванов Иван", "personnel_number": "123"},
-        ).status_code
-        == 200
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Иванов Иван", "personnel_number": "123"},
     )
+    assert employee.status_code == 201, employee.text
+    resident = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": "residents",
+            "employee_id": employee.json()["employee_id"],
+            "values": {},
+        },
+    ).json()["row_id"]
     return dorm, resident
 
 
@@ -241,7 +247,10 @@ def test_manual_duplicate_empty_sources_and_authentication(
     assert result.status_code == 200
     assert result.json()["payment"]["id"] == manual
     assert not result.json()["created"]
-    empty = client.post(f"/api/dormitories/{dorm}/residents").json()["id"]
+    empty_row = Resident(dormitory_id=dorm)
+    db_session.add(empty_row)
+    db_session.commit()
+    empty = empty_row.id
     assert (
         client.post(f"/api/dormitories/{dorm}/residents/{empty}/payments/advance").status_code
         == 422

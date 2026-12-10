@@ -16,7 +16,7 @@ from tests.test_inflow_actions import column
 from tests.test_inflow_entry import form, payload, settle
 from tests.test_personnel import create as create_employee_record
 from tests.test_reports import create_dormitory
-from tests.test_table_exchange import filled, upload, workbook_rows
+from tests.test_table_exchange import upload, workbook_rows
 
 
 def test_stay_uses_two_selected_columns_and_counts_through_today_after_outflow(
@@ -415,11 +415,8 @@ def test_excel_uses_custom_manual_rows_and_exports_calculated_values(
     path = dorm + "/data-transfer/places"
     query = f"?from={month}&to={month}"
     template = client.get(path + "/template" + query)
-    assert template.status_code == 200, template.text
-    assert [row[:2] for row in workbook_rows(template.content)[1:] if row[0]] == [
-        ["Корпус", "Лимит"]
-    ]
-    content = filled(client, path, [["Корпус", "Лимит", 8]], query)
+    # Импорт таблиц общежитий отключён (#350), шаблон вместе с ним.
+    assert template.status_code == 403, template.text
     rows = client.get(f"{base}/settings?month={month}").json()["hostels"][0]["rows"]
     rows[-1]["display_percent"] = True
     changed = client.put(
@@ -427,9 +424,11 @@ def test_excel_uses_custom_manual_rows_and_exports_calculated_values(
         json={"month": month, "name": "Корпус", "rows": rows, "version": 0},
     )
     assert changed.status_code == 204, changed.text
-    result = upload(client, path, content, query)
-    assert result.status_code == 200, result.text
-    assert upload(client, path, content, query).status_code == 422
+    # Значение вводится обычной ячейкой, импорт файла запрещён.
+    assert (
+        client.put(f"{base}/{hostel}/cells/{month}/{manual}", json={"value": 8}).status_code == 204
+    )
+    assert upload(client, path, b"not a workbook", query).status_code == 403
     assert (
         client.put(f"{base}/{hostel}/cells/{month}/{derived}", json={"value": 1}).status_code == 422
     )

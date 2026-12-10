@@ -102,11 +102,8 @@ function InflowEntry({
     }
   }
 
-  function textField(
-    field: 'personnel_number' | 'citizenship' | 'notes',
-    label: string,
-  ): JSX.Element {
-    const maxLength = { personnel_number: 40, citizenship: 120, notes: 5000 }[field];
+  function textField(field: 'citizenship' | 'notes', label: string): JSX.Element {
+    const maxLength = { citizenship: 120, notes: 5000 }[field];
     return (
       <input
         type="text"
@@ -162,7 +159,7 @@ function InflowEntry({
             }}
           />
         </td>
-        <td>{textField('personnel_number', 'Т/н')}</td>
+        <td>{draft.personnel_number ?? '—'}</td>
         <td>
           <EmployeeNameCell
             dormitoryId={dormitoryId}
@@ -170,6 +167,7 @@ function InflowEntry({
             rowId={row.id}
             employeeId={draft.employee_id}
             fields={draft}
+            readOnly
             onChange={(name) => change('full_name', name)}
             onSave={(name) => save('full_name', name.trim() || null)}
             beforeOpen={() => waitForRowSaves(row.id)}

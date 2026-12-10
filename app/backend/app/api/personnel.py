@@ -68,6 +68,7 @@ from app.personnel import (
     page_selection,
     record_changed,
     source_columns_response,
+    sync_card_identity,
     today,
     workspace,
     workspace_context,
@@ -108,6 +109,7 @@ from app.schemas.personnel import (
     PlanInput,
     PlanUpdate,
     PreferencesInput,
+    RecordByEmployee,
     RecordCreate,
     RecordLink,
 )
@@ -120,6 +122,7 @@ from app.table_data import (
     ensure_columns,
     get_record,
     lock_dormitory,
+    named_phone_column,
     normalize_value,
     read_columns,
     require_writable_table,
@@ -438,6 +441,7 @@ def correct_personnel_number(
     if employee.personnel_number != payload.personnel_number:
         before = employee.personnel_number
         employee.personnel_number = payload.personnel_number
+        sync_card_identity(db, employee.id, {"personnel_number": payload.personnel_number})
         add_aliases(
             db,
             employee.id,
@@ -667,6 +671,48 @@ def legacy_backfill(
     return {**result, "dry_run": payload.dry_run}
 
 
+@router.get("/lookup")
+def lookup_employees(
+    _user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+    query: Annotated[str, Query(max_length=255)] = "",
+    limit: Annotated[int, Query(ge=1, le=20)] = 20,
+) -> dict[str, Any]:
+    """Узкий поиск карточек для пикера строки общежития (#350).
+
+    Доступен роли с разделом «Общежития» без «Персонал»: отдаёт только
+    идентификаторы и ФИО/номер/телефон, без полного реестра и фильтров.
+    """
+    if not query.strip():
+        return {"items": []}
+    ids = dormitory_scope(db, membership, active_only=True)
+    context = workspace_context(db, ids, membership.organization_id)
+    criteria = personnel_page.ListCriteria(filter="all", query=query.strip())
+    selected, _total = page_selection(
+        db,
+        context,
+        criteria,
+        day=today(),
+        number=1,
+        per_page=limit,
+        dormitories=dormitory_list(context),
+        source_columns=[],
+    )
+    cards = cards_by_ids(db, context, selected)
+    return {
+        "items": [
+            {
+                "id": card["id"],
+                "full_name": card.get("full_name"),
+                "personnel_number": card.get("personnel_number"),
+                "phone": card.get("phone"),
+            }
+            for card in cards
+        ]
+    }
+
+
 @router.get("/finished-shifts", response_model=TablePage[FinishedShift])
 def list_finished_shifts(
     _user: SubscribedUser,
@@ -785,6 +831,9 @@ def create_record(
     # Права проверяются раньше блокировки: чужое общежитие не блокируется.
     own_dormitory(db, payload.dormitory_id, membership)
     lock_dormitory(db, payload.dormitory_id)
+    if payload.identity.mode != "existing":
+        # Строка общежития ссылается на карточку и не создаёт её (#350).
+        raise HTTPException(422, "Создайте карточку в разделе «Персонал»")
     if payload.table_key in STANDARD_ADD_ROW_SECTIONS:
         require_standard_add_row(db, payload.dormitory_id, payload.table_key)
     else:
@@ -903,6 +952,139 @@ def create_record(
     return {"row_id": row.id, "employee_id": employee.id}
 
 
+@router.post("/rows", status_code=201)
+def create_row(
+    payload: RecordByEmployee,
+    user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Строка общежития по существующей карточке сотрудника (#350).
+
+    Карточку здесь не создать: `employee_id` обязателен, а ФИО, табельный номер и
+    телефон берутся из карточки и не принимаются из запроса.
+    """
+    own_dormitory(db, payload.dormitory_id, membership)
+    lock_dormitory(db, payload.dormitory_id)
+    if payload.table_key in STANDARD_ADD_ROW_SECTIONS:
+        require_standard_add_row(db, payload.dormitory_id, payload.table_key)
+    else:
+        require_writable_table(db, payload.dormitory_id, payload.table_key, data=True)
+    employee = employee_in_scope(
+        db,
+        str(payload.employee_id),
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
+    columns = ensure_columns(db, payload.dormitory_id, payload.table_key)
+    values = dict(payload.values)
+    schemas: dict[str, type[BaseModel]] = {
+        "residents": UpdateResidentRequest,
+        "inflow": UpdateInflowRequest,
+        "outflow": UpdateOutflowRequest,
+    }
+    schema = schemas.get(payload.table_key)
+    if schema:
+        for field in IDENTITY_FIELDS:
+            if field in schema.model_fields:
+                values[field] = getattr(employee, field)
+        try:
+            fields = schema.model_validate(values).model_dump(exclude_unset=True)
+        except ValidationError as exc:
+            raise HTTPException(422, "Проверьте данные строки и формат телефона") from exc
+        if payload.table_key == "residents" and fields.get("gender") is not None:
+            validate_resident_gender(db, payload.dormitory_id, fields["gender"])
+        if (
+            fields.get("shift_start")
+            and fields.get("shift_end")
+            and fields["shift_end"] < fields["shift_start"]
+        ):
+            raise HTTPException(422, "Конец вахты раньше начала")
+        if payload.table_key == "residents" and fields.get("hostel_id"):
+            raise HTTPException(422, "Выберите место проживания после добавления сотрудника")
+        models: dict[str, type[Row]] = {
+            "residents": Resident,
+            "inflow": PersonnelInflow,
+            "outflow": PersonnelOutflow,
+        }
+        row: Row = models[payload.table_key](
+            dormitory_id=payload.dormitory_id, employee_id=employee.id, **fields
+        )
+        phone_column = named_phone_column(columns)
+        if phone_column is not None and employee.phone:
+            # Телефона нет в модели притока/оттока: пишем его в named-столбец (#350).
+            row.custom_values = {
+                **(row.custom_values or {}),
+                str(phone_column.id): normalize_value(phone_column, employee.phone),
+            }
+    else:
+        available = {
+            str(column.id): column
+            for column in columns
+            if not column.archived and not column.builtin_key and column.kind != "action"
+        }
+        custom: dict[str, Any] = {}
+        for key, value in values.items():
+            column = available.get(str(key))
+            if column is None:
+                raise HTTPException(422, "Выберите столбцы этой таблицы для новых значений")
+            custom[str(column.id)] = normalize_value(column, value)
+        binding = db.scalar(
+            select(PersonnelBinding).where(
+                PersonnelBinding.dormitory_id == payload.dormitory_id,
+                PersonnelBinding.table_key == payload.table_key,
+            )
+        )
+        if binding:
+            for field, column_id in binding.fields.items():
+                column = available.get(str(column_id))
+                if column is not None and field in IDENTITY_FIELDS:
+                    custom[str(column_id)] = normalize_value(column, getattr(employee, field))
+        row = (
+            CustomTabEntry(
+                dormitory_id=payload.dormitory_id,
+                tab_id=int(payload.table_key[7:]),
+                employee_id=employee.id,
+                custom_values=custom,
+            )
+            if payload.table_key.startswith("custom_")
+            else ArchiveEntry(
+                dormitory_id=payload.dormitory_id,
+                employee_id=employee.id,
+                custom_values=custom,
+            )
+        )
+    db.add(row)
+    db.flush()
+    if isinstance(row, Resident):
+        # Столбцы личности, назначенные в окне добавления строки, получают данные карточки (#350).
+        write_entry_identity(db, row, {"full_name", "phone"})
+        db.flush()
+    record_changed(db, row, user.id)
+    if isinstance(row, Resident):
+        fulfill_arrival(db, row, user.id)
+    event(
+        db,
+        employee.id,
+        "identity",
+        "Создана строка по карточке сотрудника",
+        user.id,
+        dormitory_id=row.dormitory_id,
+        source_table=payload.table_key,
+        source_id=row.id,
+        snapshot={"employee_id": employee.id},
+    )
+    db.commit()
+    notification_rules.notify_row_written(
+        db,
+        dormitory_id=row.dormitory_id,
+        table_key=payload.table_key,
+        row_id=row.id,
+        actor_id=user.id,
+    )
+    return {"row_id": row.id, "employee_id": employee.id}
+
+
 @router.post("/link")
 def link_record(
     payload: RecordLink,
@@ -913,6 +1095,8 @@ def link_record(
     own_dormitory(db, payload.dormitory_id, membership)
     lock_dormitory(db, payload.dormitory_id)
     require_writable_table(db, payload.dormitory_id, payload.table_key, data=True)
+    if payload.identity.mode != "existing":
+        raise HTTPException(422, "Создайте карточку в разделе «Персонал»")
     identity_lock(db)
     row = get_record(db, payload.dormitory_id, payload.table_key, payload.row_id)
     if not isinstance(
@@ -1066,6 +1250,7 @@ def update_employee(
     changes = payload.model_dump(exclude_unset=True, exclude={"personnel_number"})
     for field, value in changes.items():
         setattr(item, field, value)
+    sync_card_identity(db, item.id, changes)
     add_aliases(db, item.id, {field: getattr(item, field) for field in IDENTITY_FIELDS})
     event(
         db,

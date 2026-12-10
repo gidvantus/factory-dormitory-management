@@ -28,13 +28,13 @@ from app.models.resident import Resident
 from app.outflow_fields import apply_outflow_fields
 from app.personnel import (
     IDENTITY_FIELDS,
-    choose_identity,
+    employee_in_scope,
     event,
     fulfill_arrival,
     group_ids,
-    identity_lock,
     record_changed,
 )
+from app.resident_identity import write_entry_identity
 from app.schemas.inflow import (
     InflowActionPreview,
     InflowActionRequest,
@@ -49,7 +49,7 @@ from app.schemas.inflow import (
 from app.schemas.resident import UpdateResidentRequest
 from app.section_state import require_section_writable, require_standard_add_row
 from app.standard_period_filters import filter_period
-from app.table_data import ensure_columns, lock_dormitory
+from app.table_data import ensure_columns, lock_dormitory, named_phone_column, normalize_value
 from app.table_pagination import Paging, TablePage, record_page
 
 router = APIRouter(
@@ -140,6 +140,7 @@ def create_inflow(
     db.add(row)
     db.commit()
     db.refresh(row)
+    # Legacy-маршрут для внутренних сценариев; карточку не создаёт (#350).
     notification_rules.notify_row_written(
         db, dormitory_id=dormitory_id, table_key="inflow", row_id=row.id, actor_id=_user.id
     )
@@ -189,19 +190,22 @@ def create_entry(
         raise HTTPException(409, "Столбцы или места проживания изменились. Проверьте форму ещё раз")
     columns = ensure_columns(db, dormitory_id, "residents")
     fields, custom, saved = resident_data(columns, payload.values, {h.id for h in form.hostels})
-    for field in IDENTITY_FIELDS:
-        if field in fields and fields[field] != getattr(payload.identity, field):
-            raise HTTPException(422, "Данные сотрудника изменились. Повторите проверку совпадений")
-    identity_lock(db)
-    employee = choose_identity(
-        db,
-        payload.identity,
-        [item.id for item in scoped_dormitories(db, membership.organization_id)],
-    )
-    identity_values = {
-        field: getattr(payload.identity, field) or getattr(employee, field)
-        for field in IDENTITY_FIELDS
-    }
+    if payload.employee_id is not None:
+        employee = employee_in_scope(
+            db,
+            str(payload.employee_id),
+            [item.id for item in scoped_dormitories(db, membership.organization_id)],
+            organization_id=membership.organization_id,
+        )
+    else:
+        assert payload.identity is not None and payload.identity.employee_id is not None
+        employee = employee_in_scope(
+            db,
+            str(payload.identity.employee_id),
+            [item.id for item in scoped_dormitories(db, membership.organization_id)],
+            organization_id=membership.organization_id,
+        )
+    identity_values = {field: getattr(employee, field) for field in IDENTITY_FIELDS}
     for field, column_id in form.identity_columns.items():
         key = str(column_id)
         if key in custom and custom[key] is None and identity_values[field] is not None:
@@ -229,6 +233,11 @@ def create_entry(
     resident = Resident(custom_values=custom, **resident_fields.model_dump(exclude_unset=True))
     inflow_columns = ensure_columns(db, dormitory_id, "inflow")
     inflow_fields, inflow_custom = copy_entry_to_inflow(resident, columns, inflow_columns)
+    phone_column = named_phone_column(inflow_columns)
+    if phone_column is not None and employee.phone:
+        # Телефон притока — системный named-столбец, его имя не обязано совпадать
+        # с названием столбца проживающих (#350).
+        inflow_custom[str(phone_column.id)] = normalize_value(phone_column, employee.phone)
     for field in ("full_name", "personnel_number"):
         if not inflow_fields.get(field) and any(
             not col.archived and col.builtin_key == field for col in inflow_columns
@@ -243,19 +252,17 @@ def create_entry(
     )
     db.add(row)
     db.flush()
-    record_changed(db, row, user.id, new_employee=payload.identity.mode != "existing")
+    record_changed(db, row, user.id)
     event(
         db,
         employee.id,
         "identity",
-        "Выбрана существующая карточка"
-        if payload.identity.mode == "existing"
-        else "Создана карточка сотрудника",
+        "Создана строка по карточке сотрудника",
         user.id,
         dormitory_id=dormitory_id,
         source_table="inflow",
         source_id=row.id,
-        snapshot={"choice": payload.identity.mode},
+        snapshot={"employee_id": employee.id},
     )
     db.commit()
     db.refresh(row)
@@ -311,6 +318,11 @@ def process_inflow(
         set_occupancy_day(target, settlement_date)
     db.add(target)
     db.flush()
+    if isinstance(target, Resident):
+        # Связанные столбцы личности у нового проживающего получают данные карточки
+        # даже если в снимке притока остались старые значения (#350).
+        write_entry_identity(db, target, {"full_name", "phone"})
+        db.flush()
     record_changed(db, target, user.id, happened_on=settlement_date)
     if isinstance(target, Resident):
         fulfill_arrival(db, target, user.id)

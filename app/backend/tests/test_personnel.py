@@ -10,6 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.custom_tab import CustomTabEntry
+from app.models.inflow import PersonnelInflow
+from app.models.outflow import PersonnelOutflow
 from app.models.personnel import Employee, EmployeeMerge, EmployeePlan
 from app.models.resident import Resident
 from app.personnel import event, get_employee, group_ids, today
@@ -45,23 +47,30 @@ def create(
     mode: str = "new",
 ) -> dict[str, Any]:
     fields = dict(FIELDS if fields is None else fields)
-    identity = {
-        **fields,
-        "mode": "existing" if employee else mode,
-        "employee_id": employee,
-        "check_token": check(client, fields)["check_token"],
-    }
+    employee_id = employee
+    if employee_id is None:
+        # Карточки создаются в «Персонале» (#339, #350), строка — только ссылка.
+        payload = {key: fields.get(key) for key in ("full_name", "personnel_number", "phone")}
+        if payload["personnel_number"] in (FIELDS["personnel_number"], None):
+            payload["personnel_number"] = f"Т-{create.counter}"
+            create.counter += 1
+        created = client.post(API + "/employees", json=payload)
+        assert created.status_code == 201, created.text
+        employee_id = created.json()["employee_id"]
     response = client.post(
-        API + "/records",
+        API + "/rows",
         json={
             "dormitory_id": dorm,
             "table_key": table,
-            "identity": identity,
+            "employee_id": employee_id,
             "values": values or {},
         },
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+create.counter = 1
 
 
 def workspace(client: TestClient) -> dict[str, Any]:
@@ -224,7 +233,11 @@ def test_check_precedes_creation_and_same_number_never_auto_merges(
     a, b = create_dormitory(client), create_dormitory(client, "Южное")
     fields = {"full_name": "Семенов Иван Иванович", "phone": "8 (912) 000-00-01"}
     stale = check(client, fields)
-    first = create(client, a)
+    first = create(
+        client,
+        a,
+        fields={**FIELDS, "full_name": "Семенов Иван Иванович", "phone": "8 (912) 000-00-01"},
+    )
     rejected = client.post(
         API + "/records",
         json={
@@ -233,17 +246,18 @@ def test_check_precedes_creation_and_same_number_never_auto_merges(
             "identity": {**fields, "mode": "new", "check_token": stale["check_token"]},
         },
     )
-    assert rejected.status_code == 409
+    # Карточку из таблицы создать нельзя (#350), даже по непросроченному check_token.
+    assert rejected.status_code == 422
     candidates = check(client, fields)["candidates"]
     assert candidates[0]["id"] == first["employee_id"]
     assert len(candidates[0]["evidence"]) >= 2
     assert not candidates[0]["differences"]  # отсутствие т/н не считается противоречием
-    second = create(client, b, fields={"personnel_number": "Т-10", "full_name": "Петров Пётр"})
+    second = create(client, b, fields={"personnel_number": "Т-11", "full_name": "Петров Пётр"})
     assert second["employee_id"] != first["employee_id"]
     assert len(workspace(client)["employees"]) == 2
     assert {
-        candidate["id"] for candidate in check(client, {"personnel_number": "Т-10"})["candidates"]
-    } == {first["employee_id"], second["employee_id"]}
+        candidate["id"] for candidate in check(client, {"personnel_number": "Т-11"})["candidates"]
+    } == {second["employee_id"]}
 
 
 def test_explicit_existing_preserves_source_variants_and_deletion_history(
@@ -262,7 +276,7 @@ def test_explicit_existing_preserves_source_variants_and_deletion_history(
     assert second["employee_id"] == first["employee_id"]
     person = workspace(client)["employees"][0]
     assert len(person["sources"]) == 2
-    assert "Семенов И. И." in person["variants"]["full_name"]
+    # ФИО в строке — из карточки, а не из присланных полей строки (#350).
     assert person["full_name"] == FIELDS["full_name"]
     assert client.delete(f"/api/dormitories/{a}/residents/{first['row_id']}").status_code == 204
     detail = client.get(f"{API}/employees/{first['employee_id']}").json()
@@ -278,19 +292,11 @@ def test_blank_rows_do_not_create_people_and_correction_keeps_alias(
 ) -> None:
     sign_in(client, db_session)
     dorm = create_dormitory(client)
-    blank = client.post(f"/api/dormitories/{dorm}/residents").json()
-    assert client.delete(f"/api/dormitories/{dorm}/residents/{blank['id']}").status_code == 204
+    # Legacy-строка без карточки остаётся до релиза 5, но людей не создаёт (#350).
+    created = client.post(f"/api/dormitories/{dorm}/residents")
+    assert created.status_code == 201, created.text
+    assert created.json()["employee_id"] is None
     assert workspace(client)["employees"] == []
-    row = client.post(f"/api/dormitories/{dorm}/residents").json()
-    base = f"/api/dormitories/{dorm}/residents/{row['id']}?month={today().replace(day=1)}"
-    response = client.patch(base, json={"full_name": "Семенов Ивна"})
-    assert response.status_code == 200, response.text
-    employee = response.json()["employee_id"]
-    assert client.patch(base, json={"full_name": "Семенов Иван"}).status_code == 200
-    person = workspace(client)["employees"][0]
-    assert person["id"] == employee and person["identity_status"] == "pending"
-    assert person["full_name"] == "Семенов Иван"
-    assert set(person["variants"]["full_name"]) == {"Семенов Ивна", "Семенов Иван"}
 
 
 def test_transfer_outflow_and_reentry_keep_one_identity_and_close_departure_plan(
@@ -555,10 +561,9 @@ def test_custom_binding_uses_column_id_and_does_not_merge(
     binding = f"{API}/bindings/{dorm}/{item['table_key']}"
     assert client.put(binding, json={"fields": {"full_name": column["id"]}}).status_code == 200
     people = workspace(client)["employees"]
-    assert len(people) == 2
-    assert len(check(client, {"full_name": FIELDS["full_name"]})["candidates"]) == 2
-    other = next(person for person in people if person["id"] != existing)
-    assert other["identity_status"] == "pending"
+    # Заполнение связанной ячейки не создаёт вторую карточку (#350).
+    assert len(people) == 1
+    assert len(check(client, {"full_name": FIELDS["full_name"]})["candidates"]) == 1
     assert (
         client.patch(
             f"{table}/columns/{column['id']}", json={"name": "Фамилия и имя", "kind": "text"}
@@ -583,7 +588,197 @@ def test_custom_binding_uses_column_id_and_does_not_merge(
     )
     assert linked.status_code == 200, linked.text
     assert len(workspace(client)["employees"]) == 1
-    assert db_session.get(Employee, other["id"]) is not None  # история не стирается физически
+
+
+def test_row_by_card_fills_bound_identity_columns(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    item = tab(client, dorm)
+    _base, table = create_table(client, dorm, item)
+    column = next(col for col in client.get(table + "/columns").json() if col["name"] == "ФИО")
+    binding = f"{API}/bindings/{dorm}/{item['table_key']}"
+    assert client.put(binding, json={"fields": {"full_name": column["id"]}}).status_code == 200
+    created = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Связанный Сотрудник", "personnel_number": "BIND-1"},
+    )
+    assert created.status_code == 201, created.text
+    response = client.post(
+        API + "/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": item["table_key"],
+            "employee_id": created.json()["employee_id"],
+            "values": {},
+        },
+    )
+    assert response.status_code == 201, response.text
+    db_session.expire_all()
+    row = db_session.get(CustomTabEntry, response.json()["row_id"])
+    assert row is not None
+    assert row.custom_values[str(column["id"])] == "Связанный Сотрудник"
+
+
+def test_lookup_returns_empty_for_blank_query_and_finds_card(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    create(client, dorm)
+    assert client.get(API + "/lookup?query=").json() == {"items": []}
+    found = client.get(API + "/lookup?query=Семёнов").json()["items"]
+    assert [item["full_name"] for item in found] == ["Семёнов Иван Иванович"]
+    assert client.get(API + "/lookup?query=Семёнов&limit=21").status_code == 422
+
+
+def test_card_edit_syncs_rows_and_bound_identity_columns(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    columns_path = f"/api/dormitories/{dorm}/tables/residents/columns"
+    name_column = client.post(columns_path, json={"name": "ФИО из карточки", "kind": "text"}).json()
+    phone_column = client.post(
+        columns_path, json={"name": "Телефон из карточки", "kind": "text"}
+    ).json()
+    binding = f"{API}/bindings/{dorm}/residents"
+    assert (
+        client.put(
+            binding,
+            json={"fields": {"full_name": name_column["id"], "phone": phone_column["id"]}},
+        ).status_code
+        == 200
+    )
+    created = client.post(
+        "/api/personnel/employees",
+        json={
+            "full_name": "Старое Имя",
+            "personnel_number": "SYNC-1",
+            "phone": "+7 900 111-11-11",
+        },
+    )
+    assert created.status_code == 201, created.text
+    employee_id = created.json()["employee_id"]
+    rows: dict[str, int] = {}
+    for table in ("residents", "inflow", "outflow"):
+        response = client.post(
+            API + "/rows",
+            json={
+                "dormitory_id": dorm,
+                "table_key": table,
+                "employee_id": employee_id,
+                "values": {},
+            },
+        )
+        assert response.status_code == 201, response.text
+        rows[table] = response.json()["row_id"]
+
+    item = tab(client, dorm)
+    _base, custom_table = create_table(client, dorm, item)
+    custom_column = next(
+        col for col in client.get(custom_table + "/columns").json() if col["name"] == "ФИО"
+    )
+    assert (
+        client.put(
+            f"{API}/bindings/{dorm}/{item['table_key']}",
+            json={"fields": {"full_name": custom_column["id"]}},
+        ).status_code
+        == 200
+    )
+    custom_row = client.post(
+        API + "/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": item["table_key"],
+            "employee_id": employee_id,
+            "values": {},
+        },
+    )
+    assert custom_row.status_code == 201, custom_row.text
+
+    patched = client.patch(
+        f"{API}/employees/{employee_id}",
+        json={"full_name": "Новое Имя", "phone": "+7 900 222-22-22"},
+    )
+    assert patched.status_code == 200, patched.text
+    db_session.expire_all()
+    resident = db_session.get(Resident, rows["residents"])
+    assert resident is not None
+    assert resident.full_name == "Новое Имя"
+    assert resident.phone == "+7 900 222-22-22"
+    assert resident.custom_values[str(name_column["id"])] == "Новое Имя"
+    assert resident.custom_values[str(phone_column["id"])] == "+7 900 222-22-22"
+    inflow = db_session.get(PersonnelInflow, rows["inflow"])
+    outflow = db_session.get(PersonnelOutflow, rows["outflow"])
+    assert inflow is not None and inflow.full_name == "Новое Имя"
+    assert outflow is not None and outflow.full_name == "Новое Имя"
+    custom = db_session.get(CustomTabEntry, custom_row.json()["row_id"])
+    assert custom is not None
+    assert custom.custom_values[str(custom_column["id"])] == "Новое Имя"
+
+    renumbered = client.post(
+        f"{API}/employees/{employee_id}/personnel-number",
+        json={"personnel_number": "SYNC-2"},
+    )
+    assert renumbered.status_code == 200, renumbered.text
+    db_session.expire_all()
+    resident = db_session.get(Resident, rows["residents"])
+    inflow = db_session.get(PersonnelInflow, rows["inflow"])
+    outflow = db_session.get(PersonnelOutflow, rows["outflow"])
+    assert resident is not None and resident.personnel_number == "SYNC-2"
+    assert inflow is not None and inflow.personnel_number == "SYNC-2"
+    assert outflow is not None and outflow.personnel_number == "SYNC-2"
+
+
+def test_card_phone_fills_named_phone_and_syncs_after_edit(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    created = client.post(
+        "/api/personnel/employees",
+        json={
+            "full_name": "Телефонов Телефон",
+            "personnel_number": "PHONE-1",
+            "phone": "+7 900 111-22-33",
+        },
+    )
+    assert created.status_code == 201, created.text
+    employee_id = created.json()["employee_id"]
+    rows: dict[str, int] = {}
+    for table in ("inflow", "outflow"):
+        response = client.post(
+            API + "/rows",
+            json={
+                "dormitory_id": dorm,
+                "table_key": table,
+                "employee_id": employee_id,
+                "values": {},
+            },
+        )
+        assert response.status_code == 201, response.text
+        rows[table] = response.json()["row_id"]
+    models = {"inflow": PersonnelInflow, "outflow": PersonnelOutflow}
+    phones: dict[str, int] = {}
+    for table in models:
+        columns = client.get(f"/api/dormitories/{dorm}/tables/{table}/columns").json()
+        phone = next(column for column in columns if column["name"] == "Телефон")
+        assert phone["builtin_key"] is None
+        assert phone["system_named"] is True
+        phones[table] = phone["id"]
+    db_session.expire_all()
+    for table, model in models.items():
+        row = db_session.get(model, rows[table])
+        assert row is not None
+        assert row.custom_values[str(phones[table])] == "+7 900 111-22-33"
+
+    patched = client.patch(f"{API}/employees/{employee_id}", json={"phone": "+7 900 444-55-66"})
+    assert patched.status_code == 200, patched.text
+    db_session.expire_all()
+    for table, model in models.items():
+        row = db_session.get(model, rows[table])
+        assert row is not None
+        assert row.custom_values[str(phones[table])] == "+7 900 444-55-66"
 
 
 def test_relink_residence_keeps_source_and_history_with_new_card(

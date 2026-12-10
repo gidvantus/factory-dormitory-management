@@ -264,6 +264,24 @@ it('добавляет локальную вкладку, блокирует с�
   const requests = mockFetch((url, init) => {
     if (url.includes('/personnel/bindings/'))
       return { status: 200, body: { fields: {}, columns: [] } };
+    if (url.includes('/api/personnel/lookup'))
+      return {
+        status: 200,
+        body: {
+          items: [
+            {
+              id: 'person',
+              full_name: 'Иванов Иван',
+              personnel_number: '7',
+              phone: null,
+            },
+          ],
+        },
+      };
+    if (url.endsWith('/api/personnel/rows') && init?.method === 'POST') {
+      rows = [{ id: 20, custom_values: {} }];
+      return { status: 201, body: { row_id: 20, employee_id: 'person' } };
+    }
     if (url === '/api/me')
       return {
         status: 200,
@@ -365,6 +383,10 @@ it('добавляет локальную вкладку, блокирует с�
   );
   expect(screen.queryByRole('button', { name: 'Связь с персоналом' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '+ Добавить строку' }));
+  const picker = await screen.findByTestId('employee-picker');
+  await user.type(within(picker).getByTestId('employee-picker-search'), 'Иванов');
+  await waitFor(() => expect(within(picker).getByTestId('employee-picker-submit')).toBeEnabled());
+  await user.click(within(picker).getByTestId('employee-picker-submit'));
   await user.selectOptions(await screen.findByLabelText('Статус, строка 20'), 'ready');
   await waitFor(() => expect(rows[0].custom_values['101']).toBe('ready'));
   app.unmount();

@@ -18,7 +18,7 @@ from app.schemas.resident import UpdateResidentRequest
 from app.schemas.resident_transfer import TransferWarning
 from app.schemas.table_column import ColumnResponse
 from app.section_state import require_section_writable
-from app.table_data import ensure_columns, lock_dormitory
+from app.table_data import ensure_columns, lock_dormitory, named_phone_column
 from app.transfer_columns import TransferColumns, matching_value
 
 InflowAction = Literal["settle", "outflow"]
@@ -55,6 +55,19 @@ def prepare_inflow_action(
         db, sources, targets, manual_outflow_columns(targets) if action == "outflow" else None
     )
     fields, custom = saved_resident_data(db, row, targets) if action == "settle" else ({}, {})
+    if action == "settle":
+        # Строка притока хранит актуальную личность: sync_card_identity переписывает
+        # её поля при правке карточки, а PATCH — при ручной правке строки. Снимок
+        # `resident_values` может быть старее, поэтому уточняем уже перенесённые поля (#350).
+        for field in ("full_name", "personnel_number"):
+            value = getattr(row, field, None)
+            if field in fields and value is not None:
+                fields[field] = value
+        # Телефона нет в модели строки: берём его из системного named-столбца притока.
+        # Пустой телефон карточки тоже источник истины — он затирает старый снимок (#350).
+        phone_column = named_phone_column(sources)
+        if phone_column is not None:
+            fields["phone"] = (row.custom_values or {}).get(str(phone_column.id))
     matched: list[str] = []
     warnings: list[TransferWarning] = []
     used = {

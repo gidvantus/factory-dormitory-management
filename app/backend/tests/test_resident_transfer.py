@@ -287,14 +287,9 @@ def test_preview_auth_scope_duplicate_and_invalid_destination(
             client.post(url, json={"target_dormitory_id": destination, "month": month}).status_code
             == expected
         )
-    duplicate = client.post(f"/api/dormitories/{target}/residents").json()["id"]
-    assert (
-        client.patch(
-            f"/api/dormitories/{target}/residents/{duplicate}?month=2026-10-01",
-            json={"personnel_number": "123"},
-        ).status_code
-        == 200
-    )
+    duplicate_row = Resident(dormitory_id=target, personnel_number="123")
+    db_session.add(duplicate_row)
+    db_session.commit()
     # Тот же номер у другой карточки перевод не блокирует: с #348 человек
     # определяется карточкой, а не изменяемым номером.
     assert (
@@ -302,8 +297,7 @@ def test_preview_auth_scope_duplicate_and_invalid_destination(
         == 200
     )
     source_row = db_session.get(Resident, resident)
-    duplicate_row = db_session.get(Resident, duplicate)
-    assert source_row and source_row.employee_id and duplicate_row
+    assert source_row and source_row.employee_id
     duplicate_row.employee_id = source_row.employee_id
     db_session.commit()
     assert (

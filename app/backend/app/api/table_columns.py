@@ -43,6 +43,7 @@ from app.table_data import (
     require_column_type_change,
     require_system_named_unchanged,
     require_writable_table,
+    system_named_column,
 )
 from app.table_pagination import Paging, TablePage, record_page
 
@@ -108,6 +109,7 @@ def list_columns(
         {
             **ColumnResponse.model_validate(column).model_dump(),
             "type_change_reason": column_type_change_reason(db, column, lock=False),
+            "system_named": system_named_column(column),
         }
         for column in columns
     ]
@@ -241,7 +243,7 @@ def save_custom_cell(
     lock_dormitory(db, dormitory_id)
     require_writable_table(db, dormitory_id, table_key, data=True)
     column = get_column(db, dormitory_id, table_key, column_id)
-    if column.archived or column.builtin_key or column.fill:
+    if column.archived or column.builtin_key or column.fill or system_named_column(column):
         raise HTTPException(409, "Этот столбец недоступен для записи")
     row = get_record(db, dormitory_id, table_key, row_id)
     old = row.custom_values.get(str(column.id))
@@ -343,8 +345,7 @@ def create_archive(
     db.add(row)
     db.commit()
     db.refresh(row)
-    # Строка архива — такая же запись своей таблицы, как и остальные: правило на
-    # «Архив» обязано срабатывать, раз таблица есть в каталоге.
+    # Legacy-маршрут для внутренних сценариев; карточку не создаёт (#350).
     notification_rules.notify_row_written(
         db, dormitory_id=dormitory_id, table_key="archive", row_id=row.id, actor_id=_user.id
     )

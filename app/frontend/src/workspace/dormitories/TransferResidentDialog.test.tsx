@@ -132,7 +132,7 @@ it('показывает несовпадающие столбцы, требуе
   );
   await user.click(within(dialog).getByRole('button', { name: 'Перевести' }));
   expect(await within(dialog).findByText('Не удалось перевести')).toBeInTheDocument();
-  expect(within(row).getByRole('textbox', { name: 'Т/н, строка 1' })).toHaveValue('123');
+  expect(within(row).getByRole('cell', { name: '123' })).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Перевести' }));
   await waitFor(() => expect(screen.queryByTestId('resident-3')).not.toBeInTheDocument());
   expect(transfer.mock.calls[1][5]).toBe(true);
@@ -200,13 +200,11 @@ it('дожидается сохранения последнего ввода п
   const user = userEvent.setup();
   render(<ResidentsTable dormitoryId="7" />);
   const row = await screen.findByTestId('resident-3');
-  await user.click(within(row).getByRole('button', { name: 'Редактировать ФИО, строка 1' }));
-  const name = within(row).getByRole('textbox', { name: 'ФИО, строка 1' });
-  await user.clear(name);
-  await user.type(name, 'Новое имя');
+  const notes = within(row).getByRole('textbox', { name: 'Доп. информация, строка 1' });
+  await user.type(notes, 'Пометка');
   await user.click(within(row).getByRole('button', { name: 'Перевести' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  await act(async () => finish({ ...resident, full_name: 'Новое имя' }));
+  await act(async () => finish({ ...resident, notes: 'Пометка' }));
   const dialog = await screen.findByRole('dialog');
-  expect(within(dialog).getByText('Новое имя')).toBeInTheDocument();
+  expect(within(dialog).getByText('Иванов Иван')).toBeInTheDocument();
 });

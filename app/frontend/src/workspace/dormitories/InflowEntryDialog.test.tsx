@@ -40,9 +40,21 @@ const form: InflowEntryForm = {
     { ...column(9, 'Отдел', 'select'), options: [{ id: 'shop', label: 'Цех', archived: false }] },
   ],
 };
+const employee = {
+  id: '00000000-0000-4000-8000-000000000001',
+  full_name: 'Иванов Иван',
+  personnel_number: 'T-1',
+  phone: '+79001234567',
+  identity_status: 'confirmed' as const,
+  member_ids: ['00000000-0000-4000-8000-000000000001'],
+  current: [],
+  sources: [],
+  history_dormitory_ids: [7],
+  variants: {},
+};
 const result: InflowRow = {
   id: 10,
-  employee_id: 'person',
+  employee_id: employee.id,
   full_name: 'Иванов Иван',
   personnel_number: null,
   settlement_date: null,
@@ -57,45 +69,43 @@ function renderDialog(): ReturnType<typeof render> {
   );
 }
 
-it('показывает действующие поля и отправляет все типы значений вместе с проверенной личностью', async () => {
+async function pickEmployee(): Promise<HTMLElement> {
+  const user = userEvent.setup();
+  const picker = await screen.findByTestId('employee-picker');
+  await user.type(within(picker).getByTestId('employee-picker-search'), 'Иванов');
+  await waitFor(() => expect(within(picker).getByText('Иванов Иван')).toBeInTheDocument());
+  return picker;
+}
+
+it('отправляет действующие поля вместе с выбранной карточкой', async () => {
   vi.spyOn(api, 'inflowEntryForm').mockResolvedValue(form);
-  vi.spyOn(personnelApi, 'check').mockResolvedValue({
-    check_token: 'b'.repeat(64),
-    candidates: [],
+  vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
+    items: [employee],
   });
   const create = vi.spyOn(api, 'createInflowEntry').mockResolvedValue(result);
   renderDialog();
   const user = userEvent.setup();
-  const dialog = await screen.findByTestId('personnel-identity');
-  expect(within(dialog).queryByLabelText('Табельный номер')).not.toBeInTheDocument();
-  await user.type(within(dialog).getByLabelText('Имя сотрудника'), 'Иванов Иван');
-  await user.type(within(dialog).getByLabelText('Телефон для связи'), '+79001234567');
-  await user.selectOptions(within(dialog).getByLabelText('Корпус'), '6');
-  fireEvent.change(within(dialog).getByLabelText('Начало вахты'), {
+  const picker = await pickEmployee();
+  expect(within(picker).queryByLabelText('Табельный номер')).not.toBeInTheDocument();
+  expect(within(picker).getByLabelText('Имя сотрудника')).toBeDisabled();
+  expect(within(picker).getByLabelText('Телефон для связи')).toBeDisabled();
+  await user.selectOptions(within(picker).getByLabelText('Корпус'), '6');
+  fireEvent.change(within(picker).getByLabelText('Начало вахты'), {
     target: { value: '2026-10-15' },
   });
-  fireEvent.change(within(dialog).getByLabelText('Конец вахты'), {
+  fireEvent.change(within(picker).getByLabelText('Конец вахты'), {
     target: { value: '2026-11-14' },
   });
-  await user.type(within(dialog).getByLabelText('Комната'), '205');
-  await user.type(within(dialog).getByLabelText('Размер'), '42.5');
-  await user.click(within(dialog).getByLabelText('Допуск'));
-  await user.selectOptions(within(dialog).getByLabelText('Отдел'), 'shop');
-  const save = within(dialog).getByRole('button', { name: 'Создать новую карточку' });
-  await waitFor(() => expect(save).toBeEnabled());
-  await user.click(save);
+  await user.type(within(picker).getByLabelText('Комната'), '205');
+  await user.type(within(picker).getByLabelText('Размер'), '42.5');
+  await user.click(within(picker).getByLabelText('Допуск'));
+  await user.selectOptions(within(picker).getByLabelText('Отдел'), 'shop');
+  await user.click(within(picker).getByTestId('employee-picker-submit'));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith('7', {
+      employee_id: employee.id,
       month: '2026-10-01',
       schema_token: form.schema_token,
-      identity: {
-        full_name: 'Иванов Иван',
-        phone: '+79001234567',
-        personnel_number: null,
-        mode: 'new',
-        employee_id: null,
-        check_token: 'b'.repeat(64),
-      },
       values: {
         '1': 'Иванов Иван',
         '2': '+79001234567',
@@ -111,35 +121,28 @@ it('показывает действующие поля и отправляет
   );
 });
 
-it('вводит ФИО один раз, когда для него используется пользовательский столбец', async () => {
+it('показывает ФИО карточки один раз в пользовательском столбце', async () => {
   vi.spyOn(api, 'inflowEntryForm').mockResolvedValue({
     ...form,
     identity_columns: { full_name: 10 },
     columns: [column(10, 'ФИО', 'text'), column(11, 'Телефон', 'number')],
   });
-  const check = vi.spyOn(personnelApi, 'check').mockResolvedValue({
-    check_token: 'b'.repeat(64),
-    candidates: [],
+  vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
+    items: [employee],
   });
   const create = vi.spyOn(api, 'createInflowEntry').mockResolvedValue(result);
   renderDialog();
   const user = userEvent.setup();
-  const dialog = within(await screen.findByTestId('personnel-identity'));
-  expect(dialog.getAllByLabelText(/^ФИО/)).toHaveLength(1);
-  await user.type(dialog.getByLabelText('ФИО'), 'Иванов Иван');
-  await user.type(dialog.getByLabelText('Телефон (карточка сотрудника)'), '+79001234567');
-  const save = dialog.getByRole('button', { name: 'Создать новую карточку' });
-  await waitFor(() => expect(save).toBeEnabled());
-  expect(check).toHaveBeenLastCalledWith(
-    { full_name: 'Иванов Иван', phone: '+79001234567', personnel_number: null },
-    expect.any(AbortSignal),
-  );
-  await user.click(save);
+  const picker = await pickEmployee();
+  expect(within(picker).getAllByLabelText(/^ФИО/)).toHaveLength(1);
+  expect(within(picker).getByLabelText('ФИО')).toHaveValue('Иванов Иван');
+  expect(within(picker).getByLabelText('ФИО')).toBeDisabled();
+  await user.click(within(picker).getByTestId('employee-picker-submit'));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith(
       '7',
       expect.objectContaining({
-        identity: expect.objectContaining({ full_name: 'Иванов Иван' }),
+        employee_id: employee.id,
         values: { '10': 'Иванов Иван', '11': null },
       }),
     ),
@@ -159,9 +162,8 @@ it('после изменения столбцов обновляет форму
         column(10, 'Новые сведения', 'text'),
       ],
     });
-  vi.spyOn(personnelApi, 'check').mockResolvedValue({
-    check_token: 'b'.repeat(64),
-    candidates: [],
+  vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
+    items: [employee],
   });
   const create = vi
     .spyOn(api, 'createInflowEntry')
@@ -169,21 +171,18 @@ it('после изменения столбцов обновляет форму
     .mockResolvedValue(result);
   renderDialog();
   const user = userEvent.setup();
-  const dialog = await screen.findByTestId('personnel-identity');
-  await user.type(within(dialog).getByLabelText('Имя сотрудника'), 'Иванов Иван');
-  await user.type(within(dialog).getByLabelText('Комната'), '205');
-  const save = within(dialog).getByRole('button', { name: 'Создать новую карточку' });
-  await waitFor(() => expect(save).toBeEnabled());
-  await user.click(save);
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Столбцы изменились');
-  expect(within(dialog).getByLabelText('Номер комнаты')).toHaveValue('205');
-  expect(within(dialog).queryByLabelText('Размер')).not.toBeInTheDocument();
-  await user.type(within(dialog).getByLabelText('Новые сведения'), 'Новое');
-  await waitFor(() => expect(save).toBeEnabled());
-  await user.click(save);
+  const picker = await pickEmployee();
+  await user.type(within(picker).getByLabelText('Комната'), '205');
+  await user.click(within(picker).getByTestId('employee-picker-submit'));
+  expect(await within(picker).findByRole('alert')).toHaveTextContent('Столбцы изменились');
+  expect(within(picker).getByLabelText('Номер комнаты')).toHaveValue('205');
+  expect(within(picker).queryByLabelText('Размер')).not.toBeInTheDocument();
+  await user.type(within(picker).getByLabelText('Новые сведения'), 'Новое');
+  await user.click(within(picker).getByTestId('employee-picker-submit'));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
   expect(create.mock.calls[1]![1]).toEqual(
     expect.objectContaining({
+      employee_id: employee.id,
       schema_token: 'c'.repeat(64),
       values: expect.objectContaining({ '6': '205', '10': 'Новое' }),
     }),
