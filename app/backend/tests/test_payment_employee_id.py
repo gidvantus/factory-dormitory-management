@@ -180,6 +180,73 @@ def test_ambiguous_number_leaves_manual_payment_without_card(
     assert saved.json()["employee_id"] is None
 
 
+def add_same_number_resident(db: Session, dorm: int, number: str = "123") -> Resident:
+    """Проживающий без карточки с тем же номером — один дубль, не два."""
+    row = Resident(dormitory_id=dorm, full_name="Другой человек", personnel_number=number)
+    db.add(row)
+    db.commit()
+    return row
+
+
+def test_register_payment_ignores_foreign_manual_payment_with_one_duplicate(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm, resident_id, _employee_id = resident_with_card(client, db_session)
+    add_same_number_resident(db_session, dorm)
+    manual = PaymentEntry(dormitory_id=dorm, kind="advance", personnel_number="123")
+    db_session.add(manual)
+    db_session.commit()
+
+    response = client.post(f"/api/dormitories/{dorm}/residents/{resident_id}/payments/advance")
+    assert response.status_code == 201, response.text
+    body = response.json()
+    # Один дубль номера уже делает номер неоднозначным: чужая ручная выплата
+    # не считается выплатой этого проживающего.
+    assert body["created"] is True
+    assert body["payment"]["id"] != manual.id
+    db_session.expire_all()
+    assert db_session.get(PaymentEntry, manual.id) is not None
+
+
+def test_prepare_outflow_keeps_foreign_manual_payment_with_one_duplicate(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm, resident_id, _employee_id = resident_with_card(client, db_session)
+    add_same_number_resident(db_session, dorm)
+    manual = PaymentEntry(dormitory_id=dorm, kind="advance", personnel_number="123")
+    db_session.add(manual)
+    db_session.commit()
+
+    preview = client.post(f"/api/dormitories/{dorm}/residents/{resident_id}/outflow/preview")
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["payments_to_delete"]["advance"] == 0
+    moved = client.post(
+        f"/api/dormitories/{dorm}/residents/{resident_id}/outflow",
+        json={"preview_token": preview.json()["preview_token"], "confirm_loss": True},
+    )
+    assert moved.status_code == 201, moved.text
+    db_session.expire_all()
+    assert db_session.get(PaymentEntry, manual.id) is not None
+
+
+def test_patch_payment_does_not_link_when_number_duplicated_among_residents(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm, _resident_id, _employee_id = resident_with_card(client, db_session)
+    add_same_number_resident(db_session, dorm)
+    manual_id = client.post(f"/api/dormitories/{dorm}/payments/advance").json()["id"]
+
+    saved = client.patch(
+        f"/api/dormitories/{dorm}/payments/advance/{manual_id}",
+        json={"personnel_number": "123"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["employee_id"] is None
+
+
 def _migration():
     path = Path(__file__).resolve().parents[1] / "alembic/versions/0095_payment_employee_id.py"
     spec = spec_from_file_location("payment_employee_id_migration", path)

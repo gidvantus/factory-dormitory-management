@@ -12,7 +12,7 @@ from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
 from app.db import get_db
 from app.models.dormitory import Dormitory
 from app.models.payment import PaymentEntry
-from app.personnel import employee_by_number
+from app.personnel import employee_by_number, resident_number_is_ambiguous
 from app.schemas.payment import PaymentKind, PaymentResponse, UpdatePaymentRequest
 from app.section_state import require_clear_list, require_section_writable, require_standard_add_row
 from app.standard_period_filters import filter_period
@@ -122,14 +122,18 @@ def update_payment(
         if changes["personnel_number"] is None:
             row.employee_id = None
         else:
+            number = changes["personnel_number"]
             dormitory = db.get(Dormitory, dormitory_id)
-            employee = (
-                employee_by_number(db, dormitory.organization_id, changes["personnel_number"])
-                if dormitory is not None and dormitory.organization_id is not None
-                else None
-            )
-            if employee is not None:
-                row.employee_id = employee.id
+            # Номер, который носят несколько проживающих общежития, карточку не
+            # определяет: привязка к одной из них удаляла бы чужую выплату.
+            if (
+                dormitory is not None
+                and dormitory.organization_id is not None
+                and not resident_number_is_ambiguous(db, dormitory_id, number)
+            ):
+                employee = employee_by_number(db, dormitory.organization_id, number)
+                if employee is not None:
+                    row.employee_id = employee.id
     db.commit()
     db.refresh(row)
     notification_rules.notify_row_written(

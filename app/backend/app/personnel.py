@@ -235,10 +235,12 @@ def resident_number_is_ambiguous(
     )
     if exclude_id is not None:
         statement = statement.where(Resident.id != exclude_id)
-    return (
-        sum(1 for _id, value in db.execute(statement) if normalized_personnel_number(value) == norm)
-        > 1
+    matches = sum(
+        1 for _id, value in db.execute(statement) if normalized_personnel_number(value) == norm
     )
+    # С текущим проживающим сравниваем «есть ли ещё хоть один» (порог 0 после
+    # исключения), без него — «больше одного во всём общежитии» (порог 1).
+    return matches > (0 if exclude_id is not None else 1)
 
 
 def group_ids(db: Session, employee_id: str) -> list[str]:
