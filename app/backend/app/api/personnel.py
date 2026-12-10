@@ -1052,7 +1052,7 @@ def create_row(
         row: Row = models[payload.table_key](
             dormitory_id=payload.dormitory_id, employee_id=employee.id, **fields
         )
-        phone_column = named_phone_column(columns)
+        phone_column = named_phone_column(columns, include_archived=True)
         if phone_column is not None and employee.phone:
             # Телефона нет в модели притока/оттока: непустой телефон карточки
             # пишется в named-столбец «Телефон» (#350, #366). Пустой телефон

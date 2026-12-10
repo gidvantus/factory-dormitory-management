@@ -64,8 +64,10 @@ def prepare_inflow_action(
             if field in fields and value is not None:
                 fields[field] = value
         # Телефона нет в модели строки: берём его из системного named-столбца притока.
-        # Пустой телефон карточки тоже источник истины — он затирает старый снимок (#350).
-        phone_column = named_phone_column(sources)
+        # Столбец может быть скрыт в архивные, но телефон карточки пишется и туда (#366),
+        # поэтому читаем и архивные; пустой телефон карточки столбец не затирает — в
+        # `fields["phone"]` попадает сохранённое значение строки.
+        phone_column = named_phone_column(sources, include_archived=True)
         if phone_column is not None:
             fields["phone"] = (row.custom_values or {}).get(str(phone_column.id))
     matched: list[str] = []

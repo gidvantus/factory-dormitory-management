@@ -295,7 +295,7 @@ def create_entry(
     resident = Resident(custom_values=custom, **resident_fields.model_dump(exclude_unset=True))
     inflow_columns = ensure_columns(db, dormitory_id, "inflow")
     inflow_fields, inflow_custom = copy_entry_to_inflow(resident, columns, inflow_columns)
-    phone_column = named_phone_column(inflow_columns)
+    phone_column = named_phone_column(inflow_columns, include_archived=True)
     if phone_column is not None and employee.phone:
         # Телефон притока — системный named-столбец; пишется только непустой
         # телефон карточки, пустой табличный не затирает (#350, #366).
