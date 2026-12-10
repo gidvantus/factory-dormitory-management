@@ -96,10 +96,6 @@ def test_standard_hidden_blocks_creation_and_all_time_records_prevent_deletion(
     assert client.post(base + url, json=body).status_code == 409
     assert client.patch(f"{base}/sections/{key}", json={"status": "active"}).status_code == 200
     result = client.post(base + url, json=body)
-    if url in ("/residents", "/inflow", "/tables/archive/rows"):
-        # Пустая строка без карточки больше не создаётся (#350).
-        assert result.status_code == 422, result.text
-        return
     assert result.status_code == 201, result.text
     assert client.delete(f"{base}/sections/{key}").status_code == 409
     parent = {
@@ -134,23 +130,15 @@ def test_independent_standard_subtab_hidden_data_and_report_dependency(
     }
     assert client.post(base + "/report/rows", json=link).status_code == 201
     assert client.delete(base + "/sections/inflow").status_code == 409
-    dorm = int(base.rsplit("/", 1)[-1])
-    employee = client.post(
-        "/api/personnel/employees",
-        json={"full_name": "Иванов", "personnel_number": "HIER-1"},
+    row = client.post(base + "/inflow").json()
+    assert (
+        client.patch(
+            f"{base}/inflow/{row['id']}",
+            json={"full_name": "Иванов", "settlement_date": "2020-01-01"},
+        ).status_code
+        == 200
     )
-    assert employee.status_code == 201, employee.text
-    row = client.post(
-        "/api/personnel/rows",
-        json={
-            "dormitory_id": dorm,
-            "table_key": "inflow",
-            "employee_id": employee.json()["employee_id"],
-            "values": {"settlement_date": "2020-01-01"},
-        },
-    ).json()
-    assert row["row_id"] > 0
-    historical = db_session.get(PersonnelInflow, row["row_id"])
+    historical = db_session.get(PersonnelInflow, row["id"])
     assert historical is not None
     # Old rows must count even if absent from the current-month screen.
     assert client.delete(base + "/sections/movement").status_code == 409

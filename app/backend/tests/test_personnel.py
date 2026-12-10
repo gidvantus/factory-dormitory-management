@@ -292,8 +292,10 @@ def test_blank_rows_do_not_create_people_and_correction_keeps_alias(
 ) -> None:
     sign_in(client, db_session)
     dorm = create_dormitory(client)
-    # Пустая строка без карточки больше не создаётся (#350).
-    assert client.post(f"/api/dormitories/{dorm}/residents").status_code == 422
+    # Legacy-строка без карточки остаётся до релиза 5, но людей не создаёт (#350).
+    created = client.post(f"/api/dormitories/{dorm}/residents")
+    assert created.status_code == 201, created.text
+    assert created.json()["employee_id"] is None
     assert workspace(client)["employees"] == []
 
 

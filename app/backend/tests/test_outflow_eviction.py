@@ -28,7 +28,7 @@ def prepare(client: TestClient, db: Session) -> tuple[int, int, int]:
     dorm = create_dormitory(client)
     employee = client.post(
         "/api/personnel/employees",
-        json={"full_name": "Иванов Иван", "personnel_number": "EVICT-1"},
+        json={"full_name": "Иванов Иван", "personnel_number": "123"},
     )
     assert employee.status_code == 201, employee.text
     response = client.post(

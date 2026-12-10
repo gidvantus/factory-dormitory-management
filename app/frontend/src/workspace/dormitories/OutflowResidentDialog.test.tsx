@@ -288,15 +288,13 @@ it('дожидается сохранения изменённой ячейки 
   const user = userEvent.setup();
   render(<ResidentsTable dormitoryId="7" />);
   const row = await screen.findByTestId('resident-3');
-  await user.click(within(row).getByRole('button', { name: 'Редактировать ФИО, строка 1' }));
-  const input = within(row).getByRole('textbox', { name: 'ФИО, строка 1' });
-  await user.clear(input);
-  await user.type(input, 'Новое имя');
+  const notes = within(row).getByRole('textbox', { name: 'Доп. информация, строка 1' });
+  await user.type(notes, 'Пометка');
   await user.click(within(row).getByRole('button', { name: 'Отток' }));
   expect(preview).not.toHaveBeenCalled();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  await act(async () => finish({ ...resident, full_name: 'Новое имя' }));
-  expect(await screen.findByRole('dialog')).toHaveTextContent('Новое имя');
+  await act(async () => finish({ ...resident, notes: 'Пометка' }));
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Иванов Иван');
   expect(preview).toHaveBeenCalledTimes(1);
 });
 

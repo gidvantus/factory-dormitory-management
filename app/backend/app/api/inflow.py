@@ -134,8 +134,16 @@ def create_inflow(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> PersonnelInflow:
-    # Единственный путь создания — по существующей карточке (#350).
-    raise HTTPException(422, "Создайте строку по карточке сотрудника")
+    require_standard_add_row(db, dormitory_id, "inflow")
+    row = PersonnelInflow(dormitory_id=dormitory_id)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    # Legacy-маршрут для внутренних сценариев; карточку не создаёт (#350).
+    notification_rules.notify_row_written(
+        db, dormitory_id=dormitory_id, table_key="inflow", row_id=row.id, actor_id=_user.id
+    )
+    return row
 
 
 @router.post("/{row_id}/{action}/preview", response_model=InflowActionPreview)
@@ -199,13 +207,18 @@ def create_entry(
     identity_values = {field: getattr(employee, field) for field in IDENTITY_FIELDS}
     for field, column_id in form.identity_columns.items():
         key = str(column_id)
-        # Карточка — источник ФИО/телефона для строки (#350).
-        if identity_values[field] is not None:
+        if key in custom and custom[key] is None and identity_values[field] is not None:
             custom[key] = identity_values[field]
             saved[key]["value"] = custom[key]
+    # Из выбранной карточки можно подставить известные данные в оставленные пустыми поля.
     for column in columns:
         identity_field = column.builtin_key
-        if not column.archived and identity_field is not None and identity_field in IDENTITY_FIELDS:
+        if (
+            not column.archived
+            and identity_field is not None
+            and identity_field in IDENTITY_FIELDS
+            and not fields.get(identity_field)
+        ):
             fields[identity_field] = identity_values[identity_field]
     try:
         resident_fields = UpdateResidentRequest.model_validate(fields)

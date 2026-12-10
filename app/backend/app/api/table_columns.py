@@ -29,6 +29,7 @@ from app.models.table_column import ArchiveEntry, TableColumn
 from app.outflow_fields import sync_outflow_cell
 from app.personnel import record_changed
 from app.schemas.table_column import CellRequest, ColumnRequest, ColumnResponse, TableKey
+from app.section_state import require_standard_add_row
 from app.standard_period_filters import filter_period
 from app.table_data import (
     column_dependencies,
@@ -334,8 +335,17 @@ def list_archive(
 def create_archive(
     dormitory_id: DormitoryId, _user: SubscribedUser, db: DbSession, _dormitory: OwnDormitory
 ) -> ArchiveEntry:
-    # Единственный путь создания — по существующей карточке (#350).
-    raise HTTPException(422, "Создайте строку по карточке сотрудника")
+    lock_dormitory(db, dormitory_id)
+    require_standard_add_row(db, dormitory_id, "archive")
+    row = ArchiveEntry(dormitory_id=dormitory_id)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    # Legacy-маршрут для внутренних сценариев; карточку не создаёт (#350).
+    notification_rules.notify_row_written(
+        db, dormitory_id=dormitory_id, table_key="archive", row_id=row.id, actor_id=_user.id
+    )
+    return row
 
 
 @router.delete("/archive/rows/{row_id}", status_code=204)

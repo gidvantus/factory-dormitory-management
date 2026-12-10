@@ -415,8 +415,8 @@ def test_excel_uses_custom_manual_rows_and_exports_calculated_values(
     path = dorm + "/data-transfer/places"
     query = f"?from={month}&to={month}"
     template = client.get(path + "/template" + query)
+    # Импорт таблиц общежитий отключён (#350), шаблон вместе с ним.
     assert template.status_code == 403, template.text
-    content = b"not a workbook"
     rows = client.get(f"{base}/settings?month={month}").json()["hostels"][0]["rows"]
     rows[-1]["display_percent"] = True
     changed = client.put(
@@ -424,11 +424,11 @@ def test_excel_uses_custom_manual_rows_and_exports_calculated_values(
         json={"month": month, "name": "Корпус", "rows": rows, "version": 0},
     )
     assert changed.status_code == 204, changed.text
-    # Импорт отключён (#350): значение вводится обычной ячейкой.
+    # Значение вводится обычной ячейкой, импорт файла запрещён.
     assert (
-        client.put(f"{base}/{hostel}/cells/{month}/{manual}", json={"value": 8}).status_code == 200
+        client.put(f"{base}/{hostel}/cells/{month}/{manual}", json={"value": 8}).status_code == 204
     )
-    assert upload(client, path, content, query).status_code == 403
+    assert upload(client, path, b"not a workbook", query).status_code == 403
     assert (
         client.put(f"{base}/{hostel}/cells/{month}/{derived}", json={"value": 1}).status_code == 422
     )

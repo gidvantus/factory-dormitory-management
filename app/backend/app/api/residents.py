@@ -51,7 +51,7 @@ from app.schemas.resident_transfer import (
     TransferPreviewResponse,
     TransferResidentRequest,
 )
-from app.section_state import require_section, require_section_writable
+from app.section_state import require_section, require_section_writable, require_standard_add_row
 from app.standard_period_filters import filter_period
 from app.table_data import columns_for, lock_dormitory, validate_resident_gender
 from app.table_pagination import PAGE_SIZE, Paging, page_number, record_page
@@ -247,8 +247,21 @@ def create_resident(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> ResidentResponse:
-    # Единственный путь создания — по существующей карточке (#350).
-    raise HTTPException(422, "Создайте строку по карточке сотрудника")
+    require_standard_add_row(db, dormitory_id, "residents")
+    resident = Resident(dormitory_id=dormitory_id)
+    db.add(resident)
+    db.commit()
+    db.refresh(resident)
+    # Legacy-маршрут создания пустой строки сохранён для внутренних сценариев
+    # (ячейки, подготовка данных). Карточку он не создаёт (#350).
+    notification_rules.notify_row_written(
+        db,
+        dormitory_id=dormitory_id,
+        table_key="residents",
+        row_id=resident.id,
+        actor_id=_user.id,
+    )
+    return resident_response(db, resident)
 
 
 @router.post(

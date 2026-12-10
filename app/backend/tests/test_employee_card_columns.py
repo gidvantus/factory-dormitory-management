@@ -12,7 +12,7 @@ SETTINGS = "/api/personnel/card-columns"
 
 def test_new_row_keeps_card_values_from_inflow(client: TestClient, db_session: Session) -> None:
     dorm, _ = setup(client, db_session)
-    values = {"full_name": "Андрей Макаров"}
+    values: dict[str, object] = {}
     for name, kind, value in (
         ("Имя для карточки", "text", "Макаров Андрей"),
         ("Табельный № клиента", "number", "1245"),
