@@ -19,6 +19,7 @@ import { currentMonth, dateNumber } from './dashboard/dates';
 import type { DateRange } from './dashboard/dates';
 import { DormitoryPeriod } from './dormitories/DormitoryPeriod';
 import { useFrameRefresh, usePageRefresh } from './usePageRefresh';
+import { lockBodyScroll } from '../components/bodyScrollLock';
 import { ArrivalPlanningBoard } from './personnel/ArrivalPlanningBoard';
 import { ArrivalPlanningPage } from './personnel/ArrivalPlanningPage';
 import { PersonnelEmployeeFocus } from './personnel/PersonnelEmployeeFocus';
@@ -336,11 +337,9 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     importOpen;
   useEffect(() => {
     if (!modalOpen) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = previous;
-    };
+    // Прокрутку держит общий счётчик: карточка сотрудника поверх страницы
+    // отпускает блокировку, не возвращая прокрутку раньше времени (Д1 приёмки).
+    return lockBodyScroll();
   }, [modalOpen]);
   const mutate: Mutate = async (action) => {
     if (mutating.current) throw new ApiError(409, 'Дождитесь завершения предыдущего сохранения.');
@@ -928,23 +927,29 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                 />
               </div>
               <div className={s.chips}>
-                {(['all', 'current', 'ending', 'finished'] as const).map((id) => (
-                  <button
-                    key={id}
-                    aria-pressed={listMode === id}
-                    data-testid={
-                      id === 'finished' ? 'personnel-filter-finished' : `personnel-filter-${id}`
-                    }
-                    aria-label={id === 'finished' ? 'Закончили вахту' : names[id]}
-                    onClick={() => setFilter(id)}
-                  >
-                    {id === 'finished'
+                {(['all', 'current', 'ending', 'finished'] as const).map((id) => {
+                  // Доступное имя повторяет видимый текст: у «Все сотрудники» в нём
+                  // есть счётчик, иначе axe ругается label-content-name-mismatch.
+                  const text =
+                    id === 'finished'
                       ? 'Закончили вахту'
                       : id === 'all'
                         ? `${names[id]} · ${listSummary(id) ?? 0}`
-                        : names[id]}
-                  </button>
-                ))}
+                        : names[id];
+                  return (
+                    <button
+                      key={id}
+                      aria-pressed={listMode === id}
+                      data-testid={
+                        id === 'finished' ? 'personnel-filter-finished' : `personnel-filter-${id}`
+                      }
+                      aria-label={text}
+                      onClick={() => setFilter(id)}
+                    >
+                      {text}
+                    </button>
+                  );
+                })}
               </div>
               {finished ? (
                 <FinishedShifts

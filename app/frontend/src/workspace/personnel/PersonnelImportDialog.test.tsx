@@ -201,7 +201,7 @@ describe('страница персонала: импорт и реестр', ()
       </MemoryRouter>,
     );
 
-    const chip = await screen.findByRole('button', { name: 'Все сотрудники' });
+    const chip = await screen.findByRole('button', { name: /^Все сотрудники/ });
     await waitFor(() => expect(chip).toHaveTextContent('Все сотрудники · 2'));
     await user.click(chip);
     expect(await screen.findByRole('button', { name: /^Кузнецов Алексей/ })).toBeInTheDocument();

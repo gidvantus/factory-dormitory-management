@@ -269,7 +269,7 @@ it('оставляет три фильтра, поиск и карточку б�
   await user.click(workspacePeriod.getByRole('button', { name: 'Применить' }));
   await waitFor(() => expect(endingSummary).toHaveTextContent('1'));
   await user.click(await screen.findByRole('tab', { name: /Сотрудники/ }));
-  expect(screen.getByRole('button', { name: 'Все сотрудники' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^Все сотрудники/ })).toBeInTheDocument();
   const employeePeriod = within(screen.getByRole('form', { name: 'Период персонала' }));
   expect(employeePeriod.getByLabelText('От')).toHaveValue('2026-10-15');
   expect(employeePeriod.getByLabelText('До')).toHaveValue('2026-10-15');

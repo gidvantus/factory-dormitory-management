@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import * as session from '../../auth/SessionProvider';
 import { ApiError } from '../../api/client';
 import { personnelApi } from '../../api/personnel';
@@ -13,6 +13,7 @@ import type {
 } from '../../api/personnel';
 import { PersonnelCreateDialog } from './PersonnelCreateDialog';
 import { Personnel } from '../Personnel';
+import { UnsavedChangesProvider } from '../../components/UnsavedChanges';
 import { renderWithExchangePermissions as render } from '../../test/renderWithExchangePermissions';
 import { mockPersonnelServer } from '../../test/personnelServer';
 
@@ -38,7 +39,10 @@ const brief: EmployeeBrief = {
   dormitories: ['Северное'],
 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('PersonnelCreateDialog', () => {
   it('создаёт карточку по номеру и сообщает странице об успехе', async () => {
@@ -127,6 +131,7 @@ describe('PersonnelCreateDialog', () => {
       logout: vi.fn(),
     });
     mockPersonnelServer(emptyPage());
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.spyOn(personnelApi, 'createEmployee').mockRejectedValue(
       new ApiError(409, 'Сотрудник с таким табельным номером уже есть', false, {
         message: 'Сотрудник с таким табельным номером уже есть',
@@ -137,23 +142,50 @@ describe('PersonnelCreateDialog', () => {
       .spyOn(personnelApi, 'profile')
       .mockResolvedValue(profileData('existing-card', 'Петров Пётр', '00417'));
 
-    render(
-      <MemoryRouter initialEntries={['/cabinet/personnel?view=list']}>
-        <Personnel />
-      </MemoryRouter>,
+    // Node Request и jsdom AbortSignal несовместимы: data-роутер шлёт signal,
+    // поэтому в тесте запрос создаётся без него — маршрут от этого не зависит.
+    const NativeRequest = Request;
+    vi.stubGlobal(
+      'Request',
+      class extends NativeRequest {
+        constructor(input: RequestInfo | URL, init?: RequestInit) {
+          super(input, { ...init, signal: undefined });
+        }
+      },
     );
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/cabinet/personnel',
+          element: (
+            <UnsavedChangesProvider>
+              <Personnel />
+            </UnsavedChangesProvider>
+          ),
+        },
+      ],
+      { initialEntries: ['/cabinet/personnel?view=list'] },
+    );
+    render(<RouterProvider router={router} />);
 
     await user.click(await screen.findByTestId('personnel-add-employee'));
     await user.type(screen.getByTestId('personnel-create-number'), '00417');
     await user.click(screen.getByTestId('personnel-create-submit'));
     await user.click(await screen.findByTestId('personnel-create-open-card'));
 
+    // Это осознанный переход к найденной карточке, а не уход с заполненной формы.
+    expect(confirm).not.toHaveBeenCalled();
     const card = within(await screen.findByTestId('personnel-profile'));
     expect(card.getByRole('heading', { name: 'Петров Пётр' })).toBeInTheDocument();
     expect(card.getAllByText(/00417/).length).toBeGreaterThan(0);
     expect(screen.queryByText('Карточка не найдена')).not.toBeInTheDocument();
     // Карточку грузим по id: в загруженной странице списка её нет.
     expect(profile).toHaveBeenCalledWith({ employeeId: 'existing-card' }, expect.anything());
+
+    // Оба владельца блокировки отпускают её: страница снова прокручивается.
+    await user.click(screen.getByTestId('personnel-profile-close'));
+    await waitFor(() => expect(screen.queryByTestId('personnel-profile')).toBeNull());
+    expect(document.body.style.overflow).toBe('');
   });
 });
 

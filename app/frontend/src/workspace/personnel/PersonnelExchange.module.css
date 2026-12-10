@@ -172,7 +172,8 @@
 .missingNumber {
   margin-left: 6px;
   font-size: 11px;
-  color: var(--muted, #64748b);
+  /* Не --color-text-subtle: на белом контраст ниже 4.5 при 11px. */
+  color: var(--color-text-muted);
 }
 
 .ownerNumber {

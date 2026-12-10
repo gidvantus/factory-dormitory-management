@@ -97,6 +97,8 @@ export function PersonnelCreateDialog({
       testId="personnel-create-modal"
       onClose={onClose}
       closeDisabled={busy}
+      // Открытие найденной карточки — не уход с формы: не спрашиваем о черновике.
+      guardSearch={false}
     >
       {created ? (
         <div className={styles.success} data-testid="personnel-create-success" role="status">

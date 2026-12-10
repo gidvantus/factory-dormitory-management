@@ -6,6 +6,7 @@ import { personnelApi } from '../../api/personnel';
 import type { EmployeeProfileData, EmployeeProfileTarget, SourceTable } from '../../api/personnel';
 import { useOptionalSession } from '../../auth/SessionProvider';
 import { Modal } from '../../components/Modal';
+import { lockBodyScroll } from '../../components/bodyScrollLock';
 import { message } from './helpers';
 import { PersonnelProfile } from './PersonnelProfile';
 import s from './Personnel.module.css';
@@ -30,11 +31,10 @@ export function EmployeeProfileDialog({
   const canCorrectNumber = useOptionalSession()?.user?.role === 'owner';
 
   useLayoutEffect(() => {
-    const previous = document.body.style.overflow;
+    const release = lockBodyScroll();
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    document.body.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = previous;
+      release();
       if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     };
   }, []);

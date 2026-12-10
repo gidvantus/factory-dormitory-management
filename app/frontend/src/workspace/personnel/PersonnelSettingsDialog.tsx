@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { personnelApi } from '../../api/personnel';
 import type { PersonnelData } from '../../api/personnel';
 import { Modal, ModalCancelButton } from '../../components/Modal';
+import { lockBodyScroll } from '../../components/bodyScrollLock';
 import { employeeListFields } from './employeeListFilters';
 import type { EmployeeListField } from './employeeListFilters';
 import { message } from './helpers';
@@ -60,13 +61,7 @@ export function PersonnelSettingsDialog({
 }): JSX.Element {
   const [page, setPage] = useState(initialPage);
   const [state, setState] = useState(idle);
-  useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, []);
+  useEffect(() => lockBodyScroll(), []);
 
   return (
     <Modal
