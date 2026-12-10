@@ -23,6 +23,7 @@ from app.access import (
 from app.api.organization import Membership
 from app.arrival_settings import settings_response
 from app.db import get_db
+from app.dormitory_curator import curator_scope_blocks
 from app.employee_card_columns import employee_card_conflicts, resolve_card_field
 from app.employee_profile import load_profile
 from app.finished_shifts import finished_shifts
@@ -137,11 +138,13 @@ def dormitory_scope(db: Session, membership: Membership, *, active_only: bool = 
 
     Само правило принадлежности живёт в `app.access.scoped_dormitories`; здесь
     только его проекция на `id` для функций домена, которым нужен список.
+    Комендант ограничен своими домами (`curator_scope_blocks`): иначе поиск и
+    проверка сотрудника (`/lookup`, `/check`) отдавали бы жителей чужого дома.
     """
     return [
         item.id
         for item in scoped_dormitories(db, membership.organization_id)
-        if not active_only or not item.is_archived
+        if not curator_scope_blocks(membership, item) and (not active_only or not item.is_archived)
     ]
 
 

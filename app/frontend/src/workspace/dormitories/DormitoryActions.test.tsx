@@ -218,6 +218,11 @@ it('для коменданта без назначения показывает
           full_name: 'Соколова Марина Александровна',
           created_at: initial.created_at,
           role: 'commandant',
+          permissions: {
+            import_enabled: false,
+            export_enabled: false,
+            dormitory_manage_enabled: false,
+          },
         },
       };
     if (url.endsWith('/api/dormitories')) return { status: 200, body: [] };
@@ -233,6 +238,7 @@ it('для коменданта без назначения показывает
     'Обратитесь к администратору организации — он назначит вас комендантом общежития.',
   );
   expect(screen.queryByText('Здесь появятся общежития')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('create-dormitory-button')).not.toBeInTheDocument();
 });
 
 it('не сохраняет пустое название и сохраняет введённый текст при ошибке для повторной попытки', async () => {

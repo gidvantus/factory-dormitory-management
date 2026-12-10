@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
+from app.models.role_permission import RolePermission
 from app.models.user import User
 from tests.conftest import add_colleague, create_user, login, organizations_for, sign_in
 
@@ -142,9 +143,13 @@ def test_curator_roles(client: TestClient, db_session: Session, role: str, code:
     assert response.status_code == code
     if code == 403:
         assert response.json()["detail"] == "Недостаточно прав"
-        # Назначение не прошло: куратор остался прежним (у коменданта-актора — он сам).
+        # Назначение не прошло: куратором остался сам актор (для команданта).
         curator = client.get(f"/api/dormitories/{dormitory['id']}").json()["curator"]
-        assert (curator or {}).get("id") != commandant.id
+        if role == "commandant":
+            assert curator is not None
+            assert curator["id"] == user.id
+        else:
+            assert curator is None
     else:
         assert response.json()["curator"]["id"] == commandant.id
 
@@ -238,11 +243,18 @@ def test_commandant_sees_only_curated_dormitories(client: TestClient, db_session
     )
     assert assigned.status_code == 200, assigned.text
 
-    # Владелец по-прежнему видит всю организацию.
-    assert {item["id"] for item in client.get("/api/dormitories").json()} == {
-        home["id"],
-        foreign["id"],
-    }
+    # Owner, admin и manager по-прежнему видят всю организацию.
+    all_ids = {home["id"], foreign["id"]}
+    assert {item["id"] for item in client.get("/api/dormitories").json()} == all_ids
+    for colleague_role in ("admin", "manager"):
+        colleague = add_colleague(
+            db_session,
+            organization_id,
+            email=f"{colleague_role}@example.com",
+            role=colleague_role,
+        )
+        assert login(client, colleague.email).status_code == 200
+        assert {item["id"] for item in client.get("/api/dormitories").json()} == all_ids
 
     assert login(client, "com@example.com").status_code == 200
     listed = client.get("/api/dormitories")
@@ -257,9 +269,69 @@ def test_commandant_sees_only_curated_dormitories(client: TestClient, db_session
     refused = client.get(f"/api/dormitories/{foreign['id']}")
     assert refused.status_code == 404
     assert refused.json() == {"detail": "Общежитие не найдено"}
+    # Чужой подпуть прячется тем же гейтом, что и карточка.
+    assert client.get(f"/api/dormitories/{foreign['id']}/settings").status_code == 404
+
+    # PATCH у коменданта закрыт раньше принадлежности — гейтом действия (403).
+    db_session.add(
+        RolePermission(
+            role="commandant",
+            dormitory_manage_enabled=False,
+            hostel_manage_enabled=False,
+            table_settings_enabled=False,
+        )
+    )
+    db_session.commit()
     patched = client.patch(f"/api/dormitories/{foreign['id']}", json={"name": "Другое"})
-    assert patched.status_code == 404
-    assert patched.json() == {"detail": "Общежитие не найдено"}
+    assert patched.status_code == 403
+    assert patched.json() == {"detail": "Нет права на управление общежитием"}
+
+
+def test_commandant_lookup_and_check_do_not_leak_other_dormitory(
+    client: TestClient, db_session: Session
+) -> None:
+    from tests.test_personnel import create
+
+    owner = sign_in(client, db_session, email="owner@example.com")
+    organization_id = owner.active_organization_id or 0
+    home = _create_dormitory(client)
+    foreign = client.post(
+        "/api/dormitories", json={"name": "Южное", "client_name": "Стройкомплект"}
+    ).json()
+    home_row = create(client, home["id"], fields={"full_name": "Иванов Иван Иванович", "phone": ""})
+    foreign_row = create(
+        client, foreign["id"], fields={"full_name": "Петров Пётр Петрович", "phone": ""}
+    )
+    commandant = add_colleague(
+        db_session, organization_id, email="com@example.com", role="commandant"
+    )
+    assert (
+        client.put(
+            f"/api/dormitories/{home['id']}/curator", json={"curator_id": commandant.id}
+        ).status_code
+        == 200
+    )
+    assert login(client, "com@example.com").status_code == 200
+
+    found = client.get("/api/personnel/lookup", params={"query": "Иванов"})
+    assert found.status_code == 200, found.text
+    assert [item["full_name"] for item in found.json()["items"]] == ["Иванов Иван Иванович"]
+
+    leaked = client.get("/api/personnel/lookup", params={"query": "Петров"})
+    assert leaked.status_code == 200, leaked.text
+    assert leaked.json()["items"] == []
+
+    own_check = client.post("/api/personnel/check", json={"full_name": "Иванов Иван Иванович"})
+    assert own_check.status_code == 200, own_check.text
+    assert [item["id"] for item in own_check.json()["candidates"]] == [home_row["employee_id"]]
+
+    foreign_check = client.post("/api/personnel/check", json={"full_name": "Петров Пётр Петрович"})
+    assert foreign_check.status_code == 200, foreign_check.text
+    assert foreign_check.json()["candidates"] == []
+    # Чужой сотрудник существует — проверка скрывает его только от коменданта.
+    assert login(client, "owner@example.com").status_code == 200
+    visible = client.post("/api/personnel/check", json={"full_name": "Петров Пётр Петрович"})
+    assert [item["id"] for item in visible.json()["candidates"]] == [foreign_row["employee_id"]]
 
 
 def test_commandant_without_curatorship_sees_empty_list(
