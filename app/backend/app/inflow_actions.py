@@ -56,9 +56,14 @@ def prepare_inflow_action(
     )
     fields, custom = saved_resident_data(db, row, targets) if action == "settle" else ({}, {})
     if action == "settle":
-        # Телефона нет в модели строки притока: актуальное значение живёт в системном
-        # named-столбце «Телефон», который sync_card_identity держит в соответствии с
-        # карточкой. Снимок `resident_values` к моменту заселения может быть старым (#350).
+        # Строка притока хранит актуальную личность: sync_card_identity переписывает
+        # её поля при правке карточки, а PATCH — при ручной правке строки. Снимок
+        # `resident_values` может быть старее, поэтому уточняем уже перенесённые поля (#350).
+        for field in ("full_name", "personnel_number"):
+            value = getattr(row, field, None)
+            if field in fields and value is not None:
+                fields[field] = value
+        # Телефона нет в модели строки: берём его из системного named-столбца притока.
         phone_column = named_phone_column(sources)
         phone = (row.custom_values or {}).get(str(phone_column.id)) if phone_column else None
         if phone:
