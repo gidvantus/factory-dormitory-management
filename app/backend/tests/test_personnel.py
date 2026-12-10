@@ -730,6 +730,57 @@ def test_card_edit_syncs_rows_and_bound_identity_columns(
     assert outflow is not None and outflow.personnel_number == "SYNC-2"
 
 
+def test_card_phone_fills_named_phone_and_syncs_after_edit(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    created = client.post(
+        "/api/personnel/employees",
+        json={
+            "full_name": "Телефонов Телефон",
+            "personnel_number": "PHONE-1",
+            "phone": "+7 900 111-22-33",
+        },
+    )
+    assert created.status_code == 201, created.text
+    employee_id = created.json()["employee_id"]
+    rows: dict[str, int] = {}
+    for table in ("inflow", "outflow"):
+        response = client.post(
+            API + "/rows",
+            json={
+                "dormitory_id": dorm,
+                "table_key": table,
+                "employee_id": employee_id,
+                "values": {},
+            },
+        )
+        assert response.status_code == 201, response.text
+        rows[table] = response.json()["row_id"]
+    models = {"inflow": PersonnelInflow, "outflow": PersonnelOutflow}
+    phones: dict[str, int] = {}
+    for table in models:
+        columns = client.get(f"/api/dormitories/{dorm}/tables/{table}/columns").json()
+        phone = next(column for column in columns if column["name"] == "Телефон")
+        assert phone["builtin_key"] is None
+        assert phone["system_named"] is True
+        phones[table] = phone["id"]
+    db_session.expire_all()
+    for table, model in models.items():
+        row = db_session.get(model, rows[table])
+        assert row is not None
+        assert row.custom_values[str(phones[table])] == "+7 900 111-22-33"
+
+    patched = client.patch(f"{API}/employees/{employee_id}", json={"phone": "+7 900 444-55-66"})
+    assert patched.status_code == 200, patched.text
+    db_session.expire_all()
+    for table, model in models.items():
+        row = db_session.get(model, rows[table])
+        assert row is not None
+        assert row.custom_values[str(phones[table])] == "+7 900 444-55-66"
+
+
 def test_relink_residence_keeps_source_and_history_with_new_card(
     client: TestClient, db_session: Session
 ) -> None:

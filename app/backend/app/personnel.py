@@ -441,11 +441,25 @@ def sync_card_identity(db: Session, employee_id: str, fields: dict[str, Any]) ->
     changes = {field: value for field, value in fields.items() if field in IDENTITY_FIELDS}
     if not changes:
         return
-    from app.table_data import normalize_value
+    from app.table_data import named_phone_column, normalize_value
 
     bindings = {
         (item.dormitory_id, item.table_key): item for item in db.scalars(select(PersonnelBinding))
     }
+    columns_cache: dict[tuple[int, str], list[TableColumn]] = {}
+
+    def columns_for_row(dormitory_id: int, table_key: str) -> list[TableColumn]:
+        key = (dormitory_id, table_key)
+        if key not in columns_cache:
+            columns_cache[key] = list(
+                db.scalars(
+                    select(TableColumn).where(
+                        TableColumn.dormitory_id == dormitory_id,
+                        TableColumn.table_key == table_key,
+                    )
+                )
+            )
+        return columns_cache[key]
 
     def apply_binding(row: Any, key: str) -> None:
         binding = bindings.get((row.dormitory_id, key))
@@ -456,6 +470,16 @@ def sync_card_identity(db: Session, employee_id: str, fields: dict[str, Any]) ->
             column = db.get(TableColumn, column_id)
             if field in changes and column is not None and not column.archived:
                 custom[str(column_id)] = normalize_value(column, changes[field])
+        row.custom_values = custom
+
+    def apply_named_phone(row: Any, key: str) -> None:
+        if "phone" not in changes:
+            return
+        column = named_phone_column(columns_for_row(row.dormitory_id, key))
+        if column is None:
+            return
+        custom: dict[str, Any] = dict(row.custom_values or {})
+        custom[str(column.id)] = normalize_value(column, changes["phone"])
         row.custom_values = custom
 
     ids = group_ids(db, employee_id)
@@ -471,6 +495,7 @@ def sync_card_identity(db: Session, employee_id: str, fields: dict[str, Any]) ->
                 if hasattr(row, field):
                     setattr(row, field, value)
             apply_binding(row, key)
+            apply_named_phone(row, key)
     linked_models: tuple[type[Any], ...] = (CustomTabEntry, ArchiveEntry)
     for model in linked_models:
         linked_rows: list[Any] = list(db.scalars(select(model).where(model.employee_id.in_(ids))))

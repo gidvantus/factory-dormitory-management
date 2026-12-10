@@ -42,13 +42,32 @@ const row = {
   custom_values: { '101': identity.full_name, '102': identity.phone },
 };
 
+const PHONE_COLUMN_ID = 999;
+
 function fixtures(
   table: SourceTable,
-  { hidden = false, unbound = false, unlinked = false } = {},
+  { hidden = false, unbound = false, unlinked = false, phoneColumn = false } = {},
 ): void {
   const columns: TableColumn[] =
     table === 'inflow' || table === 'outflow'
-      ? defaultColumns(table)
+      ? [
+          ...defaultColumns(table),
+          ...(phoneColumn
+            ? [
+                {
+                  id: PHONE_COLUMN_ID,
+                  table_key: table,
+                  builtin_key: null,
+                  name: 'Телефон',
+                  kind: 'text' as const,
+                  position: 99,
+                  archived: false,
+                  options: [],
+                  system_named: true,
+                },
+              ]
+            : []),
+        ]
       : [
           {
             id: 101,
@@ -91,7 +110,14 @@ function fixtures(
     fields: unbound ? {} : { full_name: 101, phone: 102 },
     columns,
   });
-  const record = { ...row, employee_id: unlinked ? null : 'person' };
+  const record = {
+    ...row,
+    employee_id: unlinked ? null : 'person',
+    custom_values: {
+      ...row.custom_values,
+      ...(phoneColumn ? { [String(PHONE_COLUMN_ID)]: '+79001234567' } : {}),
+    },
+  };
   vi.spyOn(api, 'inflow').mockResolvedValue({ rows: [record], total: 1, page: 1 });
   vi.spyOn(api, 'outflow').mockResolvedValue([record]);
   vi.spyOn(api, 'archive').mockResolvedValue([record]);
@@ -177,6 +203,17 @@ it.each(['inflow', 'outflow'] as const)(
     expect(
       within(tableRow).queryByRole('button', { name: 'Редактировать ФИО, строка 20' }),
     ).not.toBeInTheDocument();
+  },
+);
+
+it.each(['inflow', 'outflow'] as const)(
+  '%s: показывает системный «Телефон» из карточки только для чтения',
+  async (table) => {
+    fixtures(table, { phoneColumn: true });
+    renderTable(table);
+    const cell = await screen.findByTestId('system-phone-20');
+    expect(cell).toHaveTextContent('+79001234567');
+    expect(within(cell).queryByRole('textbox')).not.toBeInTheDocument();
   },
 );
 

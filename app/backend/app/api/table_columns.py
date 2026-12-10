@@ -43,6 +43,7 @@ from app.table_data import (
     require_column_type_change,
     require_system_named_unchanged,
     require_writable_table,
+    system_named_column,
 )
 from app.table_pagination import Paging, TablePage, record_page
 
@@ -108,6 +109,7 @@ def list_columns(
         {
             **ColumnResponse.model_validate(column).model_dump(),
             "type_change_reason": column_type_change_reason(db, column, lock=False),
+            "system_named": system_named_column(column),
         }
         for column in columns
     ]

@@ -78,6 +78,29 @@ def test_card_columns_setting_does_not_overwrite_card(
     assert profile["employee"]["personnel_number"] == "CARD-2"
 
 
+def test_inflow_entry_fills_system_phone_from_card(client: TestClient, db_session: Session) -> None:
+    dorm, _ = setup(client, db_session)
+    employee = client.post(
+        "/api/personnel/employees",
+        json={
+            "full_name": "Петров Пётр",
+            "personnel_number": "PHONE-E",
+            "phone": "+79007654321",
+        },
+    )
+    assert employee.status_code == 201, employee.text
+    created = client.post(
+        f"/api/dormitories/{dorm}/inflow/entries",
+        json=payload(client, form(client, dorm), {}, employee.json()["employee_id"]),
+    )
+    assert created.is_success, created.text
+    columns = client.get(f"/api/dormitories/{dorm}/tables/inflow/columns").json()
+    phone = next(column for column in columns if column["name"] == "Телефон")
+    assert phone["builtin_key"] is None
+    assert phone["system_named"] is True
+    assert created.json()["custom_values"][str(phone["id"])] == "+79007654321"
+
+
 def test_bulk_settings_leave_card_values_untouched(client: TestClient, db_session: Session) -> None:
     first, _ = setup(client, db_session)
     second = create_dormitory(client, "Второе общежитие")

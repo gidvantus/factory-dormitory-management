@@ -242,6 +242,29 @@ def system_named_column(column: TableColumn) -> bool:
     )
 
 
+PHONE_NAMED = "Телефон"
+
+
+def named_phone_column(columns: Iterable[TableColumn]) -> TableColumn | None:
+    """Системный named-столбец «Телефон» в наборе столбцов таблицы (#350).
+
+    У притока и оттока телефона нет в модели строки — он хранится в
+    `custom_values` под этим столбцом. Ищем именно системный named-столбец,
+    а не любой пользовательский с тем же названием.
+    """
+    return next(
+        (
+            column
+            for column in columns
+            if not column.archived
+            and column.kind != "action"
+            and system_named_column(column)
+            and _system_name(column.name) == _system_name(PHONE_NAMED)
+        ),
+        None,
+    )
+
+
 def require_system_named_unchanged(column: TableColumn, *, name: str, kind: str) -> None:
     """Системный named-столбец нельзя переименовать или сменить ему тип (#349).
 

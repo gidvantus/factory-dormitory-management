@@ -1097,6 +1097,7 @@ export interface TableColumn {
   archived: boolean;
   fill?: CellFillConfig | null;
   type_change_reason?: string | null;
+  system_named?: boolean;
 }
 export type ColumnInput = Pick<TableColumn, 'name' | 'kind' | 'options' | 'fill'> & {
   client_id?: number;

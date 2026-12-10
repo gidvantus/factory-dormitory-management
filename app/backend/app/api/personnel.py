@@ -120,6 +120,7 @@ from app.table_data import (
     ensure_columns,
     get_record,
     lock_dormitory,
+    named_phone_column,
     normalize_value,
     read_columns,
     require_writable_table,
@@ -964,6 +965,13 @@ def create_row(
         row: Row = models[payload.table_key](
             dormitory_id=payload.dormitory_id, employee_id=employee.id, **fields
         )
+        phone_column = named_phone_column(columns)
+        if phone_column is not None and employee.phone:
+            # Телефона нет в модели притока/оттока: пишем его в named-столбец (#350).
+            row.custom_values = {
+                **(row.custom_values or {}),
+                str(phone_column.id): normalize_value(phone_column, employee.phone),
+            }
     else:
         available = {
             str(column.id): column
