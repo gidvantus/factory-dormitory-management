@@ -371,6 +371,9 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   const applyImportJob = useCallback((request: number, next: PersonnelImportJob): void => {
     if (request !== importRequest.current) return;
     importPollDelay.current = 500;
+    // Терминальный статус закрывает попытку: тот же файл в следующий раз — новое
+    // задание, а не возврат старого по тому же `Idempotency-Key` (Ф4 ревью #362).
+    if (next.status !== 'pending') importKey.current = null;
     setImportError('');
     setImportJob(next);
     if (next.status !== 'pending') setAttempt((value) => value + 1);

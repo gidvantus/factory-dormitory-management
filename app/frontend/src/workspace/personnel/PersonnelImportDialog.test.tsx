@@ -469,6 +469,30 @@ describe('страница персонала: импорт и реестр', ()
     expect(start.mock.calls[0][1]).toBe(start.mock.calls[1][1]);
   });
 
+  it('после отмены повторный выбор того же файла получает новый Idempotency-Key', async () => {
+    const user = userEvent.setup();
+    mockAuthenticatedSession();
+    mockPersonnelServer(pageData());
+    const start = vi
+      .spyOn(personnelApi, 'startImport')
+      .mockResolvedValueOnce(job())
+      .mockResolvedValueOnce(job({ id: 'job-2' }));
+    vi.spyOn(personnelApi, 'importJob').mockResolvedValue(job());
+    vi.spyOn(personnelApi, 'cancelImport').mockResolvedValue(job({ status: 'cancelled' }));
+    const file = xlsxFile();
+
+    renderPersonnelPage();
+    await user.click(await screen.findByTestId('personnel-import-open'));
+    await user.upload(screen.getByTestId('personnel-import-file'), file);
+    await user.click(await screen.findByTestId('personnel-import-cancel'));
+    await screen.findByTestId('personnel-import-last');
+
+    await user.upload(screen.getByTestId('personnel-import-file'), file);
+
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    expect(start.mock.calls[0][1]).not.toBe(start.mock.calls[1][1]);
+  });
+
   it('открывает карточку из отчёта импорта по id, а не ищет её в списке', async () => {
     const user = userEvent.setup();
     mockAuthenticatedSession();
