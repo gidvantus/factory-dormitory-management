@@ -348,11 +348,11 @@ def nonempty_columns(db: Session, dormitory_id: int, table_key: str) -> frozense
     if key not in cache.nonempty_columns:
         filled: set[int] = set()
         for row in records(db, dormitory_id, table_key):
-            for field, value in row.custom_values.items():
+            for column_id, value in row.custom_values.items():
                 if value is None or value == "":
                     continue
                 try:
-                    filled.add(int(field))
+                    filled.add(int(column_id))
                 except ValueError:
                     continue
         cache.nonempty_columns[key] = frozenset(filled)
