@@ -177,56 +177,42 @@ export type EmployeeListQuery = {
   page: number;
   per_page: number;
 };
-/** Старая строка без карточки и решение по её номеру (#348). */
-export type LegacyStatus = 'ready' | 'missing_number' | 'unknown_number' | 'ambiguous_number';
-export type LegacyCandidate = {
-  id: string;
-  full_name: string | null;
-  personnel_number: string | null;
+/** Краткая карточка в ответе `409` при создании сотрудника (#339). */
+export type EmployeeBrief = Pick<Employee, 'id' | 'full_name' | 'personnel_number' | 'phone'> & {
+  dormitories: string[];
 };
-export type LegacyRow = {
-  table_key: SourceTable;
-  source_name: string;
-  row_id: number;
-  dormitory_id: number;
-  dormitory_name: string;
+export type EmployeeCreateInput = {
   full_name: string | null;
-  personnel_number: string | null;
+  personnel_number: string;
   phone: string | null;
-  status: LegacyStatus;
-  candidates: LegacyCandidate[];
 };
-export type LegacySummary = {
-  total: number;
-  with_number: number;
-  without_number: number;
-  ready: number;
-  missing_number: number;
-  unknown_number: number;
-  ambiguous_number: number;
+export type EmployeeCreateResult = { employee_id: string; employee: Employee | null };
+/** Строка отчёта импорта персонала: созданные не попадают, проблемы — да (#339). */
+export type PersonnelImportKind = 'existing' | 'duplicate' | 'error' | 'conflict';
+export type PersonnelImportReportRow = {
+  row: number;
+  full_name: string;
+  personnel_number: string;
+  phone: string;
+  kind: PersonnelImportKind;
+  reason: string;
+  employee_id: string | null;
 };
-export type LegacyReport = {
-  generated_at: string;
-  summary: LegacySummary;
-  items: LegacyRow[];
-  total: number;
-  page: number;
-  per_page: number;
-  pages: number;
-};
-export type LegacyBackfillResult = {
-  dry_run: boolean;
-  linked: number;
-  skipped_missing: number;
-  skipped_unknown: number;
-  skipped_ambiguous: number;
-  items: {
-    table_key: SourceTable;
-    source_name: string;
-    row_id: number;
-    dormitory_id: number;
-    employee_id: string;
-  }[];
+export type PersonnelImportStatus = 'pending' | 'completed' | 'failed' | 'cancelled';
+export type PersonnelImportJob = {
+  id: string;
+  status: PersonnelImportStatus;
+  detail: string | null;
+  filename: string | null;
+  total_rows: number;
+  created: number;
+  skipped_existing: number;
+  skipped_duplicate: number;
+  errors: number;
+  conflicts: number;
+  report: PersonnelImportReportRow[];
+  progress: { rows_processed: number; rows_total: number } | null;
+  cancel_requested: boolean;
 };
 /** Данные блока рабочей поверхности без полной выборки карточек (#247). */
 export type BlockPreview = {
@@ -428,18 +414,30 @@ export const personnelApi = {
     if (filters.query.trim()) params.set('query', filters.query.trim());
     return request(`/personnel/finished-shifts?${params}`, { signal });
   },
-  /** Legacy-строки без карточки: отчёт собирается заново на каждый запрос (#348). */
-  legacy: (page = 1, perPage = 100, signal?: AbortSignal): Promise<LegacyReport> =>
-    request(
-      `/personnel/legacy?${new URLSearchParams({
-        page: String(page),
-        per_page: String(perPage),
-      })}`,
-      { signal },
-    ),
-  /** Сухой прогон или подтверждённая привязка; подтверждает только владелец. */
-  backfillLegacy: (dryRun: boolean): Promise<LegacyBackfillResult> =>
-    send('/legacy/backfill', 'POST', { dry_run: dryRun }),
+  /** Создание карточки напрямую по табельному номеру (#339). */
+  createEmployee: (values: EmployeeCreateInput): Promise<EmployeeCreateResult> =>
+    send('/employees', 'POST', values),
+  /** Смена номера владельцем: единственное исключение из «номер не редактируется». */
+  correctPersonnelNumber: (id: string, personnel_number: string): Promise<{ ok: boolean }> =>
+    send(`/employees/${encodeURIComponent(id)}/personnel-number`, 'POST', { personnel_number }),
+  /** Шаблон XLSX импорта персонала (#339). */
+  importTemplate: (): Promise<Blob> => requestBlob('/personnel/import/template'),
+  /** Постановка файла в очередь: сервер отвечает `202` и заданием. */
+  startImport: (file: File, idempotencyKey: string): Promise<PersonnelImportJob> => {
+    const form = new FormData();
+    form.append('file', file);
+    return request('/personnel/import/jobs', {
+      method: 'POST',
+      body: form,
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  },
+  importJob: (id: string, signal?: AbortSignal): Promise<PersonnelImportJob> =>
+    request(`/personnel/import/jobs/${encodeURIComponent(id)}`, { signal }),
+  cancelImport: (id: string): Promise<PersonnelImportJob> =>
+    request(`/personnel/import/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  importSkipped: (id: string): Promise<Blob> =>
+    requestBlob(`/personnel/import/jobs/${encodeURIComponent(id)}/skipped`),
   detail: (id: string, signal?: AbortSignal): Promise<EmployeeDetail> =>
     request(`/personnel/employees/${encodeURIComponent(id)}`, { signal }),
   profile: (target: EmployeeProfileTarget, signal?: AbortSignal): Promise<EmployeeProfileData> =>

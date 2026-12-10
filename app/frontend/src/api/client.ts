@@ -924,12 +924,18 @@ export class ApiError extends Error {
   readonly status: number;
   /** 409 по пределу мест: сервер помечает его заголовком `X-Member-Limit`. */
   readonly memberLimit: boolean;
+  /**
+   * Разобранный `detail` ответа, если сервер прислал объект (#339): так создание
+   * карточки отдаёт найденного сотрудника рядом с текстом ошибки.
+   */
+  readonly detail: unknown;
 
-  constructor(status: number, message: string, memberLimit = false) {
+  constructor(status: number, message: string, memberLimit = false, detail: unknown = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.memberLimit = memberLimit;
+    this.detail = detail;
   }
 }
 
@@ -979,7 +985,8 @@ async function sendRequest<T>(path: string, init: RequestInit = {}, blob = false
   });
 
   if (!response.ok) {
-    const message = await readErrorMessage(response);
+    const failure = await readFailure(response);
+    const message = failure.message;
     // 403 на рабочей ручке означает «кабинет не активирован»: экран активации
     // важнее, чем «не удалось загрузить» на конкретной странице.
     if (response.status === 403 && message === ACTIVATION_REQUIRED_DETAIL) {
@@ -994,6 +1001,7 @@ async function sendRequest<T>(path: string, init: RequestInit = {}, blob = false
       response.status,
       message,
       response.headers.get(MEMBER_LIMIT_HEADER) === MEMBER_LIMIT_HEADER_VALUE,
+      failure.detail,
     );
   }
   if (response.status === 204) {
@@ -1013,26 +1021,38 @@ async function sendRequest<T>(path: string, init: RequestInit = {}, blob = false
  * требование задачи — показывать текст сервера. Поэтому список разбираем:
  * берём `msg` каждого элемента и убираем служебную приставку pydantic.
  */
-async function readErrorMessage(response: Response): Promise<string> {
+async function readFailure(response: Response): Promise<{ message: string; detail: unknown }> {
   try {
-    return errorText(response.status, await response.json());
+    const body: unknown = await response.json();
+    return { message: errorText(response.status, body), detail: detailOf(body) };
   } catch {
     // Тело не JSON — показываем общий текст ниже.
-    return `Запрос не удался (${response.status})`;
+    return {
+      message: `Запрос не удался (${response.status})`,
+      detail: null,
+    };
   }
+}
+
+function detailOf(body: unknown): unknown {
+  return body && typeof body === 'object' && 'detail' in body
+    ? (body as { detail: unknown }).detail
+    : null;
 }
 
 /** Текст ошибки по уже разобранному телу ответа. */
 function errorText(status: number, body: unknown): string {
-  if (body && typeof body === 'object' && 'detail' in body) {
-    const detail = (body as { detail: unknown }).detail;
-    if (typeof detail === 'string') {
-      return detail;
-    }
-    const validation = validationErrorsText(detail);
-    if (validation) {
-      return validation;
-    }
+  const detail = detailOf(body);
+  if (typeof detail === 'string') {
+    return detail;
+  }
+  if (detail && typeof detail === 'object' && 'message' in detail) {
+    const message = (detail as { message: unknown }).message;
+    if (typeof message === 'string') return message;
+  }
+  const validation = validationErrorsText(detail);
+  if (validation) {
+    return validation;
   }
   return `Запрос не удался (${status})`;
 }

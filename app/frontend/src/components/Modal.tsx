@@ -46,6 +46,11 @@ interface ModalProps {
   dirty?: boolean;
   protectChanges?: boolean;
   guardClose?: boolean;
+  /**
+   * Считать смену только search-строки уходом с формы. Открытие найденной
+   * карточки (`?employee=`) — не потеря данных, и подтверждение там лишнее.
+   */
+  guardSearch?: boolean;
 }
 
 /**
@@ -65,13 +70,16 @@ export function Modal({
   dirty,
   protectChanges = true,
   guardClose = true,
+  guardSearch = true,
 }: ModalProps): JSX.Element {
   const surface = useContext(EditorSurfaceContext);
   const inline = surface?.inline ?? false;
   const Intro = surface?.intro;
   const Layout = surface?.layout;
   const [changed, setChanged] = useState(false);
-  const confirmDiscard = useUnsavedChanges(dirty ?? (protectChanges && changed));
+  const confirmDiscard = useUnsavedChanges(dirty ?? (protectChanges && changed), {
+    ignoreSearch: !guardSearch,
+  });
   const protectAction = useCallback(
     (action: () => void) => {
       if (!closeDisabled && (!guardClose || confirmDiscard())) {
