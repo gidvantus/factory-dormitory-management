@@ -85,6 +85,11 @@ function directoryCard(person: Employee, archived: ReadonlySet<number>): Employe
 
 export function Personnel({ extension }: { extension?: PersonnelPageExtension } = {}): JSX.Element {
   const [params] = useSearchParams();
+  if (params.get('view') === 'legacy') {
+    // Старые строки — отдельная встроенная вкладка: она важнее расширения и не
+    // должна откатываться в «Рабочую поверхность» (#348).
+    return <PersonnelDirectory extension={extension?.active ? undefined : extension} />;
+  }
   return params.get('view') === 'planning' && !extension?.active ? (
     <ArrivalPlanningPage extension={extension} />
   ) : (
@@ -117,7 +122,8 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   const extended = !!extension,
     customActive = !!extension?.active;
   useEffect(() => {
-    if (extended && !customActive)
+    // `legacy` — своя вкладка: эффект сброса не имеет права её выключать.
+    if (extended && !customActive && params.get('view') !== 'legacy')
       setViewState(params.get('view') === 'list' ? 'list' : 'workspace');
   }, [extended, customActive, params]);
   function setView(next: View): void {

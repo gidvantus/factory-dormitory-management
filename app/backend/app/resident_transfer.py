@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.dormitory import Dormitory
@@ -167,6 +167,14 @@ def prepare_transfer(
         )
         if taken is not None:
             raise HTTPException(409, "В новом общежитии уже есть проживание этого сотрудника")
+    elif (number := fields.get("personnel_number")) and db.scalar(
+        select(Resident.id).where(
+            Resident.dormitory_id == target_id,
+            func.lower(func.trim(Resident.personnel_number)) == number.lower(),
+        )
+    ) is not None:
+        # Legacy-строка без карточки: другого ключа, кроме номера, нет.
+        raise HTTPException(409, "В новом общежитии уже есть проживающий с этим Т/н")
     snapshot = {
         "source": source_id,
         "resident_id": resident_id,

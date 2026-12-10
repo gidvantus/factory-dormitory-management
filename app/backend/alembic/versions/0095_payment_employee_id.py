@@ -31,7 +31,9 @@ PAYMENTS = sa.table(
 RESIDENTS = sa.table(
     "residents",
     sa.column("id", sa.Integer),
+    sa.column("dormitory_id", sa.Integer),
     sa.column("employee_id", sa.String),
+    sa.column("personnel_number", sa.String),
 )
 EMPLOYEES = sa.table(
     "employees",
@@ -66,12 +68,33 @@ def _link_source_payments(connection: sa.Connection) -> None:
             )
 
 
+def _residents_per_number(connection: sa.Connection) -> dict[tuple[int, str], int]:
+    """Сколько проживающих общежития носят этот номер.
+
+    Тот же смысл, что `legacy_number_is_unambiguous` в API: номер, который
+    встречается у нескольких проживающих одного общежития, не определяет
+    человека, и привязывать к нему выплату нельзя.
+    """
+    counts: dict[tuple[int, str], int] = {}
+    rows = connection.execute(
+        sa.select(RESIDENTS.c.dormitory_id, RESIDENTS.c.personnel_number).where(
+            RESIDENTS.c.personnel_number.is_not(None)
+        )
+    )
+    for dormitory_id, number in rows:
+        norm = normalized_personnel_number(number)
+        if norm:
+            counts[(dormitory_id, norm)] = counts.get((dormitory_id, norm), 0) + 1
+    return counts
+
+
 def _link_manual_payments(connection: sa.Connection) -> None:
     organizations = {
         row.id: row.organization_id
         for row in connection.execute(sa.select(DORMITORIES.c.id, DORMITORIES.c.organization_id))
         if row.organization_id is not None
     }
+    residents = _residents_per_number(connection)
     employees: dict[int, dict[str, list[str]]] = {}
     for row in connection.execute(
         sa.select(
@@ -102,7 +125,11 @@ def _link_manual_payments(connection: sa.Connection) -> None:
         organization_id = organizations.get(dormitory_id)
         if organization_id is None:
             continue
-        matches = employees.get(organization_id, {}).get(normalized_personnel_number(number), [])
+        norm = normalized_personnel_number(number)
+        # Дубль среди проживающих этого общежития — не определяет человека.
+        if residents.get((dormitory_id, norm), 0) > 1:
+            continue
+        matches = employees.get(organization_id, {}).get(norm, [])
         if len(matches) == 1:
             connection.execute(
                 PAYMENTS.update().where(PAYMENTS.c.id == payment_id).values(employee_id=matches[0])

@@ -116,14 +116,20 @@ def update_payment(
     for field, value in changes.items():
         setattr(row, field, value)
     # Ручная выплата сверяется по карточке: номер её только находит (#348).
+    # Ненайденный или неоднозначный номер не отвязывает уже найденную карточку:
+    # иначе выплата перестала бы удаляться при выселении (ревью #348).
     if row.source_resident_id is None and "personnel_number" in changes:
-        dormitory = db.get(Dormitory, dormitory_id)
-        employee = (
-            employee_by_number(db, dormitory.organization_id, changes["personnel_number"])
-            if dormitory is not None and dormitory.organization_id is not None
-            else None
-        )
-        row.employee_id = employee.id if employee else None
+        if changes["personnel_number"] is None:
+            row.employee_id = None
+        else:
+            dormitory = db.get(Dormitory, dormitory_id)
+            employee = (
+                employee_by_number(db, dormitory.organization_id, changes["personnel_number"])
+                if dormitory is not None and dormitory.organization_id is not None
+                else None
+            )
+            if employee is not None:
+                row.employee_id = employee.id
     db.commit()
     db.refresh(row)
     notification_rules.notify_row_written(

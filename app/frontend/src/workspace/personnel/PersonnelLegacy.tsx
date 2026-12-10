@@ -55,7 +55,11 @@ export function PersonnelLegacy(): JSX.Element {
       .backfillLegacy(dryRun)
       .then((data) => {
         setResult(data);
-        if (!dryRun) load(page);
+        if (!dryRun) {
+          // После привязки строк на странице может не остаться: начинаем с первой.
+          if (page === 1) setAttempt((value) => value + 1);
+          else setPage(1);
+        }
       })
       .catch((failure: unknown) => setError(errorText(failure)))
       .finally(() => setBusy(false));
@@ -153,7 +157,9 @@ export function PersonnelLegacy(): JSX.Element {
                   <td>{item.source_name}</td>
                   <td>{item.full_name || '—'}</td>
                   <td>{item.personnel_number || '—'}</td>
-                  <td data-testid="legacy-status">{STATUS_LABELS[item.status]}</td>
+                  <td data-testid={`legacy-status-${item.table_key}-${item.row_id}`}>
+                    {STATUS_LABELS[item.status]}
+                  </td>
                   <td>
                     {item.candidates.length === 0
                       ? '—'

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.models.payment import PaymentEntry
 from app.models.resident import Resident
 from app.outflow_fields import manual_outflow_columns, outflow_fields
+from app.personnel import resident_number_is_ambiguous
 from app.schemas.outflow import UpdateOutflowRequest
 from app.schemas.resident import UpdateResidentRequest
 from app.schemas.resident_outflow import ResidentOutflowPreview
@@ -112,15 +113,9 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
                 PaymentEntry.employee_id == resident.employee_id,
             )
         )
-    if (number := resident.personnel_number) and db.scalar(
-        select(Resident.id)
-        .where(
-            Resident.dormitory_id == dormitory_id,
-            Resident.id != resident.id,
-            func.lower(func.trim(Resident.personnel_number)) == number.strip().lower(),
-        )
-        .limit(1)
-    ) is None:
+    if (number := resident.personnel_number) and not resident_number_is_ambiguous(
+        db, dormitory_id, number, exclude_id=resident.id
+    ):
         conditions.append(
             and_(
                 PaymentEntry.source_resident_id.is_(None),

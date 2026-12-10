@@ -304,6 +304,14 @@ def test_preview_auth_scope_duplicate_and_invalid_destination(
         client.post(url, json={"target_dormitory_id": target, "month": "2026-10-01"}).status_code
         == 409
     )
+    # Legacy-строка без карточки: ключа, кроме номера, нет — дубль Т/н снова блокирует.
+    duplicate_row.employee_id = None
+    source_row.employee_id = None
+    db_session.commit()
+    assert (
+        client.post(url, json={"target_dormitory_id": target, "month": "2026-10-01"}).status_code
+        == 409
+    )
     assert (
         client.post(
             f"/api/dormitories/{target}/residents/{resident}/transfer/preview",

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models.payment import PaymentEntry
 from app.models.resident import Resident
+from app.personnel import resident_number_is_ambiguous
 from app.schemas.payment import PaymentKind, UpdatePaymentRequest
 from app.schemas.transfer_columns import TransferColumnChoice
 from app.table_data import ensure_columns, record_value
@@ -62,22 +63,6 @@ def copy_payment_values(
     return fields, custom, copied, skipped, choices
 
 
-def legacy_number_is_unambiguous(
-    db: Session, dormitory_id: int, resident: Resident, number: str
-) -> bool:
-    """Номер однозначен среди проживающих общежития — можно искать старую выплату."""
-    duplicate = db.scalar(
-        select(Resident.id)
-        .where(
-            Resident.dormitory_id == dormitory_id,
-            Resident.id != resident.id,
-            func.lower(func.trim(Resident.personnel_number)) == number.lower(),
-        )
-        .limit(1)
-    )
-    return duplicate is None
-
-
 def existing_payment(
     db: Session,
     dormitory_id: int,
@@ -99,8 +84,8 @@ def existing_payment(
                 PaymentEntry.employee_id == resident.employee_id,
             )
         )
-    if (personnel_number := fields.get("personnel_number")) and legacy_number_is_unambiguous(
-        db, dormitory_id, resident, personnel_number
+    if (personnel_number := fields.get("personnel_number")) and not resident_number_is_ambiguous(
+        db, dormitory_id, personnel_number, exclude_id=resident.id
     ):
         conditions.append(
             and_(

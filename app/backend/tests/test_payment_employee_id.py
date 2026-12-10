@@ -76,6 +76,21 @@ def test_manual_payment_follows_card_after_owner_changes_number(
         for item in detail["events"]
     )
 
+    # Неизвестный номер не отвязывает уже найденную карточку.
+    unknown = client.patch(
+        f"/api/dormitories/{dorm}/payments/advance/{manual_id}",
+        json={"personnel_number": "ZZZ"},
+    )
+    assert unknown.status_code == 200, unknown.text
+    assert unknown.json()["employee_id"] == employee_id
+    # Явная очистка номера снимает и связь с карточкой.
+    cleared = client.patch(
+        f"/api/dormitories/{dorm}/payments/advance/{manual_id}",
+        json={"personnel_number": None},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["employee_id"] is None
+
 
 def test_eviction_uses_card_and_deletes_manual_payment_after_number_change(
     client: TestClient, db_session: Session
@@ -114,6 +129,31 @@ def test_eviction_uses_card_and_deletes_manual_payment_after_number_change(
     assert result.status_code == 200, result.text
     db_session.expire_all()
     assert db_session.get(PaymentEntry, manual.id) is None
+
+
+def test_eviction_keeps_manual_payment_when_number_duplicated_among_residents(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm, resident_id, employee_id = resident_with_card(client, db_session)
+    same_number = Resident(dormitory_id=dorm, full_name="Другой человек", personnel_number="123")
+    manual = PaymentEntry(dormitory_id=dorm, kind="advance", personnel_number="123")
+    outflow = PersonnelOutflow(dormitory_id=dorm, employee_id=employee_id)
+    db_session.add_all([same_number, manual, outflow])
+    db_session.commit()
+    assert db_session.get(Resident, resident_id)
+
+    preview = client.post(f"/api/dormitories/{dorm}/outflow/{outflow.id}/evict/preview")
+    assert preview.status_code == 200, preview.text
+    result = client.post(
+        f"/api/dormitories/{dorm}/outflow/{outflow.id}/evict",
+        json={"preview_token": preview.json()["preview_token"]},
+    )
+    assert result.status_code == 200, result.text
+    db_session.expire_all()
+    # Номер дублируется среди проживающих — ручная выплата не принадлежит
+    # выселяемому и остаётся на месте.
+    assert db_session.get(PaymentEntry, manual.id) is not None
 
 
 def test_ambiguous_number_leaves_manual_payment_without_card(
@@ -163,7 +203,10 @@ def test_migration_backfills_source_and_unique_manual_payments() -> None:
             sa.text("CREATE TABLE dormitories (id INTEGER PRIMARY KEY, organization_id INTEGER)")
         )
         connection.execute(
-            sa.text("CREATE TABLE residents (id INTEGER PRIMARY KEY, employee_id VARCHAR)")
+            sa.text(
+                "CREATE TABLE residents (id INTEGER PRIMARY KEY, dormitory_id INTEGER, "
+                "employee_id VARCHAR, personnel_number VARCHAR)"
+            )
         )
         connection.execute(
             sa.text(
@@ -176,12 +219,17 @@ def test_migration_backfills_source_and_unique_manual_payments() -> None:
         connection.execute(sa.text("INSERT INTO employees VALUES ('one', 10, '555', NULL)"))
         connection.execute(sa.text("INSERT INTO employees VALUES ('two', 10, '999', NULL)"))
         connection.execute(sa.text("INSERT INTO employees VALUES ('three', 10, '999', NULL)"))
-        connection.execute(sa.text("INSERT INTO residents VALUES (7, 'src')"))
+        # Два проживающих с номером «123»: номер не определяет человека, поэтому
+        # ручная выплата по нему не привязывается (ревью #348).
+        connection.execute(
+            sa.text("INSERT INTO residents VALUES (7, 1, 'src', '123'), (8, 1, NULL, ' 123 ')")
+        )
         connection.execute(
             sa.text(
                 "INSERT INTO payment_entries VALUES "
                 "(1, 1, 7, '123', NULL), (2, 1, NULL, ' 555 ', NULL), "
-                "(3, 1, NULL, '999', NULL), (4, 1, NULL, '000', NULL)"
+                "(3, 1, NULL, '999', NULL), (4, 1, NULL, '000', NULL), "
+                "(5, 1, NULL, '123', NULL)"
             )
         )
         migration._link_source_payments(connection)
@@ -189,4 +237,4 @@ def test_migration_backfills_source_and_unique_manual_payments() -> None:
         rows = dict(
             connection.execute(sa.text("SELECT id, employee_id FROM payment_entries")).all()
         )
-        assert rows == {1: "src", 2: "one", 3: None, 4: None}
+        assert rows == {1: "src", 2: "one", 3: None, 4: None, 5: None}

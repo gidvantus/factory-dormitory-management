@@ -218,6 +218,29 @@ def employee_by_number(db: Session, organization_id: int, number: str | None) ->
     return matches[0] if len(matches) == 1 else None
 
 
+def resident_number_is_ambiguous(
+    db: Session, dormitory_id: int, number: str | None, *, exclude_id: int | None = None
+) -> bool:
+    """Номер встречается у другого проживающего того же общежития (#348).
+
+    Единое правило для выплат, выселения и перевода: форма сравнения —
+    `normalized_personnel_number`, поэтому регистр, пробелы и `ё` не создают
+    ложных дублей. При неоднозначном номере человек по нему не определяется.
+    """
+    norm = normalized_personnel_number(number)
+    if not norm:
+        return False
+    statement = select(Resident.id, Resident.personnel_number).where(
+        Resident.dormitory_id == dormitory_id
+    )
+    if exclude_id is not None:
+        statement = statement.where(Resident.id != exclude_id)
+    return (
+        sum(1 for _id, value in db.execute(statement) if normalized_personnel_number(value) == norm)
+        > 1
+    )
+
+
 def group_ids(db: Session, employee_id: str) -> list[str]:
     return group_of(db, resolve_root(db, employee_id))
 
