@@ -64,10 +64,10 @@ def prepare_inflow_action(
             if field in fields and value is not None:
                 fields[field] = value
         # Телефона нет в модели строки: берём его из системного named-столбца притока.
+        # Пустой телефон карточки тоже источник истины — он затирает старый снимок (#350).
         phone_column = named_phone_column(sources)
-        phone = (row.custom_values or {}).get(str(phone_column.id)) if phone_column else None
-        if phone:
-            fields["phone"] = phone
+        if phone_column is not None:
+            fields["phone"] = (row.custom_values or {}).get(str(phone_column.id))
     matched: list[str] = []
     warnings: list[TransferWarning] = []
     used = {
