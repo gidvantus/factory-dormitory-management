@@ -3,7 +3,10 @@
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.models.dormitory import Dormitory
 from app.models.inflow import PersonnelInflow
+from app.models.table_column import TableColumn
+from app.table_data import ensure_columns
 from tests.conftest import sign_in
 
 
@@ -105,3 +108,74 @@ def test_inflow_page_search_sort_and_manual_order_cover_all_rows(
     assert [row["id"] for row in first_page["rows"]] == [row["id"] for row in initial["rows"]]
     second_page = client.get(f"{base}/inflow", params={**period, "page": 2}).json()
     assert second_page["rows"][0]["id"] == first.id
+
+
+def test_inflow_search_uses_visible_identity_columns(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dormitory_id = client.post(
+        "/api/dormitories", json={"name": "Тестовое", "client_name": "Клиент"}
+    ).json()["id"]
+    dormitory = db_session.get(Dormitory, dormitory_id)
+    assert dormitory is not None
+    system = ensure_columns(db_session, dormitory_id, "inflow")
+    for column in system:
+        if column.builtin_key in ("full_name", "personnel_number"):
+            column.archived = True
+
+    name, number, mapped_number, archived, unrelated = [
+        TableColumn(
+            dormitory_id=dormitory_id,
+            table_key="inflow",
+            name=label,
+            kind=kind,
+            position=len(system) + index,
+            archived=hidden,
+        )
+        for index, (label, kind, hidden) in enumerate(
+            [
+                ("ФИО", "text", False),
+                ("Т/Н", "text", False),
+                ("Личный код", "number", False),
+                ("Фамилия Имя Отчество", "text", True),
+                ("Комментарий", "text", False),
+            ]
+        )
+    ]
+    db_session.add_all([name, number, mapped_number, archived, unrelated])
+    db_session.flush()
+    dormitory.transfer_column_mappings = {
+        "employee_card:inflow": {"personnel_number": mapped_number.id}
+    }
+    visible = PersonnelInflow(
+        dormitory_id=dormitory_id,
+        custom_values={str(name.id): "Тестова Алёна", str(number.id): "00457"},
+    )
+    mapped = PersonnelInflow(
+        dormitory_id=dormitory_id,
+        full_name="Скрытое системное имя",
+        personnel_number="998877",
+        custom_values={
+            str(mapped_number.id): 12345,
+            str(archived.id): "Скрытое пользовательское имя",
+            str(unrelated.id): "Текст из комментария",
+        },
+    )
+    db_session.add_all([visible, mapped])
+    db_session.commit()
+
+    def search(text: str) -> list[int]:
+        response = client.get(
+            f"/api/dormitories/{dormitory_id}/inflow",
+            params={"from": "2026-11-01", "to": "2026-11-30", "page": 1, "q": text},
+        )
+        assert response.status_code == 200, response.text
+        return [row["id"] for row in response.json()["rows"]]
+
+    assert search("тестова алена 00457") == [visible.id]
+    assert search("12345") == [mapped.id]
+    assert search("скрытое системное") == []
+    assert search("998877") == []
+    assert search("скрытое пользовательское") == []
+    assert search("из комментария") == []

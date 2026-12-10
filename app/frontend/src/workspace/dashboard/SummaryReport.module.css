@@ -27,20 +27,8 @@
 .metricColumn {
   width: 14%;
 }
-.report[data-metrics='true'] {
-  --summary-metric-min: 120px;
-}
 .totalColumn {
   width: var(--summary-total-width);
-}
-.report[data-scroll='true'] .table {
-  min-width: max(
-    calc(100% + var(--summary-day-width)),
-    calc(
-      var(--summary-label-min) + var(--summary-metric-min, 0px) + var(--summary-total-min) +
-        var(--summary-days) * var(--summary-day-width)
-    )
-  );
 }
 .report table.table > :is(thead, tbody) > tr > :is(th, td) {
   border-bottom: var(--summary-border-width) solid var(--color-border);
@@ -62,14 +50,10 @@
   font-weight: normal;
   padding-inline: var(--gap-8);
 }
-.report table.table > tbody > tr > td,
-.days dd {
+.report[data-scroll='false'] table.table > tbody > tr > td {
   overflow: hidden;
   overflow-wrap: normal;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mobileMetric > p strong {
   white-space: nowrap;
 }
 .table tbody th strong {
@@ -87,69 +71,137 @@
   background: var(--color-bg-alt);
   font-weight: bold;
 }
-.table tbody > tr[data-table-color] > :not(.groupLabel),
-.table tbody > tr[data-table-color] > .groupLabel[rowspan='1'] {
+.report[data-scroll='false'] .table tbody > tr[data-table-color] > :not(.groupLabel),
+.report[data-scroll='false'] .table tbody > tr[data-table-color] > .groupLabel[rowspan='1'] {
   background-color: var(--summary-row-fill);
-}
-.mobile {
-  display: none;
-}
-.mobileRow {
-  padding-block: var(--gap-12);
-  border-bottom: var(--summary-border-width) solid var(--color-border);
-}
-.mobileRow > strong {
-  display: block;
-  overflow-wrap: anywhere;
-}
-.mobileMetric + .mobileMetric {
-  margin-block-start: var(--gap-12);
-}
-.mobileMetric[data-table-color] {
-  padding: var(--gap-8);
-  border-radius: var(--radius-4xs);
-  background-color: var(--summary-row-fill);
-}
-.mobileMetric > strong {
-  font-size: var(--text-sm);
-  overflow-wrap: anywhere;
-}
-.days {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: var(--gap-4);
-  margin-block: var(--gap-8);
-}
-.days > div {
-  background: var(--color-bg-alt);
-  padding: var(--gap-4);
-  text-align: center;
-  border-radius: var(--radius-4xs);
-  overflow-wrap: anywhere;
-}
-.days dt {
-  color: var(--color-text-muted);
-  font-size: var(--summary-font-size);
-}
-.days dd {
-  margin: 0;
-  font-size: var(--text-xs);
 }
 .note {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   margin-block-start: var(--gap-8);
 }
-@container (max-width: 800px) {
-  .report[data-scroll='false']:has(.mobile) .scroll {
-    display: none;
+
+.report[data-scroll='true'] .scroll {
+  --summary-calendar-label: 136px;
+  --summary-calendar-metric: 154px;
+  --summary-calendar-total: 72px;
+  --summary-calendar-day: 44px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-4xs);
+  overscroll-behavior-inline: contain;
+  scroll-padding-inline-start: var(--summary-calendar-label);
+}
+.report[data-scroll='true'] .scroll:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.report[data-scroll='true'][data-metrics='true'] .scroll {
+  --summary-calendar-metrics: 1;
+}
+.report[data-scroll='true'] .table {
+  min-width: calc(
+    var(--summary-calendar-label) + var(--summary-calendar-total) +
+      var(--summary-calendar-metrics, 0) * var(--summary-calendar-metric) + var(--summary-days) *
+      var(--summary-calendar-day)
+  );
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--color-bg-surface);
+  font-size: 0.75rem;
+}
+.report[data-scroll='true'] .labelColumn {
+  width: var(--summary-calendar-label);
+}
+.report[data-scroll='true'] .metricColumn {
+  width: var(--summary-calendar-metric);
+}
+.report[data-scroll='true'] .totalColumn {
+  width: var(--summary-calendar-total);
+}
+.report[data-scroll='true'] .table > :is(thead, tbody) > tr > :is(th, td) {
+  padding: var(--gap-4);
+  line-height: 1.25;
+}
+.report[data-scroll='true'] .table > tbody > tr > th {
+  padding-inline: var(--gap-6);
+}
+.report[data-scroll='true'] .table > tbody > tr > td {
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.report[data-scroll='true'] .table thead th {
+  padding-block: var(--gap-6);
+  border-block-end-color: var(--color-border-strong);
+}
+.report[data-scroll='true'] .table thead :is(.pinStart, .metricHead) {
+  padding-inline-start: var(--gap-8);
+  text-align: start;
+}
+.report[data-scroll='true'] .groupLabel strong {
+  font-size: inherit;
+  font-weight: 800;
+  line-height: inherit;
+}
+.report[data-scroll='true'] .table :is(.pinStart, .groupLabel) {
+  position: sticky;
+  z-index: 1;
+  inset-inline-start: 0;
+  border-inline-end-color: var(--color-border-strong);
+}
+.report[data-scroll='true'] .table .pinStart {
+  z-index: 2;
+}
+.report[data-scroll='true'] .table .total {
+  border-inline-start: 1px solid var(--color-border-strong);
+  border-inline-end: 0;
+}
+.report[data-scroll='true'] .table tbody > tr:first-child > * {
+  border-top: 0;
+}
+.report[data-scroll='true'] .table tbody:not(:last-of-type) :is(tr:last-child > *, .groupLabel) {
+  border-block-end-color: var(--color-border-strong);
+}
+.report[data-scroll='true'] .table tbody:last-of-type :is(tr:last-child > *, .groupLabel) {
+  border-block-end-color: transparent;
+}
+.report[data-scroll='true'] .table [data-weekend='true'] {
+  background-color: color-mix(in srgb, var(--butter-100) 38%, var(--color-bg-surface));
+}
+.report[data-scroll='true'] .table thead [data-weekend='true'] {
+  background-color: var(--butter-100);
+  color: var(--butter-700);
+}
+.report[data-scroll='true'] .table td[data-empty='true'] {
+  color: var(--color-text-muted);
+}
+.table tr[data-table-color] {
+  --summary-row-marker: color-mix(in srgb, var(--summary-row-fill) 74%, var(--ink-500));
+}
+.report[data-scroll='true'][data-metrics='false'] .table tr[data-table-color] .groupLabel {
+  box-shadow: inset 3px 0 color-mix(in srgb, var(--summary-row-fill) 74%, var(--ink-500));
+}
+
+@container (min-width: 641px) {
+  .report[data-scroll='true'] .scroll {
+    scroll-padding-inline-end: var(--summary-calendar-total);
   }
-  .mobile {
-    display: block;
+  .report[data-scroll='true'] .table .total {
+    position: sticky;
+    z-index: 1;
+    inset-inline-end: 0;
+  }
+  .report[data-scroll='true'] .table thead .total {
+    z-index: 2;
   }
 }
-@container (max-width: 420px) {
-  .days {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+@container (max-width: 640px) {
+  .report[data-scroll='true'] .scroll {
+    --summary-calendar-label: 106px;
+    --summary-calendar-metric: 106px;
+  }
+  .report[data-scroll='true'] .table[data-manual-widths='true'] :is(.pinStart, .groupLabel) {
+    position: relative;
   }
 }

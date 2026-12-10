@@ -31,8 +31,8 @@ export function InflowActionDialog({
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
   const [reason, setReason] = useState('');
-  const [departure, setDeparture] = useState(todayDate());
-  const initialized = useRef(false);
+  const [departureOverride, setDepartureOverride] = useState<string>();
+  const departure = departureOverride ?? preview?.departure_date ?? todayDate();
   const inFlight = useRef(false);
   useEffect(() => {
     const previous = document.body.style.overflow;
@@ -51,10 +51,6 @@ export function InflowActionDialog({
       .then((result) => {
         if (controller.signal.aborted) return;
         setPreview(result);
-        if (!initialized.current) {
-          setDeparture(result.departure_date ?? todayDate());
-          initialized.current = true;
-        }
         setReason((current) =>
           result.fields?.reason_column?.kind === 'select' &&
           !result.fields.reasons.some((option) => option.value === current)
@@ -157,7 +153,7 @@ export function InflowActionDialog({
             reason={reason}
             departure={departure}
             onReason={setReason}
-            onDeparture={setDeparture}
+            onDeparture={setDepartureOverride}
             disabled={saving}
           />
         )}

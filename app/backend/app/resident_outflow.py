@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models.payment import PaymentEntry
 from app.models.resident import Resident
-from app.outflow_fields import manual_outflow_columns, outflow_fields
+from app.outflow_fields import manual_outflow_columns, outflow_fields, sync_copied_departure_date
 from app.personnel import legacy_payments_with_number, resident_number_is_ambiguous
 from app.schemas.outflow import UpdateOutflowRequest
 from app.schemas.resident import UpdateResidentRequest
@@ -137,6 +137,8 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
     payments.extend(legacy)
     for kind in {payment.kind for payment in payments}:
         require_section_writable(db, dormitory_id, kind)
+    form_fields = outflow_fields(db, dormitory_id, targets)
+    sync_copied_departure_date(form_fields.departure_column, fields, custom)
     snapshot = {
         "dormitory": dormitory_id,
         "resident_id": resident_id,
@@ -174,7 +176,7 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
                 for kind in ("advance", "settlement")
             },
             preview_token=token,
-            fields=outflow_fields(db, dormitory_id, targets),
+            fields=form_fields,
             column_choices=mapping.choices(
                 resident, copied=copied, occupied=occupied, schema=UpdateOutflowRequest
             ),

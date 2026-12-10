@@ -1,6 +1,7 @@
 """Сводный отчёт: стабильные строки источников и отдельные значения по общежитиям."""
 
 from collections import Counter
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -14,6 +15,7 @@ from app.models.report import ReportRow
 from app.models.user import User
 from app.schemas.dashboard_block import (
     SummaryResult,
+    SummaryTotal,
     SummaryValue,
     WidgetConfig,
     WidgetDefinition,
@@ -22,6 +24,34 @@ from app.schemas.dashboard_block import (
 )
 from app.section_state import require_section
 from app.sql_diagnostics import stage
+
+
+@dataclass(slots=True)
+class CombinedValue:
+    total: Decimal = Decimal(0)
+    count: int = 0
+    has_number: bool = False
+    has_percent: bool = False
+
+    def add(self, value: Decimal | None, percent: bool) -> None:
+        self.has_number |= not percent
+        self.has_percent |= percent
+        if value is not None:
+            self.total += value
+            self.count += 1
+
+    @property
+    def mixed(self) -> bool:
+        return self.has_number and self.has_percent
+
+    @property
+    def display_percent(self) -> bool:
+        return self.has_percent and not self.has_number
+
+    def result(self, expected: int) -> float | None:
+        if not expected or self.count != expected or self.mixed:
+            return None
+        return float(self.total / expected if self.display_percent else self.total)
 
 
 def normalized_name(value: str) -> str:
@@ -72,6 +102,16 @@ def _calculate_summary(
     days = [start + timedelta(days=index) for index in range((end - start).days + 1)]
     rows: list[SummaryValue] = []
     errors: list[str] = []
+    totals: list[SummaryTotal] = []
+    expandable = summary.view == "expandable"
+    period_totals = (
+        {metric.name: CombinedValue() for metric in summary.metrics} if expandable else {}
+    )
+    daily_totals = (
+        {metric.name: [CombinedValue() for _ in days] for metric in summary.metrics}
+        if expandable
+        else {}
+    )
     included = [
         dorm
         for dorm in dormitories
@@ -114,10 +154,12 @@ def _calculate_summary(
             source_row = candidates[0] if len(candidates) == 1 else None
             percent_days: list[date] = []
             values: list[Decimal | None] = []
-            for day in days:
+            combined_days = daily_totals.get(metric.name)
+            for index, day in enumerate(days):
                 iso_day = day.isoformat()
                 raw = source_row.values.get(iso_day) if source_row else None
-                if source_row and source_row.shows_percent(iso_day):
+                percent = source_row is not None and source_row.shows_percent(iso_day)
+                if percent:
                     percent_days.append(day)
                 try:
                     value = Decimal(raw) if raw is not None else None
@@ -128,6 +170,8 @@ def _calculate_summary(
                 except (InvalidOperation, ValueError):
                     value = None
                 values.append(value)
+                if combined_days is not None and source_row is not None:
+                    combined_days[index].add(value, percent)
             total = None
             if metric.aggregate == "last":
                 total = values[-1] if values else None
@@ -143,6 +187,16 @@ def _calculate_summary(
                 errors.append(
                     f"{dorm.name}: «{metric.name}» — есть пропуски или ошибки в дневных значениях"
                 )
+            display_percent = (
+                end in percent_days
+                if metric.aggregate == "last"
+                else len(percent_days) == len(days)
+            )
+            if expandable and source_row is not None:
+                combined_period = period_totals[metric.name]
+                combined_period.add(total, display_percent)
+                if metric.aggregate != "last" and 0 < len(percent_days) < len(days):
+                    combined_period.has_percent = True
             rows.append(
                 SummaryValue(
                     dormitory_id=dorm.id,
@@ -151,11 +205,7 @@ def _calculate_summary(
                     row_name=source_row.name if source_row else None,
                     aggregate=metric.aggregate,
                     value=float(total) if total is not None else None,
-                    display_percent=(
-                        end in percent_days
-                        if metric.aggregate == "last"
-                        else len(percent_days) == len(days)
-                    ),
+                    display_percent=display_percent,
                     percent_dates=percent_days if len(percent_days) < len(days) else [],
                     daily=[
                         WidgetPoint(date=day, value=float(value) if value is not None else None)
@@ -165,10 +215,31 @@ def _calculate_summary(
             )
     if not included:
         errors.append("Нет выбранных действующих общежитий")
+    if expandable:
+        for metric in summary.metrics:
+            combined_period = period_totals[metric.name]
+            if combined_period.mixed:
+                errors.append(f"«{metric.name}» — в общем итоге смешаны числа и проценты")
+            metric_days = list(zip(days, daily_totals[metric.name], strict=True))
+            totals.append(
+                SummaryTotal(
+                    metric=metric.name,
+                    aggregate=metric.aggregate,
+                    value=combined_period.result(len(included)),
+                    display_percent=combined_period.display_percent,
+                    daily=[
+                        WidgetPoint(date=day, value=combined_day.result(len(included)))
+                        for day, combined_day in metric_days
+                    ],
+                    percent_dates=[
+                        day for day, combined_day in metric_days if combined_day.display_percent
+                    ],
+                )
+            )
     return WidgetResult(
         id=block.id,
         value=None,
         items=[],
         errors=errors,
-        summary=SummaryResult(dates=days, rows=rows),
+        summary=SummaryResult(dates=days, rows=rows, totals=totals),
     )

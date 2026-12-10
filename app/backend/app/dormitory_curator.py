@@ -23,6 +23,16 @@ CURATOR_ROLE = "commandant"
 CURATOR_NOT_AVAILABLE_DETAIL = "Выберите коменданта этой организации"
 
 
+def curator_scope_blocks(membership: OrganizationMember, dormitory: Dormitory) -> bool:
+    """Скрывает от коменданта общежитие, куратором которого он не назначен.
+
+    Комендант видит только свои дома; остальные роли — всю организацию. Это
+    предикат на чтении: чужая строка для коменданта неотличима от несуществующей,
+    поэтому отказ остаётся `404`, а не `403`.
+    """
+    return membership.role == CURATOR_ROLE and dormitory.curator_id != membership.user_id
+
+
 def curator_views(db: Session, dormitories: list[Dormitory]) -> dict[int, CuratorResponse | None]:
     """Кураторы списка общежитий пакетно, без запроса на каждое.
 

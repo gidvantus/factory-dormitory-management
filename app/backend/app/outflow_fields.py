@@ -43,7 +43,7 @@ def field_columns(columns: list[TableColumn]) -> tuple[TableColumn | None, Table
             column.builtin_key == "departure_date"
             or (
                 not column.builtin_key
-                and normalized_name(column.name) in ("дата выезда", "дата оттока")
+                and normalized_name(column.name) in ("дата выезда", "дата оттока", "дата выселения")
             )
         )
     ]
@@ -52,7 +52,18 @@ def field_columns(columns: list[TableColumn]) -> tuple[TableColumn | None, Table
 
 
 def manual_outflow_columns(columns: list[TableColumn]) -> set[int]:
-    return {column.id for column in field_columns(columns) if column is not None}
+    # Сопоставление даты заполняет форму перед подтверждением.
+    reason, _ = field_columns(columns)
+    return {reason.id} if reason is not None else set()
+
+
+def sync_copied_departure_date(
+    departure: ColumnResponse | None, fields: dict[str, Any], custom: dict[str, Any]
+) -> None:
+    if departure is not None and not departure.builtin_key:
+        value = custom.get(str(departure.id))
+        if value is not None:
+            fields["departure_date"] = date.fromisoformat(value)
 
 
 def outflow_fields(
