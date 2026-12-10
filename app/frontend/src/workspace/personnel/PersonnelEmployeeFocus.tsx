@@ -8,6 +8,7 @@ import { dateLabel, dayDiff, dormName, personName, value } from './helpers';
 import { employeeFieldCell, RESIDENCE_COLUMN } from './employeeListFilters';
 import type { EmployeeListField, ListCriteria } from './employeeListFilters';
 import f from './PersonnelFocus.module.css';
+import exchange from './PersonnelExchange.module.css';
 
 function EmployeeResidence({ person, data }: { person: Employee; data: PersonnelData }) {
   if (!person.current.length) return <span className={f.muted}>Сейчас не проживает</span>;
@@ -125,7 +126,17 @@ export function PersonnelEmployeeFocus({
                       </span>
                       <span>
                         {personName(person)}
-                        <small>Т/н {person.personnel_number ?? '—'}</small>
+                        <small>
+                          Т/н {person.personnel_number ?? '—'}
+                          {!person.personnel_number && (
+                            <span
+                              className={exchange.missingNumber}
+                              data-testid="personnel-missing-number"
+                            >
+                              номер не указан
+                            </span>
+                          )}
+                        </small>
                       </span>
                     </button>
                   </td>
