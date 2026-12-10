@@ -32,6 +32,7 @@ from app.api.organization import (
     require_organization_membership,
 )
 from app.db import get_db
+from app.dormitory_curator import curator_scope_blocks
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
 from app.models.user import User
@@ -87,6 +88,9 @@ def own_dormitory(db: Session, dormitory_id: int, membership: OrganizationMember
     """
     dormitory = db.get(Dormitory, dormitory_id)
     if dormitory is None or dormitory.organization_id != membership.organization_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, DORMITORY_NOT_FOUND_DETAIL)
+    # Комендант открывает только свои дома: чужой для него — тот же `404`.
+    if curator_scope_blocks(membership, dormitory):
         raise HTTPException(status.HTTP_404_NOT_FOUND, DORMITORY_NOT_FOUND_DETAIL)
     return dormitory
 

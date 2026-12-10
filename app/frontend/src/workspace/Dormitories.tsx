@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import type { Dormitory } from '../api/client';
 import { useExchangePermissions } from '../auth/exchangePermissions';
+import { useSession } from '../auth/SessionProvider';
 import { CreateDormitoryDialog } from './dormitories/CreateDormitoryDialog';
 import { DormitoryActions } from './dormitories/DormitoryActions';
 import { ReportTemplatesPanel } from './dormitories/ReportTemplatesPanel';
@@ -13,6 +14,8 @@ import listStyles from './dormitories/Dormitories.module.css';
 
 export function Dormitories(): JSX.Element {
   const permissions = useExchangePermissions();
+  const { user } = useSession();
+  const isCommandant = user?.role === 'commandant';
   const canCreate = permissions.dormitory_manage_enabled !== false;
   const [dormitories, setDormitories] = useState<Dormitory[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -142,12 +145,23 @@ export function Dormitories(): JSX.Element {
         </div>
       )}
       {status === 'ready' && dormitories.length === 0 && (
-        <div className={styles['empty-state']}>
+        <div className={styles['empty-state']} data-testid="dormitories-empty">
           <span className={styles['empty-state-icon']}>
             <WorkspaceIcon name="house" />
           </span>
-          <h2>Здесь появятся общежития</h2>
-          <p>Создайте первое общежитие с помощью кнопки выше.</p>
+          {isCommandant ? (
+            <>
+              <h2>Общежития не назначены</h2>
+              <p>
+                Обратитесь к администратору организации — он назначит вас комендантом общежития.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2>Здесь появятся общежития</h2>
+              <p>Создайте первое общежитие с помощью кнопки выше.</p>
+            </>
+          )}
         </div>
       )}
       {status === 'ready' && dormitories.length > 0 && (

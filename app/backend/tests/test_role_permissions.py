@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
 from app.models.role_permission import ACCESS_ROLES, RolePermission
 from app.role_permissions import EXPORT_FORBIDDEN_DETAIL, IMPORT_FORBIDDEN_DETAIL
@@ -53,6 +54,12 @@ def setup_role(client: TestClient, db: Session, role: str) -> tuple[int, int]:
     member = db.scalar(select(OrganizationMember).where(OrganizationMember.user_id == user.id))
     assert member is not None
     member.role = role
+    if role == "commandant":
+        # Комендант видит только свои дома, поэтому созданное общежитие
+        # назначается ему куратором напрямую в базе: API этого сделать не даст.
+        dormitory = db.get(Dormitory, dorm)
+        assert dormitory is not None
+        dormitory.curator_id = user.id
     db.commit()
     assert user.active_organization_id is not None
     return dorm, user.active_organization_id

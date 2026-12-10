@@ -208,6 +208,33 @@ it('не показывает блок архива и оставляет пус
   expect(screen.queryByTestId('dormitory-archive-section')).not.toBeInTheDocument();
 });
 
+it('для коменданта без назначения показывает пустое состояние про администратора', async () => {
+  mockTableFetch((url) => {
+    if (url.endsWith('/api/me'))
+      return {
+        status: 200,
+        body: {
+          email: 'com@example.com',
+          full_name: 'Соколова Марина Александровна',
+          created_at: initial.created_at,
+          role: 'commandant',
+        },
+      };
+    if (url.endsWith('/api/dormitories')) return { status: 200, body: [] };
+    if (url.endsWith('/api/report-templates')) return { status: 200, body: [] };
+    return { status: 404, body: {} };
+  });
+  renderApp('/cabinet/dormitories');
+  const empty = await screen.findByTestId('dormitories-empty');
+  expect(
+    within(empty).getByRole('heading', { name: 'Общежития не назначены' }),
+  ).toBeInTheDocument();
+  expect(empty).toHaveTextContent(
+    'Обратитесь к администратору организации — он назначит вас комендантом общежития.',
+  );
+  expect(screen.queryByText('Здесь появятся общежития')).not.toBeInTheDocument();
+});
+
 it('не сохраняет пустое название и сохраняет введённый текст при ошибке для повторной попытки', async () => {
   const fetchMock = setup(true);
   const user = userEvent.setup();
