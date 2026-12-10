@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.inflow_entry import saved_resident_data
 from app.models.inflow import PersonnelInflow
-from app.outflow_fields import manual_outflow_columns, outflow_fields
+from app.outflow_fields import manual_outflow_columns, outflow_fields, sync_copied_departure_date
 from app.personnel import digest
 from app.schemas.inflow import InflowActionPreview, UpdateInflowRequest
 from app.schemas.outflow import UpdateOutflowRequest
@@ -125,6 +125,9 @@ def prepare_inflow_action(
         and fields["shift_end"] < fields["shift_start"]
     ):
         raise HTTPException(422, "Конец вахты раньше начала. Исправьте даты в притоке")
+    form_fields = outflow_fields(db, dormitory_id, targets) if action == "outflow" else None
+    if form_fields is not None:
+        sync_copied_departure_date(form_fields.departure_column, fields, custom)
     # Место проживания берётся из формы добавления, а не из даты заселения.
     token = digest(
         {
@@ -156,7 +159,7 @@ def prepare_inflow_action(
                 for col in targets
                 if not col.archived and col.kind != "action" and col.id not in used
             ],
-            fields=outflow_fields(db, dormitory_id, targets) if action == "outflow" else None,
+            fields=form_fields,
             departure_date=fields.get("departure_date"),
             settlement_date=row.settlement_date if action == "settle" else None,
             column_choices=mapping.choices(row, copied=copied, occupied=occupied, schema=schema),

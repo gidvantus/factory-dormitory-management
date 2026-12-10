@@ -335,6 +335,16 @@ def test_outflow_deletion_recalculates_occupancy_and_resident_history(
     )
     assert moved.status_code == 201, moved.text
     outflow = moved.json()["id"]
+    inflow_url = f"{base}/inflow?from=2026-10-20&to=2026-10-23"
+    inflow_rows = client.get(inflow_url + "&page=1")
+    assert inflow_rows.status_code == 200, inflow_rows.text
+    [source] = inflow_rows.json()["rows"]
+    assert (source["id"], source["processed_as"], source["processed_row_id"]) == (
+        inflow,
+        "residents",
+        resident,
+    )
+    assert source["moved_to_outflow"] is True
     departure = next(
         column["id"]
         for column in client.get(f"{base}/tables/outflow/columns").json()
@@ -382,6 +392,11 @@ def test_outflow_deletion_recalculates_occupancy_and_resident_history(
     remains = mode == "cancel_departure"
     assert (db_session.get(Resident, resident) is not None) is remains
     assert (db_session.get(PersonnelInflow, inflow) is not None) is remains
+    refreshed = client.get(inflow_url)
+    assert refreshed.status_code == 200, refreshed.text
+    assert [(row["id"], row["moved_to_outflow"]) for row in refreshed.json()] == (
+        [(inflow, False)] if remains else []
+    )
     assert (
         db_session.scalar(select(ResidentHistory).where(ResidentHistory.resident_id == resident))
         is None

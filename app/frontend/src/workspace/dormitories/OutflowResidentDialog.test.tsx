@@ -95,6 +95,62 @@ it('сохраняет соответствие для ФИО и перед пе
   await waitFor(() => expect(move).toHaveBeenCalledWith('7', 3, 'b'.repeat(64), true, {}));
 });
 
+it.each([
+  ['подставляет найденную дату', null, '2026-10-21'],
+  ['сохраняет введённую дату', '2026-10-23', '2026-10-23'],
+] as const)('после сохранения соответствия %s', async (_title, manualDate, expectedDate) => {
+  const { preview, move } = setup();
+  const departureColumn = {
+    ...defaultColumns('outflow').find((column) => column.builtin_key === 'departure_date')!,
+    id: 82,
+    builtin_key: null,
+    name: 'Дата выселения',
+  };
+  const initial = {
+    ...plan(false),
+    fields: { reason_column: null, departure_column: departureColumn, reasons: [] },
+  };
+  const newToken = 'b'.repeat(64);
+  preview
+    .mockResolvedValueOnce({
+      ...initial,
+      column_choices: [
+        {
+          source: { id: 46, name: 'Конец вахты' },
+          targets: [{ id: departureColumn.id, name: departureColumn.name }],
+          target_id: null,
+        },
+      ],
+    })
+    .mockResolvedValue({ ...initial, departure_date: '2026-10-21', preview_token: newToken });
+  const save = vi.spyOn(api, 'saveTransferColumns').mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  render(<ResidentsTable dormitoryId="7" />);
+  await user.click(
+    within(await screen.findByTestId('resident-3')).getByRole('button', { name: 'Отток' }),
+  );
+  const dialog = within(screen.getByRole('dialog'));
+  const departure = await dialog.findByLabelText('Дата оттока');
+  expect(dialog.getByText('Будет записана в столбец «Дата выселения» в «Оттоке».')).toBeVisible();
+  if (manualDate) fireEvent.change(departure, { target: { value: manualDate } });
+  await user.selectOptions(
+    dialog.getByLabelText('Столбец назначения для «Конец вахты»'),
+    String(departureColumn.id),
+  );
+  await user.click(dialog.getByRole('button', { name: 'Сохранить соответствия' }));
+
+  expect(save).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    { source: 'residents', target: 'outflow' },
+    { 46: departureColumn.id },
+  );
+  expect(await dialog.findByLabelText('Дата оттока')).toHaveValue(expectedDate);
+  await user.click(dialog.getByRole('button', { name: 'Перенести в отток' }));
+  expect(move).toHaveBeenCalledExactlyOnceWith('7', 3, newToken, true, {
+    departure_date: expectedDate,
+  });
+});
+
 it.each(['text', 'select'] as const)(
   'требует причину из %s и отправляет выбранную дату выезда',
   async (kind) => {

@@ -125,10 +125,10 @@ function InflowEntry({
             id: statusColumn.id,
             node: (
               <td>
-                {row.processed_as === 'residents'
-                  ? 'Заселён'
-                  : row.processed_as === 'outflow'
-                    ? 'В оттоке'
+                {row.processed_as === 'outflow' || row.moved_to_outflow
+                  ? 'В оттоке'
+                  : row.processed_as === 'residents'
+                    ? 'Заселён'
                     : 'Ожидает'}
               </td>
             ),

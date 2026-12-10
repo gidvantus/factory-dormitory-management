@@ -50,6 +50,10 @@ class InflowResponse(BaseModel):
     processed_at: datetime | None = None
 
 
+class InflowListRow(InflowResponse):
+    moved_to_outflow: bool = False
+
+
 class InflowActionPreview(BaseModel):
     destination: Literal["residents", "outflow"]
     preview_token: str
