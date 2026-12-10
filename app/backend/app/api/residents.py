@@ -294,7 +294,7 @@ def register_payment(
         kind,
         check_columns=preview_only or bool(payload and payload.check_columns),
     )
-    existing = existing_payment(db, dormitory_id, resident_id, kind, fields)
+    existing = existing_payment(db, dormitory_id, resident, kind, fields)
     if existing is not None:
         response.status_code = status.HTTP_200_OK
         db.commit()
@@ -314,6 +314,7 @@ def register_payment(
         dormitory_id=dormitory_id,
         kind=kind,
         source_resident_id=resident_id,
+        employee_id=resident.employee_id,
         custom_values=custom,
         **fields,
     )

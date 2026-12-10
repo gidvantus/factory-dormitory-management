@@ -24,6 +24,7 @@ from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
+from app.models.payment import PaymentEntry
 from app.models.personnel import (
     Employee,
     EmployeeAlias,
@@ -33,6 +34,7 @@ from app.models.personnel import (
     EmployeePlan,
     PersonnelBinding,
     PersonnelPreferences,
+    normalized_personnel_number,
 )
 from app.models.resident import Resident
 from app.models.table_column import ArchiveEntry, TableColumn
@@ -192,6 +194,92 @@ def employee_group(db: Session, employee_id: str) -> tuple[Employee, list[str]]:
 
 def get_employee(db: Session, employee_id: str) -> Employee:
     return resolve_root(db, employee_id)
+
+
+def employee_by_number(db: Session, organization_id: int, number: str | None) -> Employee | None:
+    """Единственная карточка организации с этим табельным номером (#348).
+
+    Пустой номер и номер, который встречается у нескольких корней, карточку не
+    определяют: это legacy-разбор, и автоматический выбор здесь недопустим.
+    """
+    norm = normalized_personnel_number(number)
+    if not norm:
+        return None
+    matches = list(
+        db.scalars(
+            select(Employee)
+            .where(
+                Employee.organization_id == organization_id,
+                Employee.personnel_number_norm == norm,
+                Employee.merged_into_id.is_(None),
+            )
+            .limit(2)
+        )
+    )
+    return matches[0] if len(matches) == 1 else None
+
+
+def resident_number_is_ambiguous(
+    db: Session, dormitory_id: int, number: str | None, *, exclude_id: int | None = None
+) -> bool:
+    """Номер встречается у другого проживающего того же общежития (#348).
+
+    Единое правило для выплат, выселения и перевода: форма сравнения —
+    `normalized_personnel_number`, поэтому регистр и пробелы (ведущие, хвостовые
+    и повторные внутренние) не создают ложных дублей. При неоднозначном номере
+    человек по нему не определяется.
+    """
+    norm = normalized_personnel_number(number)
+    if not norm:
+        return False
+    statement = select(Resident.id, Resident.personnel_number).where(
+        Resident.dormitory_id == dormitory_id
+    )
+    if exclude_id is not None:
+        statement = statement.where(Resident.id != exclude_id)
+    matches = sum(
+        1 for _id, value in db.execute(statement) if normalized_personnel_number(value) == norm
+    )
+    # С текущим проживающим сравниваем «есть ли ещё хоть один» (порог 0 после
+    # исключения), без него — «больше одного во всём общежитии» (порог 1).
+    return matches > (0 if exclude_id is not None else 1)
+
+
+def legacy_payments_with_number(
+    db: Session,
+    dormitory_id: int,
+    number: str | None,
+    kinds: tuple[str, ...],
+    *,
+    for_update: bool = False,
+) -> list[PaymentEntry]:
+    """Ручные выплаты без карточки с этим номером — единая точка для денег (#348).
+
+    Сравнение номера идёт `normalized_personnel_number`, поэтому регистр и любые
+    пробелы (ведущие, хвостовые, повторные внутренние) не разделяют один номер.
+    Возвращаются только строки без `source_resident_id` и `employee_id`: это
+    запасной ключ для совсем старых ручных выплат, привязка идёт по карточке.
+    """
+    norm = normalized_personnel_number(number)
+    if not norm:
+        return []
+    statement = (
+        select(PaymentEntry)
+        .where(
+            PaymentEntry.dormitory_id == dormitory_id,
+            PaymentEntry.kind.in_(kinds),
+            PaymentEntry.source_resident_id.is_(None),
+            PaymentEntry.employee_id.is_(None),
+        )
+        .order_by(PaymentEntry.id)
+    )
+    if for_update:
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    return [
+        payment
+        for payment in db.scalars(statement)
+        if normalized_personnel_number(payment.personnel_number) == norm
+    ]
 
 
 def group_ids(db: Session, employee_id: str) -> list[str]:
