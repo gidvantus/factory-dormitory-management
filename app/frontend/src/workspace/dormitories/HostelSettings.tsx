@@ -4,6 +4,7 @@ import { api, ApiError } from '../../api/client';
 import type { HostelRow, HostelSettings as Settings } from '../../api/client';
 import { FormulaResultFormat } from '../../components/FormulaResultFormat';
 import { useUnsavedChanges } from '../../components/useUnsavedChanges';
+import { useExchangePermissions } from '../../auth/exchangePermissions';
 import { formatDate, isCalendarDate } from '../dashboard/dates';
 import { ReportLinkEditor } from './ReportLinkEditor';
 import reportStyles from './ReportTable.module.css';
@@ -87,6 +88,8 @@ function HostelEditor({
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
 }): JSX.Element {
+  const permissions = useExchangePermissions();
+  const canManageHostels = permissions.hostel_manage_enabled !== false;
   const [draft, setDraft] = useState(initial);
   const defaultStartMonth = month.slice(0, 7);
   const [startMonth, setStartMonth] = useState(defaultStartMonth);
@@ -485,45 +488,46 @@ function HostelEditor({
       )}
       {message && <p role="status">{message}</p>}
       <div className={styles.hostelActions}>
-        {templateName === null ? (
-          <button
-            type="button"
-            className="btn btn--outline btn--compact"
-            onClick={() => setTemplateName(draft.name)}
-          >
-            Сохранить как шаблон
-          </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="btn btn--ghost btn--compact"
-              onClick={() => setTemplateName(null)}
-            >
-              Отменить шаблон
-            </button>
+        {canManageHostels &&
+          (templateName === null ? (
             <button
               type="button"
               className="btn btn--outline btn--compact"
-              disabled={!templateName.trim()}
-              onClick={() => {
-                if (!canSave()) return;
-                void run(async () => {
-                  const template = await api.saveHostelTemplate(
-                    dormitoryId,
-                    templateName,
-                    draft.rows,
-                  );
-                  onTemplate(template);
-                  setTemplateName(null);
-                  setMessage(`Шаблон «${template.name}» доступен в общежитиях организации.`);
-                });
-              }}
+              onClick={() => setTemplateName(draft.name)}
             >
-              Сохранить шаблон
+              Сохранить как шаблон
             </button>
-          </>
-        )}
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn btn--ghost btn--compact"
+                onClick={() => setTemplateName(null)}
+              >
+                Отменить шаблон
+              </button>
+              <button
+                type="button"
+                className="btn btn--outline btn--compact"
+                disabled={!templateName.trim()}
+                onClick={() => {
+                  if (!canSave()) return;
+                  void run(async () => {
+                    const template = await api.saveHostelTemplate(
+                      dormitoryId,
+                      templateName,
+                      draft.rows,
+                    );
+                    onTemplate(template);
+                    setTemplateName(null);
+                    setMessage(`Шаблон «${template.name}» доступен в общежитиях организации.`);
+                  });
+                }}
+              >
+                Сохранить шаблон
+              </button>
+            </>
+          ))}
         <button type="button" className="btn btn--primary btn--compact" onClick={save}>
           {initial.id ? 'Сохранить хостел' : 'Добавить хостел'}
         </button>
@@ -547,6 +551,8 @@ export function HostelSettings({
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
 }): JSX.Element {
+  const permissions = useExchangePermissions();
+  const canManageHostels = permissions.hostel_manage_enabled !== false;
   const [data, setData] = useState<Settings | null>(null);
   const [editor, setEditor] = useState<Draft | null>(null);
   const [renaming, setRenaming] = useState<{ hostel: HostelListItem; name: string } | null>(null);
@@ -579,7 +585,7 @@ export function HostelSettings({
         if (controller.signal.aborted) return;
         setData(settings);
         setError('');
-        if (creating && !openedCreate.current) {
+        if (creating && canManageHostels && !openedCreate.current) {
           openedCreate.current = true;
           setEditor({ name: '', rows: settings.defaults, version: 0 });
         }
@@ -588,7 +594,7 @@ export function HostelSettings({
         if (!controller.signal.aborted) setError(errorText(caught));
       });
     return () => controller.abort();
-  }, [dormitoryId, month, attempt, creating]);
+  }, [dormitoryId, month, attempt, creating, canManageHostels]);
 
   function reload(message: string): void {
     setData(null);
@@ -639,47 +645,51 @@ export function HostelSettings({
           </span>
         )}
         <div className={styles.hostelActions}>
-          {'rows' in hostel ? (
-            <button
-              type="button"
-              className="btn btn--ghost btn--compact"
-              disabled={pending}
-              aria-label={`Настроить строки хостела «${hostel.name}»`}
-              onClick={() => {
-                setActionError('');
-                setEditor(hostel);
-              }}
-            >
-              Настроить строки
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn--outline btn--compact"
-              disabled={pending}
-              aria-label={`Восстановить хостел «${hostel.name}»`}
-              onClick={() =>
-                void runAction(
-                  () => api.restoreHostel(dormitoryId, hostel.id, hostel.version),
-                  'Хостел восстановлен.',
-                )
-              }
-            >
-              Восстановить
-            </button>
+          {canManageHostels && (
+            <>
+              {'rows' in hostel ? (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--compact"
+                  disabled={pending}
+                  aria-label={`Настроить строки хостела «${hostel.name}»`}
+                  onClick={() => {
+                    setActionError('');
+                    setEditor(hostel);
+                  }}
+                >
+                  Настроить строки
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn--outline btn--compact"
+                  disabled={pending}
+                  aria-label={`Восстановить хостел «${hostel.name}»`}
+                  onClick={() =>
+                    void runAction(
+                      () => api.restoreHostel(dormitoryId, hostel.id, hostel.version),
+                      'Хостел восстановлен.',
+                    )
+                  }
+                >
+                  Восстановить
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn--ghost btn--compact"
+                disabled={pending}
+                aria-label={`Переименовать хостел «${hostel.name}»`}
+                onClick={() => {
+                  setActionError('');
+                  setRenaming({ hostel, name: hostel.name });
+                }}
+              >
+                Переименовать
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            className="btn btn--ghost btn--compact"
-            disabled={pending}
-            aria-label={`Переименовать хостел «${hostel.name}»`}
-            onClick={() => {
-              setActionError('');
-              setRenaming({ hostel, name: hostel.name });
-            }}
-          >
-            Переименовать
-          </button>
         </div>
       </li>
     );
@@ -761,14 +771,16 @@ export function HostelSettings({
       <h4>Хостелы и строки</h4>
       {notice && <p role="status">{notice}</p>}
       {actionError && <p role="alert">{actionError}</p>}
-      <button
-        type="button"
-        className="btn btn--outline btn--compact"
-        disabled={pending}
-        onClick={() => setEditor({ name: '', rows: data.defaults, version: 0 })}
-      >
-        + Добавить хостел
-      </button>
+      {canManageHostels && (
+        <button
+          type="button"
+          className="btn btn--outline btn--compact"
+          disabled={pending}
+          onClick={() => setEditor({ name: '', rows: data.defaults, version: 0 })}
+        >
+          + Добавить хостел
+        </button>
+      )}
       {data.hostels.length ? (
         <ul className={styles.hostelCards}>{data.hostels.map(hostelCard)}</ul>
       ) : (

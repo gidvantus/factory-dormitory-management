@@ -51,7 +51,9 @@ from app.table_data import (
     ensure_columns,
     ensure_columns_bulk,
     require_column_type_change,
+    require_system_named_unchanged,
     require_writable_table,
+    system_named_column,
 )
 from app.transfer_columns import TransferColumns
 
@@ -140,6 +142,8 @@ def write_transfer_columns(
 class SettingColumn(ColumnRequest):
     id: int | None = Field(default=None, ge=1)
     archived: bool = False
+    # Признак приходит в GET-снимке; при обратной записи настроек игнорируется.
+    system_named: bool = False
 
 
 class TableSetting(BaseModel):
@@ -214,6 +218,7 @@ def settings_snapshot(
                 {
                     **ColumnResponse.model_validate(col).model_dump(),
                     "used_by": used_by,
+                    "system_named": system_named_column(col),
                     "type_change_reason": column_type_change_reason(
                         db, col, lock=lock, dependencies=used_by
                     ),
@@ -297,6 +302,7 @@ def save_table(
             names.add(name)
         column = existing.get(item.id) if item.id else None
         if column:
+            require_system_named_unchanged(column, name=item.name, kind=item.kind)
             require_column_type_change(db, column, item.kind)
             if (
                 item.archived

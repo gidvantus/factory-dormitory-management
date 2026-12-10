@@ -52,6 +52,15 @@ class RecordCreate(StrictModel):
     entry_columns: dict[Literal["full_name", "phone"], int] | None = None
 
 
+class RecordByEmployee(StrictModel):
+    """Строка таблицы общежития создаётся только по существующей карточке."""
+
+    dormitory_id: int = Field(ge=1)
+    table_key: str = Field(pattern=r"^(residents|inflow|outflow|archive|custom_[1-9][0-9]*)$")
+    employee_id: UUID
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
 class RecordLink(StrictModel):
     dormitory_id: int = Field(ge=1)
     table_key: str = Field(pattern=r"^(residents|inflow|outflow|archive|custom_[1-9][0-9]*)$")
@@ -60,7 +69,57 @@ class RecordLink(StrictModel):
 
 
 class EmployeeUpdate(IdentityFields):
+    """Правка карточки в обычной форме.
+
+    `personnel_number` принимается только для совместимости клиента: значение
+    должно совпадать с текущим. Смена номера — отдельное owner-действие
+    `POST /api/personnel/employees/{id}/personnel-number` (#339).
+    """
+
     identity_status: Literal["pending", "confirmed"] = "confirmed"
+
+
+class LegacyBackfillInput(StrictModel):
+    """Подтверждение backfill: по умолчанию только сухой прогон (#348)."""
+
+    dry_run: bool = True
+
+
+class EmployeeCreate(StrictModel):
+    """Новая карточка напрямую из раздела «Персонал» (#339).
+
+    Табельный номер обязателен: он ключ в пределах организации. ФИО и телефон
+    необязательны.
+    """
+
+    full_name: str | None = Field(default=None, max_length=255)
+    personnel_number: str = Field(min_length=1, max_length=40)
+    phone: str | None = Field(default=None, max_length=30)
+
+    @field_validator("full_name", "phone")
+    @classmethod
+    def nonempty(cls, value: str | None) -> str | None:
+        return value or None
+
+    @field_validator("personnel_number")
+    @classmethod
+    def number_required(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Укажите табельный номер")
+        return value
+
+
+class PersonnelNumberInput(StrictModel):
+    """Исправление табельного номера владельцем организации (#339)."""
+
+    personnel_number: str = Field(min_length=1, max_length=40)
+
+    @field_validator("personnel_number")
+    @classmethod
+    def number_required(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Укажите табельный номер")
+        return value
 
 
 CardIdentityField = Literal["full_name", "personnel_number", "phone"]

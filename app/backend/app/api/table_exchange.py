@@ -38,6 +38,14 @@ TableKey = Annotated[
 Start = Annotated[date | None, Query(alias="from")]
 End = Annotated[date | None, Query(alias="to")]
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+IMPORT_DISABLED_DETAIL = (
+    "Импорт таблиц общежитий отключён: сотрудники создаются и импортируются в разделе «Персонал»"
+)
+
+
+def import_disabled() -> None:
+    """Импорт в таблицы общежитий выключен на сервере (#350)."""
+    raise HTTPException(403, IMPORT_DISABLED_DETAIL)
 
 
 class ImportJobProgress(BaseModel):
@@ -97,6 +105,7 @@ def download_template(
     from_date: Start = None,
     to_date: End = None,
 ) -> Response:
+    import_disabled()
     dorm = locked_dormitory(db, dormitory_id)
     table = prepare_table(db, dorm, table_key, from_date, to_date, importing=True)
     result = make_workbook(table, template=True)
@@ -134,6 +143,7 @@ def upload_import(
     from_date: Start = None,
     to_date: End = None,
 ) -> ImportResult:
+    import_disabled()
     content = file_content(file)
     try:
         result, created = apply_table_import(
@@ -159,6 +169,7 @@ def enqueue_import(
     from_date: Start = None,
     to_date: End = None,
 ) -> TableImportJob:
+    import_disabled()
     content = file_content(file)
     checksum = sha256(content).hexdigest()
     request = (
@@ -244,6 +255,7 @@ def import_status(
     db: DbSession,
     dormitory: OwnDormitory,
 ) -> TableImportJob:
+    import_disabled()
     return owned_import_job(dormitory_id, table_key, job_id, user, db, dormitory)
 
 
@@ -256,6 +268,7 @@ def cancel_import(
     db: DbSession,
     dormitory: OwnDormitory,
 ) -> TableImportJob:
+    import_disabled()
     job = owned_import_job(dormitory_id, table_key, job_id, user, db, dormitory)
     if job.status != "pending":
         return job

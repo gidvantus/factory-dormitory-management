@@ -7,12 +7,13 @@ from typing import Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.payment import PaymentEntry
 from app.models.resident import Resident
 from app.outflow_fields import manual_outflow_columns, outflow_fields
+from app.personnel import legacy_payments_with_number, resident_number_is_ambiguous
 from app.schemas.outflow import UpdateOutflowRequest
 from app.schemas.resident import UpdateResidentRequest
 from app.schemas.resident_outflow import ResidentOutflowPreview
@@ -65,7 +66,7 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
         if source.archived:
             if raw is None or raw == "":
                 continue
-            reason = "Столбец удалён в исходной таблице"
+            reason = "Столбец скрыт в исходной таблице"
         matches = mapping.matches(source)
         if not reason:
             if not matches:
@@ -103,14 +104,23 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
             )
 
     conditions = [PaymentEntry.source_resident_id == resident_id]
-    # Ручные записи сопоставляем только по табельному номеру; ФИО не уникально.
-    if number := resident.personnel_number:
+    # Ручные записи узнаём по карточке (#348). Номер — только запасной ключ для
+    # совсем старых строк без `employee_id` и лишь когда он однозначен.
+    if resident.employee_id:
         conditions.append(
             and_(
                 PaymentEntry.source_resident_id.is_(None),
-                func.lower(func.trim(PaymentEntry.personnel_number)) == number.strip().lower(),
+                PaymentEntry.employee_id == resident.employee_id,
             )
         )
+    if (number := resident.personnel_number) and not resident_number_is_ambiguous(
+        db, dormitory_id, number, exclude_id=resident.id
+    ):
+        legacy = legacy_payments_with_number(
+            db, dormitory_id, number, ("advance", "settlement"), for_update=True
+        )
+    else:
+        legacy = []
     payments = list(
         db.scalars(
             select(PaymentEntry)
@@ -124,6 +134,7 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
             .execution_options(populate_existing=True)
         )
     )
+    payments.extend(legacy)
     for kind in {payment.kind for payment in payments}:
         require_section_writable(db, dormitory_id, kind)
     snapshot = {

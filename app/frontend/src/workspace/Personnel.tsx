@@ -22,6 +22,7 @@ import { PersonnelEmployeeFocus } from './personnel/PersonnelEmployeeFocus';
 import { FinishedShifts } from './personnel/FinishedShifts';
 import { BlockDialog, SaveListDialog } from './personnel/Dialogs';
 import type { Mutate } from './personnel/Forms';
+import { PersonnelLegacy } from './personnel/PersonnelLegacy';
 import { PersonnelProfile } from './personnel/PersonnelProfile';
 import type { ProfileTab } from './personnel/PersonnelProfile';
 import {
@@ -62,7 +63,7 @@ import listStyles from './personnel/EmployeeList.module.css';
 import f from './personnel/PersonnelFocus.module.css';
 import type { PersonnelPageExtension } from './personnel/PersonnelPageExtension';
 
-type View = 'workspace' | 'list' | 'planning';
+type View = 'workspace' | 'list' | 'planning' | 'legacy';
 type OpenPerson = (id: string, tab?: ProfileTab) => void;
 type Criteria = Omit<SavedList, 'id' | 'name'>;
 
@@ -84,6 +85,11 @@ function directoryCard(person: Employee, archived: ReadonlySet<number>): Employe
 
 export function Personnel({ extension }: { extension?: PersonnelPageExtension } = {}): JSX.Element {
   const [params] = useSearchParams();
+  if (params.get('view') === 'legacy') {
+    // Старые строки — отдельная встроенная вкладка: она важнее расширения и не
+    // должна откатываться в «Рабочую поверхность» (#348).
+    return <PersonnelDirectory extension={extension?.active ? undefined : extension} />;
+  }
   return params.get('view') === 'planning' && !extension?.active ? (
     <ArrivalPlanningPage extension={extension} />
   ) : (
@@ -109,12 +115,15 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
       ? 'planning'
       : params.get('view') === 'list'
         ? 'list'
-        : 'workspace',
+        : params.get('view') === 'legacy'
+          ? 'legacy'
+          : 'workspace',
   );
   const extended = !!extension,
     customActive = !!extension?.active;
   useEffect(() => {
-    if (extended && !customActive)
+    // `legacy` — своя вкладка: эффект сброса не имеет права её выключать.
+    if (extended && !customActive && params.get('view') !== 'legacy')
       setViewState(params.get('view') === 'list' ? 'list' : 'workspace');
   }, [extended, customActive, params]);
   function setView(next: View): void {
@@ -486,6 +495,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
             ['workspace', 'Рабочая поверхность'],
             ['list', 'Сотрудники'],
             ['planning', 'План заездов'],
+            ['legacy', 'Старые строки'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -538,54 +548,58 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
               </div>
             </div>
           )}
-          <div className={`${s.toolbar} ${w.toolbar}`}>
-            <div className={s.actions}>
-              <label>
-                Общежитие
-                <select
-                  aria-label="Общежитие на странице"
-                  value={dormitoryFilter ?? 'all'}
-                  onChange={(event) => {
-                    setDormitory(event.target.value === 'all' ? null : Number(event.target.value));
-                    setScope([]);
-                  }}
+          {view !== 'legacy' && (
+            <div className={`${s.toolbar} ${w.toolbar}`}>
+              <div className={s.actions}>
+                <label>
+                  Общежитие
+                  <select
+                    aria-label="Общежитие на странице"
+                    value={dormitoryFilter ?? 'all'}
+                    onChange={(event) => {
+                      setDormitory(
+                        event.target.value === 'all' ? null : Number(event.target.value),
+                      );
+                      setScope([]);
+                    }}
+                  >
+                    <option value="all">Все общежития</option>
+                    {data.dormitories
+                      .filter((dorm) => view === 'workspace' || !dorm.is_archived)
+                      .map((dorm) => (
+                        <option key={dorm.id} value={dorm.id}>
+                          {dorm.name}
+                          {dorm.is_archived ? ' · архив' : ''}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {view !== 'planning' && (
+                  <DormitoryPeriod
+                    mode="range"
+                    label="Период персонала"
+                    range={period}
+                    resetRange={monthPeriod}
+                    limitToYear={false}
+                    onChange={changePeriod}
+                  />
+                )}
+              </div>
+              {view === 'workspace' ? (
+                <button
+                  type="button"
+                  className={`btn btn--compact ${configuring ? 'btn--primary' : 'btn--outline'}`}
+                  aria-pressed={configuring}
+                  onClick={() => setConfiguring((value) => !value)}
                 >
-                  <option value="all">Все общежития</option>
-                  {data.dormitories
-                    .filter((dorm) => view === 'workspace' || !dorm.is_archived)
-                    .map((dorm) => (
-                      <option key={dorm.id} value={dorm.id}>
-                        {dorm.name}
-                        {dorm.is_archived ? ' · архив' : ''}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              {view !== 'planning' && (
-                <DormitoryPeriod
-                  mode="range"
-                  label="Период персонала"
-                  range={period}
-                  resetRange={monthPeriod}
-                  limitToYear={false}
-                  onChange={changePeriod}
-                />
-              )}
+                  <PersonnelBlockIcon name="settings" />
+                  {configuring ? 'Завершить настройку' : 'Настроить поверхность'}
+                </button>
+              ) : view !== 'planning' ? (
+                <span className={s.hint}>Нажмите на имя, чтобы открыть карточку</span>
+              ) : null}
             </div>
-            {view === 'workspace' ? (
-              <button
-                type="button"
-                className={`btn btn--compact ${configuring ? 'btn--primary' : 'btn--outline'}`}
-                aria-pressed={configuring}
-                onClick={() => setConfiguring((value) => !value)}
-              >
-                <PersonnelBlockIcon name="settings" />
-                {configuring ? 'Завершить настройку' : 'Настроить поверхность'}
-              </button>
-            ) : view !== 'planning' ? (
-              <span className={s.hint}>Нажмите на имя, чтобы открыть карточку</span>
-            ) : null}
-          </div>
+          )}
           {error && (
             <p role="alert" className={s.error}>
               {error} <button onClick={() => setAttempt((n) => n + 1)}>Обновить данные</button>
@@ -599,7 +613,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
               <Link to="/cabinet/personnel?view=list">Открыть список сотрудников</Link>
             </p>
           )}
-          {!data.dormitories.length && view !== 'planning' && (
+          {!data.dormitories.length && view !== 'planning' && view !== 'legacy' && (
             <p className={s.notice}>
               Сначала <Link to="/cabinet/dormitories">создайте общежитие</Link>, затем добавьте
               сотрудника в его таблицу.
@@ -703,6 +717,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           {view === 'planning' && (
             <ArrivalPlanningBoard data={data} dormitory={dormitory} mutate={mutate} />
           )}
+          {view === 'legacy' && <PersonnelLegacy />}
           {view === 'list' && (
             <section className={`${s.board} ${f.employeeBoard}`} data-testid="personnel-list">
               <div className={s.saved}>

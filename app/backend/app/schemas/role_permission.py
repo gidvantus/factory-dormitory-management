@@ -19,6 +19,9 @@ class ExchangePermissions(BaseModel):
     organization_enabled: bool = True
     members_enabled: bool = True
     profile_enabled: bool = True
+    dormitory_manage_enabled: bool = True
+    hostel_manage_enabled: bool = True
+    table_settings_enabled: bool = True
 
 
 class RolePermissionResponse(ExchangePermissions):
@@ -42,6 +45,9 @@ class UpdateRolePermissionRequest(BaseModel):
     organization_enabled: StrictBool = True
     members_enabled: StrictBool = True
     profile_enabled: StrictBool = True
+    dormitory_manage_enabled: StrictBool = True
+    hostel_manage_enabled: StrictBool = True
+    table_settings_enabled: StrictBool = True
 
     @model_validator(mode="after")
     def require_change(self) -> Self:

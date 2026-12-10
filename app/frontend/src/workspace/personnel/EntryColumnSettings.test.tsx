@@ -13,9 +13,20 @@ const columns: Binding['columns'] = [
   { id: 14, name: 'Другой столбец', kind: 'text', builtin_key: null },
   { id: 15, name: 'Связанный', kind: 'text', builtin_key: null, has_fill: true },
 ];
+const candidate = {
+  id: 'employee',
+  full_name: 'Петров Пётр',
+  personnel_number: null,
+  phone: '+79001234567',
+  identity_status: 'confirmed' as const,
+  dormitories: ['Северное'],
+  score: 50,
+  evidence: ['Совпадает ФИО'],
+  differences: [],
+};
 function mockCheck(): void {
   vi.spyOn(personnelApi, 'check').mockResolvedValue({
-    candidates: [],
+    candidates: [candidate],
     check_token: 'a'.repeat(64),
   });
 }
@@ -37,49 +48,38 @@ it('выбирает назначения в модальном окне, сох
     .mockResolvedValue({ row_id: 1, employee_id: 'employee' });
   const onSaved = vi.fn();
   const user = userEvent.setup();
-  const { unmount } = render(
+  render(
     <IdentityDialog dormitoryId="37" tableKey="residents" onClose={vi.fn()} onSaved={onSaved} />,
   );
-  await user.type(screen.getByLabelText('ФИО'), 'Петров Пётр');
+  await user.type(await screen.findByLabelText('ФИО'), 'Петров Пётр');
   await user.type(screen.getByLabelText('Телефон', { exact: true }), '+79001234567');
-  const add = screen.getByRole('button', { name: 'Создать новую карточку' });
-  expect(add).toBeDisabled();
+  const submit = await screen.findByRole('button', { name: 'Использовать карточку' });
+  expect(submit).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Создать новую карточку' })).not.toBeInTheDocument();
   expect(screen.queryByRole('option', { name: 'Связанный' })).not.toBeInTheDocument();
   await user.selectOptions(screen.getByLabelText('Столбец для ФИО'), '12');
   await user.selectOptions(screen.getByLabelText('Столбец для телефона'), '13');
   expect(screen.getByText(/числовой столбец телефона будет переведён/)).toBeInTheDocument();
-  expect(add).toBeDisabled();
+  expect(submit).toBeDisabled();
   await user.click(screen.getByRole('button', { name: 'Сохранить назначение столбцов' }));
   expect(save).toHaveBeenCalledWith('37', 'residents', { full_name: 12, phone: 13 }, true);
-  await waitFor(() => expect(add).toBeEnabled());
-  await user.click(add);
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  await user.click(await screen.findByRole('radio', { name: /Петров Пётр/ }));
+  expect(submit).toBeEnabled();
+  await user.click(submit);
   expect(create).toHaveBeenCalledWith(
     37,
     'residents',
-    expect.objectContaining({ full_name: 'Петров Пётр', phone: '+79001234567' }),
+    expect.objectContaining({
+      full_name: 'Петров Пётр',
+      phone: '+79001234567',
+      mode: 'existing',
+      employee_id: 'employee',
+    }),
     {},
     { full_name: 12, phone: 13 },
   );
   expect(onSaved).toHaveBeenCalledWith('employee');
-  unmount();
-  render(
-    <IdentityDialog
-      dormitoryId="37"
-      tableKey="residents"
-      initial={{ full_name: 'Следующий сотрудник' }}
-      onClose={vi.fn()}
-      onSaved={vi.fn()}
-    />,
-  );
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Создать новую карточку' })).toBeEnabled(),
-  );
-  expect(save).toHaveBeenCalledTimes(1);
-  await user.click(screen.getByText('Куда записывать ФИО и телефон'));
-  await user.selectOptions(screen.getByLabelText('Столбец для ФИО'), '14');
-  expect(screen.getByRole('button', { name: 'Создать новую карточку' })).toBeDisabled();
-  await user.click(screen.getByRole('button', { name: 'Сохранить назначение столбцов' }));
-  expect(save).toHaveBeenLastCalledWith('37', 'residents', { full_name: 14, phone: 13 }, false);
 });
 
 it('не создаёт скрытую запись при недоступном столбце и повторяет загрузку после ошибки', async () => {
@@ -99,12 +99,12 @@ it('не создаёт скрытую запись при недоступно�
     />,
   );
   expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить столбцы');
-  expect(screen.getByRole('button', { name: 'Создать новую карточку' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Использовать карточку' })).toBeDisabled();
   await user.click(screen.getByRole('button', { name: 'Повторить загрузку' }));
   expect(
     await screen.findByRole('option', { name: 'Столбец убран или недоступен' }),
   ).toBeInTheDocument();
   expect(screen.getByLabelText('ФИО')).toHaveValue('Петров Пётр');
-  expect(screen.getByRole('button', { name: 'Создать новую карточку' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Использовать карточку' })).toBeDisabled();
   expect(create).not.toHaveBeenCalled();
 });

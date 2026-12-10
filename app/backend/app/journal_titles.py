@@ -63,6 +63,7 @@ FIELD_TITLES: dict[str, str] = {
     "user_id": "Пользователь",
     "role": "Роль",
     "created_by_id": "Создал",
+    "curator_id": "Курирующий комендант",
     "client_name": "Заказчик",
     "section_states": "Состояние разделов",
     "section_parents": "Родительские разделы",

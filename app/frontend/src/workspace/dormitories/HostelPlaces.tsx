@@ -336,6 +336,7 @@ export function HostelPlaces({
   legacyImport = true,
 }: Props): JSX.Element {
   const permissions = useExchangePermissions();
+  const canManageHostels = permissions.hostel_manage_enabled !== false;
   const settings = useSettingsNavigation();
   const revision = settings?.revision ?? 0;
   const [data, setData] = useState<HostelPlaces>({ months: [] });
@@ -417,18 +418,21 @@ export function HostelPlaces({
         </div>
       }
       primary={
-        <button
-          type="button"
-          className="btn btn--primary btn--compact"
-          disabled={status !== 'ready' || loadedRange.current !== rangeKey || settings?.readOnly}
-          onClick={() => {
-            setCreateNotice('');
-            if (settings) settings.open('places', 'structure', true);
-            else setAddingMonth(range.from);
-          }}
-        >
-          + Добавить хостел
-        </button>
+        canManageHostels ? (
+          <button
+            type="button"
+            className="btn btn--primary btn--compact"
+            data-testid="add-hostel-button"
+            disabled={status !== 'ready' || loadedRange.current !== rangeKey || settings?.readOnly}
+            onClick={() => {
+              setCreateNotice('');
+              if (settings) settings.open('places', 'structure', true);
+              else setAddingMonth(range.from);
+            }}
+          >
+            + Добавить хостел
+          </button>
+        ) : undefined
       }
       filters={
         <div className={styles.monthFilter} role="group" aria-label="Выбор месяца и года">
@@ -515,15 +519,18 @@ export function HostelPlaces({
                         Импорт из Excel
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--compact"
-                      disabled={settings?.readOnly}
-                      onClick={() => setRemoving({ hostel, month: month.month })}
-                      aria-label={`Убрать хостел ${hostel.name} с ${monthTitle(month.month)}`}
-                    >
-                      Убрать
-                    </button>
+                    {canManageHostels && (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--compact"
+                        data-testid={`hostel-remove-${hostel.id}`}
+                        disabled={settings?.readOnly}
+                        onClick={() => setRemoving({ hostel, month: month.month })}
+                        aria-label={`Убрать хостел ${hostel.name} с ${monthTitle(month.month)}`}
+                      >
+                        Убрать
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className={styles.tableScroll}>

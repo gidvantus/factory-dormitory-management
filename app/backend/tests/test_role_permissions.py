@@ -17,18 +17,23 @@ from tests.conftest import add_colleague, login, sign_in
 PLATFORM = "/api/platform/access-rights"
 HEADERS = {"X-Operator-Token": "unit-test-permissions-token"}
 MENU_ENABLED = {
-    section + "_enabled": True
-    for section in (
-        "overview",
-        "dormitories",
-        "personnel",
-        "statistics",
-        "documents",
-        "shop",
-        "organization",
-        "members",
-        "profile",
-    )
+    **{
+        section + "_enabled": True
+        for section in (
+            "overview",
+            "dormitories",
+            "personnel",
+            "statistics",
+            "documents",
+            "shop",
+            "organization",
+            "members",
+            "profile",
+        )
+    },
+    "dormitory_manage_enabled": True,
+    "hostel_manage_enabled": True,
+    "table_settings_enabled": True,
 }
 
 
@@ -157,14 +162,15 @@ def test_import_and_export_are_independent_and_revoked_in_active_session(
 ) -> None:
     dorm, _ = setup_role(client, db_session, "admin")
     exchange = f"/api/dormitories/{dorm}/data-transfer/residents"
-    assert client.get(exchange + "/template").status_code == 200
+    # Импорт отключён для всех ролей (#350), экспорт подчиняется своему праву.
+    assert client.get(exchange + "/template").status_code == 403
     client.patch(PLATFORM + "/admin", headers=HEADERS, json={"import_enabled": False})
     assert client.get(exchange + "/template").status_code == 403
     assert client.get(exchange + "/export").status_code == 200
     client.patch(
         PLATFORM + "/admin", headers=HEADERS, json={"import_enabled": True, "export_enabled": False}
     )
-    assert client.get(exchange + "/template").status_code == 200
+    assert client.get(exchange + "/template").status_code == 403
     assert client.get(exchange + "/export").status_code == 403
 
 
@@ -179,7 +185,7 @@ def test_owner_always_keeps_both_rights(client: TestClient, db_session: Session)
         "export_enabled": True,
     }
     exchange = f"/api/dormitories/{dorm}/data-transfer/residents"
-    assert client.get(exchange + "/template").status_code == 200
+    assert client.get(exchange + "/template").status_code == 403
     assert client.get(exchange + "/export").status_code == 200
 
 

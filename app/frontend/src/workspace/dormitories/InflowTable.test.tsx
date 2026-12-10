@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { InflowRow } from '../../api/client';
-import type { IdentityChoice } from '../../api/personnel';
 import { mockTableFetch as mockFetch, simpleRowDeletion } from '../../test/tableColumns';
 import { InflowTable } from './InflowTable';
 import { SettingsContext } from './settingsContext';
@@ -164,13 +163,25 @@ describe('Приток', () => {
 
   it('создаёт строку по полям проживающих, сохраняет поля и использует верхний период', async () => {
     let row: InflowRow | null = null;
-    const created: IdentityChoice[] = [];
+    const created: { employee_id: string; values: Record<string, unknown> }[] = [];
     const fetchMock = mockFetch((url, init) => {
       if (url.includes('/api/dormitories/7/inflow?') && !init?.method) {
         return { status: 200, body: { rows: row ? [row] : [], total: row ? 1 : 0, page: 1 } };
       }
-      if (url.endsWith('/api/personnel/check'))
-        return { status: 200, body: { candidates: [], check_token: 'a'.repeat(64) } };
+      if (url.includes('/api/personnel/lookup'))
+        return {
+          status: 200,
+          body: {
+            items: [
+              {
+                id: '00000000-0000-4000-8000-000000000001',
+                full_name: 'Иванов Иван',
+                personnel_number: null,
+                phone: '+7 (900) 123-45-67',
+              },
+            ],
+          },
+        };
       if (url.includes('/inflow/entry-form?'))
         return {
           status: 200,
@@ -192,13 +203,16 @@ describe('Приток', () => {
           },
         };
       if (url.endsWith('/inflow/entries') && init?.method === 'POST') {
-        const { identity } = JSON.parse(String(init.body)) as { identity: IdentityChoice };
-        created.push(identity);
+        const { employee_id, values } = JSON.parse(String(init.body)) as {
+          employee_id: string;
+          values: Record<string, unknown>;
+        };
+        created.push({ employee_id, values });
         row = {
           ...blank,
-          employee_id: '00000000-0000-4000-8000-000000000001',
-          full_name: identity.full_name,
-          personnel_number: identity.personnel_number,
+          employee_id,
+          full_name: String(values['1'] ?? ''),
+          personnel_number: values['3'] ? String(values['3']) : null,
         };
         return {
           status: 201,
@@ -220,37 +234,31 @@ describe('Приток', () => {
     const user = userEvent.setup();
     render(<InflowTable dormitoryId="7" range={{ from: '2026-10-01', to: '2026-10-31' }} />);
     await user.click(await screen.findByRole('button', { name: /Добавить строку/ }));
-    const identity = await screen.findByTestId('personnel-identity');
-    expect(within(identity).getByLabelText('Т/н')).not.toBeRequired();
-    await user.type(within(identity).getByLabelText('ФИО'), 'Иванов Иван');
-    await user.type(within(identity).getByLabelText('Номер телефона'), '+7 (900) 123-45-67');
-    const saveIdentity = within(identity).getByRole('button', {
-      name: 'Создать новую карточку',
-    });
-    await waitFor(() => expect(saveIdentity).toBeEnabled());
-    await user.click(saveIdentity);
+    const picker = await screen.findByTestId('employee-picker');
+    await user.type(within(picker).getByTestId('employee-picker-search'), 'Иванов');
+    await waitFor(() => expect(within(picker).getByTestId('employee-picker-submit')).toBeEnabled());
+    await user.click(within(picker).getByTestId('employee-picker-submit'));
     const tableRow = await screen.findByTestId('inflow-row-5');
     expect(created).toEqual([
-      expect.objectContaining({
-        full_name: 'Иванов Иван',
-        phone: '+7 (900) 123-45-67',
-        personnel_number: null,
-      }),
+      {
+        employee_id: '00000000-0000-4000-8000-000000000001',
+        values: { '1': 'Иванов Иван', '2': '+7 (900) 123-45-67', '3': null },
+      },
     ]);
     expect(within(screen.getByRole('table')).getAllByRole('columnheader')).toHaveLength(11);
+    expect(
+      within(tableRow).queryByRole('button', { name: 'Редактировать ФИО, строка 5' }),
+    ).not.toBeInTheDocument();
+    expect(within(tableRow).queryByLabelText('ФИО, строка 5')).not.toBeInTheDocument();
     fireEvent.change(within(tableRow).getByLabelText('Дата заселения, строка 5'), {
       target: { value: '2026-10-07' },
     });
     expect(within(tableRow).getByRole('link', { name: 'Иванов Иван' })).toBeInTheDocument();
-    await user.click(within(tableRow).getByRole('button', { name: 'Редактировать ФИО, строка 5' }));
-    await user.clear(within(tableRow).getByLabelText('ФИО, строка 5'));
-    await user.type(within(tableRow).getByLabelText('ФИО, строка 5'), 'Иванов Иван Петрович');
-    await user.tab();
     await user.type(within(tableRow).getByLabelText('Кол-во смен, строка 5'), '10x');
     expect(within(tableRow).getByLabelText('Кол-во смен, строка 5')).toHaveValue('10');
     await user.tab();
     await waitFor(() => expect((row as InflowRow | null)?.shift_count).toBe(10));
-    expect((row as InflowRow | null)?.full_name).toBe('Иванов Иван Петрович');
+    expect((row as InflowRow | null)?.full_name).toBe('Иванов Иван');
     await user.click(within(tableRow).getByRole('button', { name: 'Удалить строку' }));
     const dialog = screen.getByRole('dialog', { name: 'Удалить строку притока?' });
     await user.click(within(dialog).getByRole('button', { name: 'Отмена' }));

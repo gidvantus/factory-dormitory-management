@@ -37,12 +37,28 @@ def normalized_name(value: str | None) -> str:
     return " ".join((value or "").lower().replace("ё", "е").split())
 
 
+def normalized_personnel_number(value: str | None) -> str:
+    """Табельный номер в форме сравнения (#339): trim, пробелы и регистр не важны.
+
+    Ведущие нули значимы (`007` ≠ `7`), поэтому значение остаётся строкой: это
+    не число, а ключ. Ту же форму считает миграция `0093_employee_personnel_numbers`.
+    """
+    return " ".join((value or "").casefold().split())
+
+
 class Employee(Base):
     __tablename__ = "employees"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     full_name: Mapped[str | None] = mapped_column(String(255))
     personnel_number: Mapped[str | None] = mapped_column(String(40))
+    # Форма сравнения табельного номера (#339): ключ уникальности в организации.
+    personnel_number_norm: Mapped[str] = mapped_column(String(40), default="", server_default="")
     phone: Mapped[str | None] = mapped_column(String(30))
+    # Организация карточки (#339): карточка без проживания видна только своей
+    # организации. У старых записей поле заполняется миграцией, поэтому nullable.
+    organization_id: Mapped[int | None] = mapped_column(
+        ForeignKey("organizations.id", ondelete="SET NULL")
+    )
     # Ключ порядка списка людей (#251): нормализованное ФИО, заполняется при
     # каждой записи ФИО. Индекс повторяет порядок страницы — `(sort_name, id)`.
     sort_name: Mapped[str] = mapped_column(String(255), default="", server_default="")
@@ -51,7 +67,16 @@ class Employee(Base):
     )
     merged_into_id: Mapped[str | None] = mapped_column(ForeignKey("employees.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    __table_args__ = (Index("ix_employees_sort_name", "sort_name", "id"),)
+    __table_args__ = (
+        Index("ix_employees_sort_name", "sort_name", "id"),
+        Index("ix_employees_organization_number", "organization_id", "personnel_number_norm"),
+    )
+
+    @validates("personnel_number")
+    def _keep_personnel_number_norm(self, _key: str, value: str | None) -> str | None:
+        """`personnel_number_norm` не расходится с номером ни на одной записи."""
+        self.personnel_number_norm = normalized_personnel_number(value)
+        return value
 
     @validates("full_name")
     def _keep_sort_name(self, _key: str, value: str | None) -> str | None:

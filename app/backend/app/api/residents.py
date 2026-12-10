@@ -252,8 +252,8 @@ def create_resident(
     db.add(resident)
     db.commit()
     db.refresh(resident)
-    # «Добавить строку» — полноценная запись «Проживающих»: правило этой таблицы
-    # обязано срабатывать и здесь, а не только на заселении из притока.
+    # Legacy-маршрут создания пустой строки сохранён для внутренних сценариев
+    # (ячейки, подготовка данных). Карточку он не создаёт (#350).
     notification_rules.notify_row_written(
         db,
         dormitory_id=dormitory_id,
@@ -294,7 +294,7 @@ def register_payment(
         kind,
         check_columns=preview_only or bool(payload and payload.check_columns),
     )
-    existing = existing_payment(db, dormitory_id, resident_id, kind, fields)
+    existing = existing_payment(db, dormitory_id, resident, kind, fields)
     if existing is not None:
         response.status_code = status.HTTP_200_OK
         db.commit()
@@ -314,6 +314,7 @@ def register_payment(
         dormitory_id=dormitory_id,
         kind=kind,
         source_resident_id=resident_id,
+        employee_id=resident.employee_id,
         custom_values=custom,
         **fields,
     )

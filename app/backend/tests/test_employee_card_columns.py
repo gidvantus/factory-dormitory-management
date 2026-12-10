@@ -1,4 +1,4 @@
-"""Назначенные столбцы заполняют основные данные и сохраняют явный выбор."""
+"""Карточка — источник ФИО/номера/телефона для строк общежития (#350)."""
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -10,68 +10,54 @@ from tests.test_reports import create_dormitory
 SETTINGS = "/api/personnel/card-columns"
 
 
-def test_new_employee_uses_configured_columns_from_inflow(
-    client: TestClient, db_session: Session
-) -> None:
+def test_new_row_keeps_card_values_from_inflow(client: TestClient, db_session: Session) -> None:
     dorm, _ = setup(client, db_session)
-    fields = [
-        ("full_name", "Имя для карточки", "text", "Макаров Андрей"),
-        ("personnel_number", "Табельный № клиента", "number", "1245"),
-        ("phone", "Контактный телефон", "text", "+79001234567"),
-    ]
-    values = {"full_name": "Андрей Макаров"}
-    mapping = {}
-    for field, name, kind, value in fields:
+    values: dict[str, object] = {}
+    for name, kind, value in (
+        ("Имя для карточки", "text", "Макаров Андрей"),
+        ("Табельный № клиента", "number", "1245"),
+        ("Контактный телефон", "text", "+79001234567"),
+    ):
         resident_column = column(client, dorm, "residents", name, kind)
-        inflow_column = column(client, dorm, "inflow", name, kind)
-        mapping[field] = inflow_column["id"]
+        column(client, dorm, "inflow", name, kind)
         values[str(resident_column["id"])] = value
-    saved = client.put(
-        SETTINGS,
+    employee = client.post(
+        "/api/personnel/employees",
         json={
-            "mappings": [
-                {"dormitory_id": dorm, "table_key": "inflow", "fields": mapping},
-            ]
+            "full_name": "Макаров Андрей",
+            "personnel_number": "CARD-1",
+            "phone": "+79001234567",
         },
     )
-    assert saved.is_success, saved.text
+    assert employee.status_code == 201, employee.text
     created = client.post(
-        f"/api/dormitories/{dorm}/inflow/entries", json=payload(client, form(client, dorm), values)
+        f"/api/dormitories/{dorm}/inflow/entries",
+        json=payload(client, form(client, dorm), values, employee.json()["employee_id"]),
     )
     assert created.is_success, created.text
     profile = client.get(f"/api/personnel/employees/{created.json()['employee_id']}/profile").json()
-    assert {key: profile["employee"][key] for key, _, _, _ in fields} == {
-        key: value for key, _, _, value in fields
-    }
+    assert profile["employee"]["full_name"] == "Макаров Андрей"
+    assert profile["employee"]["personnel_number"] == "CARD-1"
+    assert profile["employee"]["phone"] == "+79001234567"
+    assert created.json()["full_name"] == "Макаров Андрей"
     assert not profile["detail"].get("card_field_conflicts")
 
 
-def test_existing_card_reuses_saved_value_and_conflict_choices_are_persistent(
+def test_card_columns_setting_does_not_overwrite_card(
     client: TestClient, db_session: Session
 ) -> None:
     dorm, _ = setup(client, db_session)
-    for key in ("residents", "inflow"):
-        columns_url = f"/api/dormitories/{dorm}/tables/{key}/columns"
-        default = next(
-            item
-            for item in client.get(columns_url).json()
-            if item["builtin_key"] == "personnel_number"
-        )
-        assert client.delete(f"{columns_url}/{default['id']}").status_code == 204
-    resident_column = column(client, dorm, "residents", "Т/Н", "number")
-    inflow_column = column(client, dorm, "inflow", "Т/Н", "number")
-    definition = form(client, dorm)
+    inflow_column = column(client, dorm, "inflow", "Табельный № клиента", "text")
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Иванов Иван", "personnel_number": "CARD-2"},
+    )
+    assert employee.status_code == 201, employee.text
     created = client.post(
         f"/api/dormitories/{dorm}/inflow/entries",
-        json=payload(
-            client, definition, {"full_name": "АА Макаров", str(resident_column["id"]): "102"}
-        ),
+        json=payload(client, form(client, dorm), {}, employee.json()["employee_id"]),
     )
     assert created.is_success, created.text
-    row = created.json()
-    base = f"/api/personnel/employees/{row['employee_id']}"
-    profile_url = base + "/profile"
-    assert client.get(profile_url).json()["employee"]["personnel_number"] is None
     saved = client.put(
         SETTINGS,
         json={
@@ -84,88 +70,72 @@ def test_existing_card_reuses_saved_value_and_conflict_choices_are_persistent(
             ]
         },
     )
-    assert saved.status_code == 200 and saved.json()["updated_cards"] == 1, saved.text
-    assert client.get(profile_url).json()["employee"]["personnel_number"] == "102"
-    columns_url = f"/api/dormitories/{dorm}/tables/inflow"
-    renamed = client.patch(
-        f"{columns_url}/columns/{inflow_column['id']}",
-        json={"name": "Табельный номер в договоре", "kind": "number", "options": []},
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["updated_cards"] == 0
+    profile = client.get(
+        f"/api/personnel/employees/{employee.json()['employee_id']}/profile"
+    ).json()
+    assert profile["employee"]["personnel_number"] == "CARD-2"
+
+
+def test_inflow_entry_fills_system_phone_from_card(client: TestClient, db_session: Session) -> None:
+    dorm, _ = setup(client, db_session)
+    employee = client.post(
+        "/api/personnel/employees",
+        json={
+            "full_name": "Петров Пётр",
+            "personnel_number": "PHONE-E",
+            "phone": "+79007654321",
+        },
     )
-    assert renamed.is_success, renamed.text
-    cell = f"{columns_url}/rows/{row['id']}/cells/{inflow_column['id']}"
-    assert client.put(cell, json={"value": "104"}).is_success
-    data = client.get(profile_url).json()
-    conflict = data["detail"]["card_field_conflicts"][0]
-    assert conflict["current"] == data["employee"]["personnel_number"] == "102"
-    assert conflict["options"][0]["value"] == "104"
-    assert "Табельный номер в договоре" in conflict["options"][0]["sources"][0]
-    assert client.get(base).json()["card_field_conflicts"] == [conflict]
-    choice_url = base + "/card-field-choice"
-    choice = {"field": "personnel_number", "value": "102", "token": conflict["token"]}
-    assert client.post(choice_url, json=choice).is_success
-    assert not client.get(profile_url).json()["detail"].get("card_field_conflicts")
-
-    assert client.put(cell, json={"value": "106"}).is_success
-    assert client.post(choice_url, json=choice).status_code == 409
-    new_conflict = client.get(profile_url).json()["detail"]["card_field_conflicts"][0]
-    assert client.post(
-        choice_url, json={**choice, "value": "106", "token": new_conflict["token"]}
-    ).is_success
-    value = client.get(profile_url).json()
-    assert value["employee"]["personnel_number"] == "106"
-    assert not value["detail"].get("card_field_conflicts")
+    assert employee.status_code == 201, employee.text
+    created = client.post(
+        f"/api/dormitories/{dorm}/inflow/entries",
+        json=payload(client, form(client, dorm), {}, employee.json()["employee_id"]),
+    )
+    assert created.is_success, created.text
+    columns = client.get(f"/api/dormitories/{dorm}/tables/inflow/columns").json()
+    phone = next(column for column in columns if column["name"] == "Телефон")
+    assert phone["builtin_key"] is None
+    assert phone["system_named"] is True
+    assert created.json()["custom_values"][str(phone["id"])] == "+79007654321"
 
 
-def test_bulk_settings_leave_disagreeing_values_for_employee_choice(
-    client: TestClient, db_session: Session
-) -> None:
+def test_bulk_settings_leave_card_values_untouched(client: TestClient, db_session: Session) -> None:
     first, _ = setup(client, db_session)
     second = create_dormitory(client, "Второе общежитие")
-    employee_id = None
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Лебедев Иван", "personnel_number": "CARD-3"},
+    )
+    assert employee.status_code == 201, employee.text
     mappings = []
-    inflow_rows: dict[int, int] = {}
-    for dorm, name, number in [(first, "Номер клиента", "001"), (second, "Табельный №", "002")]:
+    for dorm, name in ((first, "Номер клиента"), (second, "Табельный №")):
         resident_column = column(client, dorm, "residents", name, "text")
         inflow_column = column(client, dorm, "inflow", name, "text")
-        data = payload(
-            client,
-            form(client, dorm),
-            {"full_name": "Лебедев Иван", str(resident_column["id"]): number},
-            employee_id,
+        created = client.post(
+            f"/api/dormitories/{dorm}/inflow/entries",
+            json=payload(
+                client,
+                form(client, dorm),
+                {str(resident_column["id"]): "001"},
+                employee.json()["employee_id"],
+            ),
         )
-        created = client.post(f"/api/dormitories/{dorm}/inflow/entries", json=data)
         assert created.is_success, created.text
-        employee_id = created.json()["employee_id"]
-        inflow_rows[dorm] = created.json()["id"]
         mappings.append(
             {
                 "dormitory_id": dorm,
                 "table_key": "inflow",
-                "fields": {
-                    "personnel_number": inflow_column["id"],
-                },
+                "fields": {"personnel_number": inflow_column["id"]},
             }
         )
     saved = client.put(SETTINGS, json={"mappings": mappings})
     assert saved.is_success and saved.json()["updated_cards"] == 0, saved.text
-    base = f"/api/personnel/employees/{employee_id}"
-    profile = client.get(base + "/profile").json()
-    conflict = profile["detail"]["card_field_conflicts"][0]
-    assert profile["employee"]["personnel_number"] is None
-    assert [option["value"] for option in conflict["options"]] == ["001", "002"]
-    kept = client.post(
-        base + "/card-field-choice",
-        json={
-            "field": "personnel_number",
-            "value": None,
-            "token": conflict["token"],
-        },
-    )
-    assert kept.is_success, kept.text
-    changed = client.patch(
-        f"/api/dormitories/{first}/inflow/{inflow_rows[first]}", json={"notes": "Проверено"}
-    )
-    assert changed.is_success, changed.text
-    refreshed = client.get(base + "/profile").json()
-    assert refreshed["employee"]["personnel_number"] is None
-    assert not refreshed["detail"].get("card_field_conflicts")
+    profile = client.get(
+        f"/api/personnel/employees/{employee.json()['employee_id']}/profile"
+    ).json()
+    assert profile["employee"]["personnel_number"] == "CARD-3"
+    # Строки со старым «001» могут остаться источником расхождения, но карточка не меняется.
+    for conflict in profile["detail"].get("card_field_conflicts", []):
+        assert conflict["current"] == "CARD-3"

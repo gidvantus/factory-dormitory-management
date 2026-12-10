@@ -78,11 +78,12 @@ from app.api.audit import router as journal_router
 from app.config import get_settings
 from app.db import engine, get_db
 from app.file_access import can_read, content_type_for, normalize_key
+from app.personnel_import_queue import process_personnel_import_queue
 from app.schemas.user import ErrorResponse
 from app.section_permissions import require_section_access
 from app.security import OptionalUser
 from app.storage import StorageNotFoundError, log_storage_mode, storage
-from app.table_import_queue import process_import_queue
+from app.table_import_queue import cancel_unfinished_imports, process_import_queue
 
 API_PREFIX = "/api"
 
@@ -281,12 +282,17 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
         yield
         return
     stop = asyncio.Event()
+    # Импорт таблиц общежитий отключён (#350): незавершённые задания прошлых
+    # выкладок отменяются, таблица заданий остаётся историей.
+    cancel_unfinished_imports()
     import_worker = asyncio.create_task(process_import_queue(stop))
+    personnel_worker = asyncio.create_task(process_personnel_import_queue(stop))
     try:
         yield
     finally:
         stop.set()
         await import_worker
+        await personnel_worker
 
 
 def create_app() -> FastAPI:

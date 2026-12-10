@@ -116,6 +116,53 @@ def test_foreign_dormitory_cannot_be_changed(client: TestClient, cabinets: Cabin
     )
 
 
+def test_personnel_rows_are_isolated_by_dormitory_and_organization(
+    client: TestClient, cabinets: Cabinets
+) -> None:
+    own_card = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Свой Сотрудник", "personnel_number": "ISO-1"},
+    )
+    assert own_card.status_code == 201, own_card.text
+    own_employee = own_card.json()["employee_id"]
+
+    foreign_dorm = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": cabinets.foreign,
+            "table_key": "residents",
+            "employee_id": own_employee,
+            "values": {},
+        },
+    )
+    assert foreign_dorm.status_code == 404, foreign_dorm.text
+
+    client.post("/api/auth/logout")
+    assert login(client, str(cabinets.second.email)).status_code == 200
+    foreign_card = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Чужой Сотрудник", "personnel_number": "ISO-2"},
+    )
+    assert foreign_card.status_code == 201, foreign_card.text
+    foreign_employee = foreign_card.json()["employee_id"]
+    client.post("/api/auth/logout")
+    assert login(client, str(cabinets.first.email)).status_code == 200
+
+    foreign_employee_row = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": cabinets.own,
+            "table_key": "residents",
+            "employee_id": foreign_employee,
+            "values": {},
+        },
+    )
+    assert foreign_employee_row.status_code == 404, foreign_employee_row.text
+
+    lookup = client.get("/api/personnel/lookup?query=Чужой").json()["items"]
+    assert lookup == []
+
+
 def test_foreign_dormitory_in_body_is_not_found(client: TestClient, cabinets: Cabinets) -> None:
     """`dormitory_id` приходит телом — зависимость на путь такие ручки не закрывает."""
     foreign = cabinets.foreign
@@ -206,9 +253,22 @@ def test_transfer_to_a_foreign_dormitory_is_not_found(
 ) -> None:
     own = cabinets.own
     foreign = cabinets.foreign
-    created = client.post(f"/api/dormitories/{own}/residents")
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Свой Сотрудник", "personnel_number": "ISO-TR"},
+    )
+    assert employee.status_code == 201, employee.text
+    created = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": own,
+            "table_key": "residents",
+            "employee_id": employee.json()["employee_id"],
+            "values": {},
+        },
+    )
     assert created.status_code == 201, created.text
-    resident = created.json()["id"]
+    resident = created.json()["row_id"]
 
     response = client.post(
         f"/api/dormitories/{own}/residents/{resident}/transfer",
@@ -256,7 +316,20 @@ def test_personnel_workspace_shows_only_the_own_organization(
 ) -> None:
     own = cabinets.own
     # Строка персонала в своём общежитии: карточка сотрудника видна только в нём.
-    created = client.post(f"/api/dormitories/{own}/residents")
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Свой Сотрудник", "personnel_number": "ISO-WS"},
+    )
+    assert employee.status_code == 201, employee.text
+    created = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": own,
+            "table_key": "residents",
+            "employee_id": employee.json()["employee_id"],
+            "values": {},
+        },
+    )
     assert created.status_code == 201, created.text
 
     workspace = client.get("/api/personnel").json()

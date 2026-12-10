@@ -5,7 +5,7 @@ import { api, ApiError } from '../../api/client';
 import type { OutflowField, OutflowRow } from '../../api/client';
 import { RowDeletionDialog } from './RowDeletionDialog';
 import type { DateRange } from '../dashboard/dates';
-import { IdentityDialog } from '../personnel/IdentityDialog';
+import { EmployeePicker } from '../personnel/EmployeePicker';
 import { EmployeeNameCell } from './EmployeeNameCell';
 import { useColumns } from './tableColumnsContext';
 import { OutflowReasonInput } from './OutflowReasonInput';
@@ -100,11 +100,8 @@ function OutflowEntry({
     );
   }
 
-  function textField(
-    field: 'personnel_number' | 'reason' | 'notes' | 'additional_info',
-    label: string,
-  ): JSX.Element {
-    const maxLength = field === 'personnel_number' ? 40 : field === 'reason' ? 255 : 5000;
+  function textField(field: 'reason' | 'notes' | 'additional_info', label: string): JSX.Element {
+    const maxLength = field === 'reason' ? 255 : 5000;
     if (field === 'notes' || field === 'additional_info') {
       return (
         <textarea
@@ -147,7 +144,7 @@ function OutflowEntry({
         ]}
       >
         <td>{dateField('departure_date', 'Дата выезда')}</td>
-        <td>{textField('personnel_number', 'Т/н')}</td>
+        <td>{draft.personnel_number ?? '—'}</td>
         <td>
           <EmployeeNameCell
             dormitoryId={dormitoryId}
@@ -155,6 +152,7 @@ function OutflowEntry({
             rowId={row.id}
             employeeId={draft.employee_id}
             fields={draft}
+            readOnly
             onChange={(name) => change('full_name', name)}
             onSave={(name) => save('full_name', name.trim() || null)}
             beforeOpen={() => waitForRowSaves(row.id)}
@@ -310,9 +308,10 @@ function OutflowContent({
       }
     >
       {adding && (
-        <IdentityDialog
+        <EmployeePicker
           dormitoryId={dormitoryId}
           tableKey="outflow"
+          title="Добавить строку оттока"
           onClose={() => setAdding(false)}
           onSaved={() => {
             setAdding(false);

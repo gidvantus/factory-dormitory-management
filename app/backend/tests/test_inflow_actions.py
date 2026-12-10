@@ -22,19 +22,28 @@ from tests.test_reports import create_dormitory
 def setup(client: TestClient, db: Session) -> tuple[int, int]:
     sign_in(client, db)
     dorm = create_dormitory(client)
-    row = client.post(f"/api/dormitories/{dorm}/inflow").json()
-    saved = client.patch(
-        f"/api/dormitories/{dorm}/inflow/{row['id']}",
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Иванов Иван", "personnel_number": "ACT-1"},
+    )
+    assert employee.status_code == 201, employee.text
+    response = client.post(
+        "/api/personnel/rows",
         json={
-            "full_name": "Иванов Иван",
-            "settlement_date": "2026-10-14",
-            "shift_count": 30,
-            "citizenship": "РФ",
-            "notes": "Сведения из притока",
+            "dormitory_id": dorm,
+            "table_key": "inflow",
+            "employee_id": employee.json()["employee_id"],
+            "values": {
+                "full_name": "Иванов Иван",
+                "settlement_date": "2026-10-14",
+                "shift_count": 30,
+                "citizenship": "РФ",
+                "notes": "Сведения из притока",
+            },
         },
     )
-    assert saved.status_code == 200, saved.text
-    return dorm, row["id"]
+    assert response.status_code == 201, response.text
+    return dorm, response.json()["row_id"]
 
 
 def column(
@@ -322,6 +331,43 @@ def test_action_does_not_read_all_employees(
     fields = {"reason": "Не заехал", "departure_date": "2026-10-19"} if action == "outflow" else {}
     response = process(client, dorm, row, action, plan, **fields)
     assert response.status_code == 201, response.text
+
+
+def test_settle_takes_phone_from_card_not_from_stale_inflow_snapshot(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    employee = client.post(
+        "/api/personnel/employees",
+        json={
+            "full_name": "Телефонов Телефон",
+            "personnel_number": "SETTLE-PH",
+            "phone": "+7 900 111-11-11",
+        },
+    )
+    assert employee.status_code == 201, employee.text
+    employee_id = employee.json()["employee_id"]
+    row = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": "inflow",
+            "employee_id": employee_id,
+            "values": {"settlement_date": "2026-10-14"},
+        },
+    )
+    assert row.status_code == 201, row.text
+    row_id = row.json()["row_id"]
+    patched = client.patch(
+        f"/api/personnel/employees/{employee_id}", json={"phone": "+7 900 222-22-22"}
+    )
+    assert patched.status_code == 200, patched.text
+    result = process(client, dorm, row_id, "settle", preview(client, dorm, row_id))
+    assert result.is_success, result.text
+    resident = db_session.get(Resident, result.json()["row_id"])
+    assert resident is not None
+    assert resident.phone == "+7 900 222-22-22"
 
 
 def test_migration_keeps_existing_inflow_values() -> None:

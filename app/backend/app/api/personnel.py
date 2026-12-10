@@ -2,15 +2,18 @@
 
 import json
 from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
 from typing import Annotated, Any, Literal, cast
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, UploadFile
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError, field_validator
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload
 
-from app import notification_rules, personnel_page
+from app import audit, notification_rules, personnel_page
 from app.access import (
     OwnDormitory,
     SubscribedUser,
@@ -35,6 +38,12 @@ from app.models.personnel import (
     EmployeePlan,
     PersonnelBinding,
     PersonnelPreferences,
+    normalized_personnel_number,
+)
+from app.models.personnel_import_job import (
+    ImportStatus,
+    PersonnelImportJob,
+    PersonnelImportProgress,
 )
 from app.models.resident import Resident
 from app.models.table_column import ArchiveEntry
@@ -55,38 +64,52 @@ from app.personnel import (
     get_employee,
     group_ids,
     identity_lock,
+    organization_identity_lock,
     page_selection,
     record_changed,
     source_columns_response,
+    sync_card_identity,
     today,
     workspace,
     workspace_context,
 )
 from app.personnel_export import export_people
+from app.personnel_import import (
+    MAX_BYTES,
+    build_template,
+    make_skipped_workbook,
+    read_rows,
+)
+from app.personnel_import_queue import lock_progress as lock_personnel_progress
+from app.personnel_legacy import apply_backfill, build_report, page_report
 from app.resident_identity import (
     checked_entry_fields,
     entry_fields_from,
     save_entry_fields,
     write_entry_identity,
 )
-from app.role_permissions import EXCHANGE_USER_RESPONSES, ExportUser
+from app.role_permissions import EXCHANGE_USER_RESPONSES, ExportUser, ImportUser
 from app.schemas.inflow import UpdateInflowRequest
 from app.schemas.outflow import UpdateOutflowRequest
 from app.schemas.personnel import (
     BindingInput,
     CardFieldChoice,
     EmployeeColumnFilter,
+    EmployeeCreate,
     EmployeePage,
     EmployeeProfileLookup,
     EmployeeUpdate,
     FinishedShift,
     IdentityFields,
+    LegacyBackfillInput,
     ListFilter,
     NoteInput,
     PersonnelExportInput,
+    PersonnelNumberInput,
     PlanInput,
     PlanUpdate,
     PreferencesInput,
+    RecordByEmployee,
     RecordCreate,
     RecordLink,
 )
@@ -99,6 +122,7 @@ from app.table_data import (
     ensure_columns,
     get_record,
     lock_dormitory,
+    named_phone_column,
     normalize_value,
     read_columns,
     require_writable_table,
@@ -195,6 +219,7 @@ def get_workspace(
             db,
             user,
             dormitory_scope(db, membership),
+            organization_id=membership.organization_id,
             include_employees=employees == "full",
             include_previews=employees == "none",
             preview_dormitory=dormitory,
@@ -234,7 +259,7 @@ def employees_page(
     """
     ids = dormitory_scope(db, membership, active_only=True)
     with stage("context"):
-        context = workspace_context(db, ids)
+        context = workspace_context(db, ids, membership.organization_id)
     dormitories = dormitory_list(context)
     columns = source_columns_response(db, context) if column_filters.strip() else []
     criteria = personnel_page.ListCriteria(
@@ -279,6 +304,415 @@ def employees_page(
     return json_response(result.model_dump())
 
 
+def conflicting_cards(
+    db: Session,
+    organization_id: int,
+    number: str,
+    *,
+    exclude: list[str] | None = None,
+) -> list[Employee]:
+    """Карточки организации с тем же табельным номером (#339)."""
+    norm = normalized_personnel_number(number)
+    if not norm:
+        return []
+    statement = select(Employee).where(
+        Employee.organization_id == organization_id,
+        Employee.personnel_number_norm == norm,
+        Employee.merged_into_id.is_(None),
+    )
+    if exclude:
+        statement = statement.where(Employee.id.notin_(exclude))
+    return list(db.scalars(statement.order_by(Employee.id)))
+
+
+def employee_brief(db: Session, employee: Employee, membership: Membership) -> dict[str, Any]:
+    """Короткая карточка для ответа о конфликте номера: ФИО, номер, телефон, общежития."""
+    context = workspace_context(db, dormitory_scope(db, membership), membership.organization_id)
+    cards = cards_by_ids(db, context, [employee.id])
+    card = cards[0] if cards else None
+    dormitories = (
+        sorted(
+            {
+                item["name"]
+                for item in dormitory_list(context)
+                if item["id"] in {source["dormitory_id"] for source in card["sources"]}
+            }
+        )
+        if card
+        else []
+    )
+    return {
+        "id": employee.id,
+        "full_name": (card or {}).get("full_name", employee.full_name),
+        "personnel_number": (card or {}).get("personnel_number", employee.personnel_number),
+        "phone": (card or {}).get("phone", employee.phone),
+        "dormitories": dormitories,
+    }
+
+
+@router.post("/employees", status_code=201)
+def create_employee(
+    payload: EmployeeCreate,
+    user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Новая карточка напрямую, без общежития и строки (#339).
+
+    Ключ — табельный номер в пределах организации: совпадение возвращает `409`
+    с уже существующей карточкой, новая не создаётся.
+    """
+    organization_identity_lock(db, membership.organization_id)
+    matches = conflicting_cards(db, membership.organization_id, payload.personnel_number)
+    if matches:
+        raise HTTPException(
+            409,
+            detail={
+                "message": "Сотрудник с таким табельным номером уже есть",
+                "employee": employee_brief(db, matches[0], membership),
+            },
+        )
+    employee = Employee(
+        organization_id=membership.organization_id,
+        full_name=payload.full_name,
+        personnel_number=payload.personnel_number,
+        phone=payload.phone,
+        identity_status="confirmed",
+    )
+    db.add(employee)
+    db.flush()
+    add_aliases(
+        db,
+        employee.id,
+        {
+            "full_name": employee.full_name,
+            "personnel_number": employee.personnel_number,
+            "phone": employee.phone,
+        },
+    )
+    event(
+        db,
+        employee.id,
+        "identity",
+        "Создана карточка сотрудника",
+        user.id,
+        snapshot={"personnel_number": employee.personnel_number},
+    )
+    db.commit()
+    context = workspace_context(db, dormitory_scope(db, membership), membership.organization_id)
+    card = cards_by_ids(db, context, [employee.id])
+    return {"employee_id": employee.id, "employee": card[0] if card else None}
+
+
+@router.post("/employees/{employee_id}/personnel-number")
+def correct_personnel_number(
+    employee_id: UUID,
+    payload: PersonnelNumberInput,
+    user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> dict[str, bool]:
+    """Исправление табельного номера владельцем организации (#339).
+
+    Обычная форма карточки номер не меняет; это единственное исключение, и
+    уникальность проверяется так же, как при создании.
+    """
+    if membership.role != "owner":
+        raise HTTPException(403, "Табельный номер исправляет владелец организации")
+    organization_identity_lock(db, membership.organization_id)
+    employee = employee_in_scope(
+        db,
+        str(employee_id),
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
+    ids = group_ids(db, employee.id)
+    matches = conflicting_cards(
+        db, membership.organization_id, payload.personnel_number, exclude=ids
+    )
+    if matches:
+        raise HTTPException(
+            409,
+            detail={
+                "message": "Сотрудник с таким табельным номером уже есть",
+                "employee": employee_brief(db, matches[0], membership),
+            },
+        )
+    if employee.personnel_number != payload.personnel_number:
+        before = employee.personnel_number
+        employee.personnel_number = payload.personnel_number
+        sync_card_identity(db, employee.id, {"personnel_number": payload.personnel_number})
+        add_aliases(
+            db,
+            employee.id,
+            {
+                "full_name": employee.full_name,
+                "personnel_number": employee.personnel_number,
+                "phone": employee.phone,
+            },
+        )
+        event(
+            db,
+            employee.id,
+            "identity",
+            "Исправлен табельный номер",
+            user.id,
+            snapshot={"before": before, "after": employee.personnel_number},
+        )
+    db.commit()
+    return {"ok": True}
+
+
+class PersonnelImportJobProgress(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    rows_processed: int
+    rows_total: int
+
+
+class PersonnelImportJobResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    status: ImportStatus
+    detail: str | None
+    filename: str | None
+    total_rows: int
+    created: int
+    skipped_existing: int
+    skipped_duplicate: int
+    errors: int
+    conflicts: int
+    report: list[dict[str, Any]]
+    progress: PersonnelImportJobProgress | None
+    cancel_requested: bool
+
+    @field_validator("progress", mode="before")
+    @classmethod
+    def hide_unknown_progress(cls, value: object) -> object:
+        if isinstance(value, PersonnelImportProgress) and not value.rows_total:
+            return None
+        return value
+
+
+def personnel_import_file(data: bytes, name: str) -> Response:
+    filename = quote(name, safe="")
+    return Response(
+        data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename=\"file.xlsx\"; filename*=UTF-8''{filename}"
+            ),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/import/template")
+def personnel_import_template(_user: ImportUser) -> Response:
+    """Шаблон импорта персонала: ФИО, табельный номер, телефон."""
+    return personnel_import_file(build_template(), "Шаблон-сотрудники.xlsx")
+
+
+@router.post("/import/jobs", response_model=PersonnelImportJobResponse, status_code=202)
+def enqueue_personnel_import(
+    file: UploadFile,
+    job_id: Annotated[UUID, Header(alias="Idempotency-Key")],
+    user: ImportUser,
+    membership: Membership,
+    db: DbSession,
+) -> PersonnelImportJob:
+    """Поставить файл в очередь импорта персонала."""
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(422, "Выберите заполненный шаблон в формате .xlsx")
+    content = file.file.read(MAX_BYTES + 1)
+    # Ошибки файла (размер, шаблон, лимит строк) возвращаются сразу, а не в статусе.
+    read_rows(content)
+    checksum = sha256(content).hexdigest()
+    request = (user.id, membership.organization_id, audit.is_impersonated(), checksum)
+    job = db.get(PersonnelImportJob, job_id)
+    if job is None:
+        job = PersonnelImportJob(
+            id=job_id,
+            actor_id=user.id,
+            organization_id=membership.organization_id,
+            impersonated=audit.is_impersonated(),
+            filename=file.filename,
+            checksum=checksum,
+            content=content,
+            status="pending",
+            progress=PersonnelImportProgress(rows_processed=0, rows_total=0),
+        )
+        db.add(job)
+        try:
+            db.commit()
+        except IntegrityError:
+            # Два одновременных повтора сходятся на одном ключе задания.
+            db.rollback()
+            winner = db.get(PersonnelImportJob, job_id)
+            if winner is None:
+                raise
+            job = winner
+    if (job.actor_id, job.organization_id, job.impersonated, job.checksum) != request:
+        raise HTTPException(409, "Этот номер импорта уже использован для другого запроса")
+    return job
+
+
+def owned_personnel_job(
+    job_id: UUID, user: User, membership: Membership, db: Session
+) -> PersonnelImportJob:
+    job = db.scalar(
+        select(PersonnelImportJob)
+        .where(PersonnelImportJob.id == job_id)
+        .options(joinedload(PersonnelImportJob.progress))
+        .execution_options(populate_existing=True)
+    )
+    if job is None or (
+        job.actor_id,
+        job.organization_id,
+        job.impersonated,
+    ) != (user.id, membership.organization_id, audit.is_impersonated()):
+        raise HTTPException(404, "Задание импорта не найдено")
+    return job
+
+
+@router.get("/import/jobs/{job_id}", response_model=PersonnelImportJobResponse)
+def personnel_import_status(
+    job_id: UUID,
+    user: ImportUser,
+    membership: Membership,
+    db: DbSession,
+) -> PersonnelImportJob:
+    return owned_personnel_job(job_id, user, membership, db)
+
+
+@router.post("/import/jobs/{job_id}/cancel", response_model=PersonnelImportJobResponse)
+def cancel_personnel_import(
+    job_id: UUID,
+    user: ImportUser,
+    membership: Membership,
+    db: DbSession,
+) -> PersonnelImportJob:
+    job = owned_personnel_job(job_id, user, membership, db)
+    if job.status != "pending":
+        return job
+    # Свободное задание отменяем сразу, выполняемое получает запрос на откат.
+    queued = db.scalar(
+        select(PersonnelImportJob.id)
+        .where(PersonnelImportJob.id == job_id, PersonnelImportJob.status == "pending")
+        .with_for_update(skip_locked=True, key_share=True)
+    )
+    progress = lock_personnel_progress(db, job_id)
+    db.refresh(job)
+    if job.status == "pending":
+        progress.cancel_requested = True
+        if queued is not None:
+            job.status = "cancelled"
+            job.content = None
+            progress.rows_processed = progress.rows_total = 0
+        db.commit()
+    return job
+
+
+@router.get("/import/jobs/{job_id}/skipped")
+def download_personnel_import_skipped(
+    job_id: UUID,
+    user: ImportUser,
+    membership: Membership,
+    db: DbSession,
+) -> Response:
+    """Проблемные строки импорта в XLSX — то же, что показывает отчёт."""
+    job = owned_personnel_job(job_id, user, membership, db)
+    return personnel_import_file(make_skipped_workbook(job.report or []), "Пропущенные-строки.xlsx")
+
+
+@router.get("/legacy", response_model=dict[str, Any])
+def legacy_report(
+    _user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> Response:
+    """Legacy-строки без карточки по общежитиям организации (#348).
+
+    Отчёт собирается на каждый запрос, поэтому после перезагрузки страницы он
+    строится заново по текущим данным — отдельного сохранённого снимка нет.
+    Строки без номера и с неоднозначным номером остаются здесь для ручного
+    разбора; backfill связывает только однозначные.
+    """
+    items, summary = build_report(db, membership.organization_id)
+    return json_response(page_report(items, summary, page, per_page))
+
+
+@router.post("/legacy/backfill", response_model=dict[str, Any])
+def legacy_backfill(
+    payload: LegacyBackfillInput,
+    user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Связать legacy-строки с карточкой по однозначному номеру (#348).
+
+    По умолчанию (`dry_run`) транзакция откатывается: это отчёт о том, что
+    изменилось бы. Подтверждённый прогон доступен только владельцу организации;
+    карточки не создаются, история и снимки строк не переписываются.
+    """
+    if membership.role != "owner":
+        raise HTTPException(403, "Привязку старых строк выполняет владелец организации")
+    identity_lock(db)
+    result = apply_backfill(db, membership.organization_id)
+    if payload.dry_run:
+        db.rollback()
+    else:
+        db.commit()
+    return {**result, "dry_run": payload.dry_run}
+
+
+@router.get("/lookup")
+def lookup_employees(
+    _user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+    query: Annotated[str, Query(max_length=255)] = "",
+    limit: Annotated[int, Query(ge=1, le=20)] = 20,
+) -> dict[str, Any]:
+    """Узкий поиск карточек для пикера строки общежития (#350).
+
+    Доступен роли с разделом «Общежития» без «Персонал»: отдаёт только
+    идентификаторы и ФИО/номер/телефон, без полного реестра и фильтров.
+    """
+    if not query.strip():
+        return {"items": []}
+    ids = dormitory_scope(db, membership, active_only=True)
+    context = workspace_context(db, ids, membership.organization_id)
+    criteria = personnel_page.ListCriteria(filter="all", query=query.strip())
+    selected, _total = page_selection(
+        db,
+        context,
+        criteria,
+        day=today(),
+        number=1,
+        per_page=limit,
+        dormitories=dormitory_list(context),
+        source_columns=[],
+    )
+    cards = cards_by_ids(db, context, selected)
+    return {
+        "items": [
+            {
+                "id": card["id"],
+                "full_name": card.get("full_name"),
+                "personnel_number": card.get("personnel_number"),
+                "phone": card.get("phone"),
+            }
+            for card in cards
+        ]
+    }
+
+
 @router.get("/finished-shifts", response_model=TablePage[FinishedShift])
 def list_finished_shifts(
     _user: SubscribedUser,
@@ -308,7 +742,7 @@ def all_cards(_user: SubscribedUser, membership: Membership, db: DbSession) -> R
     настройки конструктор уже получает из `GET /api/personnel?employees=none`
     (#261). Полный ответ той ручки больше не запрашивается.
     """
-    context = workspace_context(db, dormitory_scope(db, membership))
+    context = workspace_context(db, dormitory_scope(db, membership), membership.organization_id)
     return json_response({"employees": employee_cards(db, context)})
 
 
@@ -351,7 +785,12 @@ def employee_by_source(
         raise HTTPException(404, "Запись не найдена")
     if not row.employee_id:
         raise HTTPException(404, "Запись не связана с карточкой сотрудника")
-    employee = employee_in_scope(db, row.employee_id, dormitory_scope(db, membership))
+    employee = employee_in_scope(
+        db,
+        row.employee_id,
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
     return {"employee_id": employee.id}
 
 
@@ -359,7 +798,12 @@ def employee_by_source(
 def export_selected(
     payload: PersonnelExportInput, user: ExportUser, membership: Membership, db: DbSession
 ) -> Response:
-    data = workspace(db, user, dormitory_scope(db, membership))
+    data = workspace(
+        db,
+        user,
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
     return Response(
         export_people(data, payload),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -387,6 +831,9 @@ def create_record(
     # Права проверяются раньше блокировки: чужое общежитие не блокируется.
     own_dormitory(db, payload.dormitory_id, membership)
     lock_dormitory(db, payload.dormitory_id)
+    if payload.identity.mode != "existing":
+        # Строка общежития ссылается на карточку и не создаёт её (#350).
+        raise HTTPException(422, "Создайте карточку в разделе «Персонал»")
     if payload.table_key in STANDARD_ADD_ROW_SECTIONS:
         require_standard_add_row(db, payload.dormitory_id, payload.table_key)
     else:
@@ -400,7 +847,12 @@ def create_record(
     if payload.table_key == "residents":
         checked_entry_fields(db, payload.dormitory_id, payload.identity.model_dump(), entry_columns)
     identity_lock(db)
-    employee = choose_identity(db, payload.identity, dormitory_scope(db, membership))
+    employee = choose_identity(
+        db,
+        payload.identity,
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
     values = dict(payload.values)
     schemas: dict[str, type[BaseModel]] = {
         "residents": UpdateResidentRequest,
@@ -500,6 +952,139 @@ def create_record(
     return {"row_id": row.id, "employee_id": employee.id}
 
 
+@router.post("/rows", status_code=201)
+def create_row(
+    payload: RecordByEmployee,
+    user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Строка общежития по существующей карточке сотрудника (#350).
+
+    Карточку здесь не создать: `employee_id` обязателен, а ФИО, табельный номер и
+    телефон берутся из карточки и не принимаются из запроса.
+    """
+    own_dormitory(db, payload.dormitory_id, membership)
+    lock_dormitory(db, payload.dormitory_id)
+    if payload.table_key in STANDARD_ADD_ROW_SECTIONS:
+        require_standard_add_row(db, payload.dormitory_id, payload.table_key)
+    else:
+        require_writable_table(db, payload.dormitory_id, payload.table_key, data=True)
+    employee = employee_in_scope(
+        db,
+        str(payload.employee_id),
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
+    columns = ensure_columns(db, payload.dormitory_id, payload.table_key)
+    values = dict(payload.values)
+    schemas: dict[str, type[BaseModel]] = {
+        "residents": UpdateResidentRequest,
+        "inflow": UpdateInflowRequest,
+        "outflow": UpdateOutflowRequest,
+    }
+    schema = schemas.get(payload.table_key)
+    if schema:
+        for field in IDENTITY_FIELDS:
+            if field in schema.model_fields:
+                values[field] = getattr(employee, field)
+        try:
+            fields = schema.model_validate(values).model_dump(exclude_unset=True)
+        except ValidationError as exc:
+            raise HTTPException(422, "Проверьте данные строки и формат телефона") from exc
+        if payload.table_key == "residents" and fields.get("gender") is not None:
+            validate_resident_gender(db, payload.dormitory_id, fields["gender"])
+        if (
+            fields.get("shift_start")
+            and fields.get("shift_end")
+            and fields["shift_end"] < fields["shift_start"]
+        ):
+            raise HTTPException(422, "Конец вахты раньше начала")
+        if payload.table_key == "residents" and fields.get("hostel_id"):
+            raise HTTPException(422, "Выберите место проживания после добавления сотрудника")
+        models: dict[str, type[Row]] = {
+            "residents": Resident,
+            "inflow": PersonnelInflow,
+            "outflow": PersonnelOutflow,
+        }
+        row: Row = models[payload.table_key](
+            dormitory_id=payload.dormitory_id, employee_id=employee.id, **fields
+        )
+        phone_column = named_phone_column(columns)
+        if phone_column is not None and employee.phone:
+            # Телефона нет в модели притока/оттока: пишем его в named-столбец (#350).
+            row.custom_values = {
+                **(row.custom_values or {}),
+                str(phone_column.id): normalize_value(phone_column, employee.phone),
+            }
+    else:
+        available = {
+            str(column.id): column
+            for column in columns
+            if not column.archived and not column.builtin_key and column.kind != "action"
+        }
+        custom: dict[str, Any] = {}
+        for key, value in values.items():
+            column = available.get(str(key))
+            if column is None:
+                raise HTTPException(422, "Выберите столбцы этой таблицы для новых значений")
+            custom[str(column.id)] = normalize_value(column, value)
+        binding = db.scalar(
+            select(PersonnelBinding).where(
+                PersonnelBinding.dormitory_id == payload.dormitory_id,
+                PersonnelBinding.table_key == payload.table_key,
+            )
+        )
+        if binding:
+            for field, column_id in binding.fields.items():
+                column = available.get(str(column_id))
+                if column is not None and field in IDENTITY_FIELDS:
+                    custom[str(column_id)] = normalize_value(column, getattr(employee, field))
+        row = (
+            CustomTabEntry(
+                dormitory_id=payload.dormitory_id,
+                tab_id=int(payload.table_key[7:]),
+                employee_id=employee.id,
+                custom_values=custom,
+            )
+            if payload.table_key.startswith("custom_")
+            else ArchiveEntry(
+                dormitory_id=payload.dormitory_id,
+                employee_id=employee.id,
+                custom_values=custom,
+            )
+        )
+    db.add(row)
+    db.flush()
+    if isinstance(row, Resident):
+        # Столбцы личности, назначенные в окне добавления строки, получают данные карточки (#350).
+        write_entry_identity(db, row, {"full_name", "phone"})
+        db.flush()
+    record_changed(db, row, user.id)
+    if isinstance(row, Resident):
+        fulfill_arrival(db, row, user.id)
+    event(
+        db,
+        employee.id,
+        "identity",
+        "Создана строка по карточке сотрудника",
+        user.id,
+        dormitory_id=row.dormitory_id,
+        source_table=payload.table_key,
+        source_id=row.id,
+        snapshot={"employee_id": employee.id},
+    )
+    db.commit()
+    notification_rules.notify_row_written(
+        db,
+        dormitory_id=row.dormitory_id,
+        table_key=payload.table_key,
+        row_id=row.id,
+        actor_id=user.id,
+    )
+    return {"row_id": row.id, "employee_id": employee.id}
+
+
 @router.post("/link")
 def link_record(
     payload: RecordLink,
@@ -510,13 +1095,20 @@ def link_record(
     own_dormitory(db, payload.dormitory_id, membership)
     lock_dormitory(db, payload.dormitory_id)
     require_writable_table(db, payload.dormitory_id, payload.table_key, data=True)
+    if payload.identity.mode != "existing":
+        raise HTTPException(422, "Создайте карточку в разделе «Персонал»")
     identity_lock(db)
     row = get_record(db, payload.dormitory_id, payload.table_key, payload.row_id)
     if not isinstance(
         row, (Resident, PersonnelInflow, PersonnelOutflow, CustomTabEntry, ArchiveEntry)
     ):
         raise HTTPException(422, "Эта таблица не содержит записей персонала")
-    employee = choose_identity(db, payload.identity, dormitory_scope(db, membership))
+    employee = choose_identity(
+        db,
+        payload.identity,
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
     old_id = row.employee_id
     if old_id and get_employee(db, old_id).id == employee.id:
         db.commit()
@@ -588,7 +1180,12 @@ def detail(
     db: DbSession,
 ) -> dict[str, Any]:
     dormitories = scoped_dormitories(db, membership.organization_id)
-    employee = employee_in_scope(db, str(employee_id), [dorm.id for dorm in dormitories])
+    employee = employee_in_scope(
+        db,
+        str(employee_id),
+        [dorm.id for dorm in dormitories],
+        organization_id=membership.organization_id,
+    )
     data = employee_detail(db, employee.id)
     conflicts = employee_card_conflicts(db, membership.organization_id, employee, dormitories)
     if conflicts:
@@ -606,7 +1203,12 @@ def choose_card_field(
 ) -> dict[str, bool]:
     identity_lock(db)
     dormitories = scoped_dormitories(db, membership.organization_id)
-    employee = employee_in_scope(db, str(employee_id), [dorm.id for dorm in dormitories])
+    employee = employee_in_scope(
+        db,
+        str(employee_id),
+        [dorm.id for dorm in dormitories],
+        organization_id=membership.organization_id,
+    )
     resolve_card_field(db, membership.organization_id, dormitories, employee, payload, user.id)
     db.commit()
     return {"ok": True}
@@ -621,10 +1223,34 @@ def update_employee(
     db: DbSession,
 ) -> dict[str, bool]:
     identity_lock(db)
-    item = employee_in_scope(db, str(employee_id), dormitory_scope(db, membership))
+    item = employee_in_scope(
+        db,
+        str(employee_id),
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
     before = {field: getattr(item, field) for field in IDENTITY_FIELDS}
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    if "personnel_number" in payload.model_fields_set:
+        # Сравниваем с номерами всей группы: карточка показывает номер участника
+        # слияния (`group_identities`), и форма присылает именно его (#339).
+        numbers = {
+            normalized_personnel_number(value)
+            for value in db.scalars(
+                select(Employee.personnel_number).where(Employee.id.in_(group_ids(db, item.id)))
+            )
+        }
+        if normalized_personnel_number(payload.personnel_number) not in numbers:
+            # Реальная смена номера — только owner-ручкой с проверкой уникальности
+            # (#339). Совпадающее значение клиент может присылать: форма правки
+            # отправляет все поля карточки, и это не должно ломать сохранение.
+            raise HTTPException(
+                422,
+                "Табельный номер меняет только владелец организации отдельным действием",
+            )
+    changes = payload.model_dump(exclude_unset=True, exclude={"personnel_number"})
+    for field, value in changes.items():
         setattr(item, field, value)
+    sync_card_identity(db, item.id, changes)
     add_aliases(db, item.id, {field: getattr(item, field) for field in IDENTITY_FIELDS})
     event(
         db,
@@ -632,7 +1258,7 @@ def update_employee(
         "identity",
         "Уточнены данные карточки сотрудника",
         user.id,
-        snapshot={"before": before, "after": payload.model_dump()},
+        snapshot={"before": before, "after": changes},
     )
     db.commit()
     return {"ok": True}
@@ -647,7 +1273,12 @@ def add_note(
     db: DbSession,
 ) -> dict[str, bool]:
     identity_lock(db)
-    employee = employee_in_scope(db, str(employee_id), dormitory_scope(db, membership))
+    employee = employee_in_scope(
+        db,
+        str(employee_id),
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
     db.add(EmployeeNote(employee_id=employee.id, author_id=user.id, text=payload.text))
     event(db, employee.id, "note", "Добавлена заметка", user.id, snapshot={"text": payload.text})
     db.commit()
@@ -665,7 +1296,12 @@ def save_next_shift(
     own_dormitory(db, payload.dormitory_id, membership)
     lock_dormitory(db, payload.dormitory_id)
     identity_lock(db)
-    employee = employee_in_scope(db, str(employee_id), dormitory_scope(db, membership))
+    employee = employee_in_scope(
+        db,
+        str(employee_id),
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
     dormitory = db.get(Dormitory, payload.dormitory_id)
     if dormitory is None or dormitory.is_archived:
         raise HTTPException(422, "Выберите действующее общежитие")
@@ -772,7 +1408,12 @@ def undo_merge(
         raise HTTPException(404, "Операция объединения не найдена")
     # Объединение касается карточек, у которых нет своей организации: проверяем,
     # что хотя бы одна из них видна в общежитиях организации из сессии.
-    employee_in_scope(db, operation.source_id, dormitory_scope(db, membership))
+    employee_in_scope(
+        db,
+        operation.source_id,
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
     if operation.undone_at:
         raise HTTPException(409, "Объединение уже отменено")
     source = db.get(Employee, operation.source_id)

@@ -3,6 +3,7 @@
 from fastapi import HTTPException, Request
 
 from app.access import DbSession
+from app.action_permissions import ACTION_DETAILS, required_action
 from app.api.organization import is_presence_heartbeat, membership_role
 from app.role_permissions import permissions_for
 from app.security import CurrentUser
@@ -25,8 +26,15 @@ def request_sections(path: str, method: str) -> tuple[str, ...]:
         return ()
     if path.startswith("/api/personnel/bindings/"):
         return ("dormitories", "personnel")
-    if path in ("/api/personnel/check", "/api/personnel/records", "/api/personnel/link"):
+    if path in (
+        "/api/personnel/check",
+        "/api/personnel/records",
+        "/api/personnel/link",
+        "/api/personnel/rows",
+        "/api/personnel/lookup",
+    ):
         # Проверка ФИО, добавление и привязка строки нужны рабочим таблицам общежития.
+        # `/lookup` — узкий поиск карточки для пикера без доступа к разделу «Персонал».
         return ("dormitories", "personnel")
     if path.startswith("/api/personnel"):
         return ("personnel",)
@@ -71,3 +79,6 @@ def require_section_access(request: Request, user: CurrentUser, db: DbSession) -
     if not any(getattr(permissions, section + "_enabled") for section in sections):
         labels = ", ".join(SECTION_LABELS[section] for section in sections)
         raise HTTPException(403, f"Доступ к разделу «{labels}» отключён для вашей должности")
+    action = required_action(request.url.path, request.method)
+    if action is not None and not getattr(permissions, action + "_enabled"):
+        raise HTTPException(403, ACTION_DETAILS[action])

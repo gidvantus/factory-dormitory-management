@@ -3,7 +3,9 @@ import { DormitoryHistoryTable } from './DormitoryHistoryTable';
 import { DormitoryArrivalTable } from './DormitoryArrivalTable';
 import type { MutableRefObject } from 'react';
 import { api, ApiError } from '../../api/client';
+import { personnelApi } from '../../api/personnel';
 import type { CustomTab, CustomTabRow } from '../../api/client';
+import { useExchangePermissions } from '../../auth/exchangePermissions';
 import { Modal } from '../../components/Modal';
 import { RowDeletionDialog } from './RowDeletionDialog';
 import {
@@ -21,6 +23,7 @@ import { tablePage, useDormitoryPages } from './useDormitoryPages';
 import { WorkspaceIcon } from '../WorkspaceIcon';
 import { CustomDayCell } from './CustomDayCell';
 import { PersonnelTableCells } from './PersonnelTableCells';
+import { EmployeePicker } from '../personnel/EmployeePicker';
 import { defaultTabOptions } from './customTabOptions';
 import { dateNumber, formatDate, todayDate } from '../dashboard/dates';
 import type { DateRange } from '../dashboard/dates';
@@ -58,6 +61,7 @@ function CustomTableContent({
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [deleting, setDeleting] = useState<number | null>(null);
@@ -140,30 +144,17 @@ function CustomTableContent({
   }
   async function add(): Promise<void> {
     if (busy || !tab.is_active) return;
-    setBusy(true);
-    setError('');
-    try {
-      const today = todayDate();
-      const date =
-        options.period_mode !== 'none' && options.table_format === 'list'
-          ? today >= range.from && today <= range.to
-            ? today
-            : range.from
-          : undefined;
-      const row = await api.createCustomTabRow(dormitoryId, tab.id, date);
-      if (pager.info.total >= 100 || pager.search || pager.options.sort) {
-        if (!pager.search && !pager.options.sort)
-          pager.changePage(Math.ceil((pager.info.total + 1) / 100));
-        setAttempt((n) => n + 1);
-      } else {
-        setRows((current) => [...current, row]);
-        setInfo({ page: 1, total: pager.info.total + 1 });
-      }
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Не удалось добавить строку.');
-    } finally {
-      setBusy(false);
-    }
+    setPicking(true);
+  }
+  function entryDate(): string | undefined {
+    if (options.period_mode === 'none' || options.table_format !== 'list') return undefined;
+    const today = todayDate();
+    return today >= range.from && today <= range.to ? today : range.from;
+  }
+  async function saveRow(employee: import('../../api/personnel').EmployeeLookup): Promise<void> {
+    const date = entryDate();
+    const values = date && options.date_column_id ? { [String(options.date_column_id)]: date } : {};
+    await personnelApi.createRow(Number(dormitoryId), tab.table_key, employee.id, values);
   }
   function remove(id: number): void {
     setRows((current) => current.filter((row) => row.id !== id));
@@ -214,6 +205,23 @@ function CustomTableContent({
         <p className={optionStyles.hint}>
           Показаны строки по выбранному столбцу даты. Строки без даты не входят в период.
         </p>
+      )}
+      {picking && (
+        <EmployeePicker
+          dormitoryId={dormitoryId}
+          tableKey={tab.table_key}
+          title="Добавить строку"
+          onClose={() => setPicking(false)}
+          onSaved={() => {
+            setPicking(false);
+            if (pager.info.total >= 100 || pager.search || pager.options.sort) {
+              if (!pager.search && !pager.options.sort)
+                pager.changePage(Math.ceil((pager.info.total + 1) / 100));
+            }
+            setAttempt((n) => n + 1);
+          }}
+          save={saveRow}
+        />
       )}
       {!tab.is_active && (
         <p role="status">
@@ -362,6 +370,8 @@ export function CustomTabTable({
 }): JSX.Element {
   const [creating, setCreating] = useState(false);
   const settings = useSettingsNavigation();
+  const permissions = useExchangePermissions();
+  const canEditTableSettings = permissions.table_settings_enabled !== false;
   if (tab.kind === 'archive')
     return <DormitoryHistoryTable dormitoryId={dormitoryId} tab={tab} range={range} />;
   if (tab.table_created)
@@ -404,14 +414,16 @@ export function CustomTabTable({
         )
       }
       primary={
-        <button
-          type="button"
-          className="btn btn--primary btn--compact"
-          disabled={!tab.is_active}
-          onClick={() => (settings ? settings.open(tab.table_key) : setCreating(true))}
-        >
-          Создать таблицу
-        </button>
+        canEditTableSettings ? (
+          <button
+            type="button"
+            className="btn btn--primary btn--compact"
+            disabled={!tab.is_active}
+            onClick={() => (settings ? settings.open(tab.table_key) : setCreating(true))}
+          >
+            Создать таблицу
+          </button>
+        ) : undefined
       }
     >
       <p>Во вкладке пока нет таблицы. Создайте её и настройте столбцы, чтобы добавлять записи.</p>
