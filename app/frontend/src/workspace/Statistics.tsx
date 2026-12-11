@@ -11,6 +11,7 @@ import type {
 } from '../api/statistics';
 import { Modal, ModalCancelButton } from '../components/Modal';
 import { EditorSurfaceContext } from '../components/EditorSurface';
+import { canEdit, useExchangePermissions } from '../auth/exchangePermissions';
 import { currentMonth, formatDate, rangeError } from './dashboard/dates';
 import type { DateRange } from './dashboard/dates';
 import { usePageRefresh } from './usePageRefresh';
@@ -137,6 +138,8 @@ export function Statistics({
   initialRange,
 }: { basePath?: string; initialRange?: DateRange } = {}): JSX.Element {
   const windowed = useContext(EditorSurfaceContext)?.windowed ?? false;
+  const permissions = useExchangePermissions();
+  const canManage = canEdit(permissions, 'statistics');
   const { reportId } = useParams<{ reportId: string }>();
   const navigate = useNavigate();
   const refresh = usePageRefresh();
@@ -317,6 +320,11 @@ export function Statistics({
   }
   return (
     <section className={`${styles.page} ${styles.live}`} aria-label="Статистика">
+      {!canManage && (
+        <p className="state" data-testid="statistics-readonly">
+          Только просмотр: создавать и изменять отчёты может должность с правом изменения раздела.
+        </p>
+      )}
       {error && (
         <div role="alert" className={styles.alert}>
           {error}
@@ -342,7 +350,7 @@ export function Statistics({
           <Icon name="arrow" />
           Все отчёты
         </Link>
-      ) : editor && report ? (
+      ) : editor && report && canManage ? (
         editorSurface(
           <StatisticsEditor
             key={editor.id}
@@ -381,22 +389,26 @@ export function Statistics({
               {report.description && <p className={styles.subtitle}>{report.description}</p>}
             </div>
             <div className={styles.actions}>
-              <button
-                className={styles.secondary}
-                disabled={busy}
-                onClick={() => setDialog('settings')}
-              >
-                <Icon name="edit" />
-                Настройки
-              </button>
-              <button
-                className={styles.primary}
-                disabled={!catalog.length || busy || report.blocks.length >= 40}
-                onClick={startBlock}
-              >
-                <Icon name="plus" />
-                Добавить блок
-              </button>
+              {canManage && (
+                <>
+                  <button
+                    className={styles.secondary}
+                    disabled={busy}
+                    onClick={() => setDialog('settings')}
+                  >
+                    <Icon name="edit" />
+                    Настройки
+                  </button>
+                  <button
+                    className={styles.primary}
+                    disabled={!catalog.length || busy || report.blocks.length >= 40}
+                    onClick={startBlock}
+                  >
+                    <Icon name="plus" />
+                    Добавить блок
+                  </button>
+                </>
+              )}
             </div>
           </div>
           <div className={styles.reportToolbar}>
@@ -507,6 +519,8 @@ export function Statistics({
                           <p>{sourceLabel(block, catalog)}</p>
                         </div>
                         <div className={styles.blockActions}>
+                          {canManage && (
+                            <>
                           <button
                             aria-label={`Поднять блок ${block.name}`}
                             disabled={index === 0 || busy}
@@ -552,6 +566,8 @@ export function Statistics({
                           >
                             <Icon name="trash" />
                           </button>
+                            </>
+                          )}
                         </div>
                       </div>
                       {result ? (
@@ -589,13 +605,15 @@ export function Statistics({
               </span>
               <h2>Соберите свой отчёт</h2>
               <p>Добавьте первый блок: показатель, график или таблицу по общежитиям и датам.</p>
-              <button className={styles.primary} disabled={!catalog.length} onClick={startBlock}>
-                <Icon name="plus" />
-                Добавить первый блок
-              </button>
+              {canManage && (
+                <button className={styles.primary} disabled={!catalog.length} onClick={startBlock}>
+                  <Icon name="plus" />
+                  Добавить первый блок
+                </button>
+              )}
             </div>
           )}
-          {report.can_manage && (
+          {canManage && report.can_manage && (
             <button
               className={`${styles.textButton} ${styles.deleteReport}`}
               disabled={busy}
@@ -614,10 +632,12 @@ export function Statistics({
               <h1>Ваши отчёты</h1>
               <p className={styles.subtitle}>Нужные показатели — в удобном для вас виде.</p>
             </div>
-            <button className={styles.primary} onClick={() => setDialog('create')}>
-              <Icon name="plus" />
-              Создать отчёт
-            </button>
+            {canManage && (
+              <button className={styles.primary} onClick={() => setDialog('create')}>
+                <Icon name="plus" />
+                Создать отчёт
+              </button>
+            )}
           </div>
           <div className={styles.intro}>
             <div>
@@ -631,10 +651,12 @@ export function Statistics({
                 <br className={styles.desktopBreak} /> собирайте числа, графики и таблицы в одном
                 отчёте.
               </p>
-              <button className={styles.introLink} onClick={() => setDialog('create')}>
-                Собрать свой отчёт
-                <Icon name="chevron" />
-              </button>
+              {canManage && (
+                <button className={styles.introLink} onClick={() => setDialog('create')}>
+                  Собрать свой отчёт
+                  <Icon name="chevron" />
+                </button>
+              )}
             </div>
             <div className={styles.libraryArt} aria-hidden="true">
               <Icon name="bar" />
@@ -712,13 +734,15 @@ export function Statistics({
                 </div>
               </Link>
             ))}
-            <button className={styles.newReportCard} onClick={() => setDialog('create')}>
-              <span>
-                <Icon name="plus" />
-              </span>
-              <strong>Создать отчёт</strong>
-              <p>Соберите то, что нужно именно вам</p>
-            </button>
+            {canManage && (
+              <button className={styles.newReportCard} onClick={() => setDialog('create')}>
+                <span>
+                  <Icon name="plus" />
+                </span>
+                <strong>Создать отчёт</strong>
+                <p>Соберите то, что нужно именно вам</p>
+              </button>
+            )}
           </div>
           <div className={styles.howItWorks}>
             <div>
@@ -741,7 +765,7 @@ export function Statistics({
           </div>
         </>
       )}
-      {dialog && (
+      {canManage && dialog && (
         <ReportDialog
           report={dialog === 'settings' ? report : null}
           onClose={() => setDialog(null)}
@@ -757,7 +781,7 @@ export function Statistics({
           }}
         />
       )}
-      {deleting && report && (
+      {canManage && deleting && report && (
         <Modal
           title={deleting === 'report' ? 'Удалить отчёт?' : 'Удалить блок?'}
           testId="statistics-delete-dialog"

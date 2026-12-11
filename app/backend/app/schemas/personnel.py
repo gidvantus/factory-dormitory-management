@@ -71,9 +71,9 @@ class RecordLink(StrictModel):
 class EmployeeUpdate(IdentityFields):
     """Правка карточки в обычной форме.
 
-    `personnel_number` принимается только для совместимости клиента: значение
-    должно совпадать с текущим. Смена номера — отдельное owner-действие
-    `POST /api/personnel/employees/{id}/personnel-number` (#339).
+    `personnel_number` меняется здесь же (#360): номер проверяется на
+    уникальность в пределах организации, конфликт возвращает `409`. Значение
+    участника объединённой карточки принимается без смены, как и раньше.
     """
 
     identity_status: Literal["pending", "confirmed"] = "confirmed"
@@ -110,7 +110,11 @@ class EmployeeCreate(StrictModel):
 
 
 class PersonnelNumberInput(StrictModel):
-    """Исправление табельного номера владельцем организации (#339)."""
+    """Исправление табельного номера владельцем организации (#339).
+
+    Оставлено для совместимости: обычная форма карточки тоже меняет номер с той
+    же проверкой уникальности (#360).
+    """
 
     personnel_number: str = Field(min_length=1, max_length=40)
 

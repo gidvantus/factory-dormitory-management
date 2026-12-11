@@ -286,26 +286,38 @@ def enqueue(client: TestClient, content: bytes, key: str) -> dict:
     return response.json()
 
 
-def test_patch_does_not_change_personnel_number(client: TestClient, db_session: Session) -> None:
+def test_patch_changes_personnel_number_and_rejects_duplicate(
+    client: TestClient, db_session: Session
+) -> None:
     sign_in(client, db_session)
     first = card(client, personnel_number="T-1", full_name="Первый")
     second = card(client, personnel_number="T-2", full_name="Второй")
 
-    bypass = client.patch(
+    conflict = client.patch(
         f"{API}/employees/{second['employee_id']}", json={"personnel_number": "T-1"}
     )
-    assert bypass.status_code == 422, bypass.text
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json() == {"detail": "Сотрудник с таким табельным номером уже есть"}
     db_session.expire_all()
     assert db_session.get(Employee, second["employee_id"]).personnel_number == "T-2"
 
+    changed = client.patch(
+        f"{API}/employees/{second['employee_id']}", json={"personnel_number": " T-3 "}
+    )
+    assert changed.status_code == 200, changed.text
+    db_session.expire_all()
+    employee = db_session.get(Employee, second["employee_id"])
+    assert employee.personnel_number == "T-3"
+    assert employee.personnel_number_norm == "t-3"
+
     unchanged = client.patch(
         f"{API}/employees/{second['employee_id']}",
-        json={"personnel_number": " T-2 ", "full_name": "Второй Второй"},
+        json={"personnel_number": " T-3 ", "full_name": "Второй Второй"},
     )
     assert unchanged.status_code == 200, unchanged.text
     db_session.expire_all()
     employee = db_session.get(Employee, second["employee_id"])
-    assert employee.personnel_number == "T-2"
+    assert employee.personnel_number == "T-3"
     assert employee.full_name == "Второй Второй"
 
     # Карточка без номера: форма присылает `null`, сохранение не блокируется.
@@ -331,7 +343,7 @@ def test_patch_does_not_change_personnel_number(client: TestClient, db_session: 
     assert renamed.status_code == 200, renamed.text
     db_session.expire_all()
     employee = db_session.get(Employee, second["employee_id"])
-    assert employee.personnel_number == "T-2"
+    assert employee.personnel_number == "T-3"
     assert first["employee_id"] != second["employee_id"]
 
 
@@ -361,10 +373,14 @@ def test_patch_accepts_number_shown_from_a_merged_member(
     assert stored_root.personnel_number is None
     assert db_session.get(Employee, member["employee_id"]).personnel_number == "007"
 
-    rejected = client.patch(
+    changed = client.patch(
         f"{API}/employees/{root['employee_id']}", json={"personnel_number": "008"}
     )
-    assert rejected.status_code == 422, rejected.text
+    assert changed.status_code == 200, changed.text
+    db_session.expire_all()
+    stored_root = db_session.get(Employee, root["employee_id"])
+    assert stored_root.personnel_number == "008"
+    assert db_session.get(Employee, member["employee_id"]).personnel_number == "007"
 
 
 def test_owner_can_correct_personnel_number(client: TestClient, db_session: Session) -> None:

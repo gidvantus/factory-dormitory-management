@@ -24,6 +24,11 @@ const ROWS = ['manager', 'admin', 'commandant'].map((role) => ({
   dormitory_manage_enabled: true,
   hostel_manage_enabled: true,
   table_settings_enabled: true,
+  overview_edit_enabled: true,
+  personnel_edit_enabled: true,
+  statistics_edit_enabled: true,
+  personnel_card_edit_enabled: true,
+  report_structure_enabled: true,
 }));
 
 function show(steps: MockStep[]) {
@@ -45,7 +50,10 @@ describe('Права доступа', () => {
       { status: 200, body: { ...ROWS[0], import_enabled: false } },
     ]);
     const checkbox = await screen.findByRole('checkbox', { name: 'Менеджер: импорт' });
-    expect(screen.getAllByRole('checkbox')).toHaveLength(42);
+    expect(screen.getAllByRole('checkbox')).toHaveLength(57);
+    expect(
+      screen.getByRole('checkbox', { name: 'Менеджер: карточка сотрудника — изменение' }),
+    ).toBeChecked();
     expect(screen.getByRole('link', { name: 'Права доступа' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -76,6 +84,6 @@ describe('Права доступа', () => {
     await userEvent
       .setup()
       .click(await screen.findByRole('button', { name: 'Повторить загрузку' }));
-    await waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(42));
+    await waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(57));
   });
 });
