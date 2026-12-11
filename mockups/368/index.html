@@ -1,0 +1,1202 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Макет #368 — табельный номер в общей форме карточки</title>
+    <style>
+      /* Токены скопированы из app/frontend/src/index.css и
+         workspace/personnel/*.module.css. Новых цветов, шрифтов и радиусов нет:
+         макет должен собираться в продукт без переверстки.
+         Nunito не подключается по сети — макет открывается двойным щелчком,
+         поэтому работает системный фолбэк из --font-body / --font-display. */
+      :root {
+        --cream-50: #fffdf9;
+        --cream-100: #fbf6ec;
+        --cream-200: #f4ebdc;
+        --cream-300: #e8dcc7;
+        --ink-900: #27313d;
+        --ink-700: #3f4c5c;
+        --muted: #5c6a78;
+        --muted-2: #6a756f;
+        --mint-100: #dceee4;
+        --mint-600: #2f7d62;
+        --mint-700: #26654f;
+        --blue-600: #34679e;
+        --danger: #a43c32;
+        --danger-bg: #fff1eb;
+        --surface: #ffffff;
+        --soft: #f6f8f1;
+        --soft-line: #e7eddf;
+        --line: #e5e8df;
+        --field-line: #e1e7dd;
+        --font-display: 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        --font-body: 'Nunito Sans', 'Nunito', 'Segoe UI', system-ui, sans-serif;
+        --r-3xs: 8px;
+        --r-4xs: 9px;
+        --r-sm: 12px;
+        --r-md: 18px;
+        --r-pill: 999px;
+        --shadow-lg: 0 26px 60px -30px rgba(39, 49, 61, 0.32);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        -webkit-text-size-adjust: 100%;
+      }
+      body {
+        margin: 0;
+        background: var(--cream-100);
+        color: var(--ink-900);
+        font: 14px/1.55 var(--font-body);
+      }
+      h1,
+      h2,
+      h3,
+      h4 {
+        font-family: var(--font-display);
+        font-weight: 800;
+        letter-spacing: -0.015em;
+        margin: 0;
+        text-wrap: balance;
+      }
+      p {
+        margin: 0;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      :focus-visible {
+        outline: 3px solid var(--blue-600);
+        outline-offset: 2px;
+      }
+
+      /* --- обвязка артефакта: не часть продукта ----------------------------- */
+      .doc {
+        max-width: 1140px;
+        margin: 0 auto;
+        padding: 32px 0 8px;
+      }
+      .doc-kicker {
+        margin: 0 0 6px;
+        font: 800 11px var(--font-display);
+        letter-spacing: 1.6px;
+        text-transform: uppercase;
+        color: var(--mint-600);
+      }
+      .doc h1 {
+        margin: 0 0 10px;
+        font-size: 30px;
+        line-height: 1.15;
+        letter-spacing: -0.6px;
+      }
+      .doc-lead {
+        max-width: 76ch;
+        color: var(--muted);
+      }
+      .doc-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 18px;
+        margin: 14px 0 0;
+        padding: 0;
+        list-style: none;
+        color: var(--muted-2);
+        font-size: 12px;
+      }
+      .doc-meta b {
+        color: var(--ink-900);
+        font-weight: 700;
+      }
+      main {
+        max-width: 1140px;
+        margin: 0 auto;
+        padding: 8px 0 56px;
+      }
+      .shot + .shot {
+        margin-top: 34px;
+      }
+      .shot-cap {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        margin: 0 0 10px;
+        font: 800 15px/1.3 var(--font-display);
+      }
+      .shot-cap span {
+        color: var(--mint-600);
+        font-variant-numeric: tabular-nums;
+      }
+      .shot-note {
+        margin: 10px 0 0;
+        max-width: 86ch;
+        color: var(--muted-2);
+        font-size: 12px;
+      }
+      /* --- /обвязка --------------------------------------------------------- */
+
+      .app {
+        position: relative;
+        overflow: hidden;
+        background: var(--cream-50);
+        border: 1px solid var(--cream-300);
+        border-radius: var(--r-md);
+        min-height: 880px;
+      }
+
+      /* --- фон: раздел «Персонал», как в Personnel.tsx ---------------------- */
+      .bg-page {
+        padding: 26px 28px;
+        color: var(--ink-900);
+      }
+      .bg-eyebrow {
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 1.6px;
+        color: var(--muted-2);
+        text-transform: uppercase;
+      }
+      .bg-page h2 {
+        margin: 6px 0 18px;
+        font-size: 32px;
+        line-height: 1.2;
+      }
+      .page-tabs {
+        display: flex;
+        gap: 22px;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+      }
+      .page-tabs span {
+        padding: 11px 0;
+      }
+      .page-tabs .on {
+        color: var(--mint-600);
+        border-bottom: 2px solid var(--mint-600);
+        font-weight: 800;
+      }
+      .bg-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin: 18px 0 16px;
+      }
+      .bg-toolbar label {
+        display: grid;
+        gap: 5px;
+        font-size: 12px;
+        color: var(--muted-2);
+      }
+      .bg-toolbar input,
+      .bg-toolbar select {
+        min-width: 200px;
+        border: 1px solid var(--field-line);
+        border-radius: var(--r-3xs);
+        background: var(--surface);
+        padding: 10px 11px;
+      }
+      .bg-table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+        font-size: 12px;
+      }
+      .bg-table th {
+        padding: 10px;
+        background: #fafbf7;
+        color: var(--muted-2);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.8px;
+        text-transform: uppercase;
+      }
+      .bg-table td {
+        padding: 13px 10px;
+        border-bottom: 1px solid #edf0e8;
+        white-space: nowrap;
+        color: #3d5747;
+        font-weight: 700;
+      }
+      .bg-table td small {
+        display: block;
+        color: #7b8576;
+        font-size: 10px;
+        font-weight: 400;
+      }
+
+      /* --- модальное окно карточки: Modal.tsx + Personnel.module.css -------- */
+      .modal {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        justify-content: flex-end;
+      }
+      .backdrop {
+        position: absolute;
+        inset: 0;
+        background: rgba(39, 49, 61, 0.45);
+      }
+      .panel {
+        position: relative;
+        width: min(760px, 100%);
+        max-height: 100%;
+        overflow-y: auto;
+        padding: 32px;
+        background: var(--surface);
+        border-radius: var(--r-md) 0 0 var(--r-md);
+        box-shadow: var(--shadow-lg);
+        font: 14px/1.6 var(--font-body);
+      }
+      .panel-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+      .panel-head h2 {
+        font-size: 22px;
+        line-height: 1.25;
+      }
+      .close {
+        flex: none;
+        width: 36px;
+        height: 36px;
+        display: grid;
+        place-items: center;
+        border: 1px solid var(--cream-300);
+        border-radius: var(--r-pill);
+        background: var(--cream-100);
+        color: var(--ink-900);
+        font-size: 15px;
+        line-height: 1;
+        cursor: pointer;
+      }
+      .close:hover {
+        border-color: var(--mint-600);
+        color: var(--mint-600);
+      }
+      .hero {
+        margin-bottom: 15px;
+      }
+      .badge {
+        display: inline-block;
+        margin-right: 6px;
+        padding: 4px 7px;
+        border-radius: 5px;
+        background: #edf3e8;
+        color: #54704c;
+        font-size: 10px;
+        font-weight: 700;
+      }
+      .hero h3 {
+        margin: 8px 0 5px;
+        font-size: 25px;
+        line-height: 1.25;
+      }
+      .hero p {
+        color: #71806d;
+        font-size: 12px;
+      }
+      .tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 15px;
+        margin-bottom: 22px;
+        border-bottom: 1px solid var(--line);
+      }
+      .tabs button {
+        border: 0;
+        border-bottom: 2px solid transparent;
+        background: transparent;
+        padding: 13px 3px;
+        color: var(--ink-900);
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .tabs button[aria-selected='true'] {
+        color: #2f7658;
+        border-bottom-color: #2f7658;
+        font-weight: 800;
+      }
+      .tabs b {
+        margin-left: 5px;
+        color: var(--muted-2);
+        font-size: 11px;
+      }
+      .soft-card {
+        padding: 18px;
+        border: 1px solid var(--soft-line);
+        border-radius: var(--r-sm);
+        background: var(--soft);
+      }
+      .card-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 16px;
+      }
+      .card-head h4 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 800;
+      }
+      .card-head button {
+        flex: none;
+        padding: 6px 9px;
+        border: 1px solid #e4e6df;
+        border-radius: var(--r-4xs);
+        background: var(--surface);
+        color: #42584d;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .card-head button:hover {
+        background: #f1f6ef;
+      }
+
+      /* --- форма EmployeeEditForm: Forms.tsx + .form ------------------------ */
+      .form {
+        display: grid;
+        gap: 15px;
+      }
+      .form .hint {
+        color: #6a756f;
+        font-size: 12px;
+      }
+      .form label {
+        display: grid;
+        gap: 6px;
+        color: #53685b;
+        font-size: 12px;
+      }
+      .form input[type='text'] {
+        min-width: 0;
+        padding: 10px 11px;
+        border: 1px solid var(--field-line);
+        border-radius: var(--r-3xs);
+        background: var(--surface);
+        color: var(--ink-900);
+        font-size: 14px;
+      }
+      .form input[type='text']:focus-visible {
+        border-color: var(--blue-600);
+      }
+      .form input[aria-invalid='true'] {
+        border-color: var(--danger);
+        background: #fffaf8;
+      }
+      .form small {
+        color: var(--muted-2);
+        font-size: 11px;
+        line-height: 1.45;
+      }
+      .form-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+      }
+      .form .check {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        color: #53685b;
+        font-size: 12px;
+      }
+      .form input[type='checkbox'] {
+        width: 16px;
+        height: 16px;
+        margin: 1px 0 0;
+        accent-color: #377c5c;
+        flex: none;
+      }
+      .error {
+        padding: 10px 14px;
+        border-radius: var(--r-3xs);
+        background: var(--danger-bg);
+        color: var(--danger);
+        font-size: 13px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .primary {
+        padding: 9px 13px;
+        border: 1px solid #34765c;
+        border-radius: var(--r-4xs);
+        background: #34765c;
+        color: #fff;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .primary:hover:not(:disabled) {
+        background: #286348;
+      }
+      .primary:disabled {
+        cursor: not-allowed;
+        opacity: 0.55;
+      }
+      .form[data-busy='true'] .fields {
+        opacity: 0.6;
+      }
+      .form[data-busy='true'] .fields input {
+        pointer-events: none;
+      }
+
+      /* --- факты карточки без формы: PersonnelProfile.tsx ------------------- */
+      .facts {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+        margin: 14px 0 0;
+      }
+      .facts dt {
+        color: #798571;
+        font-size: 11px;
+      }
+      .facts dd {
+        margin: 4px 0 0;
+        color: #3d5747;
+        font-weight: 700;
+      }
+      .missing {
+        margin-left: 6px;
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 400;
+      }
+      .body-section h4 {
+        margin: 0 0 12px;
+        font-size: 14px;
+      }
+      .body-section {
+        margin-top: 18px;
+      }
+      .source {
+        padding: 14px;
+        border: 1px solid #e7ebdf;
+        border-radius: var(--r-5xs, 10px);
+        background: var(--surface);
+        font-size: 13px;
+      }
+      .source + .source {
+        margin-top: 10px;
+      }
+      .source strong {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 13px;
+      }
+      .source p {
+        margin: 3px 0;
+      }
+
+      /* --- образцы состояний ------------------------------------------------ */
+      .samples {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+      }
+      .sample {
+        padding: 18px;
+        border: 1px solid var(--cream-300);
+        border-radius: var(--r-sm);
+        background: var(--cream-50);
+      }
+      .sample h3 {
+        margin: 0 0 4px;
+        font-size: 14px;
+      }
+      .sample p.sample-note {
+        margin: 0 0 14px;
+        color: var(--muted-2);
+        font-size: 11px;
+      }
+
+      /* --- 375: тот же макет в одну колонку --------------------------------- */
+      .app.narrow {
+        width: 375px;
+        max-width: 100%;
+        margin: 0 auto;
+        min-height: 0;
+        border-radius: var(--r-sm);
+      }
+      .app.narrow .modal {
+        position: relative;
+        inset: auto;
+        display: block;
+      }
+      .app.narrow .backdrop,
+      .app.narrow .bg-page {
+        display: none;
+      }
+      .app.narrow .panel {
+        width: 100%;
+        max-height: none;
+        padding: 20px;
+        border-radius: 0;
+        box-shadow: none;
+      }
+      .app.narrow .panel-head h2 {
+        font-size: 20px;
+      }
+      .app.narrow .hero h3 {
+        font-size: 22px;
+      }
+      .app.narrow .form-grid,
+      .app.narrow .facts,
+      .app.narrow .samples {
+        grid-template-columns: 1fr;
+      }
+
+      @media (max-width: 760px) {
+        .doc {
+          padding: 20px 16px 4px;
+        }
+        .doc h1 {
+          font-size: 23px;
+        }
+        main {
+          padding: 0 16px 36px;
+        }
+        .app {
+          min-height: 0;
+          border-radius: var(--r-sm);
+        }
+        .modal {
+          position: relative;
+          inset: auto;
+          display: block;
+        }
+        .backdrop,
+        .bg-page {
+          display: none;
+        }
+        .panel {
+          width: 100%;
+          max-height: none;
+          padding: 20px;
+          border-radius: 0;
+          box-shadow: none;
+        }
+        .panel-head h2 {
+          font-size: 20px;
+        }
+        .hero h3 {
+          font-size: 22px;
+        }
+        .form-grid,
+        .facts,
+        .samples {
+          grid-template-columns: 1fr;
+        }
+        .doc-meta {
+          font-size: 11px;
+        }
+        .shot-note {
+          font-size: 11px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc">
+      <p class="doc-kicker">Макет · задача #368</p>
+      <h1>Карточка сотрудника: табельный номер правится в общей форме</h1>
+      <p class="doc-lead">
+        Отдельной кнопки «Исправить номер» больше нет. Номер меняется вместе с ФИО, телефоном и
+        признаком проверки личности — в «Уточнить данные», тем же сохранением. Номер доступен всем,
+        кто уже видит карточку.
+      </p>
+      <ul class="doc-meta">
+        <li><b>Токены:</b> app/frontend/src/index.css, personnel/Personnel.module.css</li>
+        <li><b>Ширины:</b> 1440 (кабинет) и 375 (карточка на телефоне)</li>
+        <li><b>Состояния:</b> форма, сохранение, 409, 422, обзор без кнопки</li>
+      </ul>
+    </header>
+
+    <main>
+      <!-- 01 ------------------------------------------------------------------ -->
+      <section class="shot">
+        <p class="shot-cap"><span>01</span> Форма открыта: номер — обычное поле</p>
+        <div class="app">
+          <div class="bg-page" aria-hidden="true">
+            <p class="bg-eyebrow">Общежития</p>
+            <h2>Персонал</h2>
+            <div class="page-tabs">
+              <span class="on">Рабочая поверхность</span>
+              <span>Сотрудники</span>
+              <span>План заездов</span>
+            </div>
+            <div class="bg-toolbar">
+              <label>Общежитие <select><option>Все общежития</option></select></label>
+              <label>Поиск <input type="text" value="" placeholder="ФИО, телефон, номер" /></label>
+            </div>
+            <table class="bg-table">
+              <thead>
+                <tr>
+                  <th>Сотрудник</th>
+                  <th>Табельный номер</th>
+                  <th>Общежитие</th>
+                  <th>Вахта</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Иванова Мария Сергеевна<small>+7 916 204-18-33</small></td>
+                  <td>4471</td>
+                  <td>Северное</td>
+                  <td>12.11 — 10.02</td>
+                </tr>
+                <tr>
+                  <td>Петров Алексей Николаевич<small>+7 903 771-05-12</small></td>
+                  <td>4102</td>
+                  <td>Заречное</td>
+                  <td>05.11 — 03.02</td>
+                </tr>
+                <tr>
+                  <td>Смирнова Ольга Ивановна<small>+7 985 330-64-90</small></td>
+                  <td>4188</td>
+                  <td>Северное</td>
+                  <td>20.10 — 18.01</td>
+                </tr>
+                <tr>
+                  <td>Кузнецов Дмитрий Андреевич<small>+7 926 118-42-07</small></td>
+                  <td>4530</td>
+                  <td>Заречное</td>
+                  <td>01.12 — 28.02</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="modal">
+            <div class="backdrop"></div>
+            <section class="panel" role="dialog" aria-modal="true" aria-labelledby="t368-01">
+              <div class="panel-head">
+                <h2 id="t368-01">Карточка сотрудника</h2>
+                <button class="close" type="button" aria-label="Закрыть окно">✕</button>
+              </div>
+              <div class="hero">
+                <span class="badge">Проживает</span>
+                <h3>Иванова Мария Сергеевна</h3>
+                <p>Т/н 4471 · +7 916 204-18-33</p>
+              </div>
+              <div class="tabs" role="tablist" aria-label="Карточка сотрудника">
+                <button role="tab" aria-selected="true" type="button">Обзор</button>
+                <button role="tab" aria-selected="false" type="button">История <b>12</b></button>
+                <button role="tab" aria-selected="false" type="button">Вахты</button>
+                <button role="tab" aria-selected="false" type="button">Заметки</button>
+                <button role="tab" aria-selected="false" type="button">Действия</button>
+              </div>
+              <section class="soft-card">
+                <div class="card-head">
+                  <h4>Основные данные</h4>
+                  <button type="button">Закрыть редактирование</button>
+                </div>
+                <form class="form" novalidate>
+                  <p class="hint">
+                    Основные данные используются в общей карточке. Исходные значения в таблицах и
+                    предыдущие варианты сохраняются в истории.
+                  </p>
+                  <label>
+                    ФИО
+                    <input
+                      type="text"
+                      name="full_name"
+                      maxlength="255"
+                      value="Иванова Мария Сергеевна"
+                      data-testid="personnel-edit-full-name"
+                    />
+                  </label>
+                  <div class="form-grid">
+                    <label>
+                      Табельный номер
+                      <input
+                        type="text"
+                        name="personnel_number"
+                        maxlength="40"
+                        autocomplete="off"
+                        value="4471"
+                        data-testid="personnel-edit-personnel-number"
+                      />
+                      <small>
+                        Уникален в организации. При сохранении обновится и в строках таблиц, где
+                        указан сотрудник.
+                      </small>
+                    </label>
+                    <label>
+                      Телефон
+                      <input
+                        type="text"
+                        name="phone"
+                        maxlength="30"
+                        value="+7 916 204-18-33"
+                        data-testid="personnel-edit-phone"
+                      />
+                    </label>
+                  </div>
+                  <label class="check">
+                    <input type="checkbox" name="confirmed" checked />
+                    Данные сотрудника проверены
+                  </label>
+                  <div class="actions">
+                    <button class="primary" type="submit" data-testid="personnel-edit-save">
+                      Сохранить данные карточки
+                    </button>
+                  </div>
+                </form>
+              </section>
+              <section class="body-section">
+                <h4>Текущее проживание</h4>
+                <article class="source">
+                  <strong>Северное · Проживающие</strong>
+                  <p>Иванова Мария Сергеевна · Т/н 4471</p>
+                  <p>+7 916 204-18-33</p>
+                  <p>Комната 214 · 12.11.2026 — 10.02.2027</p>
+                </article>
+              </section>
+            </section>
+          </div>
+        </div>
+        <p class="shot-note">
+          «Уточнить данные» раскрывает общую форму на месте фактов. У номера нет отдельного статуса
+          «только владелец»: поле редактируется так же, как ФИО и телефон, и сохраняется той же
+          кнопкой. Подсказка под полем — единственное новое, кроме самого поля: она говорит, что
+          номер уникален и что он записан в строках таблиц.
+        </p>
+      </section>
+
+      <!-- 02 ------------------------------------------------------------------ -->
+      <section class="shot">
+        <p class="shot-cap"><span>02</span> Занятый номер: 409, форма открыта</p>
+        <div class="app">
+          <div class="bg-page" aria-hidden="true">
+            <p class="bg-eyebrow">Общежития</p>
+            <h2>Персонал</h2>
+            <div class="page-tabs">
+              <span class="on">Рабочая поверхность</span>
+              <span>Сотрудники</span>
+              <span>План заездов</span>
+            </div>
+            <div class="bg-toolbar">
+              <label>Общежитие <select><option>Все общежития</option></select></label>
+              <label>Поиск <input type="text" value="" placeholder="ФИО, телефон, номер" /></label>
+            </div>
+            <table class="bg-table">
+              <thead>
+                <tr>
+                  <th>Сотрудник</th>
+                  <th>Табельный номер</th>
+                  <th>Общежитие</th>
+                  <th>Вахта</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Иванова Мария Сергеевна<small>+7 916 204-18-33</small></td>
+                  <td>4471</td>
+                  <td>Северное</td>
+                  <td>12.11 — 10.02</td>
+                </tr>
+                <tr>
+                  <td>Петров Алексей Николаевич<small>+7 903 771-05-12</small></td>
+                  <td>4102</td>
+                  <td>Заречное</td>
+                  <td>05.11 — 03.02</td>
+                </tr>
+                <tr>
+                  <td>Смирнова Ольга Ивановна<small>+7 985 330-64-90</small></td>
+                  <td>4188</td>
+                  <td>Северное</td>
+                  <td>20.10 — 18.01</td>
+                </tr>
+                <tr>
+                  <td>Кузнецов Дмитрий Андреевич<small>+7 926 118-42-07</small></td>
+                  <td>4530</td>
+                  <td>Заречное</td>
+                  <td>01.12 — 28.02</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="modal">
+            <div class="backdrop"></div>
+            <section class="panel" role="dialog" aria-modal="true" aria-labelledby="t368-02">
+              <div class="panel-head">
+                <h2 id="t368-02">Карточка сотрудника</h2>
+                <button class="close" type="button" aria-label="Закрыть окно">✕</button>
+              </div>
+              <div class="hero">
+                <span class="badge">Проживает</span>
+                <h3>Иванова Мария Сергеевна</h3>
+                <p>Т/н 4471 · +7 916 204-18-33</p>
+              </div>
+              <div class="tabs" role="tablist" aria-label="Карточка сотрудника">
+                <button role="tab" aria-selected="true" type="button">Обзор</button>
+                <button role="tab" aria-selected="false" type="button">История <b>12</b></button>
+                <button role="tab" aria-selected="false" type="button">Вахты</button>
+                <button role="tab" aria-selected="false" type="button">Заметки</button>
+                <button role="tab" aria-selected="false" type="button">Действия</button>
+              </div>
+              <section class="soft-card">
+                <div class="card-head">
+                  <h4>Основные данные</h4>
+                  <button type="button">Закрыть редактирование</button>
+                </div>
+                <form class="form" novalidate>
+                  <p class="hint">
+                    Основные данные используются в общей карточке. Исходные значения в таблицах и
+                    предыдущие варианты сохраняются в истории.
+                  </p>
+                  <label>
+                    ФИО
+                    <input
+                      type="text"
+                      name="full_name"
+                      maxlength="255"
+                      value="Иванова Мария Сергеевна"
+                      data-testid="personnel-edit-full-name"
+                    />
+                  </label>
+                  <div class="form-grid">
+                    <label>
+                      Табельный номер
+                      <input
+                        type="text"
+                        name="personnel_number"
+                        maxlength="40"
+                        autocomplete="off"
+                        value="4102"
+                        aria-invalid="true"
+                        aria-describedby="t368-02-error"
+                        data-testid="personnel-edit-personnel-number"
+                      />
+                      <small>
+                        Уникален в организации. При сохранении обновится и в строках таблиц, где
+                        указан сотрудник.
+                      </small>
+                    </label>
+                    <label>
+                      Телефон
+                      <input
+                        type="text"
+                        name="phone"
+                        maxlength="30"
+                        value="+7 916 204-18-33"
+                        data-testid="personnel-edit-phone"
+                      />
+                    </label>
+                  </div>
+                  <label class="check">
+                    <input type="checkbox" name="confirmed" checked />
+                    Данные сотрудника проверены
+                  </label>
+                  <p class="error" role="alert" id="t368-02-error">
+                    Сотрудник с таким табельным номером уже есть
+                  </p>
+                  <div class="actions">
+                    <button class="primary" type="submit" data-testid="personnel-edit-save">
+                      Сохранить данные карточки
+                    </button>
+                  </div>
+                </form>
+              </section>
+              <section class="body-section">
+                <h4>Текущее проживание</h4>
+                <article class="source">
+                  <strong>Северное · Проживающие</strong>
+                  <p>Иванова Мария Сергеевна · Т/н 4471</p>
+                  <p>+7 916 204-18-33</p>
+                  <p>Комната 214 · 12.11.2026 — 10.02.2027</p>
+                </article>
+              </section>
+            </section>
+          </div>
+        </div>
+        <p class="shot-note">
+          Текст ошибки — дословный ответ сервера. Он стоит между полями и кнопкой, форма не
+          закрывается, введённый номер остаётся в поле, кнопка снова активна. Подсвечено только
+          поле номера: остальные значения корректны. Занятое значение видно в таблице за формой —
+          номер 4102 уже у Петрова.
+        </p>
+      </section>
+
+      <!-- 03 ------------------------------------------------------------------ -->
+      <section class="shot">
+        <p class="shot-cap"><span>03</span> Обзор без правки: отдельной кнопки нет</p>
+        <div class="app">
+          <div class="bg-page" aria-hidden="true">
+            <p class="bg-eyebrow">Общежития</p>
+            <h2>Персонал</h2>
+            <div class="page-tabs">
+              <span class="on">Рабочая поверхность</span>
+              <span>Сотрудники</span>
+              <span>План заездов</span>
+            </div>
+            <div class="bg-toolbar">
+              <label>Общежитие <select><option>Все общежития</option></select></label>
+              <label>Поиск <input type="text" value="" placeholder="ФИО, телефон, номер" /></label>
+            </div>
+            <table class="bg-table">
+              <thead>
+                <tr>
+                  <th>Сотрудник</th>
+                  <th>Табельный номер</th>
+                  <th>Общежитие</th>
+                  <th>Вахта</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Иванова Мария Сергеевна<small>+7 916 204-18-33</small></td>
+                  <td>4471</td>
+                  <td>Северное</td>
+                  <td>12.11 — 10.02</td>
+                </tr>
+                <tr>
+                  <td>Петров Алексей Николаевич<small>+7 903 771-05-12</small></td>
+                  <td>4102</td>
+                  <td>Заречное</td>
+                  <td>05.11 — 03.02</td>
+                </tr>
+                <tr>
+                  <td>Смирнова Ольга Ивановна<small>+7 985 330-64-90</small></td>
+                  <td>4188</td>
+                  <td>Северное</td>
+                  <td>20.10 — 18.01</td>
+                </tr>
+                <tr>
+                  <td>Кузнецов Дмитрий Андреевич<small>+7 926 118-42-07</small></td>
+                  <td>4530</td>
+                  <td>Заречное</td>
+                  <td>01.12 — 28.02</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="modal">
+            <div class="backdrop"></div>
+            <section class="panel" role="dialog" aria-modal="true" aria-labelledby="t368-03">
+              <div class="panel-head">
+                <h2 id="t368-03">Карточка сотрудника</h2>
+                <button class="close" type="button" aria-label="Закрыть окно">✕</button>
+              </div>
+              <div class="hero">
+                <span class="badge">Проживает</span>
+                <h3>Иванова Мария Сергеевна</h3>
+                <p>Т/н 4471 · +7 916 204-18-33</p>
+              </div>
+              <div class="tabs" role="tablist" aria-label="Карточка сотрудника">
+                <button role="tab" aria-selected="true" type="button">Обзор</button>
+                <button role="tab" aria-selected="false" type="button">История <b>12</b></button>
+                <button role="tab" aria-selected="false" type="button">Вахты</button>
+                <button role="tab" aria-selected="false" type="button">Заметки</button>
+                <button role="tab" aria-selected="false" type="button">Действия</button>
+              </div>
+              <section class="soft-card">
+                <div class="card-head">
+                  <h4>Основные данные</h4>
+                  <button type="button">Уточнить данные</button>
+                </div>
+                <dl class="facts">
+                  <div>
+                    <dt>ФИО</dt>
+                    <dd>Иванова Мария Сергеевна</dd>
+                  </div>
+                  <div>
+                    <dt>Табельный номер</dt>
+                    <dd>4471</dd>
+                  </div>
+                  <div>
+                    <dt>Телефон</dt>
+                    <dd>+7 916 204-18-33</dd>
+                  </div>
+                  <div>
+                    <dt>Проверка личности</dt>
+                    <dd>Данные проверены</dd>
+                  </div>
+                </dl>
+              </section>
+              <section class="body-section">
+                <h4>Текущее проживание</h4>
+                <article class="source">
+                  <strong>Северное · Проживающие</strong>
+                  <p>Иванова Мария Сергеевна · Т/н 4471</p>
+                  <p>+7 916 204-18-33</p>
+                  <p>Комната 214 · 12.11.2026 — 10.02.2027</p>
+                </article>
+              </section>
+            </section>
+          </div>
+        </div>
+        <p class="shot-note">
+          В фактах номер — просто значение; кнопки, инпута и подписи про владельца рядом нет. У
+          карточки без номера на месте значения — «номер не указан»; правка идёт тем же путём:
+          «Уточнить данные» → поле «Табельный номер».
+        </p>
+      </section>
+
+      <!-- 04 ------------------------------------------------------------------ -->
+      <section class="shot">
+        <p class="shot-cap"><span>04</span> Узкий экран: та же форма в одну колонку</p>
+        <div class="app narrow">
+          <div class="modal">
+            <section class="panel" role="dialog" aria-modal="true" aria-labelledby="t368-04">
+              <div class="panel-head">
+                <h2 id="t368-04">Карточка сотрудника</h2>
+                <button class="close" type="button" aria-label="Закрыть окно">✕</button>
+              </div>
+              <div class="hero">
+                <span class="badge">Проживает</span>
+                <h3>Иванова Мария Сергеевна</h3>
+                <p>Т/н 4471 · +7 916 204-18-33</p>
+              </div>
+              <div class="tabs" role="tablist" aria-label="Карточка сотрудника">
+                <button role="tab" aria-selected="true" type="button">Обзор</button>
+                <button role="tab" aria-selected="false" type="button">История <b>12</b></button>
+                <button role="tab" aria-selected="false" type="button">Вахты</button>
+                <button role="tab" aria-selected="false" type="button">Заметки</button>
+                <button role="tab" aria-selected="false" type="button">Действия</button>
+              </div>
+              <section class="soft-card">
+                <div class="card-head">
+                  <h4>Основные данные</h4>
+                  <button type="button">Закрыть редактирование</button>
+                </div>
+                <form class="form" novalidate>
+                  <p class="hint">
+                    Основные данные используются в общей карточке. Исходные значения в таблицах и
+                    предыдущие варианты сохраняются в истории.
+                  </p>
+                  <label>
+                    ФИО
+                    <input
+                      type="text"
+                      name="full_name"
+                      maxlength="255"
+                      value="Иванова Мария Сергеевна"
+                      data-testid="personnel-edit-full-name"
+                    />
+                  </label>
+                  <div class="form-grid">
+                    <label>
+                      Табельный номер
+                      <input
+                        type="text"
+                        name="personnel_number"
+                        maxlength="40"
+                        autocomplete="off"
+                        value="4188"
+                        aria-invalid="true"
+                        aria-describedby="t368-04-error"
+                        data-testid="personnel-edit-personnel-number"
+                      />
+                      <small>
+                        Уникален в организации. При сохранении обновится и в строках таблиц, где
+                        указан сотрудник.
+                      </small>
+                    </label>
+                    <label>
+                      Телефон
+                      <input
+                        type="text"
+                        name="phone"
+                        maxlength="30"
+                        value="+7 916 204-18-33"
+                        data-testid="personnel-edit-phone"
+                      />
+                    </label>
+                  </div>
+                  <label class="check">
+                    <input type="checkbox" name="confirmed" checked />
+                    Данные сотрудника проверены
+                  </label>
+                  <p class="error" role="alert" id="t368-04-error">
+                    Сотрудник с таким табельным номером уже есть
+                  </p>
+                  <div class="actions">
+                    <button class="primary" type="submit" data-testid="personnel-edit-save">
+                      Сохранить данные карточки
+                    </button>
+                  </div>
+                </form>
+              </section>
+              <section class="body-section">
+                <h4>Текущее проживание</h4>
+                <article class="source">
+                  <strong>Северное · Проживающие</strong>
+                  <p>Иванова Мария Сергеевна · Т/н 4471</p>
+                  <p>+7 916 204-18-33</p>
+                  <p>Комната 214 · 12.11.2026 — 10.02.2027</p>
+                </article>
+              </section>
+            </section>
+          </div>
+        </div>
+        <p class="shot-note">
+          На 375 карточка занимает весь экран, поля встают в одну колонку, подсказка под номером
+          переносится, ошибка остаётся над кнопкой. Кнопка сохранения — та же, тексты не сокращаются.
+        </p>
+      </section>
+
+      <!-- 05 ------------------------------------------------------------------ -->
+      <section class="shot">
+        <p class="shot-cap"><span>05</span> Образцы: сохранение и пустой номер</p>
+        <div class="samples">
+          <div class="sample">
+            <h3>Сохраняем…</h3>
+            <p class="sample-note">
+              Пока идёт запрос, поля недоступны, кнопка показывает «Сохраняем…». Разметка и высота
+              формы не меняются.
+            </p>
+            <form class="form" data-busy="true" novalidate>
+              <div class="fields">
+                <label>
+                  Табельный номер
+                  <input type="text" value="4471" disabled />
+                </label>
+              </div>
+              <div class="actions">
+                <button class="primary" type="button" disabled>Сохраняем…</button>
+              </div>
+            </form>
+          </div>
+          <div class="sample">
+            <h3>Пустой номер: 422</h3>
+            <p class="sample-note">
+              Если номер у карточки был, очистить его нельзя. У карточки, где номера не было,
+              пустое поле сохраняется как раньше.
+            </p>
+            <form class="form" novalidate>
+              <label>
+                Табельный номер
+                <input
+                  type="text"
+                  value=""
+                  aria-invalid="true"
+                  aria-describedby="t368-05-error"
+                  placeholder="Например, 4471"
+                />
+              </label>
+              <p class="error" role="alert" id="t368-05-error">Укажите табельный номер</p>
+              <div class="actions">
+                <button class="primary" type="button">Сохранить данные карточки</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
