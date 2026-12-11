@@ -516,6 +516,42 @@ def test_workspace_frame_counts_match_the_page(client: TestClient, db_session: S
     assert narrowed["counts"] == frame["counts"]
 
 
+def test_page_totals_match_every_filter_total(client: TestClient, db_session: Session) -> None:
+    """Сводка в ответе страницы — те же числа, что `total` каждого фильтра (#375).
+
+    Клиент берёт числа других фильтров из этого поля вместо запросов
+    `per_page=1`, поэтому расхождение здесь вернуло бы неверные счётчики в
+    интерфейсе. Сводка считается из того же отбора, что и страница.
+    """
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    create(
+        client,
+        dorm,
+        fields=person("Петров Пётр", "Т-1"),
+        values={"shift_end": str(today() + timedelta(days=3))},
+    )
+    create(
+        client,
+        dorm,
+        fields=person("Сидоров Иван", "Т-2"),
+        values={"shift_end": str(today() + timedelta(days=30))},
+    )
+    create(client, dorm, fields=person("Ушедший Олег", "Т-3"), table="outflow")
+    totals = page(client)["totals"]
+    assert totals == {
+        "all": page(client, filter="all")["total"],
+        "current": page(client, filter="current")["total"],
+        "ending": page(client, filter="ending")["total"],
+    }
+    assert totals == {"all": 3, "current": 2, "ending": 1}
+    # Условия запроса сужают сводку так же, как страницу.
+    narrowed = page(client, query="Петров")["totals"]
+    assert narrowed == {"all": 1, "current": 1, "ending": 1}
+    # Другой срок вахты меняет только «Завершают вахту».
+    assert page(client, days=30)["totals"]["ending"] == 2
+
+
 def test_block_previews_keep_the_page_order(client: TestClient, db_session: Session) -> None:
     """Превью блоков и страница отдают людей в одном порядке.
 

@@ -213,6 +213,10 @@ def test_workspace_cost_is_accounted_for_by_stages() -> None:
             assert len(data["employees"]) == EMPLOYEES
             assert sum(len(card["sources"]) for card in data["employees"]) == ROWS
             assert set(request_sql.stages_ms) == {
+                "context",
+                "context_root_map",
+                "context_identities",
+                "context_tabs",
                 "sources",
                 "events",
                 "aliases",
@@ -222,7 +226,16 @@ def test_workspace_cost_is_accounted_for_by_stages() -> None:
             }
             # Этапы покрывают почти всё время Python: непокрытый остаток — это
             # загрузка справочников и предпочтений, она мала по определению.
-            assert sum(request_sql.stages_ms.values()) <= elapsed_ms
+            # Подэтапы `context_*` входят в `context`, поэтому в сумму не идут:
+            # иначе одна и та же работа считалась бы дважды (#375).
+            assert (
+                sum(
+                    duration
+                    for name, duration in request_sql.stages_ms.items()
+                    if not name.startswith("context_")
+                )
+                <= elapsed_ms
+            )
 
             settings_token = sql_diagnostics.start_request("perf-settings")
             started = time.perf_counter()
@@ -286,6 +299,24 @@ def test_page_cost_and_body_size_on_the_same_volume() -> None:
                 sql_diagnostics.finish_request(token)
             assert page_sql is not None
             report("page (20 карточек)", page_elapsed, page_sql)
+
+            # Контекст страницы на объёме прода: подэтапы `context` (#375).
+            token = sql_diagnostics.start_request("perf-context")
+            started = time.perf_counter()
+            try:
+                workspace_context(db, [dormitory_id], organization_id)
+            finally:
+                context_elapsed = (time.perf_counter() - started) * 1000
+                context_sql = sql_diagnostics.current()
+                sql_diagnostics.finish_request(token)
+            assert context_sql is not None
+            report("context (организация)", context_elapsed, context_sql)
+            assert {
+                "context_root_map",
+                "context_with_sources",
+                "context_identities",
+                "context_tabs",
+            } <= set(context_sql.stages_ms)
 
             token = sql_diagnostics.start_request("perf-frame")
             started = time.perf_counter()

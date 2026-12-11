@@ -14,7 +14,7 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import Date, DateTime, func, select, text
+from sqlalchemy import Date, DateTime, func, select, text, union_all
 from sqlalchemy.orm import Session
 
 from app.arrival_plans import active_arrivals
@@ -1199,7 +1199,10 @@ def workspace_context(
     organization_id: int | None = None,
 ) -> WorkspaceContext:
     """Люди, корни слияний, общежития области и вкладки — один раз на запрос."""
-    employees, roots = root_map(db)
+    # Подэтапы контекста размечены отдельно (#375): по ним видно, какая часть
+    # `context` стоит секунду на проде. Разметка ничего не меняет в расчётах.
+    with stage("context_root_map"):
+        employees, roots = root_map(db)
     organization_roots: frozenset[str] = frozenset()
     foreign_roots: frozenset[str] = frozenset()
     if organization_id is not None:
@@ -1216,31 +1219,48 @@ def workspace_context(
         # Карточки организации без единой строки и события — созданные формой или
         # импортом (#339). Карточка со строками приходит обычным отбором, а
         # осиротевшая после перепривязки (черновая, без источников) не видна.
-        with_sources: set[str] = set()
-        for model in SOURCE_MODELS:
-            with_sources.update(
+        #
+        # Источники читаются одним `UNION` вместо пяти запросов с `IN`-списком
+        # всех подтверждённых сотрудников (#375): список передавался в базу
+        # целиком, и на проде это были пять запросов по 5 491 идентификатору.
+        # Теперь границу организации задаёт подзапрос, а не Python-множество.
+        with stage("context_with_sources"):
+            confirmed = select(Employee.id).where(
+                Employee.organization_id == organization_id,
+                Employee.identity_status == "confirmed",
+            )
+            with_sources: set[str] = set(
                 db.scalars(
-                    select(model.employee_id).where(model.employee_id.in_(set(members))).distinct()
+                    select(
+                        union_all(
+                            *[
+                                select(model.employee_id.label("employee_id")).where(
+                                    model.employee_id.in_(confirmed)
+                                )
+                                for model in SOURCE_MODELS
+                            ],
+                            select(EmployeeEvent.employee_id.label("employee_id")).where(
+                                EmployeeEvent.employee_id.in_(confirmed),
+                                EmployeeEvent.dormitory_id.is_not(None),
+                            ),
+                        )
+                        .subquery()
+                        .c.employee_id
+                    )
                 )
             )
-        with_sources.update(
-            db.scalars(
-                select(EmployeeEvent.employee_id)
-                .where(
-                    EmployeeEvent.employee_id.in_(set(members)),
-                    EmployeeEvent.dormitory_id.is_not(None),
-                )
-                .distinct()
-            )
-        )
         organization_roots = frozenset(
             roots[employee_id] for employee_id in members if employee_id not in with_sources
         )
+    with stage("context_identities"):
+        identities = group_identities(employees, roots)
+    with stage("context_tabs"):
+        tabs = {f"custom_{tab.id}": tab.name for tab in db.scalars(select(CustomTab))}
     return WorkspaceContext(
         dormitory_ids=list(dormitory_ids),
         employees=employees,
         roots=roots,
-        identities=group_identities(employees, roots),
+        identities=identities,
         dormitories=list(
             db.execute(
                 select(Dormitory.id, Dormitory.name, Dormitory.client_name, Dormitory.is_archived)
@@ -1248,7 +1268,7 @@ def workspace_context(
                 .order_by(Dormitory.name, Dormitory.id)
             )
         ),
-        tabs={f"custom_{tab.id}": tab.name for tab in db.scalars(select(CustomTab))},
+        tabs=tabs,
         organization_roots=organization_roots,
         foreign_roots=foreign_roots,
     )
@@ -1423,7 +1443,7 @@ def sources_loader(
     return load
 
 
-def page_selection(
+def page_view(
     db: Session,
     context: WorkspaceContext,
     criteria: ListCriteria,
@@ -1433,8 +1453,13 @@ def page_selection(
     per_page: int,
     dormitories: list[dict[str, Any]],
     source_columns: list[dict[str, Any]],
-) -> tuple[list[str], int]:
-    """Корни запрошенной страницы и общее число людей списка (#251)."""
+) -> tuple[list[str], int, dict[str, int]]:
+    """Корни страницы, общее число и сводка по фильтрам — из одного отбора.
+
+    Отбор (`candidates`) уже содержит множества по каждому фильтру срока, поэтому
+    `totals` считаются пересечением с ним, а не новым проходом по базе (#375).
+    Число каждого фильтра совпадает с `total` одноимённой страницы.
+    """
     found = candidates(
         db,
         roots=context.roots,
@@ -1449,9 +1474,35 @@ def page_selection(
         organization_roots=context.organization_roots,
         foreign_roots=context.foreign_roots,
     )
-    return person_page(
+    selected, total = person_page(
         db, candidates=found, employees=context.employees, number=number, per_page=per_page
     )
+    return selected, total, counts_by_filter(candidates=found)
+
+
+def page_selection(
+    db: Session,
+    context: WorkspaceContext,
+    criteria: ListCriteria,
+    *,
+    day: date,
+    number: int,
+    per_page: int,
+    dormitories: list[dict[str, Any]],
+    source_columns: list[dict[str, Any]],
+) -> tuple[list[str], int]:
+    """Корни запрошенной страницы и общее число людей списка (#251)."""
+    selected, total, _totals = page_view(
+        db,
+        context,
+        criteria,
+        day=day,
+        number=number,
+        per_page=per_page,
+        dormitories=dormitories,
+        source_columns=source_columns,
+    )
+    return selected, total
 
 
 def workspace(

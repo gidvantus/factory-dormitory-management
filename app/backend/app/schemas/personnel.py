@@ -325,6 +325,9 @@ class EmployeePage(StrictModel):
 
     items: list[PersonnelEmployeeModel]
     total: int
+    # Сводка по всем фильтрам срока (#375): страница считает их из того же
+    # отбора, поэтому клиенту не нужны отдельные запросы `per_page=1`.
+    totals: dict[str, int]
     page: int
     per_page: int
     pages: int

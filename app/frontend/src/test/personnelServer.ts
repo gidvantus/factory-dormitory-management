@@ -72,9 +72,15 @@ export function mockPersonnelServer(payload: PersonnelData): void {
     const people = filterPeople(payload, query);
     const per = query.per_page;
     const start = (query.page - 1) * per;
+    const totalFor = (filter: Filter): number => filterPeople(payload, { ...query, filter }).length;
     return {
       items: people.slice(start, start + per),
       total: people.length,
+      totals: {
+        all: totalFor('all'),
+        current: totalFor('current'),
+        ending: totalFor('ending'),
+      },
       page: query.page,
       per_page: per,
       pages: Math.ceil(people.length / per),
