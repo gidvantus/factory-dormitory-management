@@ -39,12 +39,7 @@ import { PersonnelWorkspaceBlock } from './personnel/PersonnelWorkspaceBlock';
 import { PersonnelBlockIcon } from './personnel/PersonnelBlockIcon';
 import { EmployeeListFilters } from './personnel/EmployeeListFilterPanel';
 import { SelectedEmployeesDialog } from './personnel/SelectedEmployeesDialog';
-import {
-  useEmployeeList,
-  useDebounced,
-  useEmployeeCounts,
-  PAGE_SIZE,
-} from './personnel/serverList';
+import { useEmployeeList, useDebounced, PAGE_SIZE } from './personnel/serverList';
 import {
   employeeDisplayColumns,
   employeeListFields,
@@ -177,6 +172,12 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
    * браузере: одна и та же граница у «завершают вахту» и у блоков.
    */
   const days = Math.min(365, Math.max(1, dayDiff(period.from, period.to)));
+  /**
+   * Условия рамки — даты, а не объект периода: смена только фильтра списка не
+   * меняет `days`/период и не должна перезапрашивать рамку на 164 КБ (#375).
+   */
+  const periodFrom = period.from;
+  const periodTo = period.to;
   const [listMode, setFilter] = useState<Filter | 'finished'>('current');
   const finished = listMode === 'finished';
   const filter = listMode === 'finished' ? 'current' : listMode;
@@ -238,7 +239,12 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     }
     const controller = new AbortController();
     void personnelApi
-      .workspace(controller.signal, { employees: 'none', dormitory: dormitoryFilter, days, period })
+      .workspace(controller.signal, {
+        employees: 'none',
+        dormitory: dormitoryFilter,
+        days,
+        period: { from: periodFrom, to: periodTo },
+      })
       .then((result) => {
         if (!controller.signal.aborted) {
           const nextArchived = result.dormitories
@@ -264,7 +270,16 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
         }
       });
     return () => controller.abort();
-  }, [attempt, refresh, frameRefresh, user?.is_active, dormitoryFilter, days, period]);
+  }, [
+    attempt,
+    refresh,
+    frameRefresh,
+    user?.is_active,
+    dormitoryFilter,
+    days,
+    periodFrom,
+    periodTo,
+  ]);
   const criteria: Criteria = {
     filter,
     dormitory: dormitoryFilter,
@@ -295,16 +310,10 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   /** Счётчики списка при пустых поиске и фильтрах совпадают со сводкой — второй раз их не считаем. */
   const sameAsSummary = !debouncedQuery.trim() && !scope.length && !debouncedColumnFilters.length;
   /**
-   * У активного фильтра число уже пришло с показанной страницей (`total`), поэтому
-   * отдельный запрос нужен только второму статусу (#247).
+   * Числа остальных фильтров приходят с показанной страницей полем `totals`
+   * (#375): сервер считает их из того же отбора, поэтому отдельных запросов
+   * `per_page=1` на каждый фильтр больше нет.
    */
-  const otherFilters = (['all', 'current', 'ending'] as Filter[]).filter((id) => id !== filter);
-  const listCounts = useEmployeeCounts(
-    criteria,
-    otherFilters,
-    view === 'list' && !finished && !sameAsSummary,
-    revision,
-  );
   /**
    * Ответ за пределами последнего листа: условия сузили список, пока человек стоял
    * на третьей странице. Показываем последнюю существующую, а не пустой экран (#247).
@@ -576,7 +585,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   const listSummary = (id: Filter): number | null => {
     if (sameAsSummary) return data.directory_counts?.[id] ?? summary(id);
     if (id === filter && list.result) return list.result.total;
-    return listCounts[id] ?? null;
+    return list.result?.totals?.[id] ?? null;
   };
   const importRunning = importJob?.status === 'pending';
   return (
