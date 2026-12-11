@@ -758,6 +758,51 @@ describe('смена роли сотрудника', () => {
     expect(within(rowFor('vtoroi@example.com')).getByTestId('member-role')).toBeInTheDocument();
   });
 
+  it('не открывает соседнюю строку, пока идёт сохранение', async () => {
+    const fetchMock = mountMembers({
+      status: 200,
+      body: [OWNER, INVITED, { ...INVITED, id: 4, email: 'vtoroi@example.com' }],
+    });
+    const user = userEvent.setup();
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    await user.click(within(rowFor(INVITED.email)).getByTestId('member-role-edit'));
+    await user.selectOptions(screen.getByTestId('member-role-select'), 'manager');
+
+    // PATCH не отвечает, пока тест сам не отпустит сохранение.
+    let releasePatch: (() => void) | undefined;
+    const pendingPatch = new Promise<void>((resolve) => {
+      releasePatch = resolve;
+    });
+    const originalFetch = global.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        await pendingPatch;
+        return new Response(JSON.stringify({ ...INVITED, role: 'manager' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return originalFetch(input, init);
+    });
+
+    await user.click(screen.getByTestId('member-role-save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('member-role-save')).toHaveAttribute('aria-busy', 'true'),
+    );
+
+    // Пока сохранение не ответило, соседняя строка в правку не открывается.
+    await user.click(within(rowFor('vtoroi@example.com')).getByTestId('member-role-edit'));
+    expect(screen.getAllByTestId('member-role-select')).toHaveLength(1);
+    expect(within(rowFor(INVITED.email)).getByTestId('member-role-select')).toBeInTheDocument();
+
+    releasePatch?.();
+    await waitFor(() => expect(screen.queryByTestId('member-role-select')).not.toBeInTheDocument());
+    expect(screen.getByTestId('member-role-success')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
   it('открывает редактор на актуальной роли для устаревшего member', async () => {
     // `member` — устаревшая роль из `CHECK` модели, в `select` её нет. Редактор
     // должен открыться на роли по умолчанию, иначе строку нельзя будет исправить:

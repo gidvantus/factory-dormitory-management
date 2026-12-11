@@ -235,6 +235,9 @@ function OrganizationMembers(): JSX.Element {
   }
 
   function startEdit(member: OrganizationMember): void {
+    // Пока идёт сохранение, соседнюю строку не открываем: иначе успех или отказ
+    // первого сохранения закроет или испортит редактор второй строки.
+    if (savingId !== null) return;
     // Устаревшая роль `member` в `select` отсутствует: открываем редактор на
     // роли по умолчанию, и сохранение переводит строку в актуальную роль.
     const current = INVITE_ROLES.some((option) => option.value === member.role)
