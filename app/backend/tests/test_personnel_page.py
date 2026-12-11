@@ -235,6 +235,33 @@ def test_employee_directory_excludes_archived_dormitories_until_they_are_restore
     assert "directory_counts" not in client.get(API, params=frame_params).json()
 
 
+def test_organization_cards_without_sources_are_listed_once(
+    client: TestClient, db_session: Session
+) -> None:
+    """Подтверждённая карточка организации без строк видна в «Все», строки не удваивают `total`.
+
+    Переписанный `organization_roots` читает источники одним `UNION` (#375): карточка
+    без строк и событий с общежитием должна остаться в «Все сотрудники», а карточка
+    со строкой — попасть туда ровно один раз, даже если у неё есть и строка, и событие.
+    """
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    source = create(client, dorm, fields=person("Строкин Пётр", "Т-1"))
+    bare = client.post(API + "/employees", json=person("Безстроков Иван", "Т-2"))
+    assert bare.status_code == 201, bare.text
+    bare_id = bare.json()["employee_id"]
+
+    listing = page(client, filter="all")
+    ids = [item["id"] for item in listing["items"]]
+    assert listing["total"] == 2
+    assert sorted(ids) == sorted([source["employee_id"], bare_id])
+    assert len(set(ids)) == len(ids)
+    assert listing["totals"]["all"] == 2
+
+    frame = client.get(API, params={"employees": "none"}).json()
+    assert frame["counts"]["all"] == 2
+
+
 def test_column_conditions_filter_like_the_client(client: TestClient, db_session: Session) -> None:
     """Условия по столбцам: стандартное поле, столбец таблицы и неизвестное поле."""
     sign_in(client, db_session)

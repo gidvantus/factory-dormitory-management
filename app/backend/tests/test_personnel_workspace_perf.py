@@ -22,7 +22,7 @@ from datetime import UTC, date, datetime
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, text
 from sqlalchemy.orm import Session
 
 from app import db as db_module
@@ -85,6 +85,10 @@ def build_stand(db: Session) -> tuple[int, int, str]:
             [
                 {
                     "id": employee_id,
+                    # Организация обязательна: прод-ручка считает `organization_roots`
+                    # и `with_sources` по её подтверждённым карточкам (#375). Без неё
+                    # замер `context (организация)` шёл бы по пустому UNION.
+                    "organization_id": organization.id,
                     "full_name": f"Семёнов Иван Иванович {index}",
                     "personnel_number": f"Т-{index}",
                     "phone": f"+7 912 {index:07d}"[:20],
@@ -166,6 +170,12 @@ def build_stand(db: Session) -> tuple[int, int, str]:
         ],
     )
     db.commit()
+    # Свежие массовые вставки не попадают в статистику планировщика: без
+    # `ANALYZE` Postgres видит пустые таблицы и выбирает вложенные циклы по
+    # `IN`-подзапросам, на которых `context_with_sources` раздувается до секунд.
+    # На проде статистика есть (autovacuum), поэтому замер повторяет её.
+    db.execute(text("ANALYZE"))
+    db.commit()
     return dormitory.id, organization.id, marker
 
 
@@ -202,7 +212,7 @@ def test_workspace_cost_is_accounted_for_by_stages() -> None:
             token = sql_diagnostics.start_request("perf-workspace")
             started = time.perf_counter()
             try:
-                data = workspace(db, user, [dormitory_id])
+                data = workspace(db, user, [dormitory_id], organization_id=organization_id)
             finally:
                 elapsed_ms = (time.perf_counter() - started) * 1000
                 request_sql = sql_diagnostics.current()
@@ -215,6 +225,7 @@ def test_workspace_cost_is_accounted_for_by_stages() -> None:
             assert set(request_sql.stages_ms) == {
                 "context",
                 "context_root_map",
+                "context_with_sources",
                 "context_identities",
                 "context_tabs",
                 "sources",
@@ -335,7 +346,7 @@ def test_page_cost_and_body_size_on_the_same_volume() -> None:
             token = sql_diagnostics.start_request("perf-full")
             started = time.perf_counter()
             try:
-                full = workspace(db, user, [dormitory_id])
+                full = workspace(db, user, [dormitory_id], organization_id=organization_id)
                 full_body = json.dumps(full, ensure_ascii=False, separators=(",", ":"))
             finally:
                 full_elapsed = (time.perf_counter() - started) * 1000
