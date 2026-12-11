@@ -265,12 +265,13 @@ def prepare(client: TestClient, db_session: Session) -> list[dict[str, Any]]:
 
 
 def add_stay_row(db: Session, fixture: list[dict[str, Any]]) -> None:
-    """Строка хостела со связью «проживание», чтобы дашборд читал `StayData`.
+    """Сделать «Проживает М» связанной со сроком строкой, чтобы читался `StayData`.
 
-    Ручные значения и формулы хостела остаются прежними (`DEFAULT_ROWS`), поэтому
-    замороженный ответ дашборда не меняется. Новая строка нужна только чтобы
-    путь `read_place_days -> read_cache.stay_data -> root_map` действительно
-    исполнился внутри запроса.
+    Ключ и название строки остаются прежними, поэтому формулы и ответ не меняются.
+    Метрика размещения `residents_m` теперь зависит от связи «срок»: только так
+    замыкание запрошенных метрик включает `StayData`, а путь
+    `read_place_days -> read_cache.stay_data -> root_map` действительно
+    исполняется внутри запроса (#376). Замороженный эталон эту строку не заводит.
     """
     for item in fixture:
         dormitory_id = item["dormitory_id"]
@@ -286,8 +287,8 @@ def add_stay_row(db: Session, fixture: list[dict[str, Any]]) -> None:
         hostel = db.scalar(select(Hostel).where(Hostel.dormitory_id == dormitory_id))
         assert hostel is not None
         stay = HostelRow(
-            key="stay_total",
-            name="Проживает по датам",
+            key="residents_m",
+            name="Проживает М",
             link={
                 "table_key": "residents",
                 "column_id": residents["gender"].id,
@@ -305,7 +306,8 @@ def add_stay_row(db: Session, fixture: list[dict[str, Any]]) -> None:
             },
         )
         hostel.layouts = {
-            "2026-10-01": [row.model_dump() for row in DEFAULT_ROWS] + [stay.model_dump()]
+            "2026-10-01": [row.model_dump() for row in DEFAULT_ROWS if row.key != "residents_m"]
+            + [stay.model_dump()]
         }
         hostel.layout_version = (hostel.layout_version or 0) + 1
     db.commit()
@@ -410,6 +412,10 @@ def test_dashboard_route_marks_read_stages(client: TestClient, db_session: Sessi
     assert {"readiness", "reports", "layout", "widgets"} <= set(request_sql.stages_ms)
     # Подэтапы отчёта и расчёта блока: по ним видно, где именно ушло время.
     assert {"report_load", "report_links", "report_days"} <= set(request_sql.stages_ms)
+    # Внутри `link_places` размещение разложено на свои подэтапы (#376).
+    assert {"places_data", "places_layout", "places_values", "places_formula"} <= set(
+        request_sql.stages_ms
+    )
     assert {"widget_report", "widget_table", "widget_place", "widget_series"} <= set(
         request_sql.stages_ms
     )

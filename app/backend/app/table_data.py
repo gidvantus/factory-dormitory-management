@@ -878,10 +878,9 @@ def linked_place_values_bulk(
             hostels = (
                 all_hostels if hostel_id is None else [h for h in all_hostels if h.id == hostel_id]
             )
-            entries = read_cache.place_days(db, hostels, start, end)
-            aggregated = aggregate_place_metrics(
-                entries, {links[row_id].metric for row_id in row_ids}
-            )
+            metrics = {links[row_id].metric for row_id in row_ids}
+            entries = read_cache.place_days(db, hostels, start, end, metrics)
+            aggregated = aggregate_place_metrics(entries, metrics)
         except (HTTPException, ValueError) as exc:
             detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
             error = f"Проверьте связь: {detail}"
