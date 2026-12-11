@@ -251,6 +251,7 @@ ACTION_TITLES: dict[str, str] = {
     "post_dormitories_residents_payments": "Записать проживающего на аванс или расчёт",
     "patch_organization": "Изменить название, ИНН и реквизиты организации",
     "post_organization_invitations": "Пригласить сотрудника в организацию",
+    "patch_organization_members": "Изменить роль сотрудника",
     "patch_platform_invoices": "Оплатить или отменить счёт из кабинета оператора",
     "post_platform_users_impersonation_link": "Выдать ссылку входа под пользователем",
     # Тариф и расширения организации в кабинете оператора (#189): сроки, а не

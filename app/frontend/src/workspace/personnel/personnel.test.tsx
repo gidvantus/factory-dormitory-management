@@ -729,7 +729,7 @@ const counterFilters = (): (string | undefined)[] =>
     .filter((query) => query.per_page === 1)
     .map((query) => query.filter);
 
-it('не запрашивает счётчик активного фильтра: его число приходит со страницей (#247)', async () => {
+it('не запрашивает счётчики фильтров: их числа приходят со страницей (#375)', async () => {
   const user = userEvent.setup();
   const payload = data([
     { ...person('a', [source(1)]), full_name: 'Иванов Иван' },
@@ -755,12 +755,40 @@ it('не запрашивает счётчик активного фильтра
   await waitFor(() =>
     expect(screen.getByRole('heading', { name: /^Проживают · 2$/ })).toBeInTheDocument(),
   );
-  const before = counterFilters().length;
+  const before = pageRequests().length;
   await user.type(screen.getByRole('textbox', { name: 'Поиск сотрудника' }), 'Петров');
   await waitFor(() => expect(screen.getByText('1–1 из 1')).toBeInTheDocument());
-  // Второй и третий статусы спрашиваются счётчиками, активный — нет: его total пришёл страницей.
-  expect(counterFilters().slice(before)).toEqual(['all', 'ending']);
+  // Новых запросов на каждый фильтр нет: `totals` пришли с той же страницей.
+  expect(counterFilters()).toHaveLength(0);
+  expect(pageRequests()).toHaveLength(before + 1);
   expect(screen.getByRole('heading', { name: /^Проживают · 1$/ })).toBeInTheDocument();
+});
+
+it('смена фильтра списка не перезапрашивает рамку (#375)', async () => {
+  const user = userEvent.setup();
+  const payload = data(people(3));
+  vi.spyOn(session, 'useSession').mockReturnValue({
+    status: 'authenticated',
+    user: null,
+    setUser: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
+  });
+  mockPersonnelServer(payload);
+  render(
+    <MemoryRouter>
+      <Personnel />
+    </MemoryRouter>,
+  );
+  await user.click(await screen.findByRole('tab', { name: /Сотрудники/ }));
+  await screen.findByRole('table');
+  await waitFor(() => expect(pageRequests()).toHaveLength(1));
+  const frames = vi.mocked(personnelApi.workspace).mock.calls.length;
+  const pages = pageRequests().length;
+  await user.click(screen.getByTestId('personnel-filter-ending'));
+  await waitFor(() => expect(pageRequests()).toHaveLength(pages + 1));
+  // Условия рамки (общежитие, срок, период) не менялись — второй запрос не нужен.
+  expect(vi.mocked(personnelApi.workspace).mock.calls).toHaveLength(frames);
 });
 
 it('ищет одной страницей после паузы в наборе, а не по запросу на букву (#247)', async () => {
@@ -878,17 +906,14 @@ it('по таймеру перезапрашивает только рамку, 
     await user.click(await screen.findByRole('tab', { name: /Сотрудники/ }));
     await screen.findByRole('table');
     await waitFor(() => expect(pageRequests()).toHaveLength(1));
-    // Счётчики при пустом поиске выключены: их числа приходят со сводкой рамки
-    // (`sameAsSummary`). Вводим поиск и ждём паузу в наборе, чтобы под тиком были
-    // живые запросы `per_page: 1`, а не пустой список (Ф1).
+    // Счётчики фильтров больше не ходят отдельными запросами (#375): их числа
+    // приходят со страницей. Под тиком проверяем, что добавятся ни страница,
+    // ни счётчики — только рамка.
     await user.type(screen.getByRole('textbox', { name: 'Поиск сотрудника' }), 'Сотрудник 2');
     await waitFor(() => expect(screen.getByText('1–6 из 6')).toBeInTheDocument());
-    await waitFor(() => expect(counterFilters().length).toBeGreaterThan(0));
     const frames = vi.mocked(personnelApi.workspace).mock.calls.length;
     const pages = pageRequests().length;
-    // Счётчики — те же запросы `employees` из одной записи; тик не должен их добавлять (Ф1).
-    const counters = counterFilters().length;
-    expect(counters).toBeGreaterThan(0);
+    expect(counterFilters()).toHaveLength(0);
     await act(async () => {
       vi.advanceTimersByTime(FRAME_REFRESH_MS);
     });
@@ -903,7 +928,7 @@ it('по таймеру перезапрашивает только рамку, 
       period: { from: '2026-10-01', to: '2026-10-31' },
     });
     expect(pageRequests()).toHaveLength(pages);
-    expect(counterFilters()).toHaveLength(counters);
+    expect(counterFilters()).toHaveLength(0);
     expect(screen.getByText('1–6 из 6')).toBeInTheDocument();
   } finally {
     vi.useRealTimers();

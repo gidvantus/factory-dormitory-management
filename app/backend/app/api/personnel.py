@@ -69,6 +69,7 @@ from app.personnel import (
     identity_lock,
     organization_identity_lock,
     page_selection,
+    page_view,
     record_changed,
     source_columns_response,
     sync_card_identity,
@@ -310,7 +311,7 @@ def employees_page(
         scope=tuple(scope or ()),
         column_filters=column_rules(column_filters),
     )
-    selected, total = page_selection(
+    selected, total, totals = page_view(
         db,
         context,
         criteria,
@@ -325,6 +326,7 @@ def employees_page(
         {
             "items": items,
             "total": total,
+            "totals": totals,
             "page": page,
             "per_page": per_page,
             # Округление вверх без вещественной арифметики: 0 страниц при пустом списке.

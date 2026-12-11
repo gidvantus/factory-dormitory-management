@@ -13,17 +13,28 @@
 * **403** — привязан, но править не может: роль не `owner` и не `admin`;
 * **409** — ИНН уже занят другой организацией или email сотрудника занят.
 
-Роль — это право ровно там, где модуль её проверяет, и проверок здесь две:
-правка организации открыта `EDIT_ROLES` (`EditableMembership`), а разделы уровня
-владельца — только `OWNER_ROLE` (`OwnerMembership`). Остальных проверок по роли
-нет намеренно: роль сотрудника — данные для отображения, а не право.
+Роль — это право ровно там, где модуль её проверяет, и проверок здесь три:
+правка организации открыта `EDIT_ROLES` (`EditableMembership`), разделы уровня
+владельца — только `OWNER_ROLE` (`OwnerMembership`), а управление участниками —
+приглашение и смена роли — тоже `EDIT_ROLES` (`EditableMembership`). Роль
+сотрудника в списке остаётся данными для отображения, но менять её может не
+каждый: иначе `manager` выдал бы себе `admin`.
 """
 
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Path,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -44,6 +55,7 @@ from app.schemas.organization import (
     OrganizationMemberResponse,
     OrganizationPresenceResponse,
     OrganizationResponse,
+    UpdateMemberRoleRequest,
     UpdateOrganizationRequest,
     normalize_inn,
 )
@@ -77,6 +89,9 @@ ORGANIZATION_EDIT_FORBIDDEN_DETAIL = "Недостаточно прав"
 INN_CONFLICT_DETAIL = "Организация с таким ИНН уже есть"
 EMAIL_TAKEN_DETAIL = "Пользователь с таким email уже зарегистрирован"
 INVALID_INVITATION_DETAIL = "Некорректный email, пустое ФИО или роль owner/member"
+MEMBER_NOT_FOUND_DETAIL = "Участник не найден"
+OWNER_ROLE_IMMUTABLE_DETAIL = "Роль владельца изменить нельзя"
+SELF_ROLE_IMMUTABLE_DETAIL = "Свою роль изменить нельзя"
 
 # Длина служебного пароля приглашённого (в байтах): он нужен только чтобы у
 # неактивной строки был хеш, а пользователь задаёт свой пароль по ссылке.
@@ -502,6 +517,77 @@ def read_members(membership: Membership, db: DbSession) -> list[OrganizationMemb
     return [_member_response(member, user) for member, user in rows]
 
 
+@router.patch(
+    "/members/{member_id}",
+    response_model=OrganizationMemberResponse,
+    summary="Изменить роль участника организации",
+    responses={
+        **NOT_FOUND_RESPONSES,
+        # Тело, которое не декодируется как UTF-8, FastAPI превращает в 400
+        # «There was an error parsing the body» — этот код обязан быть в схеме.
+        status.HTTP_400_BAD_REQUEST: {
+            "model": ErrorResponse,
+            "description": "Тело запроса не разбирается как JSON",
+        },
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": f"{ORGANIZATION_EDIT_FORBIDDEN_DETAIL}, "
+            f"{OWNER_ROLE_IMMUTABLE_DETAIL} или {SELF_ROLE_IMMUTABLE_DETAIL}",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": f"{ORGANIZATION_NOT_FOUND_DETAIL} или {MEMBER_NOT_FOUND_DETAIL}",
+        },
+        status.HTTP_422_UNPROCESSABLE_ENTITY: {
+            "model": ErrorResponse,
+            "description": "Роль вне admin/manager/commandant или лишнее поле",
+        },
+    },
+)
+def update_member_role(
+    payload: UpdateMemberRoleRequest,
+    member_id: Annotated[int, Path(ge=1)],
+    membership: EditableMembership,
+    db: DbSession,
+) -> OrganizationMemberResponse:
+    """Сменить роль участника своей организации.
+
+    Доступно тому, кто сам правит организацию (`EditableMembership`, роли
+    `owner`/`admin`). Цель ищется только внутри организации вызывающего:
+    участник чужой организации для него не существует и даёт `404`, а не `403` —
+    иначе по коду ответа можно было бы перечислять чужие строки.
+
+    Владельца сменить нельзя (`403`): у организации он один и появляется при
+    активации кабинета. Свою роль сменить тоже нельзя: иначе `admin` выписал бы
+    себе `owner` или потерял бы доступ к правке одним неверным кликом. Остальным
+    участникам роль меняется молча — сервер не пересчитывает права уже открытых
+    сессий, поэтому новый доступ подхватывается следующим `/api/me`.
+    """
+    member = db.scalar(
+        select(OrganizationMember).where(
+            OrganizationMember.id == member_id,
+            OrganizationMember.organization_id == membership.organization_id,
+        )
+    )
+    if member is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
+    if member.role == OWNER_ROLE:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, OWNER_ROLE_IMMUTABLE_DETAIL)
+    if member.id == membership.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, SELF_ROLE_IMMUTABLE_DETAIL)
+
+    member.role = payload.role
+    db.commit()
+    db.refresh(member)
+
+    # Учётной записи может не быть только при битых данных: строка членства без
+    # пользователя невозможна. Отвечаем тем же `404`, а не падаем.
+    user = db.get(User, member.user_id)
+    if user is None:  # pragma: no cover - строка членства без пользователя невозможна
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
+    return _member_response(member, user)
+
+
 @router.post(
     PRESENCE_PATH,
     status_code=status.HTTP_204_NO_CONTENT,
@@ -595,7 +681,7 @@ def read_presence(
 def invite_member(
     payload: InviteMemberRequest,
     background_tasks: BackgroundTasks,
-    membership: Membership,
+    membership: EditableMembership,
     db: DbSession,
 ) -> OrganizationMemberResponse:
     """Завести неактивного сотрудника в организации приглашающего и позвать его письмом.
@@ -605,8 +691,9 @@ def invite_member(
     уже после ответа. Ссылка ведёт на общий экран активации: задав пароль,
     сотрудник попадает в организацию приглашающего, а не заводит свою.
 
-    Роль проверяется только схемой (`admin`, `manager`, `commandant`): прав по
-    ней в этой задаче нет, она хранится и показывается.
+    Приглашать вправе только `owner`/`admin` (`EditableMembership`): роль
+    участника теперь можно менять (`PATCH /members/{id}`), поэтому её выдача —
+    право, а не просто данными. Схема по-прежнему отсекает `owner` и `member`.
 
     Предел мест берётся у действующего тарифа (`max_members`), а без тарифа —
     у настройки пробного периода (`trial_member_limit`); незаданная настройка

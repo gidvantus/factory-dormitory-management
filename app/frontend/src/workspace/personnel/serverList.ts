@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { personnelApi } from '../../api/personnel';
-import type { EmployeeListQuery, EmployeePage, Filter } from '../../api/personnel';
+import type { EmployeeListQuery, EmployeePage } from '../../api/personnel';
 import type { ListCriteria } from './employeeListFilters';
 import { message } from './helpers';
 
@@ -112,45 +112,6 @@ export function useEmployeeList(
     error,
     reload: () => setAttempt((value) => value + 1),
   };
-}
-
-export type EmployeeCounts = Partial<Record<Filter, number>>;
-
-/**
- * Счётчики списка по тем же условиям (#247).
- *
- * Раньше числа считались по всему массиву карточек в браузере; теперь за каждым
- * числом стоит страница из одной записи — сервер сам отдаёт `total`. Сводка
- * поверхности (`all`/`current`/`ending` без поиска) приходит в рамке полем
- * `counts`, поэтому запросы здесь нужны только для активного поиска.
- */
-export function useEmployeeCounts(
-  criteria: ListCriteria,
-  filters: Filter[],
-  enabled: boolean,
-  revision = 0,
-): EmployeeCounts {
-  const key = criteriaKey(criteria);
-  const wanted = filters.join(',');
-  const [counts, setCounts] = useState<EmployeeCounts>({});
-  useEffect(() => {
-    if (!enabled || !filters.length) return;
-    const controller = new AbortController();
-    void Promise.all(
-      filters.map((filter) =>
-        personnelApi
-          .employees(employeePageQuery({ ...criteria, filter }, 0, 1), controller.signal)
-          .then((page) => [filter, page.total] as const)
-          .catch(() => null),
-      ),
-    ).then((values) => {
-      if (controller.signal.aborted) return;
-      setCounts(Object.fromEntries(values.filter((value) => value !== null)) as EmployeeCounts);
-    });
-    return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, wanted, enabled, revision]);
-  return counts;
 }
 
 /**
