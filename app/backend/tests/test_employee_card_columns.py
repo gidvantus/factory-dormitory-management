@@ -3,6 +3,8 @@
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.models.dormitory import Dormitory
+from app.models.resident import Resident
 from tests.test_inflow_actions import column
 from tests.test_inflow_entry import form, payload, setup
 from tests.test_reports import create_dormitory
@@ -99,6 +101,80 @@ def test_inflow_entry_fills_system_phone_from_card(client: TestClient, db_sessio
     assert phone["builtin_key"] is None
     assert phone["system_named"] is True
     assert created.json()["custom_values"][str(phone["id"])] == "+79007654321"
+
+
+def test_card_field_choice_syncs_row_and_empty_does_not_clear(
+    client: TestClient, db_session: Session
+) -> None:
+    dorm, _ = setup(client, db_session)
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Текущее Имя", "personnel_number": "CHOICE-1"},
+    )
+    assert employee.status_code == 201, employee.text
+    employee_id = employee.json()["employee_id"]
+    created = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": "residents",
+            "employee_id": employee_id,
+            "values": {},
+        },
+    )
+    assert created.status_code == 201, created.text
+    row_id = created.json()["row_id"]
+    full_name_column = next(
+        item
+        for item in client.get(f"/api/dormitories/{dorm}/tables/residents/columns").json()
+        if item["builtin_key"] == "full_name"
+    )
+    dormitory = db_session.get(Dormitory, dorm)
+    assert dormitory is not None
+    dormitory.transfer_column_mappings = {
+        **(dormitory.transfer_column_mappings or {}),
+        "employee_card:residents": {"full_name": full_name_column["id"]},
+    }
+    row = db_session.get(Resident, row_id)
+    assert row is not None
+    row.full_name = "Старое Имя"
+    db_session.flush()
+    db_session.expire_all()
+
+    conflicts = client.get(f"/api/personnel/employees/{employee_id}/profile").json()["detail"][
+        "card_field_conflicts"
+    ]
+    conflict = next(item for item in conflicts if item["field"] == "full_name")
+    assert conflict["current"] == "Текущее Имя"
+
+    chosen = client.post(
+        f"/api/personnel/employees/{employee_id}/card-field-choice",
+        json={"field": "full_name", "value": "Текущее Имя", "token": conflict["token"]},
+    )
+    assert chosen.status_code == 200, chosen.text
+    db_session.expire_all()
+    row = db_session.get(Resident, row_id)
+    assert row is not None
+    assert row.full_name == "Текущее Имя"
+
+    cleared = client.patch(f"/api/personnel/employees/{employee_id}", json={"full_name": None})
+    assert cleared.status_code == 200, cleared.text
+    db_session.expire_all()
+    conflicts = client.get(f"/api/personnel/employees/{employee_id}/profile").json()["detail"][
+        "card_field_conflicts"
+    ]
+    empty_conflict = next(item for item in conflicts if item["field"] == "full_name")
+    assert empty_conflict["current"] is None
+    # Выбор пустого значения не чистит непустое значение строки.
+    kept = client.post(
+        f"/api/personnel/employees/{employee_id}/card-field-choice",
+        json={"field": "full_name", "value": None, "token": empty_conflict["token"]},
+    )
+    assert kept.status_code == 200, kept.text
+    db_session.expire_all()
+    row = db_session.get(Resident, row_id)
+    assert row is not None
+    assert row.full_name == "Текущее Имя"
 
 
 def test_bulk_settings_leave_card_values_untouched(client: TestClient, db_session: Session) -> None:

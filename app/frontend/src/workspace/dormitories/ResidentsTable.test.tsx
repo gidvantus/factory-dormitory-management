@@ -34,7 +34,7 @@ const blank: Resident = {
   notes: null,
 };
 
-it('показывает назначенные пользовательские поля и ищет по актуальному ФИО после правки', async () => {
+it('показывает назначенные системные поля из карточки только для чтения и ищет по актуальному ФИО', async () => {
   const columns = defaultColumns('residents').map((column) =>
     column.builtin_key === 'full_name' || column.builtin_key === 'phone'
       ? { ...column, archived: true }
@@ -56,24 +56,20 @@ it('показывает назначенные пользовательские
     fields: { full_name: 101, phone: 102 },
     columns,
   });
-  vi.spyOn(api, 'saveCustomCell').mockImplementation(
-    async (_dorm, _table, _row, _column, value) => ({ value }),
-  );
   const user = userEvent.setup();
   render(<ResidentsTable dormitoryId="37" />);
   const row = await screen.findByTestId('resident-3');
   expect(await within(row).findByRole('link', { name: 'Прежнее имя' })).toBeInTheDocument();
-  await user.click(within(row).getByRole('button', { name: 'Редактировать Фамилия, строка 3' }));
-  const name = within(row).getByRole('textbox', { name: 'Фамилия, строка 3' });
-  await user.clear(name);
-  await user.type(name, 'Новое имя');
-  await user.tab();
-  await waitFor(() => expect(api.saveCustomCell).toHaveBeenCalled());
+  expect(
+    within(row).queryByRole('button', { name: /Редактировать Фамилия|Редактировать Контакт/ }),
+  ).not.toBeInTheDocument();
+  expect(within(row).queryByRole('textbox', { name: /Фамилия|Контакт/ })).not.toBeInTheDocument();
+  expect(within(row).getByTestId('system-field-3-102')).toHaveTextContent('+79001234567');
   const search = screen.getByRole('searchbox', { name: 'Поиск по проживающим' });
-  await user.type(search, 'Новое имя');
+  await user.type(search, 'Прежнее имя');
   expect(row).toBeVisible();
   await user.clear(search);
-  await user.type(search, 'Прежнее имя');
+  await user.type(search, 'Другое имя');
   expect(row).not.toBeVisible();
 });
 

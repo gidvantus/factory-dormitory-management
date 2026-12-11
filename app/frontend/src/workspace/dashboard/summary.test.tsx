@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
 import type { WidgetConfig, WidgetResult } from '../../api/dashboardBlocks';
 import { DEFAULT_LAYOUT } from '../../api/dashboardBlocks';
+import { dateNumber, todayDate } from './dates';
 import { SummaryReport } from './SummaryReport';
 import { WidgetDialog } from './WidgetDialog';
 
@@ -49,14 +50,24 @@ function result(days: number): WidgetResult {
     },
   };
 }
-it('включает прокрутку только после 31 дня и сохраняет пропуски', () => {
+it('показывает все дни в календарной таблице и выделяет выходные в столбцах', () => {
   const { rerender } = render(<SummaryReport config={config} result={result(31)} />);
-  expect(screen.getByTestId('summary-report')).toHaveAttribute('data-scroll', 'false');
-  expect(screen.queryByRole('region')).not.toBeInTheDocument();
-  expect(screen.getAllByText('—').length).toBeGreaterThan(30);
+  const region = screen.getByRole('region');
+  expect(region).toHaveAttribute('tabindex', '0');
+  expect(region.querySelectorAll('time')).toHaveLength(31);
+  for (const [date, weekend] of [
+    ['2026-10-02', false],
+    ['2026-10-03', true],
+    ['2026-10-04', true],
+  ] as const) {
+    const header = region.querySelector(`time[datetime="${date}"]`)?.closest('th');
+    const cell = within(region).getByTitle(`${date.slice(8)}.10: —`);
+    expect(header?.hasAttribute('data-weekend')).toBe(weekend);
+    expect(cell.hasAttribute('data-weekend')).toBe(weekend);
+  }
   rerender(<SummaryReport config={config} result={result(32)} />);
-  expect(screen.getByTestId('summary-report')).toHaveAttribute('data-scroll', 'true');
-  expect(screen.getByRole('region')).toHaveAttribute('tabindex', '0');
+  expect(region.querySelectorAll('time')).toHaveLength(32);
+  expect(region.querySelector('time[datetime="2026-11-01"]')).toBeInTheDocument();
 });
 it('восстанавливает ширину по дате и отдельно для каждого сводного блока', async () => {
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(96);
@@ -64,13 +75,17 @@ it('восстанавливает ширину по дате и отдельн�
     const url = new URL(String(input), 'http://localhost');
     const table = url.searchParams.get('table_key');
     return Response.json({
-      widths: table === 'dashboard/summary/17/daily' ? { '2026-10-02': 124 } : {},
+      widths:
+        table === 'dashboard/summary/17/daily'
+          ? { label: 168, metric: 180, '2026-10-02': 124 }
+          : {},
     });
   });
   const { rerender } = render(<SummaryReport config={config} result={result(2)} widgetId={17} />);
   const table = screen.getByRole('table');
   const columns = () => [...table.querySelectorAll('colgroup > col')];
   await waitFor(() => expect(columns()[2]).toHaveStyle({ width: '124px' }));
+  expect(columns()[0]).toHaveStyle({ width: '168px' });
   expect(table).toHaveAttribute('data-manual-widths', 'true');
 
   const updated = result(3);
@@ -78,6 +93,8 @@ it('восстанавливает ширину по дате и отдельн�
   daily.rows.push({ ...daily.rows[0], metric: 'Проживает' });
   rerender(<SummaryReport config={config} result={updated} widgetId={17} />);
   expect(table.querySelectorAll('colgroup')).toHaveLength(1);
+  expect(columns()[0]).toHaveStyle({ width: '168px' });
+  expect(columns()[1]).toHaveStyle({ width: '180px' });
   expect(columns()[3]).toHaveStyle({ width: '124px' });
   expect(columns()[2]).not.toHaveStyle({ width: '124px' });
   rerender(<SummaryReport config={config} result={updated} widgetId={18} />);
@@ -89,7 +106,7 @@ it('восстанавливает ширину по дате и отдельн�
   );
   expect(table).not.toHaveAttribute('data-manual-widths', 'true');
 });
-it('показывает целые числа и проценты в днях, итогах и мобильных карточках', () => {
+it('показывает целые числа и проценты в днях и итогах', () => {
   const data = result(2);
   const row = data.summary!.rows[0];
   row.display_percent = true;
@@ -105,10 +122,10 @@ it('показывает целые числа и проценты в днях, 
   });
   const { rerender } = render(<SummaryReport config={config} result={data} />);
   const summary = screen.getByTestId('summary-report');
-  expect(within(summary).getAllByText('102 %')).toHaveLength(4);
-  expect(within(summary).getAllByText('0 %')).toHaveLength(2);
-  expect(within(summary).getAllByText('1235')).toHaveLength(2);
-  expect(within(summary).getAllByText('1 235')).toHaveLength(2);
+  expect(within(summary).getAllByText('102 %')).toHaveLength(2);
+  expect(within(summary).getByText('0 %')).toBeInTheDocument();
+  expect(within(summary).getByText('1235')).toBeInTheDocument();
+  expect(within(summary).getByText('1 235')).toBeInTheDocument();
   expect(within(summary).getByTitle(/^02\.10: 102\s%$/)).toBeInTheDocument();
   expect(within(summary).getByTitle(/^Сумма за период: 1\s235$/)).toBeInTheDocument();
   rerender(
@@ -145,12 +162,135 @@ it('показывает клиента одной ячейкой и назва�
   expect(rows[1]).not.toHaveAttribute('data-table-color');
   expect(rows[2]).toHaveAttribute('data-table-color', 'mint');
   expect(rows[2]).toHaveStyle('--summary-row-fill: var(--table-fill-mint)');
-  expect(screen.getAllByText('Живут сегодня')[1].parentElement).toHaveAttribute(
-    'data-table-color',
-    'mint',
-  );
   rerender(<SummaryReport config={config} result={data} />);
   expect(rows[2]).not.toHaveAttribute('data-table-color');
+});
+it('показывает короткое название укомплектованности и хранит исходную подпись', () => {
+  const data = result(1);
+  const row = data.summary!.rows[0];
+  data.summary!.rows.push({
+    ...row,
+    metric: '% Укомплектованности',
+    value: 1.05,
+    display_percent: true,
+    daily: [{ ...row.daily[0], value: 1.05 }],
+  });
+  render(<SummaryReport config={config} result={data} />);
+
+  const metric = screen.getByRole('rowheader', { name: 'Укомплектованность' });
+  expect(within(metric).getByTitle('% Укомплектованности')).toBeInTheDocument();
+  expect(within(metric.closest('tr')!).getAllByText('105 %')).toHaveLength(2);
+});
+it('показывает общую сводку по дням над отдельными общежитиями', async () => {
+  const data = result(4);
+  const daily = data.summary!;
+  daily.totals = [
+    {
+      metric: 'Выход',
+      aggregate: 'sum',
+      value: 30,
+      display_percent: false,
+      daily: daily.dates.map((date, index) => ({ date, value: [11, 0, 19, 0][index] })),
+      percent_dates: [],
+    },
+    {
+      metric: '% Укомплектованности',
+      aggregate: 'last',
+      value: 12,
+      display_percent: false,
+      daily: daily.dates.map((date, index) => ({ date, value: [0.85, null, 0.9, 12][index] })),
+      percent_dates: daily.dates.slice(0, 3),
+    },
+  ];
+  const row = daily.rows[0];
+  row.value = 10;
+  daily.rows.push(
+    { ...row, dormitory_id: 2, label: 'Южное', value: 20 },
+    {
+      ...row,
+      dormitory_id: 2,
+      label: 'Южное',
+      metric: '% Укомплектованности',
+      aggregate: 'average',
+      value: 1.05,
+      display_percent: true,
+      daily: row.daily.map((cell) => ({ ...cell, value: 1.05 })),
+    },
+  );
+  render(
+    <SummaryReport
+      config={{ ...config, summary: { ...config.summary!, view: 'expandable' } }}
+      result={data}
+    />,
+  );
+  const overview = screen.getByRole('region', { name: 'Общая сводка' });
+  expect(within(overview).getByText('2 общежития')).toBeInTheDocument();
+  const overviewTable = within(overview).getByRole('table');
+  expect(overviewTable.querySelectorAll('time')).toHaveLength(4);
+  expect(overviewTable.querySelector('time[datetime="2026-10-03"]')?.closest('th')).toHaveAttribute(
+    'data-weekend',
+    'true',
+  );
+  const attendance = within(overviewTable).getByRole('rowheader', { name: 'Выход' }).closest('tr')!;
+  expect(within(attendance).getByText('11')).toBeInTheDocument();
+  expect(within(attendance).getAllByText('0')).toHaveLength(2);
+  expect(within(attendance).getByText('30')).toBeInTheDocument();
+  const coverage = within(overviewTable)
+    .getByRole('rowheader', { name: 'Укомплектованность' })
+    .closest('tr')!;
+  expect(within(coverage).getByTitle('% Укомплектованности')).toBeInTheDocument();
+  expect(within(coverage).getByText('85 %')).toBeInTheDocument();
+  expect(within(coverage).getByText('90 %')).toBeInTheDocument();
+  expect(within(coverage).getByText('—')).toBeInTheDocument();
+  expect(within(coverage).getAllByText('12')).toHaveLength(2);
+  expect(screen.queryByRole('region', { name: 'Отчёт по дням, Южное' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText('Южное'));
+  const detail = await screen.findByRole('region', { name: 'Отчёт по дням, Южное' });
+  expect(within(detail).getByRole('rowheader', { name: 'Укомплектованность' })).toBeInTheDocument();
+  expect(within(detail).getAllByText('105 %')).toHaveLength(4);
+  expect(detail.querySelector('time[datetime="2026-10-03"]')?.closest('th')).toHaveAttribute(
+    'data-weekend',
+    'true',
+  );
+  await userEvent.click(screen.getByText('Южное'));
+  await waitFor(() => expect(detail).not.toBeInTheDocument());
+});
+it('показывает в строке общежития значение на дату среза', () => {
+  const today = todayDate();
+  const day = (offset: number) =>
+    new Date(dateNumber(today) + offset * 86_400_000).toISOString().slice(0, 10);
+  const expandedConfig = {
+    ...config,
+    summary: { ...config.summary!, view: 'expandable' as const },
+  };
+  const viewData = (offsets: number[], values: (number | null)[]) => {
+    const data = result(offsets.length);
+    const summary = data.summary!;
+    summary.dates = offsets.map(day);
+    summary.rows[0] = {
+      ...summary.rows[0],
+      aggregate: 'average',
+      value: 99,
+      percent_dates: [today],
+      daily: summary.dates.map((date, index) => ({ date, value: values[index] })),
+    };
+    return data;
+  };
+  const { rerender } = render(
+    <SummaryReport config={expandedConfig} result={viewData([-1, 0, 1], [6, 0, 8])} />,
+  );
+  const reading = () => within(screen.getByText('Клиент (Северное)').closest('summary')!);
+  expect(reading().getByText('0 %')).toBeInTheDocument();
+  expect(reading().queryByText('99')).not.toBeInTheDocument();
+
+  rerender(<SummaryReport config={expandedConfig} result={viewData([-2, -1], [5, 6])} />);
+  expect(reading().getByText('6')).toBeInTheDocument();
+
+  rerender(<SummaryReport config={expandedConfig} result={viewData([-1, 0, 1], [6, null, 8])} />);
+  expect(reading().getByText('—')).toBeInTheDocument();
+
+  rerender(<SummaryReport config={expandedConfig} result={viewData([1, 2], [8, 9])} />);
+  expect(reading().getByText('—')).toBeInTheDocument();
 });
 it('конструктор сохраняет порядок, цвет и способ расчёта выбранных показателей', async () => {
   vi.spyOn(api, 'dashboardSources').mockResolvedValue(

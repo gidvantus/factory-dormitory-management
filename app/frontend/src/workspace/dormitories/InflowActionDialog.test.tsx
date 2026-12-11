@@ -98,6 +98,7 @@ it('запрашивает причину и дату, сохраняет чер
   const outflow = {
     ...plan,
     destination: 'outflow' as const,
+    departure_date: '2026-10-18',
     fields: {
       reason_column: reason,
       departure_column: date,
@@ -106,7 +107,7 @@ it('запрашивает причину и дату, сохраняет чер
   };
   vi.spyOn(api, 'previewInflowAction')
     .mockResolvedValueOnce(outflow)
-    .mockResolvedValue({ ...outflow, preview_token: 'b'.repeat(64) });
+    .mockResolvedValue({ ...outflow, preview_token: 'b'.repeat(64), departure_date: '2026-10-22' });
   const process = vi
     .spyOn(api, 'processInflow')
     .mockRejectedValueOnce(new ApiError(409, 'Столбцы изменились'))
@@ -129,6 +130,7 @@ it('запрашивает причину и дату, сохраняет чер
   const reasonInput = await screen.findByLabelText('Причина оттока');
   const button = screen.getByRole('button', { name: 'Подтвердить' });
   expect(button).toBeDisabled();
+  expect(screen.getByLabelText('Дата оттока')).toHaveValue('2026-10-18');
   await user.selectOptions(reasonInput, 'Уволился');
   await user.clear(screen.getByLabelText('Дата оттока'));
   await user.type(screen.getByLabelText('Дата оттока'), '2026-10-20');
@@ -146,15 +148,19 @@ it('запрашивает причину и дату, сохраняет чер
 });
 
 it.each([
-  ['residents', 'Заселён', false],
-  ['residents', 'Заселён', true],
-  ['outflow', 'В оттоке', false],
+  ['residents', 'Заселён', false, false],
+  ['residents', 'Заселён', true, false],
+  ['outflow', 'В оттоке', false, false],
+  ['residents', 'В оттоке', false, true],
 ] as const)(
-  'при статусе %s (%s) учитывает архивирование действия отмены (%s)',
-  async (processed_as, label, archived) => {
+  'при результате %s показывает «%s», учитывая архив действия (%s) и перевод в отток (%s)',
+  async (processed_as, label, archived, moved_to_outflow) => {
     mockTableFetch((url) =>
       url.includes('/inflow?')
-        ? { status: 200, body: { rows: [{ ...row, processed_as }], total: 1, page: 1 } }
+        ? {
+            status: 200,
+            body: { rows: [{ ...row, processed_as, moved_to_outflow }], total: 1, page: 1 },
+          }
         : { status: 404 },
     );
     if (archived) {

@@ -245,18 +245,22 @@ def system_named_column(column: TableColumn) -> bool:
 PHONE_NAMED = "Телефон"
 
 
-def named_phone_column(columns: Iterable[TableColumn]) -> TableColumn | None:
+def named_phone_column(
+    columns: Iterable[TableColumn], *, include_archived: bool = False
+) -> TableColumn | None:
     """Системный named-столбец «Телефон» в наборе столбцов таблицы (#350).
 
     У притока и оттока телефона нет в модели строки — он хранится в
     `custom_values` под этим столбцом. Ищем именно системный named-столбец,
-    а не любой пользовательский с тем же названием.
+    а не любой пользовательский с тем же названием. `include_archived` нужен
+    синхронизации карточки: непустой телефон карточки перекрывает табличный,
+    даже если столбец скрыт (#366).
     """
     return next(
         (
             column
             for column in columns
-            if not column.archived
+            if (include_archived or not column.archived)
             and column.kind == "text"
             and system_named_column(column)
             and _system_name(column.name) == _system_name(PHONE_NAMED)
@@ -416,6 +420,19 @@ def _restore_columns(
         db.flush()
 
 
+def _fill_system_identity(db: Session, dormitory_id: int, table_key: str) -> None:
+    """Заполнить системные ФИО/Т·н/телефон после создания столбцов (#366).
+
+    Импорт локальный: `app.system_identity` читает те же модели, а `table_data`
+    остаётся свободным от встречной зависимости на уровне модуля.
+    """
+    if table_key not in ("residents", "inflow", "outflow"):
+        return
+    from app.system_identity import backfill_table
+
+    backfill_table(db, dormitory_id, table_key)
+
+
 def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]:
     lock_dormitory(db, dormitory_id)
     if table_key.startswith("custom_"):
@@ -428,6 +445,8 @@ def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[Table
         missing_named = _system_named_missing(table_key, columns)
         if missing_keys or missing_named:
             _restore_columns(db, dormitory_id, table_key, columns, missing_keys, missing_named)
+            if missing_keys & set(SYSTEM_BUILTINS.get(table_key, ())) or missing_named:
+                _fill_system_identity(db, dormitory_id, table_key)
             return columns_for(db, dormitory_id, table_key)
         return columns
     for position, (key, name, kind) in enumerate(DEFAULT_COLUMNS[table_key]):
@@ -469,6 +488,7 @@ def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[Table
     if missing_named:
         _insert_named_system(db, dormitory_id, table_key, columns, missing_named)
         db.flush()
+    _fill_system_identity(db, dormitory_id, table_key)
     return columns_for(db, dormitory_id, table_key)
 
 

@@ -1,0 +1,490 @@
+.page {
+  width: min(100%, 1500px);
+  margin-inline: auto;
+  padding: clamp(16px, 2vw, 28px) clamp(18px, 3.2vw, 46px);
+  color: var(--color-text);
+}
+
+.header {
+  margin-bottom: 20px;
+}
+
+.brandLine {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--color-border-strong);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font: 900 21px/1 var(--font-display);
+}
+
+.brand > span {
+  display: grid;
+  width: 35px;
+  height: 35px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--mint-100);
+  color: var(--mint-700);
+}
+
+.brand svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.section {
+  padding-inline-start: 16px;
+  border-inline-start: 1px solid var(--color-border-strong);
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.demo {
+  margin-inline-start: auto;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--color-bg-alt);
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.title {
+  padding-top: clamp(18px, 2.2vw, 28px);
+}
+
+.title h1 {
+  margin: 0;
+  font: 900 clamp(1.7rem, 3vw, 2.4rem)/1.1 var(--font-display);
+}
+
+.title p {
+  margin: 8px 0 0;
+  color: var(--color-text-muted);
+  font-size: 15px;
+}
+
+.variants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.variants a,
+.metrics button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 41px;
+  padding: 8px 13px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 9px;
+  background: var(--color-bg-surface);
+  color: var(--color-text);
+  font: 800 13px/1.2 var(--font-display);
+  text-decoration: none;
+}
+
+.variants a:hover,
+.metrics button:hover {
+  background: var(--color-bg-alt);
+}
+
+.variants a[aria-current='page'] {
+  border-color: var(--mint-200);
+  background: var(--mint-100);
+  color: var(--mint-700);
+}
+
+.panel {
+  min-width: 0;
+  padding: clamp(12px, 1.8vw, 24px);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin-bottom: 18px;
+}
+
+.toolbar h2 {
+  margin: 0;
+  font: 900 clamp(1.15rem, 2vw, 1.5rem)/1.2 var(--font-display);
+}
+
+.toolbar p {
+  margin: 5px 0 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.range {
+  display: grid;
+  gap: 4px;
+  min-width: min(181px, 100%);
+  color: var(--color-text-body);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.range select {
+  min-height: 37px;
+  padding: 5px 9px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 9px;
+  background: var(--color-bg-alt);
+  color: var(--color-text);
+  font: 700 13px var(--font-body);
+}
+
+.content {
+  min-width: 0;
+}
+
+.scroller,
+.cardScroll {
+  min-width: 0;
+  overflow: auto;
+  scrollbar-color: var(--cream-300) var(--color-bg-alt);
+  scrollbar-width: thin;
+}
+
+.scroller {
+  max-height: clamp(380px, 61vh, 680px);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.grid {
+  --client-width: clamp(124px, 15vw, 207px);
+  --metric-width: clamp(128px, 15vw, 197px);
+  --average-width: 83px;
+  --day-min: 43px;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.calendar {
+  width: max(
+    100%,
+    calc(
+      var(--client-width) + var(--metric-width) + var(--average-width) + var(--shown-days) *
+        var(--day-min)
+    )
+  );
+}
+
+.singleMetric {
+  width: max(
+    100%,
+    calc(var(--client-width) + var(--average-width) + var(--shown-days) * var(--day-min))
+  );
+}
+
+.clientCol {
+  width: var(--client-width);
+}
+.metricCol {
+  width: var(--metric-width);
+}
+.averageCol {
+  width: var(--average-width);
+}
+
+.grid :is(th, td) {
+  padding: 8px 3px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg-surface);
+  text-align: center;
+  text-overflow: clip;
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.grid th {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.grid thead th {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  padding-block: 10px;
+  border-bottom-color: var(--color-border-strong);
+  background: var(--color-bg-alt);
+  color: var(--color-text-body);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.grid :is(th, td)[data-week='true'] {
+  border-inline-start: 1px solid var(--color-border-strong);
+}
+
+.grid [data-current='true'] {
+  background-color: #edf6f1;
+}
+
+.grid thead [data-current='true'] {
+  background-color: var(--mint-100);
+  color: var(--mint-700);
+}
+
+.grid td[data-empty='true'],
+.grid td[data-zero='true'] {
+  color: var(--color-text-muted);
+}
+
+.grid :is(.clientCell, .metricCell) {
+  padding-inline: 10px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.grid .clientCell {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  border-inline-end: 1px solid var(--color-border-strong);
+  background: var(--color-bg-alt);
+  color: var(--color-text);
+  font-weight: 800;
+}
+
+.grid .metricCell {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  border-inline-end: 1px solid var(--color-border);
+  font-weight: 700;
+}
+
+.calendar .metricCell {
+  left: var(--client-width);
+}
+
+.grid .averageCell {
+  position: sticky;
+  z-index: 1;
+  right: 0;
+  border-inline-start: 1px solid var(--color-border-strong);
+  background: var(--color-bg-alt);
+  color: var(--color-text);
+  font-weight: 800;
+}
+
+.grid thead :is(.clientCell, .metricCell, .averageCell) {
+  z-index: 4;
+}
+
+.grid tbody:last-child tr:last-child > * {
+  border-bottom-color: transparent;
+}
+.grid .clientGroup:not(:last-child) tr:last-child > *,
+.grid .clientGroup:not(:last-child) .clientCell {
+  border-bottom: 1px solid var(--color-border-strong);
+}
+
+.page [data-metric='attendance'] {
+  --metric-ink: var(--mint-700);
+  --metric-bg: var(--mint-100);
+}
+.page [data-metric='request'] {
+  --metric-ink: var(--blue-600);
+  --metric-bg: var(--sky-100);
+}
+.page [data-metric='coverage'] {
+  --metric-ink: var(--violet-600);
+  --metric-bg: var(--lilac-100);
+}
+
+.metricLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.metricLabel::before {
+  flex: 0 0 5px;
+  height: 13px;
+  border-radius: 3px;
+  background: var(--metric-ink);
+  content: '';
+}
+
+.shortLabel {
+  display: none;
+}
+
+.clientCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 510px), 1fr));
+  gap: 14px;
+}
+
+.clientCard {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.clientHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding: 12px;
+  border-bottom: 1px solid var(--color-border-strong);
+}
+
+.clientHeader h3 {
+  margin: 0;
+  font: 900 15px/1.2 var(--font-display);
+}
+
+.clientAverages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+}
+
+.clientAverages > div {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--metric-bg);
+  color: var(--metric-ink);
+  font-size: 11px;
+}
+
+.clientAverages dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.cardTable {
+  --metric-width: 93px;
+  --day-min: 37px;
+  width: max(100%, calc(var(--metric-width) + var(--shown-days) * var(--day-min)));
+  font-size: 12px;
+}
+
+.cardTable :is(th, td) {
+  padding-block: 6px;
+}
+
+.metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.metrics button {
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.metrics button[aria-pressed='true'] {
+  border-color: var(--metric-ink);
+  background: var(--metric-bg);
+  color: var(--metric-ink);
+}
+
+.singleMetric tbody tr:nth-child(even) td:not(.averageCell, [data-current='true']) {
+  background: #fcfaf5;
+}
+
+.singleMetric tbody .averageCell:not([data-empty='true']) {
+  color: var(--metric-ink);
+}
+
+.note {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-top: 12px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.note strong {
+  color: var(--color-text);
+}
+
+@media (max-width: 660px) {
+  .page {
+    padding-inline: 12px;
+  }
+  .toolbar {
+    align-items: flex-start;
+  }
+  .grid {
+    --client-width: 116px;
+    --average-width: 69px;
+  }
+  .calendar {
+    --metric-width: 94px;
+  }
+  .calendar .metricCell {
+    position: static;
+  }
+  .calendar .averageCell {
+    position: static;
+  }
+  .calendar thead :is(.metricCell, .averageCell) {
+    position: sticky;
+    left: auto;
+    right: auto;
+  }
+  .grid :is(.clientCell, .metricCell) {
+    padding-inline: 6px;
+  }
+  .calendar .fullLabel {
+    display: none;
+  }
+  .calendar .shortLabel {
+    display: inline;
+  }
+}
+
+@media (max-width: 370px) {
+  .section {
+    display: none;
+  }
+}

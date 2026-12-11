@@ -239,7 +239,9 @@ def test_custom_name_field_populates_inflow_and_accepts_updated_name_at_settleme
     assert resident and resident.custom_values[str(name_column["id"])] == updated_name
 
 
-def test_settle_clears_phone_removed_from_card(client: TestClient, db_session: Session) -> None:
+def test_empty_card_phone_does_not_clear_table_phone(
+    client: TestClient, db_session: Session
+) -> None:
     dorm, _hostel = setup(client, db_session)
     base = f"/api/dormitories/{dorm}"
     phone = "+79001112233"
@@ -270,12 +272,13 @@ def test_settle_clears_phone_removed_from_card(client: TestClient, db_session: S
     phone_column = next(column for column in columns if column["name"] == "Телефон")
     stored = db_session.get(PersonnelInflow, row["id"])
     assert stored is not None
-    assert stored.custom_values.get(str(phone_column["id"])) in (None, "")
+    # Очистка карточки не затирает непустой табличный телефон (#366).
+    assert stored.custom_values.get(str(phone_column["id"])) == phone
 
     processed = settle(client, dorm, row["id"])
     resident = db_session.get(Resident, processed["row_id"])
     assert resident is not None
-    assert resident.phone is None
+    assert resident.phone == phone
 
 
 def test_schema_change_during_entry_creates_nothing(

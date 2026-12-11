@@ -253,7 +253,6 @@ it('оставляет три фильтра, поиск и карточку б�
     'Рабочая поверхность',
     'Сотрудники',
     'План заездов',
-    'Старые строки',
   ]);
   expect(screen.queryByTestId('personnel-matches')).not.toBeInTheDocument();
   const workspacePeriod = within(screen.getByRole('form', { name: 'Период персонала' }));
@@ -270,7 +269,7 @@ it('оставляет три фильтра, поиск и карточку б�
   await user.click(workspacePeriod.getByRole('button', { name: 'Применить' }));
   await waitFor(() => expect(endingSummary).toHaveTextContent('1'));
   await user.click(await screen.findByRole('tab', { name: /Сотрудники/ }));
-  expect(screen.queryByRole('button', { name: 'Все сотрудники' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^Все сотрудники/ })).toBeInTheDocument();
   const employeePeriod = within(screen.getByRole('form', { name: 'Период персонала' }));
   expect(employeePeriod.getByLabelText('От')).toHaveValue('2026-10-15');
   expect(employeePeriod.getByLabelText('До')).toHaveValue('2026-10-15');
@@ -759,8 +758,8 @@ it('не запрашивает счётчик активного фильтра
   const before = counterFilters().length;
   await user.type(screen.getByRole('textbox', { name: 'Поиск сотрудника' }), 'Петров');
   await waitFor(() => expect(screen.getByText('1–1 из 1')).toBeInTheDocument());
-  // Второй статус спрашивается счётчиком, активный — нет: его total пришёл страницей.
-  expect(counterFilters().slice(before)).toEqual(['ending']);
+  // Второй и третий статусы спрашиваются счётчиками, активный — нет: его total пришёл страницей.
+  expect(counterFilters().slice(before)).toEqual(['all', 'ending']);
   expect(screen.getByRole('heading', { name: /^Проживают · 1$/ })).toBeInTheDocument();
 });
 

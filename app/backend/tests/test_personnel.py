@@ -707,7 +707,9 @@ def test_card_edit_syncs_rows_and_bound_identity_columns(
     assert resident.full_name == "Новое Имя"
     assert resident.phone == "+7 900 222-22-22"
     assert resident.custom_values[str(name_column["id"])] == "Новое Имя"
-    assert resident.custom_values[str(phone_column["id"])] == "+7 900 222-22-22"
+    # Телефон в связанный пользовательский столбец не пишется: источник — системное
+    # поле строки, здесь остаётся прежнее значение (#366).
+    assert resident.custom_values[str(phone_column["id"])] == "+7 900 111-11-11"
     inflow = db_session.get(PersonnelInflow, rows["inflow"])
     outflow = db_session.get(PersonnelOutflow, rows["outflow"])
     assert inflow is not None and inflow.full_name == "Новое Имя"

@@ -114,6 +114,13 @@
   gap: 4px;
   min-width: 0;
 }
+.systemValue {
+  display: inline-block;
+  min-width: 0;
+  padding: 5px;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
 .cell input:not([type='checkbox']),
 .cell select {
   width: 100%;

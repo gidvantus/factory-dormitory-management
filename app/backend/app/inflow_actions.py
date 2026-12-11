@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.inflow_entry import saved_resident_data
 from app.models.inflow import PersonnelInflow
-from app.outflow_fields import manual_outflow_columns, outflow_fields
+from app.outflow_fields import manual_outflow_columns, outflow_fields, sync_copied_departure_date
 from app.personnel import digest
 from app.schemas.inflow import InflowActionPreview, UpdateInflowRequest
 from app.schemas.outflow import UpdateOutflowRequest
@@ -64,8 +64,10 @@ def prepare_inflow_action(
             if field in fields and value is not None:
                 fields[field] = value
         # Телефона нет в модели строки: берём его из системного named-столбца притока.
-        # Пустой телефон карточки тоже источник истины — он затирает старый снимок (#350).
-        phone_column = named_phone_column(sources)
+        # Столбец может быть скрыт в архивные, но телефон карточки пишется и туда (#366),
+        # поэтому читаем и архивные; пустой телефон карточки столбец не затирает — в
+        # `fields["phone"]` попадает сохранённое значение строки.
+        phone_column = named_phone_column(sources, include_archived=True)
         if phone_column is not None:
             fields["phone"] = (row.custom_values or {}).get(str(phone_column.id))
     matched: list[str] = []
@@ -125,6 +127,9 @@ def prepare_inflow_action(
         and fields["shift_end"] < fields["shift_start"]
     ):
         raise HTTPException(422, "Конец вахты раньше начала. Исправьте даты в притоке")
+    form_fields = outflow_fields(db, dormitory_id, targets) if action == "outflow" else None
+    if form_fields is not None:
+        sync_copied_departure_date(form_fields.departure_column, fields, custom)
     # Место проживания берётся из формы добавления, а не из даты заселения.
     token = digest(
         {
@@ -156,7 +161,7 @@ def prepare_inflow_action(
                 for col in targets
                 if not col.archived and col.kind != "action" and col.id not in used
             ],
-            fields=outflow_fields(db, dormitory_id, targets) if action == "outflow" else None,
+            fields=form_fields,
             departure_date=fields.get("departure_date"),
             settlement_date=row.settlement_date if action == "settle" else None,
             column_choices=mapping.choices(row, copied=copied, occupied=occupied, schema=schema),

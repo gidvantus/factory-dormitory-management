@@ -152,11 +152,16 @@ export function EmployeePicker({
           </p>
         )}
         <div className={s.actions}>
-          <ModalCancelButton type="button" disabled={busy} onClick={onClose}>
+          <ModalCancelButton
+            className="btn btn--ghost btn--compact"
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+          >
             Отмена
           </ModalCancelButton>
           <button
-            className={s.primary}
+            className="btn btn--primary btn--compact"
             data-testid="employee-picker-submit"
             disabled={!selected || busy}
           >

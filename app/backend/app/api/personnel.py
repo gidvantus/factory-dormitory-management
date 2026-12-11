@@ -18,11 +18,13 @@ from app.access import (
     OwnDormitory,
     SubscribedUser,
     own_dormitory,
+    role_dormitories,
     scoped_dormitories,
 )
 from app.api.organization import Membership
 from app.arrival_settings import settings_response
 from app.db import get_db
+from app.dormitory_curator import CURATOR_ROLE
 from app.employee_card_columns import employee_card_conflicts, resolve_card_field
 from app.employee_profile import load_profile
 from app.finished_shifts import finished_shifts
@@ -58,6 +60,7 @@ from app.personnel import (
     dormitory_list,
     employee_cards,
     employee_detail,
+    employee_group_in_scope,
     employee_in_scope,
     event,
     fulfill_arrival,
@@ -135,16 +138,52 @@ DbSession = Annotated[Session, Depends(get_db)]
 
 
 def dormitory_scope(db: Session, membership: Membership, *, active_only: bool = False) -> list[int]:
-    """`id` общежитий организации — область для выборок «по всем общежитиям».
+    """`id` доступных роли общежитий — область для выборок «по всем общежитиям».
 
     Само правило принадлежности живёт в `app.access.scoped_dormitories`; здесь
     только его проекция на `id` для функций домена, которым нужен список.
+    Область сужается `curator_scope_blocks`: комендант работает только по своим
+    домам, а не по всей организации — иначе поиск, проверка и привязка
+    сотрудника (`/lookup`, `/check`, `/records`, `/link`) касались бы чужих
+    жителей.
     """
     return [
         item.id
-        for item in scoped_dormitories(db, membership.organization_id)
+        for item in role_dormitories(db, membership)
         if not active_only or not item.is_archived
     ]
+
+
+def require_employee_in_curator_scope(
+    db: Session,
+    employee_id: str,
+    membership: Membership,
+) -> None:
+    """Не дать коменданту привязать карточку жителя чужого дома.
+
+    `employee_in_scope` пропускает карточку по организации, поэтому известный
+    `employee_id` чужого жителя прошёл бы на запись. Своя видимость — строка или
+    событие в домах коменданта. Карточку без единой строки (её заводят в
+    «Персонале» перед привязкой) комендант привязать может: она ещё ничья. Если
+    же карточка живая в другом доме организации, для коменданта её нет — `404`,
+    как и на чтении. Карточка чужой организации не проходит независимо от роли:
+    граница организации здесь та же, что в `employee_in_scope`.
+    """
+    if membership.role != CURATOR_ROLE:
+        return
+    ids = group_ids(db, str(employee_id))
+    organizations = {
+        item
+        for item in db.scalars(select(Employee.organization_id).where(Employee.id.in_(ids)))
+        if item is not None
+    }
+    if organizations and membership.organization_id not in organizations:
+        raise HTTPException(404, "Карточка сотрудника не найдена")
+    if employee_group_in_scope(db, ids, dormitory_scope(db, membership)):
+        return
+    organization_ids = [item.id for item in scoped_dormitories(db, membership.organization_id)]
+    if employee_group_in_scope(db, ids, organization_ids):
+        raise HTTPException(404, "Карточка сотрудника не найдена")
 
 
 def json_response(payload: Any) -> Response:
@@ -838,6 +877,8 @@ def create_record(
         require_standard_add_row(db, payload.dormitory_id, payload.table_key)
     else:
         require_writable_table(db, payload.dormitory_id, payload.table_key, data=True)
+    if payload.identity.employee_id is not None:
+        require_employee_in_curator_scope(db, str(payload.identity.employee_id), membership)
     columns = ensure_columns(db, payload.dormitory_id, payload.table_key)
     entry_columns = (
         {str(role): column for role, column in payload.entry_columns.items()}
@@ -976,6 +1017,7 @@ def create_row(
         dormitory_scope(db, membership),
         organization_id=membership.organization_id,
     )
+    require_employee_in_curator_scope(db, str(payload.employee_id), membership)
     columns = ensure_columns(db, payload.dormitory_id, payload.table_key)
     values = dict(payload.values)
     schemas: dict[str, type[BaseModel]] = {
@@ -1010,9 +1052,11 @@ def create_row(
         row: Row = models[payload.table_key](
             dormitory_id=payload.dormitory_id, employee_id=employee.id, **fields
         )
-        phone_column = named_phone_column(columns)
+        phone_column = named_phone_column(columns, include_archived=True)
         if phone_column is not None and employee.phone:
-            # Телефона нет в модели притока/оттока: пишем его в named-столбец (#350).
+            # Телефона нет в модели притока/оттока: непустой телефон карточки
+            # пишется в named-столбец «Телефон» (#350, #366). Пустой телефон
+            # карточки табличный не затирает.
             row.custom_values = {
                 **(row.custom_values or {}),
                 str(phone_column.id): normalize_value(phone_column, employee.phone),
@@ -1097,6 +1141,8 @@ def link_record(
     require_writable_table(db, payload.dormitory_id, payload.table_key, data=True)
     if payload.identity.mode != "existing":
         raise HTTPException(422, "Создайте карточку в разделе «Персонал»")
+    if payload.identity.employee_id is not None:
+        require_employee_in_curator_scope(db, str(payload.identity.employee_id), membership)
     identity_lock(db)
     row = get_record(db, payload.dormitory_id, payload.table_key, payload.row_id)
     if not isinstance(
@@ -1123,6 +1169,12 @@ def link_record(
     for entry in previous:
         entry.employee_id = employee.id
     row.employee_id = employee.id
+    db.flush()
+    # Связывание — не источник данных карточки: непустые поля карточки
+    # переносятся в строку, обратно ничего не пишется (#366).
+    sync_card_identity(
+        db, employee.id, {field: getattr(employee, field) for field in IDENTITY_FIELDS}
+    )
     record_changed(
         db,
         row,
@@ -1130,6 +1182,7 @@ def link_record(
         kind="identity",
         title="Запись связана с карточкой сотрудника",
         new_employee=payload.identity.mode != "existing",
+        write_identity=False,
     )
     event(
         db,
@@ -1210,6 +1263,7 @@ def choose_card_field(
         organization_id=membership.organization_id,
     )
     resolve_card_field(db, membership.organization_id, dormitories, employee, payload, user.id)
+    sync_card_identity(db, employee.id, {payload.field: payload.value})
     db.commit()
     return {"ok": True}
 
