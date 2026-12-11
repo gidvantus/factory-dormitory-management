@@ -758,6 +758,21 @@ describe('смена роли сотрудника', () => {
     expect(within(rowFor('vtoroi@example.com')).getByTestId('member-role')).toBeInTheDocument();
   });
 
+  it('открывает редактор на актуальной роли для устаревшего member', async () => {
+    // `member` — устаревшая роль из `CHECK` модели, в `select` её нет. Редактор
+    // должен открыться на роли по умолчанию, иначе строку нельзя будет исправить:
+    // `draftRole === member.role` заблокировал бы «Сохранить».
+    mountMembers({ status: 200, body: [OWNER, { ...INVITED, role: 'member' }] });
+    const user = userEvent.setup();
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await user.click(within(rowFor(INVITED.email)).getByTestId('member-role-edit'));
+
+    expect(screen.getByTestId('member-role-select')).toHaveValue('manager');
+    expect(screen.getByTestId('member-role-save')).toBeEnabled();
+  });
+
   it('не даёт сохранять ту же роль', async () => {
     mountMembers({ status: 200, body: [OWNER, INVITED] });
     const user = userEvent.setup();

@@ -621,20 +621,26 @@ function OrganizationMembers(): JSX.Element {
   );
 }
 
-/** 401 — это конец сессии, а не отказ валидации: текст должен отличаться. */
-function inviteErrorMessage(error: unknown): string {
+/**
+ * Текст ошибки для экрана: 401 — конец сессии (текст отличается от отказа
+ * валидации), остальное — ответ сервера дословно, а `fallback` — для не-`ApiError`.
+ */
+function messageFor(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {
     return error.status === 401 ? 'Сессия завершилась. Войдите в аккаунт снова.' : error.message;
   }
-  return 'Не удалось отправить приглашение. Проверьте соединение и попробуйте ещё раз.';
+  return fallback;
 }
 
-/** Тот же разбор, что у приглашения, но свой текст для неизвестной ошибки. */
+function inviteErrorMessage(error: unknown): string {
+  return messageFor(
+    error,
+    'Не удалось отправить приглашение. Проверьте соединение и попробуйте ещё раз.',
+  );
+}
+
 function roleErrorMessage(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.status === 401 ? 'Сессия завершилась. Войдите в аккаунт снова.' : error.message;
-  }
-  return 'Не удалось изменить роль. Проверьте соединение и попробуйте ещё раз.';
+  return messageFor(error, 'Не удалось изменить роль. Проверьте соединение и попробуйте ещё раз.');
 }
 
 /**

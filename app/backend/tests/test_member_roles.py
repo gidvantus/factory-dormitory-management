@@ -10,6 +10,7 @@
 """
 
 from fastapi.testclient import TestClient
+from httpx import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -48,7 +49,7 @@ def membership_for(db_session: Session, user: User) -> OrganizationMember:
     return row
 
 
-def patch_role(client: TestClient, member_id: int, role: str) -> object:
+def patch_role(client: TestClient, member_id: int, role: str) -> Response:
     return client.patch(f"/api/organization/members/{member_id}", json={"role": role})
 
 
