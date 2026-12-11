@@ -26,9 +26,13 @@
    и передачу `owner`. Пометку `personnel-missing-number` («номер не указан») в фактах оставить.
 4. `Personnel.tsx:1096`, `EmployeeProfileDialog.tsx:31,102`: убрать передачу пропа. `correctPersonnelNumber`
    в `api/personnel.ts` удалить, если других вызовов нет.
-5. Новый CSS не нужен. Если хочется выделить поле с `409`, достаточно
-   `input[aria-invalid='true'] { border-color: var(--color-danger); }` в `Personnel.module.css` — цвет из токена.
-   Подсказку под полем верстать как `<small>`: 11 px, `--color-text-muted` (как в макете), не капсом.
+5. **Высота полей.** В форме все `<input type="text">` — одна высота 44 px (`height`, `padding: 0 11px`, `font-size: 14px`,
+   `border-radius: 8px`). В `.formGrid` обязателен `align-items: start` (или `align-content: start` у `label`):
+   иначе ячейка телефона растягивается по высоте соседа, у которого есть подсказка, и инпут становится выше.
+   Подсказка под ТН — отдельный `<small>` **под** полем, высоту поля не меняет. Не оборачивать поле в контейнер
+   с собственной высотой и не задавать `min-height` отдельным полям.
+6. Выделение поля с `409` — по желанию: `input[aria-invalid='true'] { border-color: var(--color-danger); }`
+   в `Personnel.module.css`, цвет из токена. Подсказка — `<small>`: 11 px, `--color-text-muted`, не капсом.
 
 ## Тексты
 

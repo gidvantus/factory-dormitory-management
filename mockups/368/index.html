@@ -371,18 +371,25 @@
       }
       .form label {
         display: grid;
+        align-content: start;
         gap: 6px;
         color: #53685b;
         font-size: 12px;
       }
       .form input[type='text'] {
         min-width: 0;
-        padding: 10px 11px;
+        height: 44px;
+        padding: 0 11px;
         border: 1px solid var(--field-line);
         border-radius: var(--r-3xs);
         background: var(--surface);
         color: var(--ink-900);
         font-size: 14px;
+        line-height: 1.2;
+      }
+      .form input[type='text']:disabled {
+        color: var(--ink-900);
+        opacity: 0.8;
       }
       .form input[type='text']:focus-visible {
         border-color: var(--blue-600);
@@ -399,6 +406,7 @@
       .form-grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: start;
         gap: 14px;
       }
       .form .check {
