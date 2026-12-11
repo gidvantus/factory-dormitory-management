@@ -15,9 +15,9 @@ from pydantic import TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import hostel_occupancy, read_cache
-from app.hostel_occupancy import occupancy_by_day
-from app.hostel_resident_fields import field_key, filtered_occupancy, fingerprint
+from app import read_cache
+from app.hostel_occupancy import Counts, occupancy_by_day
+from app.hostel_resident_fields import Histogram, field_key, filtered_occupancy, fingerprint
 from app.hostel_stays import StayData, validate_stay_sources
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel, HostelCell
@@ -33,6 +33,7 @@ from app.report_formula import (
 from app.schemas.hostel import HostelReportLink, HostelRow, HostelTableLink, ResidentsOccupancyLink
 from app.schemas.report import ReportRowResponse
 from app.schemas.table_column import ArrivalPlanReportLink
+from app.sql_diagnostics import stage
 
 DEFAULT_ROWS = (
     HostelRow(key="residents_m", name="Проживает М"),
@@ -194,16 +195,82 @@ def compiled_formula(formula: str) -> tuple[ast.Expression, frozenset[str]]:
     return compile_formula(formula)
 
 
-def read_place_days(
-    db: Session, hostels: Iterable[Hostel], start: date, end: date
-) -> dict[tuple[int, date], PlaceDay]:
+def closed_layout_rows(rows: list[HostelRow], requested: frozenset[str] | None) -> list[HostelRow]:
+    """Строки раскладки, нужные для запрошенных метрик, в порядке раскладки.
+
+    `None` — запрошены все метрики (блок размещения, экран хостела): раскладка
+    отдаётся целиком. Иначе берётся замыкание формул от запрошенных ключей:
+    формула тянет строки, на которые ссылается по названию, а связанные и ручные
+    строки — листья. Так отчёт с одной метрикой не вычисляет остальные строки
+    раскладки (#376). Ключ запрошенной метрики, которой в раскладке нет, остаётся
+    в замыкании, но строки не добавляет: агрегатор отметит отсутствие значения.
+    """
+    if requested is None:
+        return list(rows)
+    by_key = {row.key: row for row in rows}
+    by_name = {row.name: row for row in rows}
+    needed: set[str] = set()
+    pending = list(requested)
+    while pending:
+        key = pending.pop()
+        if key in needed:
+            continue
+        needed.add(key)
+        row = by_key.get(key)
+        if row is None or not row.formula:
+            continue
+        _, refs = compiled_formula(row.formula)
+        for name in refs:
+            dependency = by_name.get(name)
+            if dependency is not None:
+                pending.append(dependency.key)
+    return [row for row in rows if row.key in needed]
+
+
+@dataclass
+class PlaceLayout:
+    """Прочитанная раскладка набора хостелов и всё, что от неё зависит.
+
+    Читается один раз на ключ (хостелы, период) и делится между метриками:
+    дополнение набора метрик не должно снова читать `hostel_cells`, разбирать
+    раскладку и считать загрузку (#376, замечание Б1). От `metrics` зависит
+    только выбор строк для `inputs`/`calculate_day` и список `stay_dormitories`.
+    """
+
+    days: list[date]
+    past_days: list[date]
+    today: date
+    cell_values: dict[tuple[int, date], dict[str, int]]
+    layouts: dict[tuple[int, date], list[HostelRow]]
+    percent_rows: dict[tuple[int, date], frozenset[str]]
+    filters: dict[tuple[int, str], tuple[str, str | None]]
+    filter_errors: dict[tuple[int, str], str]
+    tracked: set[int]
+    fields: dict[int, set[str]]
+    occupancy: dict[tuple[int, date], Counts]
+    filtered: dict[tuple[int, date], Histogram]
+
+
+def build_place_layout(
+    db: Session, hostels: Iterable[Hostel], start: date, end: date, today: date
+) -> PlaceLayout:
+    """Прочитать раскладку, ячейки, связи и загрузку для набора хостелов.
+
+    Всё, что не зависит от набора запрошенных метрик, считается здесь и дальше
+    переиспользуется `read_cache.place_layout`. Замыкание метрик применяется
+    позже, поэтому фильтры и `occupancy` строятся по всей раскладке: это один
+    раз на ключ, а не второй проход при слиянии метрик отчёта и блока.
+
+    `today` передаёт вызывающий: он входит в ключ кэша раскладки, потому что
+    `past_days` и загрузка зависят от текущей даты (#376).
+    """
     from app.section_state import require_section
-    from app.table_data import Record, get_column, linked_counts, validate_link
+    from app.table_data import get_column, validate_link
 
     selected = {hostel.id: hostel for hostel in hostels}
-    if not selected:
-        return {}
     days = [start + timedelta(days=offset) for offset in range((end - start).days + 1)]
+    past_days = [day for day in days if day <= today]
+
     cell_values: dict[tuple[int, date], dict[str, int]] = {}
     for cell in db.scalars(
         select(HostelCell).where(
@@ -248,10 +315,79 @@ def read_place_days(
                     tracked.add(hostel_id)
             except HTTPException as exc:
                 filter_errors[key] = str(exc.detail)
-    occupancy = occupancy_by_day(db, (selected[key] for key in tracked), days)
-    filtered = filtered_occupancy(db, selected.values(), days, fields)
-    today = hostel_occupancy.occupancy_today()
-    past_days = [day for day in days if day <= today]
+    occupancy = occupancy_by_day(db, (selected[key] for key in tracked), days) if tracked else {}
+    filtered = filtered_occupancy(db, selected.values(), days, fields) if fields else {}
+    return PlaceLayout(
+        days=days,
+        past_days=past_days,
+        today=today,
+        cell_values=cell_values,
+        layouts=layouts,
+        percent_rows=percent_rows,
+        filters=filters,
+        filter_errors=filter_errors,
+        tracked=tracked,
+        fields=fields,
+        occupancy=occupancy,
+        filtered=filtered,
+    )
+
+
+def read_place_days(
+    db: Session,
+    hostels: Iterable[Hostel],
+    start: date,
+    end: date,
+    metrics: Iterable[str] | None = None,
+) -> dict[tuple[int, date], PlaceDay]:
+    """Дневные значения размещения по набору хостелов.
+
+    `metrics` — ключи строк, которые нужны вызывающему. `None` — вся раскладка
+    (экран хостела, блок размещения). Отчёт передаёт метрики своих строк:
+    считается замыкание формул от них, а `StayData` строится только если в
+    замыкании есть строка со связью «срок» (#376). Этапы `places_*` показывают в
+    событии, где ушло время внутри `link_places`.
+    """
+    from app.table_data import Record, linked_counts, validate_link
+
+    selected = {hostel.id: hostel for hostel in hostels}
+    if not selected:
+        return {}
+    requested = None if metrics is None else frozenset(metrics)
+
+    with stage("places_layout"):
+        # Раскладка и всё, что от неё зависит, читаются один раз на ключ: второй
+        # набор метрик того же ключа (блок другой метрики) не перечитывает
+        # `hostel_cells` и не разбирает `layouts` заново (#376, Б1).
+        layout = read_cache.place_layout(db, selected.values(), start, end)
+        # Вычисляются только строки замыкания запрошенных метрик.
+        rows_by_layout = {
+            key: closed_layout_rows(rows, requested) for key, rows in layout.layouts.items()
+        }
+
+    days = layout.days
+    today = layout.today
+    past_days = layout.past_days
+    cell_values = layout.cell_values
+    percent_rows = layout.percent_rows
+    filters = layout.filters
+    filter_errors = layout.filter_errors
+    occupancy = layout.occupancy
+    filtered = layout.filtered
+
+    with stage("places_data"):
+        stay_dormitories = {
+            selected[hostel_id].dormitory_id
+            for (hostel_id, _), layout_rows in rows_by_layout.items()
+            for row in layout_rows
+            if isinstance(row.link, HostelTableLink) and row.link.count_mode == "stay"
+        }
+        if past_days and stay_dormitories:
+            # Один проход по событиям на весь набор: `StayData` каждого общежития
+            # берёт их из кэша запроса, а не ходит в `employee_events` заново.
+            read_cache.prefetch_residence_events(db, stay_dormitories)
+            for dormitory_id in sorted(stay_dormitories):
+                read_cache.stay_data(db, dormitory_id, today)
 
     def stay_data(dormitory_id: int) -> StayData:
         return read_cache.stay_data(db, dormitory_id, today)
@@ -321,85 +457,95 @@ def read_place_days(
             return {}, {}, str(exc.detail if isinstance(exc, HTTPException) else exc), False
 
     result: dict[tuple[int, date], PlaceDay] = {}
-    for day in days:
-        for hostel in selected.values():
-            layout_key = hostel.id, day.replace(day=1)
-            rows = layouts.get(layout_key)
-            if rows is None:
-                continue
-            entry = result[(hostel.id, day)] = PlaceDay(percent_rows=percent_rows[layout_key])
-            stored = cell_values.get((hostel.id, day), {})
-            inputs: dict[str, Decimal | None] = {}
-            for row in rows:
-                link = row.link
-                if isinstance(link, ResidentsOccupancyLink):
-                    counts = occupancy.get((hostel.id, day))
-                    if counts is not None:
-                        inputs[row.key] = Decimal(counts[{"М": 0, "Ж": 1, "all": 2}[link.gender]])
-                    else:
-                        # До начала учёта остаются прежние ручные числа.
-                        inputs[row.key] = (
-                            Decimal(stored[row.key])
-                            if day < hostel.occupancy_since and row.key in stored
-                            else None
-                        )
-                elif isinstance(link, HostelTableLink) and link.count_mode == "snapshot":
-                    key = hostel.id, link.model_dump_json()
-                    if key in filter_errors:
-                        entry.errors[row.key] = filter_errors[key]
-                        inputs[row.key] = None
-                        continue
-                    field, signature = filters[key]
-                    histogram = filtered.get((hostel.id, day))
-                    legacy = occupancy.get((hostel.id, day))
-                    if histogram is not None:
-                        counter = histogram.get(field)
-                        count = 0
-                        if counter:
-                            count = counter.get(signature, 0) if signature else counter.total()
-                        inputs[row.key] = Decimal(count)
-                    elif (
-                        field == "gender" and legacy is not None and signature in HISTORICAL_GENDERS
-                    ):
-                        inputs[row.key] = Decimal(legacy[HISTORICAL_GENDERS[signature]])
-                    elif field == "gender" and legacy is not None and signature is None:
-                        inputs[row.key] = Decimal(legacy[0] + legacy[1])
-                    else:
-                        inputs[row.key] = (
-                            Decimal(stored[row.key])
-                            if day < hostel.resident_fields_since and row.key in stored
-                            else None
-                        )
-                elif isinstance(link, HostelTableLink) and link.count_mode == "stay":
-                    if day > today:
-                        inputs[row.key] = None
-                    else:
-                        stay_counts, error = stay_values(
-                            hostel.dormitory_id, link.model_dump_json()
-                        )
-                        if error:
-                            entry.errors[row.key] = error
+    inputs_by_entry: dict[tuple[int, date], dict[str, Decimal | None]] = {}
+    with stage("places_values"):
+        for day in days:
+            for hostel in selected.values():
+                layout_key = hostel.id, day.replace(day=1)
+                rows = rows_by_layout.get(layout_key)
+                if rows is None:
+                    continue
+                entry = result[(hostel.id, day)] = PlaceDay(percent_rows=percent_rows[layout_key])
+                stored = cell_values.get((hostel.id, day), {})
+                inputs: dict[str, Decimal | None] = {}
+                for row in rows:
+                    link = row.link
+                    if isinstance(link, ResidentsOccupancyLink):
+                        counts = occupancy.get((hostel.id, day))
+                        if counts is not None:
+                            inputs[row.key] = Decimal(
+                                counts[{"М": 0, "Ж": 1, "all": 2}[link.gender]]
+                            )
+                        else:
+                            # До начала учёта остаются прежние ручные числа.
+                            inputs[row.key] = (
+                                Decimal(stored[row.key])
+                                if day < hostel.occupancy_since and row.key in stored
+                                else None
+                            )
+                    elif isinstance(link, HostelTableLink) and link.count_mode == "snapshot":
+                        key = hostel.id, link.model_dump_json()
+                        if key in filter_errors:
+                            entry.errors[row.key] = filter_errors[key]
+                            inputs[row.key] = None
+                            continue
+                        field, signature = filters[key]
+                        histogram = filtered.get((hostel.id, day))
+                        legacy = occupancy.get((hostel.id, day))
+                        if histogram is not None:
+                            counter = histogram.get(field)
+                            count = 0
+                            if counter:
+                                count = counter.get(signature, 0) if signature else counter.total()
+                            inputs[row.key] = Decimal(count)
+                        elif (
+                            field == "gender"
+                            and legacy is not None
+                            and signature in HISTORICAL_GENDERS
+                        ):
+                            inputs[row.key] = Decimal(legacy[HISTORICAL_GENDERS[signature]])
+                        elif field == "gender" and legacy is not None and signature is None:
+                            inputs[row.key] = Decimal(legacy[0] + legacy[1])
+                        else:
+                            inputs[row.key] = (
+                                Decimal(stored[row.key])
+                                if day < hostel.resident_fields_since and row.key in stored
+                                else None
+                            )
+                    elif isinstance(link, HostelTableLink) and link.count_mode == "stay":
+                        if day > today:
                             inputs[row.key] = None
                         else:
-                            inputs[row.key] = Decimal(stay_counts.get((hostel.id, day), 0))
-                elif link:
-                    values, errors, error, display_percent = source_values(
-                        hostel.dormitory_id,
-                        link.model_dump_json(),
-                        hostel.id
-                        if isinstance(link, HostelTableLink) and link.scope == "hostel"
-                        else None,
-                    )
-                    if display_percent:
-                        entry.percent_rows |= {row.key}
-                    if problem := error or errors.get(day):
-                        entry.errors[row.key] = problem
-                    inputs[row.key] = values.get(
-                        day, Decimal(0) if not isinstance(link, HostelReportLink) else None
-                    )
-                elif row.formula is None:
-                    inputs[row.key] = Decimal(stored[row.key]) if row.key in stored else None
-            calculate_day(rows, inputs, entry)
+                            stay_counts, error = stay_values(
+                                hostel.dormitory_id, link.model_dump_json()
+                            )
+                            if error:
+                                entry.errors[row.key] = error
+                                inputs[row.key] = None
+                            else:
+                                inputs[row.key] = Decimal(stay_counts.get((hostel.id, day), 0))
+                    elif link:
+                        values, errors, error, display_percent = source_values(
+                            hostel.dormitory_id,
+                            link.model_dump_json(),
+                            hostel.id
+                            if isinstance(link, HostelTableLink) and link.scope == "hostel"
+                            else None,
+                        )
+                        if display_percent:
+                            entry.percent_rows |= {row.key}
+                        if problem := error or errors.get(day):
+                            entry.errors[row.key] = problem
+                        inputs[row.key] = values.get(
+                            day, Decimal(0) if not isinstance(link, HostelReportLink) else None
+                        )
+                    elif row.formula is None:
+                        inputs[row.key] = Decimal(stored[row.key]) if row.key in stored else None
+                inputs_by_entry[(hostel.id, day)] = inputs
+    with stage("places_formula"):
+        for (hostel_id, day), entry in result.items():
+            rows = rows_by_layout[(hostel_id, day.replace(day=1))]
+            calculate_day(rows, inputs_by_entry[(hostel_id, day)], entry)
     return result
 
 

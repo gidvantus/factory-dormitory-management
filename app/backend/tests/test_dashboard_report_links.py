@@ -13,10 +13,18 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
-from app import read_cache
-from app.hostel_rows import PlaceDay, aggregate_place_metric, aggregate_place_metrics
+from app import hostel_rows, read_cache
+from app.hostel_rows import (
+    DEFAULT_ROWS,
+    PlaceDay,
+    aggregate_place_metric,
+    aggregate_place_metrics,
+    read_place_days,
+)
 from app.models.dormitory import Dormitory
+from app.models.hostel import Hostel, HostelCell
 from app.models.organization import Organization
+from app.schemas.hostel import HostelRow
 from app.schemas.table_column import PlaceReportLink, ReportLink
 from app.table_data import ensure_columns, linked_place_values_bulk, validate_link
 
@@ -38,6 +46,135 @@ def test_aggregate_place_metrics_matches_single_metric_calls() -> None:
     assert aggregate_place_metrics(entries, {"b", "a"}) == combined
 
 
+def _place_hostel(db: Session, day: date, *, stay_row: bool = True) -> Hostel:
+    organization = Organization(name="Размещение: замыкание")
+    db.add(organization)
+    db.flush()
+    dormitory = Dormitory(organization_id=organization.id, name="Общежитие", client_name="Клиент")
+    db.add(dormitory)
+    db.flush()
+    layout = [row.model_dump() for row in DEFAULT_ROWS]
+    if stay_row:
+        stay = HostelRow(
+            key="stay_total",
+            name="Проживает по датам",
+            link={
+                "table_key": "residents",
+                "column_id": 1,
+                "operator": "not_empty",
+                "scope": "hostel",
+                "count_mode": "stay",
+                "stay_start": {"table_key": "inflow", "column_id": 1},
+                "stay_end": {"table_key": "outflow", "column_id": 1},
+            },
+        )
+        layout.append(stay.model_dump())
+    hostel = Hostel(
+        dormitory_id=dormitory.id,
+        name="Корпус",
+        active_from_month=day.replace(day=1),
+        occupancy_since=date(2027, 1, 1),
+        resident_fields_since=date(2027, 1, 1),
+        layouts={day.replace(day=1).isoformat(): layout},
+    )
+    db.add(hostel)
+    db.flush()
+    db.add_all(
+        [
+            HostelCell(hostel_id=hostel.id, report_date=day, field="residents_m", value=3),
+            HostelCell(hostel_id=hostel.id, report_date=day, field="residents_f", value=2),
+            HostelCell(hostel_id=hostel.id, report_date=day, field="paid_m", value=10),
+            HostelCell(hostel_id=hostel.id, report_date=day, field="paid_f", value=12),
+        ]
+    )
+    db.commit()
+    return hostel
+
+
+def test_read_place_days_computes_only_the_requested_formula_closure(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Для одной метрики считается замыкание формул, а не вся раскладка (#376).
+
+    В раскладке есть строка со связью «срок». Запрошена только `residents_total`,
+    поэтому `StayData` не должен строиться вовсе: подменённый `stay_data` падает,
+    если его всё-таки вызвали.
+    """
+    day = date(2026, 1, 1)
+    hostel = _place_hostel(db_session, day)
+
+    def unexpected_stay_data(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("StayData не нужен для метрики без связи «срок»")
+
+    monkeypatch.setattr(read_cache, "stay_data", unexpected_stay_data)
+    result = read_place_days(db_session, [hostel], day, day, metrics={"residents_total"})
+    entry = result[(hostel.id, day)]
+    # Замыкание: residents_total -> residents_m, residents_f. Остальные строки
+    # раскладки (paid_*, free_*, stay_total) не вычисляются.
+    assert entry.values == {
+        "residents_m": Decimal(3),
+        "residents_f": Decimal(2),
+        "residents_total": Decimal(5),
+    }
+    assert entry.errors == {}
+
+
+def test_place_days_merges_metrics_without_reloading_layout(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Дополнение набора метрик не перечитывает раскладку и не теряет прежнее (#376).
+
+    Отчёт просит `free_total`, блок той же организации и периода — `residents_total`:
+    ключ кэша `place_days` один, а метрики разные. Раскладка (ячейки, `layouts`,
+    фильтры, загрузка) должна читаться один раз, а значения первой метрики —
+    сохраниться после слияния.
+    """
+    day = date(2026, 1, 1)
+    hostel = _place_hostel(db_session, day, stay_row=False)
+    builds: list[int] = []
+    original = hostel_rows.build_place_layout
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        builds.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(hostel_rows, "build_place_layout", counted)
+    first = read_cache.place_days(db_session, [hostel], day, day, {"free_total"})
+    assert first[(hostel.id, day)].values["free_total"] == Decimal(22 - 5)
+
+    merged = read_cache.place_days(db_session, [hostel], day, day, {"residents_total"})
+    entry = merged[(hostel.id, day)]
+    # Прежняя метрика сохранена, новая дописана, ошибок нет.
+    assert entry.values["free_total"] == Decimal(22 - 5)
+    assert entry.values["residents_total"] == Decimal(5)
+    assert entry.errors == {}
+    # Полная раскладка поверх частичного результата тоже остаётся корректной.
+    everything = read_cache.place_days(db_session, [hostel], day, day)
+    assert everything[(hostel.id, day)].values["residents_total"] == Decimal(5)
+    assert everything[(hostel.id, day)].values["free_total"] == Decimal(22 - 5)
+    # Раскладка прочитана один раз на три вызова с разными метриками.
+    assert len(builds) == 1
+
+
+def test_read_place_days_computes_all_rows_without_metrics(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Без `metrics` (экран хостела, блок) раскладка считается целиком."""
+    day = date(2026, 1, 1)
+    hostel = _place_hostel(db_session, day, stay_row=False)
+    monkeypatch.setattr(
+        read_cache,
+        "stay_data",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            counts=lambda link, days: {(hostel.id, item): 7 for item in days}
+        ),
+    )
+    result = read_place_days(db_session, [hostel], day, day)
+    entry = result[(hostel.id, day)]
+    assert entry.values["residents_total"] == Decimal(5)
+    assert entry.values["free_total"] == Decimal(22 - 5)
+
+
 def test_broken_place_group_keeps_healthy_group(
     db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -47,7 +184,13 @@ def test_broken_place_group_keeps_healthy_group(
     start = date(2026, 1, 1)
     end = date(2026, 1, 2)
 
-    def place_days(db: Session, group: Any, from_date: date, to_date: date) -> Any:
+    def place_days(
+        db: Session,
+        group: Any,
+        from_date: date,
+        to_date: date,
+        metrics: Any = None,
+    ) -> Any:
         if any(hostel.id == 2 for hostel in group):
             raise ValueError("Хостел не проходит схему")
         return {
