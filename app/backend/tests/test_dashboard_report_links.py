@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
-from app import read_cache
+from app import hostel_rows, read_cache
 from app.hostel_rows import (
     DEFAULT_ROWS,
     PlaceDay,
@@ -117,6 +117,43 @@ def test_read_place_days_computes_only_the_requested_formula_closure(
         "residents_total": Decimal(5),
     }
     assert entry.errors == {}
+
+
+def test_place_days_merges_metrics_without_reloading_layout(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Дополнение набора метрик не перечитывает раскладку и не теряет прежнее (#376).
+
+    Отчёт просит `free_total`, блок той же организации и периода — `residents_total`:
+    ключ кэша `place_days` один, а метрики разные. Раскладка (ячейки, `layouts`,
+    фильтры, загрузка) должна читаться один раз, а значения первой метрики —
+    сохраниться после слияния.
+    """
+    day = date(2026, 1, 1)
+    hostel = _place_hostel(db_session, day, stay_row=False)
+    builds: list[int] = []
+    original = hostel_rows.build_place_layout
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        builds.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(hostel_rows, "build_place_layout", counted)
+    first = read_cache.place_days(db_session, [hostel], day, day, {"free_total"})
+    assert first[(hostel.id, day)].values["free_total"] == Decimal(22 - 5)
+
+    merged = read_cache.place_days(db_session, [hostel], day, day, {"residents_total"})
+    entry = merged[(hostel.id, day)]
+    # Прежняя метрика сохранена, новая дописана, ошибок нет.
+    assert entry.values["free_total"] == Decimal(22 - 5)
+    assert entry.values["residents_total"] == Decimal(5)
+    assert entry.errors == {}
+    # Полная раскладка поверх частичного результата тоже остаётся корректной.
+    everything = read_cache.place_days(db_session, [hostel], day, day)
+    assert everything[(hostel.id, day)].values["residents_total"] == Decimal(5)
+    assert everything[(hostel.id, day)].values["free_total"] == Decimal(22 - 5)
+    # Раскладка прочитана один раз на три вызова с разными метриками.
+    assert len(builds) == 1
 
 
 def test_read_place_days_computes_all_rows_without_metrics(

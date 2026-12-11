@@ -58,7 +58,9 @@
 Размещение (`place_days`) кэшируется на набор хостелов и период, но помнит,
 для каких метрик посчитано: отчёт просит замыкание формул своих строк, блок
 размещения — свою метрику, и дополнение новыми метриками не пересчитывает уже
-известные строки (#376).
+известные строки (#376). Сама раскладка (ячейки, `layouts`, фильтры, загрузка)
+кэшируется отдельно на тот же ключ и текущую дату: второй набор метрик не
+перечитывает `hostel_cells` и не разбирает раскладку заново.
 """
 
 from dataclasses import dataclass, field
@@ -78,7 +80,7 @@ from app.models.table_column import TableColumn
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-    from app.hostel_rows import PlaceDay
+    from app.hostel_rows import PlaceDay, PlaceLayout
     from app.hostel_stays import StayData
     from app.models.dormitory import Dormitory
     from app.models.personnel import Employee, EmployeeEvent
@@ -111,6 +113,9 @@ class _Cache:
     reports: dict[tuple[int, date, date, bool], "ReportResponse"] = field(default_factory=dict)
     records: dict[tuple[int, str], "list[Record]"] = field(default_factory=dict)
     places: dict[tuple[tuple[int, ...], date, date], _Places] = field(default_factory=dict)
+    place_layouts: dict[tuple[tuple[int, ...], date, date, date], "PlaceLayout"] = field(
+        default_factory=dict
+    )
     table_columns: dict[tuple[int, str], list[TableColumn]] = field(default_factory=dict)
     columns: dict[tuple[int, str, int], TableColumn] = field(default_factory=dict)
     dormitory_hostels: dict[int, list[Hostel]] = field(default_factory=dict)
@@ -257,6 +262,34 @@ def records(db: Session, dormitory_id: int, table_key: str) -> "list[Record]":
     return cache.records[key]
 
 
+def place_layout(db: Session, hostels: "Iterable[Hostel]", start: date, end: date) -> "PlaceLayout":
+    """Раскладка размещения и всё, что от неё зависит, — один раз на ключ.
+
+    `read_place_days` может вызываться на тот же набор хостелов и период
+    несколько раз с разными метриками: отчёт просит своё замыкание, блок
+    размещения — свою метрику. Ячейки `hostel_cells`, разбор `layouts`, фильтры
+    и загрузка не зависят от `metrics`, поэтому читаются здесь один раз и дальше
+    делятся между вызовами (#376, замечание Б1). Замыкание метрик применяется к
+    этой раскладке внутри `read_place_days`.
+    """
+    selected = list(hostels)
+    from app.hostel_occupancy import occupancy_today
+
+    today = occupancy_today()
+    # `past_days` и загрузка зависят от текущей даты, поэтому она входит в ключ:
+    # один запрос живёт с одной датой, а тест, где дата меняется без записи, не
+    # получает устаревшую раскладку.
+    key = (tuple(sorted(hostel.id for hostel in selected)), start, end, today)
+    cache = _cache(db)
+    layout = cache.place_layouts.get(key)
+    if layout is None:
+        from app.hostel_rows import build_place_layout
+
+        layout = build_place_layout(db, selected, start, end, today)
+        cache.place_layouts[key] = layout
+    return layout
+
+
 def place_days(
     db: Session,
     hostels: "Iterable[Hostel]",
@@ -294,16 +327,30 @@ def place_days(
             additional = requested - cached_metrics
             if not additional:
                 return cached.entries
-            from app.hostel_rows import read_place_days
+            from app.hostel_rows import PlaceDay, read_place_days
 
             extra = read_place_days(db, selected, start, end, additional)
+            # Не менять объекты кэша: другой читатель запроса мог сохранить
+            # прежний `entries` и увидел бы дописанные позже метрики.
+            merged: dict[tuple[int, date], PlaceDay] = {}
+            for entry_key, entry in cached.entries.items():
+                extra_entry = extra.get(entry_key)
+                if extra_entry is None:
+                    merged[entry_key] = PlaceDay(
+                        values=dict(entry.values),
+                        errors=dict(entry.errors),
+                        percent_rows=entry.percent_rows,
+                    )
+                    continue
+                merged[entry_key] = PlaceDay(
+                    values={**entry.values, **extra_entry.values},
+                    errors={**entry.errors, **extra_entry.errors},
+                    percent_rows=entry.percent_rows | extra_entry.percent_rows,
+                )
             for entry_key, extra_entry in extra.items():
-                entry = cached.entries[entry_key]
-                entry.values.update(extra_entry.values)
-                entry.errors.update(extra_entry.errors)
-                entry.percent_rows |= extra_entry.percent_rows
-            cached.metrics = cached_metrics | requested
-            return cached.entries
+                merged.setdefault(entry_key, extra_entry)
+            cache.places[key] = _Places(metrics=cached_metrics | requested, entries=merged)
+            return merged
     else:
         target = requested
     from app.hostel_rows import read_place_days

@@ -15,9 +15,9 @@ from pydantic import TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import hostel_occupancy, read_cache
-from app.hostel_occupancy import occupancy_by_day
-from app.hostel_resident_fields import field_key, filtered_occupancy, fingerprint
+from app import read_cache
+from app.hostel_occupancy import Counts, occupancy_by_day
+from app.hostel_resident_fields import Histogram, field_key, filtered_occupancy, fingerprint
 from app.hostel_stays import StayData, validate_stay_sources
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel, HostelCell
@@ -227,6 +227,112 @@ def closed_layout_rows(rows: list[HostelRow], requested: frozenset[str] | None) 
     return [row for row in rows if row.key in needed]
 
 
+@dataclass
+class PlaceLayout:
+    """Прочитанная раскладка набора хостелов и всё, что от неё зависит.
+
+    Читается один раз на ключ (хостелы, период) и делится между метриками:
+    дополнение набора метрик не должно снова читать `hostel_cells`, разбирать
+    раскладку и считать загрузку (#376, замечание Б1). От `metrics` зависит
+    только выбор строк для `inputs`/`calculate_day` и список `stay_dormitories`.
+    """
+
+    days: list[date]
+    past_days: list[date]
+    today: date
+    cell_values: dict[tuple[int, date], dict[str, int]]
+    layouts: dict[tuple[int, date], list[HostelRow]]
+    percent_rows: dict[tuple[int, date], frozenset[str]]
+    filters: dict[tuple[int, str], tuple[str, str | None]]
+    filter_errors: dict[tuple[int, str], str]
+    tracked: set[int]
+    fields: dict[int, set[str]]
+    occupancy: dict[tuple[int, date], Counts]
+    filtered: dict[tuple[int, date], Histogram]
+
+
+def build_place_layout(
+    db: Session, hostels: Iterable[Hostel], start: date, end: date, today: date
+) -> PlaceLayout:
+    """Прочитать раскладку, ячейки, связи и загрузку для набора хостелов.
+
+    Всё, что не зависит от набора запрошенных метрик, считается здесь и дальше
+    переиспользуется `read_cache.place_layout`. Замыкание метрик применяется
+    позже, поэтому фильтры и `occupancy` строятся по всей раскладке: это один
+    раз на ключ, а не второй проход при слиянии метрик отчёта и блока.
+
+    `today` передаёт вызывающий: он входит в ключ кэша раскладки, потому что
+    `past_days` и загрузка зависят от текущей даты (#376).
+    """
+    from app.section_state import require_section
+    from app.table_data import get_column, validate_link
+
+    selected = {hostel.id: hostel for hostel in hostels}
+    days = [start + timedelta(days=offset) for offset in range((end - start).days + 1)]
+    past_days = [day for day in days if day <= today]
+
+    cell_values: dict[tuple[int, date], dict[str, int]] = {}
+    for cell in db.scalars(
+        select(HostelCell).where(
+            HostelCell.hostel_id.in_(selected),
+            HostelCell.report_date.between(start, end),
+        )
+    ):
+        cell_values.setdefault((cell.hostel_id, cell.report_date), {})[cell.field] = cell.value
+    layouts = {
+        (hostel.id, month): [row for row in rows_for(hostel, month) if not row.archived]
+        for month in {day.replace(day=1) for day in days}
+        for hostel in selected.values()
+        if active_in_month(hostel, month)
+    }
+    percent_rows = {
+        key: frozenset(row.key for row in rows if row.formula and row.display_percent)
+        for key, rows in layouts.items()
+    }
+    tracked: set[int] = set()
+    filters: dict[tuple[int, str], tuple[str, str | None]] = {}
+    filter_errors: dict[tuple[int, str], str] = {}
+    fields: dict[int, set[str]] = {}
+    for (hostel_id, _), layout_rows in layouts.items():
+        dormitory_id = selected[hostel_id].dormitory_id
+        for row in layout_rows:
+            if isinstance(row.link, ResidentsOccupancyLink):
+                tracked.add(hostel_id)
+            if not isinstance(row.link, HostelTableLink) or row.link.count_mode != "snapshot":
+                continue
+            key = hostel_id, row.link.model_dump_json()
+            if key in filters or key in filter_errors:
+                continue
+            try:
+                require_section(db, dormitory_id, "residents")
+                rule = validate_link(db, dormitory_id, row.link)
+                assert isinstance(rule, HostelTableLink)
+                field = field_key(get_column(db, dormitory_id, "residents", rule.column_id))
+                value = fingerprint(rule.value) if rule.operator == "equals" else None
+                filters[key] = field, value
+                fields.setdefault(hostel_id, set()).add(field)
+                if field == "gender":
+                    tracked.add(hostel_id)
+            except HTTPException as exc:
+                filter_errors[key] = str(exc.detail)
+    occupancy = occupancy_by_day(db, (selected[key] for key in tracked), days) if tracked else {}
+    filtered = filtered_occupancy(db, selected.values(), days, fields) if fields else {}
+    return PlaceLayout(
+        days=days,
+        past_days=past_days,
+        today=today,
+        cell_values=cell_values,
+        layouts=layouts,
+        percent_rows=percent_rows,
+        filters=filters,
+        filter_errors=filter_errors,
+        tracked=tracked,
+        fields=fields,
+        occupancy=occupancy,
+        filtered=filtered,
+    )
+
+
 def read_place_days(
     db: Session,
     hostels: Iterable[Hostel],
@@ -242,65 +348,32 @@ def read_place_days(
     замыкании есть строка со связью «срок» (#376). Этапы `places_*` показывают в
     событии, где ушло время внутри `link_places`.
     """
-    from app.section_state import require_section
-    from app.table_data import Record, get_column, linked_counts, validate_link
+    from app.table_data import Record, linked_counts, validate_link
 
     selected = {hostel.id: hostel for hostel in hostels}
     if not selected:
         return {}
     requested = None if metrics is None else frozenset(metrics)
-    days = [start + timedelta(days=offset) for offset in range((end - start).days + 1)]
-    today = hostel_occupancy.occupancy_today()
-    past_days = [day for day in days if day <= today]
 
     with stage("places_layout"):
-        cell_values: dict[tuple[int, date], dict[str, int]] = {}
-        for cell in db.scalars(
-            select(HostelCell).where(
-                HostelCell.hostel_id.in_(selected),
-                HostelCell.report_date.between(start, end),
-            )
-        ):
-            cell_values.setdefault((cell.hostel_id, cell.report_date), {})[cell.field] = cell.value
-        layouts = {
-            (hostel.id, month): [row for row in rows_for(hostel, month) if not row.archived]
-            for month in {day.replace(day=1) for day in days}
-            for hostel in selected.values()
-            if active_in_month(hostel, month)
+        # Раскладка и всё, что от неё зависит, читаются один раз на ключ: второй
+        # набор метрик того же ключа (блок другой метрики) не перечитывает
+        # `hostel_cells` и не разбирает `layouts` заново (#376, Б1).
+        layout = read_cache.place_layout(db, selected.values(), start, end)
+        # Вычисляются только строки замыкания запрошенных метрик.
+        rows_by_layout = {
+            key: closed_layout_rows(rows, requested) for key, rows in layout.layouts.items()
         }
-        # Раскладка нужна и целиком (`percent_rows` — часть ответа), но
-        # вычисляются только строки замыкания запрошенных метрик.
-        rows_by_layout = {key: closed_layout_rows(rows, requested) for key, rows in layouts.items()}
-        percent_rows = {
-            key: frozenset(row.key for row in rows if row.formula and row.display_percent)
-            for key, rows in layouts.items()
-        }
-        tracked: set[int] = set()
-        filters: dict[tuple[int, str], tuple[str, str | None]] = {}
-        filter_errors: dict[tuple[int, str], str] = {}
-        fields: dict[int, set[str]] = {}
-        for (hostel_id, _), layout_rows in rows_by_layout.items():
-            dormitory_id = selected[hostel_id].dormitory_id
-            for row in layout_rows:
-                if isinstance(row.link, ResidentsOccupancyLink):
-                    tracked.add(hostel_id)
-                if not isinstance(row.link, HostelTableLink) or row.link.count_mode != "snapshot":
-                    continue
-                key = hostel_id, row.link.model_dump_json()
-                if key in filters or key in filter_errors:
-                    continue
-                try:
-                    require_section(db, dormitory_id, "residents")
-                    rule = validate_link(db, dormitory_id, row.link)
-                    assert isinstance(rule, HostelTableLink)
-                    field = field_key(get_column(db, dormitory_id, "residents", rule.column_id))
-                    value = fingerprint(rule.value) if rule.operator == "equals" else None
-                    filters[key] = field, value
-                    fields.setdefault(hostel_id, set()).add(field)
-                    if field == "gender":
-                        tracked.add(hostel_id)
-                except HTTPException as exc:
-                    filter_errors[key] = str(exc.detail)
+
+    days = layout.days
+    today = layout.today
+    past_days = layout.past_days
+    cell_values = layout.cell_values
+    percent_rows = layout.percent_rows
+    filters = layout.filters
+    filter_errors = layout.filter_errors
+    occupancy = layout.occupancy
+    filtered = layout.filtered
 
     with stage("places_data"):
         stay_dormitories = {
@@ -309,10 +382,6 @@ def read_place_days(
             for row in layout_rows
             if isinstance(row.link, HostelTableLink) and row.link.count_mode == "stay"
         }
-        occupancy = (
-            occupancy_by_day(db, (selected[key] for key in tracked), days) if tracked else {}
-        )
-        filtered = filtered_occupancy(db, selected.values(), days, fields) if fields else {}
         if past_days and stay_dormitories:
             # Один проход по событиям на весь набор: `StayData` каждого общежития
             # берёт их из кэша запроса, а не ходит в `employee_events` заново.
