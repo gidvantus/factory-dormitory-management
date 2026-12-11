@@ -270,11 +270,24 @@ describe('страница персонала: импорт и реестр', ()
     expect(status).toHaveBeenCalledTimes(2);
   });
 
-  it('не даёт редактировать табельный номер в обычной форме карточки', () => {
+  it('разрешает менять табельный номер в обычной форме карточки', async () => {
+    const user = userEvent.setup();
+    const update = vi.spyOn(personnelApi, 'updateEmployee').mockResolvedValue({ ok: true });
+    const mutate = vi.fn((action: () => Promise<unknown>) => action());
     render(
-      <EmployeeEditForm employee={sourceEmployee('current')} mutate={vi.fn()} onDone={vi.fn()} />,
+      <EmployeeEditForm employee={sourceEmployee('current')} mutate={mutate} onDone={vi.fn()} />,
     );
-    expect(screen.getByRole('textbox', { name: /Табельный номер/ })).toHaveAttribute('readonly');
+    const number = screen.getByRole('textbox', { name: /Табельный номер/ });
+    expect(number).not.toHaveAttribute('readonly');
+    await user.clear(number);
+    await user.type(number, 'T-42');
+    await user.click(screen.getByRole('button', { name: 'Сохранить данные карточки' }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        'current',
+        expect.objectContaining({ personnel_number: 'T-42' }),
+      ),
+    );
   });
 
   it('отменяет идущий импорт и больше не опрашивает задание', async () => {

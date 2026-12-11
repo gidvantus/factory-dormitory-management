@@ -1244,3 +1244,44 @@ describe('Выбор личности перед добавлением', () => 
     });
   });
 });
+
+it('read-only Персонал: плашка, без добавления, карточка правится, заметки скрыты', async () => {
+  const user = userEvent.setup();
+  const payload = data([person('one', [source(1)])]);
+  vi.spyOn(session, 'useSession').mockReturnValue({
+    status: 'authenticated',
+    user: null,
+    setUser: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
+  });
+  mockPersonnelServer(payload);
+  vi.spyOn(personnelApi, 'detail').mockResolvedValue({
+    employee_id: 'one',
+    events: [],
+    notes: [],
+    merges: [],
+  });
+  render(
+    <MemoryRouter>
+      <Personnel />
+    </MemoryRouter>,
+    {
+      import_enabled: true,
+      export_enabled: false,
+      personnel_edit_enabled: false,
+      personnel_card_edit_enabled: true,
+    },
+  );
+  expect(await screen.findByTestId('personnel-readonly')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Добавить сотрудника' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Импорт из Excel' })).toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: /Сотрудники/ }));
+  await user.click(screen.getByRole('button', { name: /^Иванов Иван/ }));
+  await user.click(screen.getByRole('button', { name: 'Открыть полную карточку' }));
+  const card = within(await screen.findByTestId('personnel-profile'));
+  expect(card.getByRole('button', { name: 'Уточнить данные' })).toBeInTheDocument();
+  expect(card.queryByRole('tab', { name: 'Действия' })).not.toBeInTheDocument();
+  await user.click(card.getByRole('tab', { name: 'Заметки' }));
+  expect(screen.queryByLabelText('Текст заметки')).not.toBeInTheDocument();
+});

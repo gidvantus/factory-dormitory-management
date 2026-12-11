@@ -521,51 +521,51 @@ export function Statistics({
                         <div className={styles.blockActions}>
                           {canManage && (
                             <>
-                          <button
-                            aria-label={`Поднять блок ${block.name}`}
-                            disabled={index === 0 || busy}
-                            onClick={() => {
-                              const blocks = [...report.blocks];
-                              [blocks[index - 1], blocks[index]] = [
-                                blocks[index],
-                                blocks[index - 1],
-                              ];
-                              void saveBlocks(blocks);
-                            }}
-                          >
-                            ↑
-                          </button>
-                          <button
-                            aria-label={`Опустить блок ${block.name}`}
-                            disabled={index === report.blocks.length - 1 || busy}
-                            onClick={() => {
-                              const blocks = [...report.blocks];
-                              [blocks[index + 1], blocks[index]] = [
-                                blocks[index],
-                                blocks[index + 1],
-                              ];
-                              void saveBlocks(blocks);
-                            }}
-                          >
-                            ↓
-                          </button>
-                          <button
-                            aria-label={`Редактировать блок ${block.name}`}
-                            disabled={busy}
-                            onClick={() => {
-                              setError('');
-                              setEditor(block);
-                            }}
-                          >
-                            <Icon name="edit" />
-                          </button>
-                          <button
-                            aria-label={`Удалить блок ${block.name}`}
-                            disabled={busy}
-                            onClick={() => setDeleting(block.id)}
-                          >
-                            <Icon name="trash" />
-                          </button>
+                              <button
+                                aria-label={`Поднять блок ${block.name}`}
+                                disabled={index === 0 || busy}
+                                onClick={() => {
+                                  const blocks = [...report.blocks];
+                                  [blocks[index - 1], blocks[index]] = [
+                                    blocks[index],
+                                    blocks[index - 1],
+                                  ];
+                                  void saveBlocks(blocks);
+                                }}
+                              >
+                                ↑
+                              </button>
+                              <button
+                                aria-label={`Опустить блок ${block.name}`}
+                                disabled={index === report.blocks.length - 1 || busy}
+                                onClick={() => {
+                                  const blocks = [...report.blocks];
+                                  [blocks[index + 1], blocks[index]] = [
+                                    blocks[index],
+                                    blocks[index + 1],
+                                  ];
+                                  void saveBlocks(blocks);
+                                }}
+                              >
+                                ↓
+                              </button>
+                              <button
+                                aria-label={`Редактировать блок ${block.name}`}
+                                disabled={busy}
+                                onClick={() => {
+                                  setError('');
+                                  setEditor(block);
+                                }}
+                              >
+                                <Icon name="edit" />
+                              </button>
+                              <button
+                                aria-label={`Удалить блок ${block.name}`}
+                                disabled={busy}
+                                onClick={() => setDeleting(block.id)}
+                              >
+                                <Icon name="trash" />
+                              </button>
                             </>
                           )}
                         </div>

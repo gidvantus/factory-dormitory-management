@@ -141,10 +141,7 @@ def test_edit_permissions_migration_sets_defaults_and_reverts() -> None:
         action.upgrade()
         # Оператор уже настраивал должности: миграция возвращает новые дефолты.
         connection.execute(
-            sa.text(
-                "UPDATE role_permissions SET export_enabled = true "
-                "WHERE role = 'manager'"
-            )
+            sa.text("UPDATE role_permissions SET export_enabled = true WHERE role = 'manager'")
         )
         edit.upgrade()
         rows = (

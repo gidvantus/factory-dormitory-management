@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.reports import REPORT_STRUCTURE_FORBIDDEN_DETAIL
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
 from app.models.personnel import Employee
@@ -18,7 +19,6 @@ from app.section_permissions import (
     PERSONNEL_EDIT_DETAIL,
     STATISTICS_EDIT_DETAIL,
 )
-from app.api.reports import REPORT_STRUCTURE_FORBIDDEN_DETAIL
 from tests.conftest import sign_in
 
 DEFAULTS = {
@@ -56,9 +56,9 @@ DEFAULTS = {
 def role_setup(client: TestClient, db_session: Session) -> Iterator:
     def setup(role: str, **overrides: bool) -> tuple[int, int]:
         user = sign_in(client, db_session)
-        dorm = client.post(
-            "/api/dormitories", json={"name": "Дом", "client_name": "Завод"}
-        ).json()["id"]
+        dorm = client.post("/api/dormitories", json={"name": "Дом", "client_name": "Завод"}).json()[
+            "id"
+        ]
         member = db_session.scalar(
             select(OrganizationMember).where(OrganizationMember.user_id == user.id)
         )
@@ -100,7 +100,10 @@ def test_sections_open_for_read_and_closed_for_write(
     client: TestClient, db_session: Session, role_setup, role: str
 ) -> None:
     role_setup(role)
-    assert client.get("/api/dashboard").status_code == 200
+    assert (
+        client.get("/api/dashboard", params={"from": "2026-12-01", "to": "2026-12-31"}).status_code
+        == 200
+    )
     assert client.get("/api/personnel").status_code == 200
     assert client.get("/api/statistics/reports").status_code == 200
 
@@ -110,9 +113,9 @@ def test_sections_open_for_read_and_closed_for_write(
     assert client.post("/api/statistics/reports", json={"name": "Отчёт"}).json() == {
         "detail": STATISTICS_EDIT_DETAIL
     }
-    assert client.post(
-        "/api/personnel/employees", json={"personnel_number": "M-1"}
-    ).json() == {"detail": PERSONNEL_EDIT_DETAIL}
+    assert client.post("/api/personnel/employees", json={"personnel_number": "M-1"}).json() == {
+        "detail": PERSONNEL_EDIT_DETAIL
+    }
 
 
 def test_admin_can_write_sections(client: TestClient, db_session: Session, role_setup) -> None:
@@ -124,9 +127,9 @@ def test_admin_can_write_sections(client: TestClient, db_session: Session, role_
     )
     assert response.status_code == 200, response.text
     assert client.post("/api/statistics/reports", json={"name": "Отчёт"}).status_code == 201
-    assert client.post(
-        "/api/personnel/employees", json={"personnel_number": "A-1"}
-    ).status_code == 201
+    assert (
+        client.post("/api/personnel/employees", json={"personnel_number": "A-1"}).status_code == 201
+    )
 
 
 def test_personnel_whitelist_and_export_detail(
@@ -139,9 +142,12 @@ def test_personnel_whitelist_and_export_detail(
     assert client.post("/api/personnel/records", json={}).status_code == 422
     assert client.post("/api/personnel/import/jobs").status_code == 422
     assert client.post("/api/personnel/check", json={}).status_code != 403
-    assert client.post(
-        "/api/personnel/employee-profile/by-name", json={"full_name": "Первый"}
-    ).status_code != 403
+    assert (
+        client.post(
+            "/api/personnel/employee-profile/by-name", json={"full_name": "Первый"}
+        ).status_code
+        != 403
+    )
 
     exported = client.post("/api/personnel/export", json={"employee_ids": []})
     assert exported.status_code == 403
@@ -152,19 +158,20 @@ def test_personnel_whitelist_and_export_detail(
         f"/api/personnel/employees/{employee.id}", json={"phone": "+7 900 111-22-33"}
     )
     assert saved.status_code == 200, saved.text
-    assert client.patch(
-        f"/api/personnel/employees/{employee.id}",
-        json={"personnel_number": "T-2"},
-    ).status_code == 200
+    assert (
+        client.patch(
+            f"/api/personnel/employees/{employee.id}",
+            json={"personnel_number": "T-2"},
+        ).status_code
+        == 200
+    )
     # Заметки — право «Персонал», оно выключено.
     notes = client.post(f"/api/personnel/employees/{employee.id}/notes", json={"text": "x"})
     assert notes.status_code == 403
     assert notes.json() == {"detail": PERSONNEL_EDIT_DETAIL}
 
 
-def test_card_edit_can_be_revoked(
-    client: TestClient, db_session: Session, role_setup
-) -> None:
+def test_card_edit_can_be_revoked(client: TestClient, db_session: Session, role_setup) -> None:
     _, organization_id = role_setup("manager", personnel_card_edit_enabled=False)
     employee = employee_for(db_session, organization_id)
     response = client.patch(
@@ -180,12 +187,10 @@ def test_report_rows_closed_but_cells_editable(
 ) -> None:
     # Строку заводит владелец: у должности право структуры уже выключено.
     user = sign_in(client, db_session)
-    dorm = client.post(
-        "/api/dormitories", json={"name": "Дом", "client_name": "Завод"}
-    ).json()["id"]
-    row = client.post(
-        f"/api/dormitories/{dorm}/report/rows", json={"name": "Своя строка"}
-    ).json()
+    dorm = client.post("/api/dormitories", json={"name": "Дом", "client_name": "Завод"}).json()[
+        "id"
+    ]
+    row = client.post(f"/api/dormitories/{dorm}/report/rows", json={"name": "Своя строка"}).json()
     member = db_session.scalar(
         select(OrganizationMember).where(OrganizationMember.user_id == user.id)
     )
@@ -216,9 +221,7 @@ def test_report_rows_closed_but_cells_editable(
     assert client.patch(f"{path}/{row_id}/move", json={"direction": "up"}).json() == {
         "detail": REPORT_STRUCTURE_FORBIDDEN_DETAIL
     }
-    assert client.delete(f"{path}/{row_id}").json() == {
-        "detail": REPORT_STRUCTURE_FORBIDDEN_DETAIL
-    }
+    assert client.delete(f"{path}/{row_id}").json() == {"detail": REPORT_STRUCTURE_FORBIDDEN_DETAIL}
 
     cells = client.put(
         f"/api/dormitories/{dorm}/report/cells",

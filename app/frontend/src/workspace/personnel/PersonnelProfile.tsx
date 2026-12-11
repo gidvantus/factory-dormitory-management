@@ -206,18 +206,18 @@ export function PersonnelProfile({
         )
           .filter(([id]) => canManage || id !== 'actions')
           .map(([id, label]) => (
-          <ModalCancelButton
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            disabled={actionBusy}
-            when={tab !== id}
-            onClick={() => setTab(id)}
-          >
-            {label}
-            {id === 'history' && detail && <b>{detail.events.length}</b>}
-          </ModalCancelButton>
-        ))}
+            <ModalCancelButton
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              disabled={actionBusy}
+              when={tab !== id}
+              onClick={() => setTab(id)}
+            >
+              {label}
+              {id === 'history' && detail && <b>{detail.events.length}</b>}
+            </ModalCancelButton>
+          ))}
       </div>
       {refreshError && (
         <p role="alert" className={s.error}>

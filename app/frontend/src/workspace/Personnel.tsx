@@ -103,6 +103,9 @@ export function Personnel({ extension }: { extension?: PersonnelPageExtension } 
 
 function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension }): JSX.Element {
   const { user } = useSession();
+  const permissions = useExchangePermissions();
+  const canImport = permissions.import_enabled !== false;
+  const canEdit = permissions.personnel_edit_enabled !== false;
   const [params, setParams] = useSearchParams();
   const selectedId = params.get('employee');
   const [profileTab, setProfileTab] = useState<ProfileTab>('overview');
@@ -115,7 +118,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [view, setViewState] = useState<View>(
-    params.get('view') === 'planning'
+    params.get('view') === 'planning' && canEdit
       ? 'planning'
       : params.get('view') === 'list'
         ? 'list'
@@ -141,9 +144,6 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
       return result;
     });
   }
-  useEffect(() => {
-    if (!canEdit && view === 'planning') setView('workspace');
-  }, [canEdit, view]);
   const [dormitory, setDormitory] = useState<number | null>(() => {
     const id = Number(params.get('dormitory'));
     return Number.isSafeInteger(id) && id > 0 ? id : null;
@@ -197,9 +197,6 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const mutating = useRef(false);
-  const permissions = useExchangePermissions();
-  const canImport = permissions.import_enabled !== false;
-  const canEdit = permissions.personnel_edit_enabled !== false;
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importJob, setImportJob] = useState<PersonnelImportJob | null>(null);
@@ -651,22 +648,22 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
         )
           .filter(([id]) => canEdit || id !== 'planning')
           .map(([id, label]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={!extension?.active && view === id}
-            onClick={() => {
-              if (
-                id === 'planning' &&
-                data.dormitories.some((item) => item.id === dormitory && item.is_archived)
-              )
-                setDormitory(null);
-              setView(id);
-            }}
-          >
-            {label}
-          </button>
-        ))}
+            <button
+              key={id}
+              role="tab"
+              aria-selected={!extension?.active && view === id}
+              onClick={() => {
+                if (
+                  id === 'planning' &&
+                  data.dormitories.some((item) => item.id === dormitory && item.is_archived)
+                )
+                  setDormitory(null);
+                setView(id);
+              }}
+            >
+              {label}
+            </button>
+          ))}
         {extension?.tabs}
       </div>
       {!extension?.active && view === 'list' && importRunning && !importOpen && (
