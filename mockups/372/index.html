@@ -874,8 +874,9 @@
 
       .shell .role-editor {
         display: grid;
-        justify-items: start;
+        justify-items: stretch;
         gap: 8px;
+        width: 100%;
         max-width: 240px;
       }
 
@@ -951,14 +952,17 @@
          меню зафиксирована на значении окна ~1000px. */
       .doc-frame .shell {
         --sidebar-step: 6px;
+        /* Низ меню в макете чуть выше, чем в окне 900px: иначе подпись
+           аккаунта упирается в границу кадра. */
+        --sidebar-padding-bottom: 16px;
         position: relative;
         min-height: 0;
       }
 
       .doc-frame .sidebar {
-        position: absolute;
+        position: sticky;
         top: 0;
-        bottom: 0;
+        align-self: stretch;
         height: auto;
       }
 
