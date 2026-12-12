@@ -124,10 +124,10 @@ export function EmployeeEditForm({
             name="personnel_number"
             maxLength={40}
             defaultValue={employee.personnel_number ?? ''}
-            readOnly
           />
           <small>
-            Номер не редактируется здесь — исправить его может владелец организации в карточке.
+            Здесь меняются только ФИО, табельный номер, телефон и признак проверки. Номер должен
+            быть уникален в организации.
           </small>
         </label>
         <label>

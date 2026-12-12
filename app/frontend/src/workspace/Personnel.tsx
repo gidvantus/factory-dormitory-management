@@ -87,7 +87,9 @@ function directoryCard(person: Employee, archived: ReadonlySet<number>): Employe
 
 export function Personnel({ extension }: { extension?: PersonnelPageExtension } = {}): JSX.Element {
   const [params] = useSearchParams();
-  return params.get('view') === 'planning' && !extension?.active ? (
+  const permissions = useExchangePermissions();
+  const canEdit = permissions.personnel_edit_enabled !== false;
+  return params.get('view') === 'planning' && !extension?.active && canEdit ? (
     <ArrivalPlanningPage extension={extension} />
   ) : (
     <PersonnelDirectory extension={extension} />
@@ -96,6 +98,9 @@ export function Personnel({ extension }: { extension?: PersonnelPageExtension } 
 
 function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension }): JSX.Element {
   const { user } = useSession();
+  const permissions = useExchangePermissions();
+  const canImport = permissions.import_enabled !== false;
+  const canEdit = permissions.personnel_edit_enabled !== false;
   const [params, setParams] = useSearchParams();
   const selectedId = params.get('employee');
   const [profileTab, setProfileTab] = useState<ProfileTab>('overview');
@@ -108,7 +113,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [view, setViewState] = useState<View>(
-    params.get('view') === 'planning'
+    params.get('view') === 'planning' && canEdit
       ? 'planning'
       : params.get('view') === 'list'
         ? 'list'
@@ -193,8 +198,6 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const mutating = useRef(false);
-  const permissions = useExchangePermissions();
-  const canImport = permissions.import_enabled !== false;
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importJob, setImportJob] = useState<PersonnelImportJob | null>(null);
@@ -601,7 +604,9 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           <p>Проживание, вахты и контакты — в одном месте.</p>
         </div>
         <div className={s.actions}>
-          <PersonnelSettingsButton disabled={busy} onClick={() => setSettingsOpen(true)} />
+          {canEdit && (
+            <PersonnelSettingsButton disabled={busy} onClick={() => setSettingsOpen(true)} />
+          )}
           {canImport && (
             <button
               type="button"
@@ -612,26 +617,36 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
               Импорт из Excel
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn--primary btn--compact"
-            data-testid="personnel-add-employee"
-            onClick={() => setCreateOpen(true)}
-          >
-            Добавить сотрудника
-          </button>
-          {view === 'workspace' && !extension?.active && (
-            <button
-              type="button"
-              className="btn btn--primary btn--compact"
-              disabled={busy || blocks.length >= 20}
-              onClick={() => setBlockEditor('new')}
-            >
-              <PersonnelBlockIcon name="plus" /> Добавить блок
-            </button>
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                className="btn btn--primary btn--compact"
+                data-testid="personnel-add-employee"
+                onClick={() => setCreateOpen(true)}
+              >
+                Добавить сотрудника
+              </button>
+              {view === 'workspace' && !extension?.active && (
+                <button
+                  type="button"
+                  className="btn btn--primary btn--compact"
+                  disabled={busy || blocks.length >= 20}
+                  onClick={() => setBlockEditor('new')}
+                >
+                  <PersonnelBlockIcon name="plus" /> Добавить блок
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
+      {!canEdit && (
+        <p className="state" data-testid="personnel-readonly">
+          Только просмотр: изменять списки, блоки и планирование может должность с правом изменения
+          раздела. Карточка сотрудника правится отдельно.
+        </p>
+      )}
       <div className={`${s.tabs} ${w.tabs}`} role="tablist" aria-label="Раздел персонала">
         {(
           [
@@ -639,23 +654,25 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
             ['list', 'Сотрудники'],
             ['planning', 'План заездов'],
           ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={!extension?.active && view === id}
-            onClick={() => {
-              if (
-                id === 'planning' &&
-                data.dormitories.some((item) => item.id === dormitory && item.is_archived)
-              )
-                setDormitory(null);
-              setView(id);
-            }}
-          >
-            {label}
-          </button>
-        ))}
+        )
+          .filter(([id]) => canEdit || id !== 'planning')
+          .map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={!extension?.active && view === id}
+              onClick={() => {
+                if (
+                  id === 'planning' &&
+                  data.dormitories.some((item) => item.id === dormitory && item.is_archived)
+                )
+                  setDormitory(null);
+                setView(id);
+              }}
+            >
+              {label}
+            </button>
+          ))}
         {extension?.tabs}
       </div>
       {!extension?.active && view === 'list' && importRunning && !importOpen && (
@@ -768,15 +785,17 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
               )}
             </div>
             {view === 'workspace' ? (
-              <button
-                type="button"
-                className={`btn btn--compact ${configuring ? 'btn--primary' : 'btn--outline'}`}
-                aria-pressed={configuring}
-                onClick={() => setConfiguring((value) => !value)}
-              >
-                <PersonnelBlockIcon name="settings" />
-                {configuring ? 'Завершить настройку' : 'Настроить поверхность'}
-              </button>
+              canEdit ? (
+                <button
+                  type="button"
+                  className={`btn btn--compact ${configuring ? 'btn--primary' : 'btn--outline'}`}
+                  aria-pressed={configuring}
+                  onClick={() => setConfiguring((value) => !value)}
+                >
+                  <PersonnelBlockIcon name="settings" />
+                  {configuring ? 'Завершить настройку' : 'Настроить поверхность'}
+                </button>
+              ) : null
             ) : view !== 'planning' ? (
               <span className={s.hint}>Нажмите на имя, чтобы открыть карточку</span>
             ) : null}
@@ -832,7 +851,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                     data={data}
                     preview={data.block_previews?.find((item) => item.id === block.id)}
                     dormitory={dormitory}
-                    configuring={configuring}
+                    configuring={canEdit && configuring}
                     busy={busy}
                     first={index === 0}
                     last={index === blocks.length - 1}
@@ -856,22 +875,24 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                   />
                 ))}
               </div>
-              <button
-                type="button"
-                className={`btn btn--outline btn--compact ${w.addCard}`}
-                disabled={blocks.length >= 20 || busy}
-                onClick={() => setBlockEditor('new')}
-              >
-                <PersonnelBlockIcon name="plus" />
-                <span>
-                  <strong>
-                    {blocks.length >= 20 ? 'Добавлено 20 блоков' : 'Добавить свой блок'}
-                  </strong>
-                  <small>Список, контакты или отдельное общежитие</small>
-                </span>
-                <img src={plant} alt="" />
-              </button>
-              {configuring && (
+              {canEdit && (
+                <button
+                  type="button"
+                  className={`btn btn--outline btn--compact ${w.addCard}`}
+                  disabled={blocks.length >= 20 || busy}
+                  onClick={() => setBlockEditor('new')}
+                >
+                  <PersonnelBlockIcon name="plus" />
+                  <span>
+                    <strong>
+                      {blocks.length >= 20 ? 'Добавлено 20 блоков' : 'Добавить свой блок'}
+                    </strong>
+                    <small>Список, контакты или отдельное общежитие</small>
+                  </span>
+                  <img src={plant} alt="" />
+                </button>
+              )}
+              {canEdit && configuring && (
                 <div className={s.toolbar}>
                   <span className={s.hint}>
                     До 20 блоков. Расположение и содержимое сохраняются в вашем аккаунте.
@@ -897,20 +918,22 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                 {data.preferences.lists.map((list) => (
                   <span key={list.id}>
                     <button onClick={() => onList(list)}>{list.name}</button>
-                    <button
-                      disabled={busy}
-                      aria-label={`Убрать сохранённый список «${list.name}»`}
-                      onClick={() =>
-                        void savePreferences({
-                          lists: data.preferences.lists.filter((item) => item.id !== list.id),
-                        }).catch(() => {})
-                      }
-                    >
-                      ×
-                    </button>
+                    {canEdit && (
+                      <button
+                        disabled={busy}
+                        aria-label={`Убрать сохранённый список «${list.name}»`}
+                        onClick={() =>
+                          void savePreferences({
+                            lists: data.preferences.lists.filter((item) => item.id !== list.id),
+                          }).catch(() => {})
+                        }
+                      >
+                        ×
+                      </button>
+                    )}
                   </span>
                 ))}
-                {!finished && (
+                {canEdit && !finished && (
                   <button
                     disabled={busy || data.preferences.lists.length >= 50}
                     onClick={() => setSavingList(true)}
@@ -1114,7 +1137,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
       {selectedId && !employee && (
         <EmployeeProfileDialog employeeId={selectedId} onClose={closeProfile} />
       )}
-      {settingsOpen && (
+      {canEdit && settingsOpen && (
         <PersonnelSettingsDialog
           initialPage={
             view === 'list' && !customActive ? 'columns' : extension?.settings ? 'tabs' : 'cards'
@@ -1133,7 +1156,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           }}
         />
       )}
-      {blockEditor && (
+      {canEdit && blockEditor && (
         <BlockDialog
           block={blockEditor === 'new' ? null : blockEditor}
           data={data}
@@ -1148,7 +1171,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           }
         />
       )}
-      {savingList && (
+      {canEdit && savingList && (
         <SaveListDialog
           criteria={shownCriteria}
           data={data}

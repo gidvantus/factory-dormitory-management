@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { mockFetch } from '../../test/mockFetch';
+import { renderWithExchangePermissions } from '../../test/renderWithExchangePermissions';
 import { Dashboard } from './Dashboard';
 import { EMPTY_DASHBOARD, loadDashboard } from './data';
 import type { DashboardData, DashboardLoader } from './data';
@@ -65,6 +66,18 @@ function setPeriod(from: string, to: string): void {
 }
 
 describe('дашборд', () => {
+  it('в режиме только просмотра показывает плашку и не предлагает менять блоки', async () => {
+    renderWithExchangePermissions(<Dashboard loader={async () => DATA} />, {
+      import_enabled: true,
+      export_enabled: false,
+      overview_edit_enabled: false,
+    });
+    expect(screen.getByTestId('overview-readonly')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+ Добавить блок' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Настроить блоки' })).not.toBeInTheDocument();
+    await screen.findByText('Действующие общежития');
+  });
+
   it('загружает реальные показатели обзора одним запросом за выбранный период', async () => {
     const fetchMock = mockFetch((url) => {
       if (url.includes('/api/dashboard?'))

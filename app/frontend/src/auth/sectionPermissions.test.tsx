@@ -18,7 +18,16 @@ it.each(sections)(
       created_at: '2026-01-01T00:00:00Z',
       is_active: true,
       role: 'manager',
-      permissions: { import_enabled: true, export_enabled: true, [section.key]: false },
+      permissions: {
+        import_enabled: true,
+        export_enabled: true,
+        [section.key]: false,
+        // С закрытым Обзором `/cabinet` уводит в первый доступный раздел;
+        // закрываем и цели перенаправления, чтобы проверить сам отказ.
+        ...(section.key === 'overview_enabled'
+          ? { dormitories_enabled: false, profile_enabled: false }
+          : {}),
+      },
     };
     mockFetch((url) => {
       if (url.endsWith('/me')) return { status: 200, body: profile };

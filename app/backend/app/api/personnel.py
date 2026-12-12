@@ -455,8 +455,9 @@ def correct_personnel_number(
 ) -> dict[str, bool]:
     """Исправление табельного номера владельцем организации (#339).
 
-    Обычная форма карточки номер не меняет; это единственное исключение, и
-    уникальность проверяется так же, как при создании.
+    Оставлено для совместимости: с #360 номер меняется и в обычной форме
+    карточки с той же проверкой уникальности, а эта ручка остаётся отдельным
+    действием владельца.
     """
     if membership.role != "owner":
         raise HTTPException(403, "Табельный номер исправляет владелец организации")
@@ -1278,6 +1279,10 @@ def update_employee(
     membership: Membership,
     db: DbSession,
 ) -> dict[str, bool]:
+    # Смена табельного номера дедуплицируется в пределах организации, как и в
+    # owner-ручке: общий и организационный замки берутся до чтения карточки.
+    if "personnel_number" in payload.model_fields_set:
+        organization_identity_lock(db, membership.organization_id)
     identity_lock(db)
     item = employee_in_scope(
         db,
@@ -1286,6 +1291,7 @@ def update_employee(
         organization_id=membership.organization_id,
     )
     before = {field: getattr(item, field) for field in IDENTITY_FIELDS}
+    number_changed = False
     if "personnel_number" in payload.model_fields_set:
         # Сравниваем с номерами всей группы: карточка показывает номер участника
         # слияния (`group_identities`), и форма присылает именно его (#339).
@@ -1296,18 +1302,34 @@ def update_employee(
             )
         }
         if normalized_personnel_number(payload.personnel_number) not in numbers:
-            # Реальная смена номера — только owner-ручкой с проверкой уникальности
-            # (#339). Совпадающее значение клиент может присылать: форма правки
-            # отправляет все поля карточки, и это не должно ломать сохранение.
-            raise HTTPException(
-                422,
-                "Табельный номер меняет только владелец организации отдельным действием",
+            matches = conflicting_cards(
+                db,
+                membership.organization_id,
+                payload.personnel_number or "",
+                exclude=group_ids(db, item.id),
             )
+            if matches:
+                raise HTTPException(409, "Сотрудник с таким табельным номером уже есть")
+            item.personnel_number = payload.personnel_number
+            number_changed = True
     changes = payload.model_dump(exclude_unset=True, exclude={"personnel_number"})
     for field, value in changes.items():
         setattr(item, field, value)
     sync_card_identity(db, item.id, changes)
     add_aliases(db, item.id, {field: getattr(item, field) for field in IDENTITY_FIELDS})
+    if number_changed:
+        sync_card_identity(db, item.id, {"personnel_number": item.personnel_number})
+        event(
+            db,
+            item.id,
+            "identity",
+            "Исправлен табельный номер",
+            user.id,
+            snapshot={
+                "before": before["personnel_number"],
+                "after": item.personnel_number,
+            },
+        )
     event(
         db,
         item.id,

@@ -39,6 +39,11 @@ export interface RolePermission {
   dormitory_manage_enabled: boolean;
   hostel_manage_enabled: boolean;
   table_settings_enabled: boolean;
+  overview_edit_enabled: boolean;
+  personnel_edit_enabled: boolean;
+  statistics_edit_enabled: boolean;
+  personnel_card_edit_enabled: boolean;
+  report_structure_enabled: boolean;
 }
 
 export function getAccessRights(): Promise<RolePermission[]> {

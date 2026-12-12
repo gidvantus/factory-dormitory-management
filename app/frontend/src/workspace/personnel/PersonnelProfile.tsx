@@ -8,6 +8,7 @@ import type {
   Source,
 } from '../../api/personnel';
 import { Modal, ModalCancelButton } from '../../components/Modal';
+import { canEdit, canEditCard, useExchangePermissions } from '../../auth/exchangePermissions';
 import { EmployeeEditForm, NoteForm } from './Forms';
 import { EmployeeArrivalAction } from './EmployeeArrivalAction';
 import type { Mutate } from './Forms';
@@ -80,6 +81,9 @@ export function PersonnelProfile({
   canCorrectNumber?: boolean;
 }): JSX.Element {
   const [tab, setTab] = useState<ProfileTab>(initialTab);
+  const permissions = useExchangePermissions();
+  const canManage = canEdit(permissions, 'personnel');
+  const canCard = canEditCard(permissions);
   const [requestedDetail, setDetail] = useState<EmployeeDetail | null>(null);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
@@ -199,19 +203,21 @@ export function PersonnelProfile({
             ['notes', 'Заметки'],
             ['actions', 'Действия'],
           ] as const
-        ).map(([id, label]) => (
-          <ModalCancelButton
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            disabled={actionBusy}
-            when={tab !== id}
-            onClick={() => setTab(id)}
-          >
-            {label}
-            {id === 'history' && detail && <b>{detail.events.length}</b>}
-          </ModalCancelButton>
-        ))}
+        )
+          .filter(([id]) => canManage || id !== 'actions')
+          .map(([id, label]) => (
+            <ModalCancelButton
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              disabled={actionBusy}
+              when={tab !== id}
+              onClick={() => setTab(id)}
+            >
+              {label}
+              {id === 'history' && detail && <b>{detail.events.length}</b>}
+            </ModalCancelButton>
+          ))}
       </div>
       {refreshError && (
         <p role="alert" className={s.error}>
@@ -235,13 +241,15 @@ export function PersonnelProfile({
             <section className={s.softCard}>
               <div className={s.cardHead}>
                 <h4>Основные данные</h4>
-                <ModalCancelButton
-                  when={editing}
-                  disabled={actionBusy}
-                  onClick={() => setEditing((value) => !value)}
-                >
-                  {editing ? 'Закрыть редактирование' : 'Уточнить данные'}
-                </ModalCancelButton>
+                {canCard && (
+                  <ModalCancelButton
+                    when={editing}
+                    disabled={actionBusy}
+                    onClick={() => setEditing((value) => !value)}
+                  >
+                    {editing ? 'Закрыть редактирование' : 'Уточнить данные'}
+                  </ModalCancelButton>
+                )}
               </div>
               {editing ? (
                 <EmployeeEditForm
@@ -345,7 +353,7 @@ export function PersonnelProfile({
                 </>
               )}
             </section>
-            {!!cardFieldConflicts.length && (
+            {canCard && !!cardFieldConflicts.length && (
               <section className={s.softCard} aria-label="Расхождения в данных карточки">
                 <h4>Расхождения в данных карточки</h4>
                 {cardFieldConflicts.map((conflict) => (
@@ -452,7 +460,7 @@ export function PersonnelProfile({
                     <p>{merge.reason}</p>
                     {merge.undone_at ? (
                       <small>Объединение отменено {dateLabel(merge.undone_at, true)}</small>
-                    ) : (
+                    ) : canManage ? (
                       <button
                         onClick={() =>
                           void mutate(() => personnelApi.undoMerge(merge.id)).catch(() => {})
@@ -460,7 +468,7 @@ export function PersonnelProfile({
                       >
                         Отменить объединение
                       </button>
-                    )}
+                    ) : null}
                   </article>
                 ))}
                 <p className={s.hint}>
@@ -505,7 +513,7 @@ export function PersonnelProfile({
           <>
             <section className={s.softCard}>
               <h4>Заметки и договорённости</h4>
-              <NoteForm employeeId={employee.id} mutate={mutate} />
+              {canManage && <NoteForm employeeId={employee.id} mutate={mutate} />}
               <div className={s.notes}>
                 {detail?.notes.map((note) => (
                   <article key={note.id}>
@@ -518,7 +526,7 @@ export function PersonnelProfile({
             </section>
           </>
         )}
-        {tab === 'actions' && (
+        {tab === 'actions' && canManage && (
           <EmployeeArrivalAction
             employeeId={employee.id}
             dormitories={data.dormitories}

@@ -4,6 +4,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { WorkspaceIcon } from '../WorkspaceIcon';
 import { BUILTIN_BLOCK_NAMES } from '../../api/dashboardBlocks';
 import type { BuiltinMetric } from '../../api/dashboardBlocks';
+import { canEdit, useExchangePermissions } from '../../auth/exchangePermissions';
 import { DashboardChart } from './DashboardChart';
 import { EMPTY_DASHBOARD, loadDashboard, METRICS } from './data';
 import type { DashboardData, DashboardLoader, DailyMetrics, Metric } from './data';
@@ -26,6 +27,8 @@ export function Dashboard({
   tariffSlot?: ReactNode;
 }): JSX.Element {
   const [range, setRange] = useState<DateRange>(() => currentMonth());
+  const permissions = useExchangePermissions();
+  const canManage = canEdit(permissions, 'overview');
   const [draft, setDraft] = useState<DateRange>(range);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<Metric[]>(METRICS.map((metric) => metric.key));
@@ -149,6 +152,12 @@ export function Dashboard({
 
       {tariffSlot}
 
+      {!canManage && (
+        <p className="state" data-testid="overview-readonly">
+          Только просмотр: изменять блоки и раскладку может должность с правом изменения раздела.
+        </p>
+      )}
+
       <form
         className={styles.periodForm}
         onSubmit={applyPeriod}
@@ -254,6 +263,7 @@ export function Dashboard({
         data={data}
         range={range}
         loading={loading}
+        canManage={canManage}
         onChange={() => setAttempt((value) => value + 1)}
         cards={[
           ...breakdowns.map((metric) => ({

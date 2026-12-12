@@ -516,6 +516,48 @@ describe('общежития', () => {
     ).toBe(false);
   });
 
+  it('без права структуры отчёта прячет добавление строки, но оставляет ячейки', async () => {
+    const day = currentMonth().from;
+    const row = {
+      id: 1,
+      name: 'Своя строка',
+      position: 1,
+      formula: null,
+      values: {},
+      errors: {},
+    };
+    mockFetch((url) => {
+      if (url.endsWith('/api/me'))
+        return {
+          status: 200,
+          body: {
+            ...USER,
+            permissions: {
+              import_enabled: true,
+              export_enabled: false,
+              report_structure_enabled: false,
+            },
+          },
+        };
+      if (url.endsWith('/api/dormitories/7')) return { status: 200, body: DORMITORY };
+      if (url.includes('/api/dormitories/7/report?'))
+        return {
+          status: 200,
+          body: {
+            from_date: currentMonth().from,
+            to_date: currentMonth().to,
+            rows: [row],
+            outline: [row],
+          },
+        };
+      return { status: 404, body: {} };
+    });
+    renderApp('/cabinet/dormitories/7/report');
+    expect(await screen.findByText('Своя строка')).toBeInTheDocument();
+    expect(screen.queryByTestId('report-add-row')).not.toBeInTheDocument();
+    expect(screen.getByTestId(`report-cell-1-${day}`)).toBeEnabled();
+  });
+
   it('создаёт строку отчёта и автоматически сохраняет ячейку за выбранную дату', async () => {
     const day = currentMonth().from;
     let rows: Array<{

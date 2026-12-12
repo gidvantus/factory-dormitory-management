@@ -26,12 +26,14 @@ export function DashboardBlocks({
   range,
   loading,
   cards,
+  canManage = true,
   onChange,
 }: {
   data: DashboardData;
   range: DateRange;
   loading: boolean;
   cards: BuiltinCard[];
+  canManage?: boolean;
   onChange: () => void;
 }): JSX.Element {
   const [layout, setLayout] = useState<DashboardLayout>(data.layout ?? DEFAULT_LAYOUT);
@@ -110,28 +112,32 @@ export function DashboardBlocks({
           <p>Общие для всех пользователей</p>
         </div>
         <div className={styles.blocksActions}>
-          <button type="button" onClick={() => setEditing(null)} disabled={saving || loading}>
-            + Добавить блок
-          </button>
-          <button
-            type="button"
-            aria-pressed={arranging}
-            onClick={() => setArranging((value) => !value)}
-          >
-            {arranging ? 'Готово' : 'Настроить блоки'}
-          </button>
-          {layout.hidden.length > 0 && (
-            <button
-              type="button"
-              aria-expanded={showHidden}
-              onClick={() => setShowHidden((value) => !value)}
-            >
-              Скрытые ({layout.hidden.length})
-            </button>
+          {canManage && (
+            <>
+              <button type="button" onClick={() => setEditing(null)} disabled={saving || loading}>
+                + Добавить блок
+              </button>
+              <button
+                type="button"
+                aria-pressed={arranging}
+                onClick={() => setArranging((value) => !value)}
+              >
+                {arranging ? 'Готово' : 'Настроить блоки'}
+              </button>
+              {layout.hidden.length > 0 && (
+                <button
+                  type="button"
+                  aria-expanded={showHidden}
+                  onClick={() => setShowHidden((value) => !value)}
+                >
+                  Скрытые ({layout.hidden.length})
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
-      {arranging && (
+      {canManage && arranging && (
         <p className={styles.blocksHint}>
           Перетаскивайте блоки за «⠿» или используйте стрелки. Изменения сохраняются для всех
           пользователей.
@@ -145,7 +151,7 @@ export function DashboardBlocks({
           </button>
         </p>
       )}
-      {showHidden && layout.hidden.length > 0 && (
+      {canManage && showHidden && layout.hidden.length > 0 && (
         <div className={styles.hiddenBlocks} aria-label="Скрытые блоки">
           {layout.order
             .filter((key) => layout.hidden.includes(key))
