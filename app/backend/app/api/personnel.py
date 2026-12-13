@@ -412,10 +412,15 @@ def change_personnel_number(
         for value in db.scalars(select(Employee.personnel_number).where(Employee.id.in_(ids)))
     }
     requested = normalized_personnel_number(number)
+    if not requested:
+        # Очистка проверяется по собственному номеру корня, а не по составу
+        # группы: номер участника объединения карточка не хранит, и очистка
+        # своего номера — `422`, даже если у участника номера нет (#368).
+        if normalized_personnel_number(employee.personnel_number):
+            raise HTTPException(422, "Укажите табельный номер")
+        return
     if requested in numbers:
         return
-    if not requested:
-        raise HTTPException(422, "Укажите табельный номер")
     organization_identity_lock(db, membership.organization_id)
     matches = conflicting_cards(db, membership.organization_id, number, exclude=ids)
     if matches:

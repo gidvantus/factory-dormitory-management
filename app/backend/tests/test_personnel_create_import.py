@@ -414,6 +414,25 @@ def test_patch_accepts_number_shown_from_a_merged_member(
     assert db_session.get(Employee, root["employee_id"]).personnel_number == "008"
     assert db_session.get(Employee, member["employee_id"]).personnel_number == "007"
 
+    # Очистка номера у объединённой карточки, где свой номер был, — `422`,
+    # даже если у присоединённого участника номера нет.
+    bare_member = card(client, personnel_number="009", full_name="Участник без номера")
+    numbered_root = card(client, personnel_number="R-2", full_name="Корень с номером")
+    db_session.expire_all()
+    stored_member = db_session.get(Employee, bare_member["employee_id"])
+    stored_member.personnel_number = None
+    stored_member.personnel_number_norm = ""
+    db_session.commit()
+    legacy_merge(db_session, bare_member["employee_id"], numbered_root["employee_id"], owner.id)
+
+    cleared = client.patch(
+        f"{API}/employees/{numbered_root['employee_id']}", json={"personnel_number": None}
+    )
+    assert cleared.status_code == 422, cleared.text
+    assert cleared.json()["detail"] == "Укажите табельный номер"
+    db_session.expire_all()
+    assert db_session.get(Employee, numbered_root["employee_id"]).personnel_number == "R-2"
+
 
 def test_personnel_number_endpoint_keeps_working_without_owner_role(
     client: TestClient, db_session: Session
