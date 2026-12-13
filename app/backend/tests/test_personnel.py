@@ -718,8 +718,8 @@ def test_card_edit_syncs_rows_and_bound_identity_columns(
     assert custom is not None
     assert custom.custom_values[str(custom_column["id"])] == "Новое Имя"
 
-    renumbered = client.post(
-        f"{API}/employees/{employee_id}/personnel-number",
+    renumbered = client.patch(
+        f"{API}/employees/{employee_id}",
         json={"personnel_number": "SYNC-2"},
     )
     assert renumbered.status_code == 200, renumbered.text

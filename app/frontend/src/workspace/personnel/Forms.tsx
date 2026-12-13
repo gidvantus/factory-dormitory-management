@@ -12,12 +12,14 @@ export function SubmitForm({
   onSubmit,
   onDone,
   disabled = false,
+  submitTestId,
 }: {
   children: ReactNode;
   label: string;
   onSubmit: (data: FormData) => Promise<unknown>;
   onDone?: () => void;
   disabled?: boolean;
+  submitTestId?: string;
 }): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -52,7 +54,7 @@ export function SubmitForm({
         </p>
       )}
       <div className={s.actions}>
-        <button className={s.primary} disabled={busy || disabled}>
+        <button className={s.primary} disabled={busy || disabled} data-testid={submitTestId}>
           {busy ? 'Сохраняем…' : label}
         </button>
       </div>
@@ -98,6 +100,7 @@ export function EmployeeEditForm({
     <SubmitForm
       label="Сохранить данные карточки"
       onDone={onDone}
+      submitTestId="personnel-edit-save"
       onSubmit={(form) =>
         mutate(() =>
           personnelApi.updateEmployee(employee.id, {
@@ -115,7 +118,12 @@ export function EmployeeEditForm({
       </p>
       <label>
         ФИО
-        <input name="full_name" maxLength={255} defaultValue={employee.full_name ?? ''} />
+        <input
+          name="full_name"
+          maxLength={255}
+          defaultValue={employee.full_name ?? ''}
+          data-testid="personnel-edit-full-name"
+        />
       </label>
       <div className={s.formGrid}>
         <label>
@@ -124,15 +132,21 @@ export function EmployeeEditForm({
             name="personnel_number"
             maxLength={40}
             defaultValue={employee.personnel_number ?? ''}
-            readOnly
+            data-testid="personnel-edit-personnel-number"
           />
           <small>
-            Номер не редактируется здесь — исправить его может владелец организации в карточке.
+            Уникален в организации. При сохранении обновится и в строках таблиц, где указан
+            сотрудник.
           </small>
         </label>
         <label>
           Телефон
-          <input name="phone" maxLength={30} defaultValue={employee.phone ?? ''} />
+          <input
+            name="phone"
+            maxLength={30}
+            defaultValue={employee.phone ?? ''}
+            data-testid="personnel-edit-phone"
+          />
         </label>
       </div>
       <label className={s.radio}>

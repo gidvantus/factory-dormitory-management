@@ -270,11 +270,14 @@ describe('страница персонала: импорт и реестр', ()
     expect(status).toHaveBeenCalledTimes(2);
   });
 
-  it('не даёт редактировать табельный номер в обычной форме карточки', () => {
+  it('даёт править табельный номер в обычной форме карточки', () => {
     render(
       <EmployeeEditForm employee={sourceEmployee('current')} mutate={vi.fn()} onDone={vi.fn()} />,
     );
-    expect(screen.getByRole('textbox', { name: /Табельный номер/ })).toHaveAttribute('readonly');
+    const number = screen.getByRole('textbox', { name: /Табельный номер/ });
+    expect(number).toHaveValue('007');
+    expect(number).not.toHaveAttribute('readonly');
+    expect(screen.getByText(/Уникален в организации/)).toBeInTheDocument();
   });
 
   it('отменяет идущий импорт и больше не опрашивает задание', async () => {

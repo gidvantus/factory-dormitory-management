@@ -1,8 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApiError } from '../../api/client';
-import { personnelApi } from '../../api/personnel';
 import type { CardFieldConflict, Employee, EmployeeDetail } from '../../api/personnel';
 import { mockFetch } from '../../test/mockFetch';
 import { EmployeeProfileDialog } from './EmployeeProfileDialog';
@@ -87,10 +85,10 @@ it.each([
 
 const detail: EmployeeDetail = { employee_id: employee.id, events: [], notes: [], merges: [] };
 
-function profile(canCorrectNumber: boolean, onCardFieldChoice = vi.fn()): JSX.Element {
+function profile(person: Employee = employee): JSX.Element {
   return (
     <PersonnelProfile
-      employee={employee}
+      employee={person}
       data={{ dormitories: [] }}
       loadedDetail={detail}
       tab="overview"
@@ -99,63 +97,63 @@ function profile(canCorrectNumber: boolean, onCardFieldChoice = vi.fn()): JSX.El
       mutate={async (action) => {
         await action();
       }}
-      canCorrectNumber={canCorrectNumber}
-      onCardFieldChoice={onCardFieldChoice}
     />
   );
 }
 
-it('не показывает исправление номера тому, кто не владелец', () => {
-  render(profile(false));
-  expect(screen.getByTestId('personnel-missing-number')).toHaveTextContent('номер не указан');
+it('правит табельный номер в форме «Уточнить данные», отдельной кнопки нет', async () => {
+  const user = userEvent.setup();
+  let body: unknown;
+  mockFetch((url, init) => {
+    if (url.endsWith('/api/personnel/employees/employee-1') && init?.method === 'PATCH') {
+      body = JSON.parse(String(init.body));
+      return { status: 200, body: { ok: true } };
+    }
+    return { status: 404 };
+  });
+  render(profile({ ...employee, personnel_number: '007' }));
+
   expect(screen.queryByTestId('personnel-number-edit')).not.toBeInTheDocument();
-});
+  expect(screen.queryByTestId('personnel-number-input')).not.toBeInTheDocument();
 
-it('исправляет номер владельцем и передаёт карточке новое значение', async () => {
-  const user = userEvent.setup();
-  const correct = vi.spyOn(personnelApi, 'correctPersonnelNumber').mockResolvedValue({ ok: true });
-  const onCardFieldChoice = vi.fn();
-  render(
-    <PersonnelProfile
-      employee={{ ...employee, personnel_number: '007' }}
-      data={{ dormitories: [] }}
-      loadedDetail={detail}
-      tab="overview"
-      onClose={vi.fn()}
-      onReload={vi.fn()}
-      mutate={async (action) => {
-        await action();
-      }}
-      canCorrectNumber
-      onCardFieldChoice={onCardFieldChoice}
-    />,
+  await user.click(screen.getByRole('button', { name: 'Уточнить данные' }));
+  const number = screen.getByTestId('personnel-edit-personnel-number');
+  expect(number).toHaveValue('007');
+  expect(number).not.toHaveAttribute('readonly');
+
+  await user.clear(number);
+  await user.type(number, '008');
+  await user.click(screen.getByTestId('personnel-edit-save'));
+
+  await waitFor(() => expect(body).toMatchObject({ personnel_number: '008' }));
+  // Успешное сохранение закрывает форму.
+  await waitFor(() =>
+    expect(screen.queryByTestId('personnel-edit-personnel-number')).not.toBeInTheDocument(),
   );
-
-  await user.click(screen.getByTestId('personnel-number-edit'));
-  const input = screen.getByTestId('personnel-number-input');
-  expect(input).toHaveValue('007');
-  await user.clear(input);
-  await user.type(input, '008');
-  await user.click(screen.getByTestId('personnel-number-save'));
-
-  await waitFor(() => expect(correct).toHaveBeenCalledWith('employee-1', '008'));
-  await waitFor(() => expect(screen.queryByTestId('personnel-number-input')).toBeNull());
-  expect(onCardFieldChoice).toHaveBeenCalledWith('personnel_number', '008');
 });
 
-it.each([
-  { status: 409, text: 'Сотрудник с таким табельным номером уже есть' },
-  { status: 403, text: 'Исправлять табельный номер может только владелец организации' },
-])('показывает отказ $status при исправлении номера', async ({ status, text }) => {
+it('показывает 409 под формой и оставляет её открытой', async () => {
   const user = userEvent.setup();
-  vi.spyOn(personnelApi, 'correctPersonnelNumber').mockRejectedValue(new ApiError(status, text));
-  render(profile(true));
+  mockFetch((url, init) => {
+    if (url.endsWith('/api/personnel/employees/employee-1') && init?.method === 'PATCH') {
+      return {
+        status: 409,
+        body: { detail: { message: 'Сотрудник с таким табельным номером уже есть' } },
+      };
+    }
+    return { status: 404 };
+  });
+  render(profile({ ...employee, personnel_number: '007' }));
 
-  await user.click(screen.getByTestId('personnel-number-edit'));
-  await user.type(screen.getByTestId('personnel-number-input'), '009');
-  await user.click(screen.getByTestId('personnel-number-save'));
+  await user.click(screen.getByRole('button', { name: 'Уточнить данные' }));
+  const number = screen.getByTestId('personnel-edit-personnel-number');
+  await user.clear(number);
+  await user.type(number, '001');
+  await user.click(screen.getByTestId('personnel-edit-save'));
 
-  expect(await screen.findByRole('alert')).toHaveTextContent(text);
-  // Форма остаётся открытой: номер можно исправить на другой.
-  expect(screen.getByTestId('personnel-number-input')).toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Сотрудник с таким табельным номером уже есть',
+  );
+  // Форма остаётся открытой, введённое не теряется: номер можно исправить.
+  expect(screen.getByTestId('personnel-edit-personnel-number')).toHaveValue('001');
 });

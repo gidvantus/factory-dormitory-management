@@ -1093,7 +1093,6 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           tab={profileTab}
           onClose={closeProfile}
           mutate={mutate}
-          canCorrectNumber={user?.role === 'owner'}
           onReload={() => setAttempt((n) => n + 1)}
           onCardFieldChoice={(field, value) => {
             // Обновлённая карточка может уйти со страницы после пересчёта фильтра.

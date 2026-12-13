@@ -71,9 +71,9 @@ class RecordLink(StrictModel):
 class EmployeeUpdate(IdentityFields):
     """Правка карточки в обычной форме.
 
-    `personnel_number` принимается только для совместимости клиента: значение
-    должно совпадать с текущим. Смена номера — отдельное owner-действие
-    `POST /api/personnel/employees/{id}/personnel-number` (#339).
+    Все четыре бизнес-поля карточки меняются одной формой (#368). Табельный
+    номер уникален в пределах организации: занятый номер даёт `409`, а очистка
+    номера у карточки, где он был, — `422` «Укажите табельный номер».
     """
 
     identity_status: Literal["pending", "confirmed"] = "confirmed"

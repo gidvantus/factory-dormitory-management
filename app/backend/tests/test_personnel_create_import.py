@@ -286,27 +286,71 @@ def enqueue(client: TestClient, content: bytes, key: str) -> dict:
     return response.json()
 
 
-def test_patch_does_not_change_personnel_number(client: TestClient, db_session: Session) -> None:
-    sign_in(client, db_session)
+def test_patch_changes_personnel_number(client: TestClient, db_session: Session) -> None:
+    owner = sign_in(client, db_session)
     first = card(client, personnel_number="T-1", full_name="Первый")
     second = card(client, personnel_number="T-2", full_name="Второй")
 
-    bypass = client.patch(
-        f"{API}/employees/{second['employee_id']}", json={"personnel_number": "T-1"}
+    conflict = client.patch(
+        f"{API}/employees/{second['employee_id']}", json={"personnel_number": " t-1 "}
     )
-    assert bypass.status_code == 422, bypass.text
+    assert conflict.status_code == 409, conflict.text
+    detail = conflict.json()["detail"]
+    assert detail["message"] == "Сотрудник с таким табельным номером уже есть"
+    assert detail["employee"]["id"] == first["employee_id"]
     db_session.expire_all()
     assert db_session.get(Employee, second["employee_id"]).personnel_number == "T-2"
 
-    unchanged = client.patch(
+    changed = client.patch(
         f"{API}/employees/{second['employee_id']}",
-        json={"personnel_number": " T-2 ", "full_name": "Второй Второй"},
+        json={"personnel_number": " T-3 ", "full_name": "Второй Второй"},
     )
-    assert unchanged.status_code == 200, unchanged.text
+    assert changed.status_code == 200, changed.text
     db_session.expire_all()
     employee = db_session.get(Employee, second["employee_id"])
-    assert employee.personnel_number == "T-2"
+    assert employee.personnel_number == "T-3"
+    assert employee.personnel_number_norm == "t-3"
     assert employee.full_name == "Второй Второй"
+    history = client.get(f"{API}/employees/{second['employee_id']}").json()
+    assert any(
+        item["title"] == "Исправлен табельный номер"
+        and item["snapshot"]["before"] == "T-2"
+        and item["snapshot"]["after"] == "T-3"
+        for item in history["events"]
+    )
+
+    # Смену делает любой, кто уже видит карточку: роли больше не проверяются.
+    assert owner.active_organization_id is not None
+    add_colleague(db_session, owner.active_organization_id, email="manager-368@example.com")
+    login(client, "manager-368@example.com")
+    by_colleague = client.patch(
+        f"{API}/employees/{second['employee_id']}", json={"personnel_number": "T-4"}
+    )
+    assert by_colleague.status_code == 200, by_colleague.text
+    db_session.expire_all()
+    assert db_session.get(Employee, second["employee_id"]).personnel_number == "T-4"
+
+    # Очистка номера у карточки, где он был, не сохраняется.
+    cleared = client.patch(
+        f"{API}/employees/{second['employee_id']}", json={"personnel_number": None}
+    )
+    assert cleared.status_code == 422, cleared.text
+    assert cleared.json()["detail"] == "Укажите табельный номер"
+    db_session.expire_all()
+    assert db_session.get(Employee, second["employee_id"]).personnel_number == "T-4"
+
+    # Уникальность — в пределах организации: чужой номер не конфликтует и чужую
+    # карточку не затрагивает.
+    sign_in(client, db_session, email="foreign-368@example.com")
+    foreign = card(client, personnel_number="F-1", full_name="Чужой")
+    login(client, owner.email)
+    across_organizations = client.patch(
+        f"{API}/employees/{second['employee_id']}", json={"personnel_number": "F-1"}
+    )
+    assert across_organizations.status_code == 200, across_organizations.text
+    db_session.expire_all()
+    assert db_session.get(Employee, foreign["employee_id"]).personnel_number == "F-1"
+    assert db_session.get(Employee, second["employee_id"]).personnel_number == "F-1"
 
     # Карточка без номера: форма присылает `null`, сохранение не блокируется.
     nameless = card(client, personnel_number="T-9", full_name="Без номера")
@@ -331,7 +375,7 @@ def test_patch_does_not_change_personnel_number(client: TestClient, db_session: 
     assert renamed.status_code == 200, renamed.text
     db_session.expire_all()
     employee = db_session.get(Employee, second["employee_id"])
-    assert employee.personnel_number == "T-2"
+    assert employee.personnel_number == "F-1"
     assert first["employee_id"] != second["employee_id"]
 
 
@@ -361,27 +405,35 @@ def test_patch_accepts_number_shown_from_a_merged_member(
     assert stored_root.personnel_number is None
     assert db_session.get(Employee, member["employee_id"]).personnel_number == "007"
 
-    rejected = client.patch(
+    # Настоящая смена пишется в корень; номер участника не считается конфликтом.
+    renamed = client.patch(
         f"{API}/employees/{root['employee_id']}", json={"personnel_number": "008"}
     )
-    assert rejected.status_code == 422, rejected.text
+    assert renamed.status_code == 200, renamed.text
+    db_session.expire_all()
+    assert db_session.get(Employee, root["employee_id"]).personnel_number == "008"
+    assert db_session.get(Employee, member["employee_id"]).personnel_number == "007"
 
 
-def test_owner_can_correct_personnel_number(client: TestClient, db_session: Session) -> None:
+def test_personnel_number_endpoint_keeps_working_without_owner_role(
+    client: TestClient, db_session: Session
+) -> None:
     owner = sign_in(client, db_session)
     assert owner.active_organization_id is not None
     first = card(client, personnel_number="T-1", full_name="Первый")
     second = card(client, personnel_number="T-2", full_name="Второй")
 
     add_colleague(
-        db_session, owner.active_organization_id, email="manager-339@example.com", role="admin"
+        db_session, owner.active_organization_id, email="manager-368@example.com", role="admin"
     )
-    login(client, "manager-339@example.com")
-    forbidden = client.post(
+    login(client, "manager-368@example.com")
+    changed = client.post(
         f"{API}/employees/{second['employee_id']}/personnel-number",
         json={"personnel_number": "T-3"},
     )
-    assert forbidden.status_code == 403, forbidden.text
+    assert changed.status_code == 200, changed.text
+    db_session.expire_all()
+    assert db_session.get(Employee, second["employee_id"]).personnel_number == "T-3"
 
     login(client, owner.email)
     conflict = client.post(
@@ -391,11 +443,17 @@ def test_owner_can_correct_personnel_number(client: TestClient, db_session: Sess
     assert conflict.status_code == 409, conflict.text
     assert conflict.json()["detail"]["employee"]["id"] == first["employee_id"]
 
-    changed = client.post(
+    empty = client.post(
+        f"{API}/employees/{second['employee_id']}/personnel-number",
+        json={"personnel_number": "   "},
+    )
+    assert empty.status_code == 422, empty.text
+
+    same = client.post(
         f"{API}/employees/{second['employee_id']}/personnel-number",
         json={"personnel_number": " 007 "},
     )
-    assert changed.status_code == 200, changed.text
+    assert same.status_code == 200, same.text
     db_session.expire_all()
     employee = db_session.get(Employee, second["employee_id"])
     assert employee.personnel_number == "007"

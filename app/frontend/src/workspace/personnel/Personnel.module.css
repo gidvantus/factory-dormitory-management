@@ -475,6 +475,16 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+  /* Подсказка под полем Т/н делает ячейку выше соседа; без `start` телефон
+     растягивался на высоту ряда (#368). */
+  align-items: start;
+}
+/* Поля формы одной высоты: подсказка под Т/н высоту инпута не меняет. */
+.formGrid input:not([type='checkbox']):not([type='radio']),
+.formGrid select {
+  height: 44px;
+  padding: 0 11px;
+  font-size: 14px;
 }
 .formGrid > label:first-child:last-child {
   grid-column: 1 / -1;
