@@ -54,6 +54,13 @@
 Индекс связанных строк отчёта (`linked_counts`) тоже кэшируется: он строится
 одним проходом по записям таблицы на пару (столбец, столбец даты, хостел), а
 связи одного отчёта с разными значениями берут из него готовые счётчики.
+
+Размещение (`place_days`) кэшируется на набор хостелов и период, но помнит,
+для каких метрик посчитано: отчёт просит замыкание формул своих строк, блок
+размещения — свою метрику, и дополнение новыми метриками не пересчитывает уже
+известные строки (#376). Сама раскладка (ячейки, `layouts`, фильтры, загрузка)
+кэшируется отдельно на тот же ключ и текущую дату: второй набор метрик не
+перечитывает `hostel_cells` и не разбирает раскладку заново.
 """
 
 from dataclasses import dataclass, field
@@ -73,7 +80,7 @@ from app.models.table_column import TableColumn
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-    from app.hostel_rows import PlaceDay
+    from app.hostel_rows import PlaceDay, PlaceLayout
     from app.hostel_stays import StayData
     from app.models.dormitory import Dormitory
     from app.models.personnel import Employee, EmployeeEvent
@@ -87,12 +94,26 @@ INFO_KEY = "read_cache"
 
 
 @dataclass
+class _Places:
+    """Размещение, уже посчитанное для набора метрик.
+
+    `metrics is None` — посчитана вся раскладка. Иначе хранятся только метрики
+    из набора (замыкание формул от них), и запрос большего набора дополняет
+    результат (#376).
+    """
+
+    metrics: "frozenset[str] | None"
+    entries: "dict[tuple[int, date], PlaceDay]"
+
+
+@dataclass
 class _Cache:
     """Прочитанное за время запроса. Ключи — идентификаторы и даты, не объекты."""
 
     reports: dict[tuple[int, date, date, bool], "ReportResponse"] = field(default_factory=dict)
     records: dict[tuple[int, str], "list[Record]"] = field(default_factory=dict)
-    places: dict[tuple[tuple[int, ...], date, date], "dict[tuple[int, date], PlaceDay]"] = field(
+    places: dict[tuple[tuple[int, ...], date, date], _Places] = field(default_factory=dict)
+    place_layouts: dict[tuple[tuple[int, ...], date, date, date], "PlaceLayout"] = field(
         default_factory=dict
     )
     table_columns: dict[tuple[int, str], list[TableColumn]] = field(default_factory=dict)
@@ -241,23 +262,102 @@ def records(db: Session, dormitory_id: int, table_key: str) -> "list[Record]":
     return cache.records[key]
 
 
+def place_layout(db: Session, hostels: "Iterable[Hostel]", start: date, end: date) -> "PlaceLayout":
+    """Раскладка размещения и всё, что от неё зависит, — один раз на ключ.
+
+    `read_place_days` может вызываться на тот же набор хостелов и период
+    несколько раз с разными метриками: отчёт просит своё замыкание, блок
+    размещения — свою метрику. Ячейки `hostel_cells`, разбор `layouts`, фильтры
+    и загрузка не зависят от `metrics`, поэтому читаются здесь один раз и дальше
+    делятся между вызовами (#376, замечание Б1). Замыкание метрик применяется к
+    этой раскладке внутри `read_place_days`.
+    """
+    selected = list(hostels)
+    from app.hostel_occupancy import occupancy_today
+
+    today = occupancy_today()
+    # `past_days` и загрузка зависят от текущей даты, поэтому она входит в ключ:
+    # один запрос живёт с одной датой, а тест, где дата меняется без записи, не
+    # получает устаревшую раскладку.
+    key = (tuple(sorted(hostel.id for hostel in selected)), start, end, today)
+    cache = _cache(db)
+    layout = cache.place_layouts.get(key)
+    if layout is None:
+        from app.hostel_rows import build_place_layout
+
+        layout = build_place_layout(db, selected, start, end, today)
+        cache.place_layouts[key] = layout
+    return layout
+
+
 def place_days(
-    db: Session, hostels: "Iterable[Hostel]", start: date, end: date
+    db: Session,
+    hostels: "Iterable[Hostel]",
+    start: date,
+    end: date,
+    metrics: "Iterable[str] | None" = None,
 ) -> "dict[tuple[int, date], PlaceDay]":
     """Размещение персонала по дням за период — один раз на набор хостелов.
 
     Ключ — отсортированные `id` хостелов и период. Набор «все хостелы» и «один
     хостел» — разные ключи, поэтому блок с фильтром и общий блок не делят
     результат: у них разный состав строк.
+
+    `metrics` — ключи строк раскладки, которые нужны вызывающему (#376). Отчёт
+    передаёт метрики своих строк размещения, и `read_place_days` считает только
+    их замыкание; блок размещения и экран хостела просят `None` — всю раскладку.
+    Результат, посчитанный для подмножества, дополняется новыми метриками без
+    пересчёта уже известных строк: сводка и блок не должны делить дорогое чтение
+    по-разному.
     """
     selected = list(hostels)
     key = (tuple(sorted(hostel.id for hostel in selected)), start, end)
     cache = _cache(db)
-    if key not in cache.places:
-        from app.hostel_rows import read_place_days
+    requested = None if metrics is None else frozenset(metrics)
+    cached = cache.places.get(key)
+    if cached is not None:
+        cached_metrics = cached.metrics
+        if cached_metrics is None:
+            return cached.entries
+        if requested is not None and requested <= cached_metrics:
+            return cached.entries
+        if requested is None:
+            target = None
+        else:
+            additional = requested - cached_metrics
+            if not additional:
+                return cached.entries
+            from app.hostel_rows import PlaceDay, read_place_days
 
-        cache.places[key] = read_place_days(db, selected, start, end)
-    return cache.places[key]
+            extra = read_place_days(db, selected, start, end, additional)
+            # Не менять объекты кэша: другой читатель запроса мог сохранить
+            # прежний `entries` и увидел бы дописанные позже метрики.
+            merged: dict[tuple[int, date], PlaceDay] = {}
+            for entry_key, entry in cached.entries.items():
+                extra_entry = extra.get(entry_key)
+                if extra_entry is None:
+                    merged[entry_key] = PlaceDay(
+                        values=dict(entry.values),
+                        errors=dict(entry.errors),
+                        percent_rows=entry.percent_rows,
+                    )
+                    continue
+                merged[entry_key] = PlaceDay(
+                    values={**entry.values, **extra_entry.values},
+                    errors={**entry.errors, **extra_entry.errors},
+                    percent_rows=entry.percent_rows | extra_entry.percent_rows,
+                )
+            for entry_key, extra_entry in extra.items():
+                merged.setdefault(entry_key, extra_entry)
+            cache.places[key] = _Places(metrics=cached_metrics | requested, entries=merged)
+            return merged
+    else:
+        target = requested
+    from app.hostel_rows import read_place_days
+
+    entries = read_place_days(db, selected, start, end, target)
+    cache.places[key] = _Places(metrics=target, entries=entries)
+    return entries
 
 
 def columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]:
@@ -491,6 +591,31 @@ def stay_data(db: Session, dormitory_id: int, today: date) -> "StayData":
 
         cache.stay_datas[key] = StayData(db, dormitory_id, today)
     return cache.stay_datas[key]
+
+
+def prefetch_residence_events(db: Session, dormitory_ids: "Iterable[int]") -> None:
+    """Прочитать события проживания сразу для набора общежитий — одним `SELECT`.
+
+    Размещение отчёта строило `StayData` по одному общежитию, и первое обращение
+    каждого из них читало `employee_events`. Здесь весь набор читается один раз
+    и раскладывается по кэшу, поэтому `read_cache.residence_events` внутри
+    `StayData` уже не ходит в базу (#376). Вне объявленного набора дашборда это
+    единственное место, где батч нужен явно.
+    """
+    cache = _cache(db)
+    ids = list(dict.fromkeys(dormitory_ids))
+    scope = cache.dormitory_scope
+    if scope is not None and len(scope) > 1:
+        # Дашборд объявил весь набор: читаем его целиком, как и
+        # `residence_events`, иначе первое общежитие каждого отчёта снова даёт
+        # свой `SELECT`.
+        ids = list(scope)
+    missing = [item for item in ids if item not in cache.residence_events]
+    if not missing:
+        return
+    from app.hostel_stays import read_residence_events
+
+    cache.residence_events.update(read_residence_events(db, missing))
 
 
 def residence_events(db: Session, dormitory_id: int) -> "list[EmployeeEvent]":

@@ -1141,6 +1141,67 @@
 .shell .member-presence[data-presence='offline'] {
   background: var(--color-status-missing);
 }
+/* Ячейка роли: в правке ширина не прыгает, текст роли и ссылка стоят столбиком. */
+.shell .role-cell {
+  width: 260px;
+  white-space: normal;
+}
+.shell .role-view {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+}
+.shell .role-edit {
+  font-size: 12px;
+}
+.shell .role-editor {
+  display: grid;
+  justify-items: stretch;
+  gap: 8px;
+  width: 100%;
+  max-width: 240px;
+}
+.shell .role-select {
+  min-height: var(--control-h-md);
+  padding: 0 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-4xs);
+  font: 13px/1.25 var(--font-body);
+}
+.shell .role-select:hover:not(:disabled) {
+  border-color: var(--ink-900);
+}
+.shell .role-select:disabled {
+  opacity: 0.6;
+}
+.shell .role-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.shell .role-error {
+  margin-top: 2px;
+  max-width: 240px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-danger);
+}
+/* Открытая в правке строка подсвечивается фоном и полосой слева. */
+.shell .row-editing td {
+  background: var(--color-bg-alt);
+}
+.shell .row-editing td:first-child {
+  box-shadow: inset 3px 0 0 var(--mint-600);
+}
+/* Плашка успеха стоит над таблицей, а запрет приглашения — вместо формы. */
+.shell .role-success {
+  margin-bottom: 16px;
+}
+.shell .invite-forbidden {
+  padding: 24px 28px;
+  font-size: 13px;
+  color: var(--color-text-body);
+}
 /* Раздел «Тариф»: у организации на виду только её тариф, а не весь прайс. */
 .shell .tariff-card {
   display: grid;

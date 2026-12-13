@@ -1845,6 +1845,19 @@ export const api = {
   },
 
   /**
+   * Сменить роль участника. Доступно `owner`/`admin`.
+   *
+   * 403 — «Недостаточно прав», «Роль владельца изменить нельзя» или «Свою роль
+   * изменить нельзя»; 404 — «Участник не найден». Тексты показываются дословно.
+   */
+  updateMemberRole(memberId: number, role: InviteRole): Promise<OrganizationMember> {
+    return request<OrganizationMember>(`/organization/members/${memberId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    });
+  },
+
+  /**
    * Чтение журнала действий организации — раздел «Журнал» владельца.
    *
    * Только чтение: ручка ничего не пишет, поэтому повторный вызов безопасен.

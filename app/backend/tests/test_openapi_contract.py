@@ -164,6 +164,30 @@ def test_organization_invitations_broken_json_400_is_documented(
     assert "400" in documented_statuses(client, "/api/organization/invitations", "post")
 
 
+def test_organization_member_role_patch_documents_every_status_it_returns(
+    client: TestClient,
+) -> None:
+    """Смена роли: 200, 400 на битое тело, 401/403/404/422 по отказам."""
+    documented = documented_statuses(client, "/api/organization/members/{member_id}", "patch")
+
+    assert {"200", "400", "401", "403", "404", "422"} <= documented
+
+
+def test_organization_member_role_patch_broken_json_400_is_documented(
+    client: TestClient, db_session: Session
+) -> None:
+    user = create_user(db_session, email="owner@example.com")
+    organizations_for(db_session, user)
+    assert login(client, user.email).status_code == 200
+
+    response = client.patch(
+        "/api/organization/members/1", content=BROKEN_JSON_BODY, headers=BROKEN_JSON_HEADERS
+    )
+
+    assert response.status_code == 400
+    assert "400" in documented_statuses(client, "/api/organization/members/{member_id}", "patch")
+
+
 def test_success_statuses_stay_documented(client: TestClient) -> None:
     assert "201" in documented_statuses(client, "/api/auth/register", "post")
     assert "200" in documented_statuses(client, "/api/auth/login", "post")

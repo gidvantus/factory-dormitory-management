@@ -34,7 +34,7 @@ from app.models.mail_template import MailTemplate
 from app.models.organization import Organization, OrganizationMember
 from app.models.user import User
 from app.security import create_access_token, hash_activation_token
-from tests.conftest import create_user, login, organizations_for
+from tests.conftest import add_colleague, create_user, login, organizations_for
 
 NEW_PASSWORD = "invited-password-1"
 OWNER_EMAIL = "owner@example.com"
@@ -458,6 +458,20 @@ def test_invitation_rejects_an_unknown_field(client: TestClient, db_session: Ses
 def test_invitation_without_a_session_returns_401(client: TestClient) -> None:
     assert invite(client).status_code == 401
     assert client.get("/api/organization/members").status_code == 401
+
+
+def test_commandant_cannot_invite(client: TestClient, db_session: Session) -> None:
+    """Приглашение закрыто `owner`/`admin`: у коменданта — `403 Недостаточно прав`."""
+    _owner, organization = owner_ready(client, db_session)
+    commandant = add_colleague(
+        db_session, organization.id, "commandant@example.com", role="commandant"
+    )
+    assert login(client, commandant.email).status_code == 200
+
+    response = invite(client)
+
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == "Недостаточно прав"
 
 
 # --- 5. Список участников ----------------------------------------------------

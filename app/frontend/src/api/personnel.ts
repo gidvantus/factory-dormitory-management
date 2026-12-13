@@ -152,6 +152,8 @@ export type ArrivalConfiguration = Settings & {
 export type EmployeePage = {
   items: Employee[];
   total: number;
+  /** Число людей по каждому фильтру срока из того же отбора (#375). */
+  totals?: Partial<Record<Filter, number>>;
   page: number;
   per_page: number;
   pages: number;
