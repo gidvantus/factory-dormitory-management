@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { CardFieldConflict, Employee, EmployeeDetail } from '../../api/personnel';
 import { mockFetch } from '../../test/mockFetch';
 import { EmployeeProfileDialog } from './EmployeeProfileDialog';
+import styles from './Personnel.module.css';
 import { PersonnelProfile } from './PersonnelProfile';
 
 const employee: Employee = {
@@ -156,4 +159,30 @@ it('показывает 409 под формой и оставляет её от
   );
   // Форма остаётся открытой, введённое не теряется: номер можно исправить.
   expect(screen.getByTestId('personnel-edit-personnel-number')).toHaveValue('001');
+});
+
+it('делает все поля формы карточки одной высоты, включая ФИО', async () => {
+  const user = userEvent.setup();
+  mockFetch(() => ({ status: 404 }));
+  render(profile(employee));
+
+  await user.click(screen.getByRole('button', { name: 'Уточнить данные' }));
+
+  const form = screen.getByTestId('personnel-edit-full-name').closest('form');
+  expect(form).not.toBeNull();
+  // ФИО стоит вне `.formGrid`, поэтому одинаковую высоту полей задаёт класс формы.
+  expect(form).toHaveClass(styles.editForm);
+
+  // jsdom не считает CSS модулей: правило высоты проверяем по файлу стилей.
+  const css = readFileSync(
+    resolve(process.cwd(), 'src/workspace/personnel/Personnel.module.css'),
+    'utf8',
+  );
+  const rule =
+    /\.editForm input:not\(\[type='checkbox'\]\):not\(\[type='radio'\]\),\s*\.editForm select \{([^}]*)\}/.exec(
+      css,
+    )?.[1] ?? '';
+  expect(rule).toContain('height: 44px');
+  expect(rule).toContain('font-size: 14px');
+  expect(rule).toContain('padding: 0 11px');
 });

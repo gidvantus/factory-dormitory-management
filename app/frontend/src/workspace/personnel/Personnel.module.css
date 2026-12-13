@@ -481,7 +481,11 @@
 }
 /* Поля формы одной высоты: подсказка под Т/н высоту инпута не меняет. */
 .formGrid input:not([type='checkbox']):not([type='radio']),
-.formGrid select {
+.formGrid select,
+/* Форма правки карточки (#368): ФИО стоит вне `.formGrid`, поэтому поле
+   получает ту же высоту и шрифт правилом для всей формы. */
+.editForm input:not([type='checkbox']):not([type='radio']),
+.editForm select {
   height: 44px;
   padding: 0 11px;
   font-size: 14px;

@@ -13,6 +13,7 @@ export function SubmitForm({
   onDone,
   disabled = false,
   submitTestId,
+  className,
 }: {
   children: ReactNode;
   label: string;
@@ -20,12 +21,13 @@ export function SubmitForm({
   onDone?: () => void;
   disabled?: boolean;
   submitTestId?: string;
+  className?: string;
 }): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   return (
     <form
-      className={s.form}
+      className={className ? `${s.form} ${className}` : s.form}
       onSubmit={(event) => {
         event.preventDefault();
         if (busy) return;
@@ -98,6 +100,7 @@ export function EmployeeEditForm({
 }): JSX.Element {
   return (
     <SubmitForm
+      className={s.editForm}
       label="Сохранить данные карточки"
       onDone={onDone}
       submitTestId="personnel-edit-save"
