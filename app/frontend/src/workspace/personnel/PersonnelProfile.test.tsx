@@ -185,4 +185,10 @@ it('делает все поля формы карточки одной высо
   expect(rule).toContain('height: 44px');
   expect(rule).toContain('font-size: 14px');
   expect(rule).toContain('padding: 0 11px');
+
+  // `.formGrid` берут ещё шесть диалогов раздела: оформление формы карточки
+  // не должно перестилизовать их сетки и поля (#368).
+  expect(css).not.toMatch(/\.formGrid input/);
+  expect(css).not.toMatch(/\.formGrid select/);
+  expect(css).not.toMatch(/(?:^|\n)\.formGrid \{[^}]*align-items/m);
 });
