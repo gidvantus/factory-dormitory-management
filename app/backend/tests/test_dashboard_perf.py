@@ -14,6 +14,10 @@
   формула), ячейка на каждую простую строку и каждый день (~85 тыс. ячеек).
   Это на два порядка больше прода по ячейкам, поэтому подписан отдельно.
 
+Третий замер — размещение на форме прода (#376): 23 общежития, 31 день, у
+раскладки есть строка со связью «срок», а отчёт просит только `residents_total`.
+Он печатает «до/после» подэтапов `places_*` и события дашборда.
+
 Перед каждым прогоном таблицы замера вакуумируются: тест вставляет и удаляет
 десятки тысяч строк, и без `VACUUM` мёртвые кортежи искажают время. Время
 печатается по каждому прогону и медианой: один прогон на стенде шумит.
@@ -36,16 +40,18 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app import db as db_module
-from app import sql_diagnostics
+from app import read_cache, sql_diagnostics
 from app.api.dashboard import read_dashboard
+from app.hostel_rows import DEFAULT_ROWS, read_place_days
 from app.models.arrival_plan import ArrivalPlan
 from app.models.dashboard_block import DashboardBlock, DashboardLayout
 from app.models.dormitory import Dormitory
-from app.models.hostel import Hostel
+from app.models.hostel import Hostel, HostelCell
 from app.models.organization import Organization, OrganizationMember
 from app.models.report import ReportCell, ReportRow
 from app.models.resident import Resident
 from app.models.user import User
+from app.schemas.hostel import HostelRow
 from app.table_data import ensure_columns
 
 DORMITORIES = int(os.environ.get("PERF_DORMITORIES", "9"))
@@ -401,7 +407,11 @@ def _measure(
                 f"links: {stages.get('report_links', 0):.0f} мс "
                 f"(validate {stages.get('link_validate', 0):.0f}, "
                 f"arrivals {stages.get('link_arrivals', 0):.0f}, "
-                f"places {stages.get('link_places', 0):.0f}, "
+                f"places {stages.get('link_places', 0):.0f}"
+                f" [data {stages.get('places_data', 0):.0f}, "
+                f"layout {stages.get('places_layout', 0):.0f}, "
+                f"values {stages.get('places_values', 0):.0f}, "
+                f"formula {stages.get('places_formula', 0):.0f}], "
                 f"counts {stages.get('link_counts', 0):.0f}, "
                 f"convert {stages.get('link_convert', 0):.0f}) | "
                 f"days: {stages.get('report_days', 0):.0f} мс | "
@@ -440,6 +450,14 @@ def _measure(
                     "link_counts",
                     "link_convert",
                 }
+                # Критерий #376: размещение разложено на подэтапы внутри
+                # `link_places`, и все четыре обязаны попасть в событие.
+                assert set(event_stages) >= {
+                    "places_data",
+                    "places_layout",
+                    "places_values",
+                    "places_formula",
+                }
             # Подэтапы отчёта/блока вложены в `reports`/`widgets` и считаются
             # дважды, поэтому суммируются только верхние этапы.
             top_level = ("readiness", "reports", "layout", "widgets")
@@ -456,7 +474,17 @@ def _print_median(title: str, measured: list[tuple[float, sql_diagnostics.Reques
     links = statistics.median(item[1].stages_ms.get("report_links", 0) for item in measured)
     link_parts = {
         name: statistics.median(item[1].stages_ms.get(name, 0) for item in measured)
-        for name in ("link_validate", "link_arrivals", "link_places", "link_counts", "link_convert")
+        for name in (
+            "link_validate",
+            "link_arrivals",
+            "link_places",
+            "link_counts",
+            "link_convert",
+            "places_data",
+            "places_layout",
+            "places_values",
+            "places_formula",
+        )
     }
     sql_count = statistics.median(item[1].count for item in measured)
     print(f"\n{title}: медиана из {len(measured)} прогонов")
@@ -573,3 +601,209 @@ def test_dashboard_cost_on_synthetic_stress() -> None:
         dormitories=DORMITORIES,
         expect_link_stages=False,
     )
+
+
+# Форма размещения на проде 11.12.2026: 23 общежития, 31 день, у раскладки есть
+# строка со связью «срок», отчёт просит только `residents_total`. Строка «срок»
+# в замыкание этой метрики не входит, поэтому после оптимизации `StayData` не
+# строится вовсе (#376).
+PLACE_DORMITORIES = 23
+PLACE_DAYS = 31
+PLACE_FROM = date(2025, 12, 1)
+PLACE_TO = PLACE_FROM + timedelta(days=PLACE_DAYS - 1)
+PLACE_RESIDENTS = 200
+
+
+def build_place_stand(db: Session) -> tuple[int, int, list[int]]:
+    """23 общежития с раскладкой размещения и строкой «срок» в каждом."""
+    marker = uuid4().hex[:8]
+    organization = Organization(name=f"Дашборд размещение {marker}")
+    db.add(organization)
+    db.flush()
+    user = User(
+        email=f"dashboard-place-{marker}@example.com",
+        full_name="Нагрузка Размещение",
+        password_hash="x",
+    )
+    db.add(user)
+    db.flush()
+    db.add(
+        OrganizationMember(
+            organization_id=organization.id,
+            user_id=user.id,
+            role="owner",
+        )
+    )
+    user.active_organization_id = organization.id
+    db.flush()
+
+    hostel_ids: list[int] = []
+    month = PLACE_FROM.replace(day=1)
+    occupancy_since = PLACE_TO + timedelta(days=1)
+    for index in range(PLACE_DORMITORIES):
+        dormitory = Dormitory(
+            organization_id=organization.id,
+            created_by_id=user.id,
+            name=f"Общежитие {index + 1}",
+            client_name="Размещение",
+        )
+        db.add(dormitory)
+        db.flush()
+        db.add(
+            ReportRow(
+                dormitory_id=dormitory.id,
+                name="Итого проживает",
+                position=1,
+                link={"table_key": "places", "metric": "residents_total"},
+            )
+        )
+        residents_columns = {
+            column.builtin_key: column for column in ensure_columns(db, dormitory.id, "residents")
+        }
+        inflow = {
+            column.builtin_key: column for column in ensure_columns(db, dormitory.id, "inflow")
+        }
+        outflow = {
+            column.builtin_key: column for column in ensure_columns(db, dormitory.id, "outflow")
+        }
+        hostel = Hostel(
+            dormitory_id=dormitory.id,
+            name="Корпус",
+            active_from_month=month,
+            occupancy_since=occupancy_since,
+            resident_fields_since=occupancy_since,
+            layouts={
+                month.isoformat(): [row.model_dump() for row in DEFAULT_ROWS]
+                + [
+                    HostelRow(
+                        key="stay_total",
+                        name="Проживает по датам",
+                        link={
+                            "table_key": "residents",
+                            "column_id": residents_columns["gender"].id,
+                            "operator": "not_empty",
+                            "scope": "hostel",
+                            "count_mode": "stay",
+                            "stay_start": {
+                                "table_key": "inflow",
+                                "column_id": inflow["settlement_date"].id,
+                            },
+                            "stay_end": {
+                                "table_key": "outflow",
+                                "column_id": outflow["departure_date"].id,
+                            },
+                        },
+                    ).model_dump()
+                ]
+            },
+        )
+        db.add(hostel)
+        db.flush()
+        hostel_ids.append(hostel.id)
+        db.add_all(
+            [
+                Resident(
+                    dormitory_id=dormitory.id,
+                    hostel_id=hostel.id,
+                    gender="М" if resident_index % 2 else "Ж",
+                    created_at=datetime.combine(
+                        month, datetime.min.time().replace(hour=12), tzinfo=UTC
+                    ),
+                )
+                for resident_index in range(PLACE_RESIDENTS)
+            ]
+        )
+        for day_index in range(PLACE_DAYS):
+            day = PLACE_FROM + timedelta(days=day_index)
+            db.add_all(
+                [
+                    HostelCell(
+                        hostel_id=hostel.id,
+                        report_date=day,
+                        field="residents_m",
+                        value=50 + day_index % 7,
+                    ),
+                    HostelCell(
+                        hostel_id=hostel.id,
+                        report_date=day,
+                        field="residents_f",
+                        value=40 + day_index % 5,
+                    ),
+                ]
+            )
+    db.commit()
+    return user.id, organization.id, hostel_ids
+
+
+def _time_place_read(hostel_ids: list[int], metrics: frozenset[str] | None) -> float:
+    """Время одного `read_place_days` на чистой сессии — без кэша прошлых прогонов."""
+    with db_module.SessionLocal() as db:
+        read_cache.clear(db)
+        hostels = list(
+            db.scalars(select(Hostel).where(Hostel.id.in_(hostel_ids)).order_by(Hostel.id))
+        )
+        started = time.perf_counter()
+        read_place_days(db, hostels, PLACE_FROM, PLACE_TO, metrics)
+        return (time.perf_counter() - started) * 1000
+
+
+@pytest.mark.dbtest
+def test_dashboard_place_link_cost_production_shape() -> None:
+    """Стоимость размещения на форме прода: 23 общежития, 31 день (#376).
+
+    `до` — раскладка целиком (`metrics=None`), как считал прежний `link_places`;
+    `после` — замыкание запрошенной метрики `residents_total`. Отдельно печатается
+    событие дашборда с подэтапами `places_*`.
+    """
+    with db_module.SessionLocal() as db:
+        user_id, organization_id, hostel_ids = build_place_stand(db)
+    try:
+        before = _time_place_read(hostel_ids, None)
+        after = _time_place_read(hostel_ids, frozenset({"residents_total"}))
+        print(f"\n  размещение 23 общежития × 31 день: до {before:.0f} мс, после {after:.0f} мс")
+        runs = max(1, int(os.environ.get("PERF_RUNS", "3")))
+        for index in range(1, runs + 1):
+            with db_module.SessionLocal() as db:
+                user = db.get(User, user_id)
+                membership = db.scalar(
+                    select(OrganizationMember).where(
+                        OrganizationMember.organization_id == organization_id,
+                        OrganizationMember.user_id == user_id,
+                    )
+                )
+                assert user is not None and membership is not None
+                token = sql_diagnostics.start_request("perf-places")
+                started = time.perf_counter()
+                try:
+                    data = read_dashboard(user, membership, db, PLACE_FROM, PLACE_TO)
+                finally:
+                    elapsed_ms = (time.perf_counter() - started) * 1000
+                    request_sql = sql_diagnostics.current()
+                    sql_diagnostics.finish_request(token)
+                assert request_sql is not None
+                stages = request_sql.stages_ms
+                print(
+                    f"  дашборд {index}/{runs}: duration {elapsed_ms:.0f} мс | "
+                    f"reports {stages.get('reports', 0):.0f} | "
+                    f"link_places {stages.get('link_places', 0):.0f} "
+                    f"[data {stages.get('places_data', 0):.0f}, "
+                    f"layout {stages.get('places_layout', 0):.0f}, "
+                    f"values {stages.get('places_values', 0):.0f}, "
+                    f"formula {stages.get('places_formula', 0):.0f}] | "
+                    f"SQL {request_sql.total_ms:.0f} мс / {request_sql.count}"
+                )
+                event_stages = sql_diagnostics.stages_breakdown(request_sql)
+                assert set(event_stages) >= {
+                    "places_data",
+                    "places_layout",
+                    "places_values",
+                    "places_formula",
+                }
+                assert len(data.dormitories) == PLACE_DORMITORIES
+                assert after < before, (
+                    f"замыкание метрики не быстрее полной раскладки: "
+                    f"до {before:.0f} мс, после {after:.0f} мс"
+                )
+    finally:
+        with db_module.SessionLocal() as db:
+            clean_stand(db, user_id, organization_id)

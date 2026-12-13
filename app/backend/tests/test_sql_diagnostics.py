@@ -650,11 +650,12 @@ def test_stages_breakdown_keeps_the_slowest_in_descending_order() -> None:
     request = sql_diagnostics.RequestSql(request_id="probe", started=0.0)
     assert sql_diagnostics.stages_breakdown(request) == {}
 
-    for index in range(20):
+    limit = sql_diagnostics.STAGES_LIMIT
+    total = limit + 2
+    for index in range(total):
         request.add_stage(f"stage{index}", float(index))
     breakdown = sql_diagnostics.stages_breakdown(request)
 
-    limit = sql_diagnostics.STAGES_LIMIT
-    assert list(breakdown) == [f"stage{index}" for index in range(19, 19 - limit, -1)]
+    assert list(breakdown) == [f"stage{index}" for index in range(total - 1, total - 1 - limit, -1)]
     timed = list(breakdown.values())
     assert timed == sorted(timed, reverse=True)
