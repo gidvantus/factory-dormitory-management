@@ -100,16 +100,6 @@ def _fetch_rows(db: Session, statement: Any) -> Iterable[Any]:
     return db.execute(statement)
 
 
-def _matches_filter(value: Any, wanted: str | None, wanted_raw: Any) -> bool:
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return False
-    if wanted is None:
-        return True
-    if isinstance(value, str) and isinstance(wanted_raw, str):
-        return value == wanted_raw
-    return fingerprint(value) == wanted
-
-
 def stay_date_column(db: Session, dormitory_id: int, source: StayDateSource) -> TableColumn:
     key = source.table_key
     if key.startswith("custom_"):
@@ -487,6 +477,19 @@ def read_resident_rows(db: Session, dormitory_ids: "Iterable[int]") -> dict[int,
             custom: dict[str, Any] | None = None if text in ("", "{}", "null") else json.loads(text)
         else:
             custom = raw_custom
+        values = row[6:]
+        shift_start, shift_end = values[3], values[5]
+        builtin_values = (
+            values[0],
+            values[1],
+            values[2],
+            shift_start.isoformat() if isinstance(shift_start, date) else shift_start,
+            values[4],
+            shift_end.isoformat() if isinstance(shift_end, date) else shift_end,
+            values[6],
+            values[7],
+            values[8],
+        )
         grouped[row[0]].append(
             (
                 row[1],
@@ -494,7 +497,7 @@ def read_resident_rows(db: Session, dormitory_ids: "Iterable[int]") -> dict[int,
                 row[3],
                 custom,
                 row[5],
-                tuple(row[6:]),
+                builtin_values,
             )
         )
     return grouped
@@ -625,18 +628,7 @@ def read_residences(
         if entry is None:
             entry = Residence(row_id, roots.get(employee_id, employee_id))
             residences[row_id] = entry
-        shift_start, shift_end = raw_builtin[3], raw_builtin[5]
-        builtin = (
-            raw_builtin[0],
-            raw_builtin[1],
-            raw_builtin[2],
-            shift_start.isoformat() if isinstance(shift_start, date) else shift_start,
-            raw_builtin[4],
-            shift_end.isoformat() if isinstance(shift_end, date) else shift_end,
-            raw_builtin[6],
-            raw_builtin[7],
-            raw_builtin[8],
-        )
+        builtin = raw_builtin
         day = today if entry.snapshots else created_at.date()
         custom = _clean_custom(custom_values)
         snapshots = entry.snapshots
@@ -799,11 +791,12 @@ class StayData:
         wanted = fingerprint(wanted_raw) if link.operator == "equals" else None
         changes: dict[int, Counter[int]] = defaultdict(Counter)
         for employee, residences in self.residences_by_employee.items():
-            available = set(starts.by_employee.get(employee, ()))
+            employee_starts = starts.by_employee.get(employee)
+            available = set(employee_starts) if employee_starts else None
             periods: dict[date, Residence] = {}
             for residence in residences:
                 first_day = starts.by_residence.get(residence.id)
-                if first_day is None and available:
+                if first_day is None and available is not None:
                     recorded = residence.snapshots[0][0]
                     first_day = min(available, key=lambda day: (abs((day - recorded).days), day))
                     available.remove(first_day)
@@ -812,14 +805,15 @@ class StayData:
                     if residence.transfer_settled_on is not None:
                         first_day = max(first_day, residence.transfer_settled_on)
                     periods[first_day] = residence
-            stop_days = sorted(ends.by_employee.get(employee, ()))
-            ordered = sorted(periods)
+            employee_ends = ends.by_employee.get(employee)
+            stop_days = sorted(employee_ends) if employee_ends else None
+            ordered = sorted(periods) if len(periods) > 1 else list(periods)
             for index, first_day in enumerate(ordered):
                 residence = periods[first_day]
-                stop = bisect_left(stop_days, first_day)
+                stop = bisect_left(stop_days, first_day) if stop_days is not None else 0
                 limits = [last_day.toordinal() + 1]
                 departure = ends.by_residence.get(residence.id)
-                if departure is None and stop < len(stop_days):
+                if departure is None and stop_days is not None and stop < len(stop_days):
                     departure = stop_days[stop]
                 if departure is not None:
                     limits.append(departure.toordinal())
@@ -858,7 +852,11 @@ class StayData:
     ) -> None:
         snapshots = residence.snapshots
         # Первое назначение хостела распространяется на выбранную дату заселения.
-        assigned = next((index for index, snapshot in enumerate(snapshots) if snapshot[1]), None)
+        assigned: int | None = None
+        for index, snapshot in enumerate(snapshots):
+            if snapshot[1]:
+                assigned = index
+                break
         if assigned is None:
             return
         # Соседние снимки с тем же хостелом и тем же исходом фильтра — один
@@ -879,8 +877,14 @@ class StayData:
             else:
                 custom = snapshot[3]
                 value = custom.get(value_key) if custom is not None else None
-            if not _matches_filter(value, wanted, wanted_raw):
+            if value is None or (isinstance(value, str) and not value.strip()):
                 continue
+            if wanted is not None:
+                if isinstance(value, str) and isinstance(wanted_raw, str):
+                    if value != wanted_raw:
+                        continue
+                elif fingerprint(value) != wanted:
+                    continue
             if active_hostel == hostel and active_right == left:
                 active_right = right
                 continue
