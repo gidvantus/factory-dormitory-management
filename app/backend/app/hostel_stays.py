@@ -1,5 +1,6 @@
 """Дневная численность по выбранным датам и истории строк проживания."""
 
+import json
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from collections.abc import Iterable
@@ -7,10 +8,22 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from functools import cached_property
 from typing import Any, NamedTuple
-from typing import cast as type_cast
 
 from fastapi import HTTPException
-from sqlalchemy import String, and_, case, cast, func, or_, select
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Integer,
+    String,
+    and_,
+    case,
+    cast,
+    column,
+    func,
+    or_,
+    select,
+    true,
+)
 from sqlalchemy.orm import Session
 
 from app import read_cache
@@ -28,12 +41,18 @@ from app.table_data import record_value
 
 DATE_TABLES = frozenset({"residents", "inflow", "outflow", "archive"})
 CANCELLED_DEPARTURE_EVENT = "departure_cancelled"
+# Массовые события проживания, которым достаточно полей снимка для расчёта вахт:
+# остальные (отток/перенос/удаление) читаются полным снимком целиком.
+_COMPACT_EVENT_KINDS = ("arrival", "source")
 _BUILTIN_INDEX = {key: index for index, key in enumerate(BUILTIN_FIELDS)}
 _BUILTIN_KEYS = frozenset(BUILTIN_FIELDS)
 
 # Снимок проживания без ORM и без скопированного словаря полей:
 # (день, хостел, значения builtin-полей по порядку BUILTIN_FIELDS, custom_values).
 _Snapshot = tuple[date, int | None, tuple[Any, ...], dict[str, Any] | None]
+# Компактное событие проживания: (есть ли ключ hostel_id, hostel_id, builtin-поля
+# по порядку BUILTIN_FIELDS, custom_values, transfer_settlement).
+_CompactEvent = tuple[bool, int | None, tuple[Any, ...], dict[str, Any] | None, Any]
 ResidentRow = tuple[
     int,
     str | None,
@@ -56,6 +75,29 @@ def _clean_custom(custom: dict[str, Any] | None) -> dict[str, Any] | None:
     if any(key in _BUILTIN_KEYS for key in custom):
         return {key: value for key, value in custom.items() if key not in _BUILTIN_KEYS}
     return custom
+
+
+def _fetch_rows(db: Session, statement: Any) -> Iterable[Any]:
+    """Выполнить чтение строками: на PostgreSQL — без построчного ORM-результата.
+
+    `exec_driver_sql` по скомпилированному тексту снимает с горячих запросов
+    обработчик результата SQLAlchemy (на 17 тыс. строк он стоил сотни
+    миллисекунд CPU, #394). SQLite (юнит-прогон) остаётся на `db.execute`:
+    там значения JSON/Date приводятся обработчиками типов SQLAlchemy.
+    """
+    db.flush()
+    bind = db.get_bind()
+    if bind.dialect.name == "postgresql":
+        sql = str(
+            statement.compile(
+                dialect=bind.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+        # `fetchall` забирает строки разом: построчный `fetchone` через
+        # курсор SQLAlchemy на 24 тыс. строк добавлял заметный оверхед (#394).
+        return db.connection().exec_driver_sql(sql).fetchall()
+    return db.execute(statement)
 
 
 def _matches_filter(value: Any, wanted: str | None, wanted_raw: Any) -> bool:
@@ -124,6 +166,13 @@ class ResidenceEvent(NamedTuple):
     snapshot: dict[str, Any]
     actor_id: int | None
     created_at: datetime
+    compact: _CompactEvent | None = None
+
+    def hostel_id_value(self) -> int | None:
+        """`hostel_id` события: из компактных полей или из полного снимка."""
+        if self.compact is not None:
+            return self.compact[1] if self.compact[0] else None
+        return self.snapshot.get("hostel_id")
 
 
 @dataclass(slots=True)
@@ -183,7 +232,166 @@ def read_residence_events(
     # завершения проживания (`outflow_links`, отмена заселения). Для остальных
     # событий они не читаются из базы и не тащат разбор даты-времени на каждую
     # из 17 тыс. строк (#394).
+    is_postgres = db.get_bind().dialect.name == "postgresql"
     needs_extra = or_(EmployeeEvent.kind == "outflow", EmployeeEvent.source_table == "outflow")
+    compact = and_(
+        EmployeeEvent.source_table == "residents",
+        EmployeeEvent.kind.in_(_COMPACT_EVENT_KINDS),
+    )
+    filters = (
+        EmployeeEvent.dormitory_id.in_(ids),
+        EmployeeEvent.source_id.is_not(None),
+        or_(
+            and_(
+                EmployeeEvent.source_table == "residents",
+                or_(cancelled.c.event_id.is_(None), EmployeeEvent.id > cancelled.c.event_id),
+            ),
+            and_(
+                EmployeeEvent.source_table == "outflow",
+                EmployeeEvent.kind.in_(("outflow", "deleted", CANCELLED_DEPARTURE_EVENT)),
+            ),
+        ),
+    )
+    if is_postgres:
+        # Массовым событиям проживания хватает полей, извлечённых из JSON на
+        # стороне PostgreSQL (`json_to_record` разбирает снимок один раз):
+        # полный `json.loads` на 17 тыс. строках стоил ~90 мс CPU потока (#394).
+        # Полный снимок текстом читается только для оттока/переноса/удаления.
+        fields = (
+            func.json_to_record(EmployeeEvent.snapshot)
+            .table_valued(
+                column("hostel_id", Integer),
+                column("gender", String),
+                column("personnel_number", String),
+                column("full_name", String),
+                column("shift_start", String),
+                column("shift_count", Integer),
+                column("shift_end", String),
+                column("phone", String),
+                column("medical_book", String),
+                column("notes", String),
+                column("custom_values", JSON),
+                column("transfer_settlement", Boolean),
+            )
+            .render_derived(name="snapshot_fields", with_types=True)
+        )
+        statement = (
+            select(
+                EmployeeEvent.id,
+                EmployeeEvent.employee_id,
+                EmployeeEvent.dormitory_id,
+                EmployeeEvent.kind,
+                EmployeeEvent.source_table,
+                EmployeeEvent.source_id,
+                EmployeeEvent.happened_on,
+                case((compact, None), else_=cast(EmployeeEvent.snapshot, String)).label(
+                    "snapshot_text"
+                ),
+                EmployeeEvent.snapshot["hostel_id"].is_not(None).label("has_hostel_id"),
+                fields.c.hostel_id,
+                fields.c.gender,
+                fields.c.personnel_number,
+                fields.c.full_name,
+                fields.c.shift_start,
+                fields.c.shift_count,
+                fields.c.shift_end,
+                fields.c.phone,
+                fields.c.medical_book,
+                fields.c.notes,
+                cast(fields.c.custom_values, String).label("custom_values"),
+                fields.c.transfer_settlement,
+                case((needs_extra, EmployeeEvent.title), else_=None).label("title"),
+                case((needs_extra, EmployeeEvent.actor_id), else_=None).label("actor_id"),
+                case((needs_extra, EmployeeEvent.created_at), else_=None).label("created_at"),
+            )
+            .select_from(EmployeeEvent)
+            .outerjoin(fields, true())
+            .outerjoin(cancelled, cancelled.c.source_id == EmployeeEvent.source_id)
+            .where(*filters)
+            .order_by(EmployeeEvent.id)
+        )
+        for raw in _fetch_rows(db, statement):
+            (
+                event_id,
+                employee_id,
+                dormitory_id,
+                kind,
+                source_table,
+                source_id,
+                happened_on,
+                snapshot_text,
+                has_hostel_id,
+                hostel_id,
+                gender,
+                personnel_number,
+                full_name,
+                shift_start,
+                shift_count,
+                shift_end,
+                phone,
+                medical_book,
+                notes,
+                raw_custom_values,
+                transfer_settlement,
+                title,
+                actor_id,
+                created_at,
+            ) = raw
+            if dormitory_id is None:
+                continue
+            compact_data: _CompactEvent | None = None
+            if source_table == "residents" and kind in _COMPACT_EVENT_KINDS:
+                if isinstance(raw_custom_values, str):
+                    custom_text = raw_custom_values.strip()
+                    raw_custom: dict[str, Any] = (
+                        {} if custom_text in ("", "{}", "null") else json.loads(custom_text)
+                    )
+                else:
+                    raw_custom = raw_custom_values or {}
+                compact_data = (
+                    bool(has_hostel_id),
+                    hostel_id,
+                    (
+                        gender,
+                        personnel_number,
+                        full_name,
+                        shift_start,
+                        shift_count,
+                        shift_end,
+                        phone,
+                        medical_book,
+                        notes,
+                    ),
+                    _clean_custom(raw_custom),
+                    transfer_settlement,
+                )
+                snapshot: dict[str, Any] = {}
+            else:
+                snapshot = json.loads(snapshot_text) if snapshot_text else {}
+            parsed_created: datetime | None = None
+            if created_at is not None:
+                parsed_created = (
+                    created_at
+                    if isinstance(created_at, datetime)
+                    else datetime.fromisoformat(str(created_at))
+                )
+            grouped[dormitory_id].append(
+                ResidenceEvent(
+                    event_id,
+                    employee_id,
+                    dormitory_id,
+                    kind,
+                    source_table,
+                    source_id,
+                    title or "",
+                    happened_on,
+                    snapshot,
+                    actor_id,
+                    parsed_created or datetime.min,
+                    compact_data,
+                )
+            )
+        return grouped
     statement = (
         select(
             EmployeeEvent.id,
@@ -196,46 +404,13 @@ def read_residence_events(
             EmployeeEvent.snapshot,
             case((needs_extra, EmployeeEvent.title), else_=None).label("title"),
             case((needs_extra, EmployeeEvent.actor_id), else_=None).label("actor_id"),
-            case((needs_extra, cast(EmployeeEvent.created_at, String)), else_=None).label(
-                "created_at"
-            ),
+            case((needs_extra, EmployeeEvent.created_at), else_=None).label("created_at"),
         )
         .outerjoin(cancelled, cancelled.c.source_id == EmployeeEvent.source_id)
-        .where(
-            EmployeeEvent.dormitory_id.in_(ids),
-            EmployeeEvent.source_id.is_not(None),
-            or_(
-                and_(
-                    EmployeeEvent.source_table == "residents",
-                    or_(cancelled.c.event_id.is_(None), EmployeeEvent.id > cancelled.c.event_id),
-                ),
-                and_(
-                    EmployeeEvent.source_table == "outflow",
-                    EmployeeEvent.kind.in_(("outflow", "deleted", CANCELLED_DEPARTURE_EVENT)),
-                ),
-            ),
-        )
+        .where(*filters)
         .order_by(EmployeeEvent.id)
     )
-    # В PostgreSQL компилируем в текст и идём через `exec_driver_sql`: построчный
-    # ORM-результат SQLAlchemy на 17 тыс. строк сам по себе стоил сотни
-    # миллисекунд CPU (#394). SQLite (юнит-прогон) оставляет обычный путь с
-    # обработчиками типов JSON/Date.
-    db.flush()
-    bind = db.get_bind()
-    rows: Iterable[Any]
-    if bind.dialect.name == "postgresql":
-        sql = str(
-            statement.compile(
-                dialect=bind.dialect,
-                compile_kwargs={"literal_binds": True},
-            )
-        )
-        rows = db.connection().exec_driver_sql(sql)
-    else:
-        rows = db.execute(statement)
-    for raw in rows:
-        row = type_cast("tuple[Any, ...]", raw)
+    for raw in _fetch_rows(db, statement):
         (
             event_id,
             employee_id,
@@ -244,13 +419,14 @@ def read_residence_events(
             source_table,
             source_id,
             happened_on,
-            snapshot,
+            raw_snapshot,
             title,
             actor_id,
             created_at,
-        ) = row
+        ) = raw
         if dormitory_id is None:
             continue
+        snapshot = raw_snapshot if raw_snapshot is not None else {}
         created: datetime | None = None
         if created_at is not None:
             created = (
@@ -287,40 +463,36 @@ def read_resident_rows(db: Session, dormitory_ids: "Iterable[int]") -> dict[int,
     if not ids:
         return grouped
     builtin = [getattr(Resident, key) for key in BUILTIN_FIELDS]
+    is_postgres = db.get_bind().dialect.name == "postgresql"
+    # `custom_values` в PostgreSQL читается текстом: у большинства проживающих
+    # это пустой `{}`, и разбирать его на каждой строке незачем.
+    custom_column = cast(Resident.custom_values, String) if is_postgres else Resident.custom_values
     statement = (
         select(
             Resident.dormitory_id,
             Resident.id,
             Resident.employee_id,
             Resident.hostel_id,
-            Resident.custom_values,
+            custom_column.label("custom_values"),
             Resident.created_at,
             *builtin,
         )
         .where(Resident.dormitory_id.in_(ids))
         .order_by(Resident.dormitory_id, Resident.id)
     )
-    db.flush()
-    bind = db.get_bind()
-    rows: Iterable[Any]
-    if bind.dialect.name == "postgresql":
-        sql = str(
-            statement.compile(
-                dialect=bind.dialect,
-                compile_kwargs={"literal_binds": True},
-            )
-        )
-        rows = db.connection().exec_driver_sql(sql)
-    else:
-        rows = db.execute(statement)
-    for raw in rows:
-        row = type_cast("tuple[Any, ...]", raw)
+    for row in _fetch_rows(db, statement):
+        raw_custom = row[4]
+        if isinstance(raw_custom, str):
+            text = raw_custom.strip()
+            custom: dict[str, Any] | None = None if text in ("", "{}", "null") else json.loads(text)
+        else:
+            custom = raw_custom
         grouped[row[0]].append(
             (
                 row[1],
                 row[2],
                 row[3],
-                row[4],
+                custom,
                 row[5],
                 tuple(row[6:]),
             )
@@ -376,11 +548,37 @@ def read_residences(
 ) -> dict[int, Residence]:
     residences: dict[int, Residence] = {}
     for event in events:
-        if (
-            event.source_table != "residents"
-            or "hostel_id" not in event.snapshot
-            or event.source_id is None
-        ):
+        if event.source_table != "residents" or event.source_id is None:
+            continue
+        compact = event.compact
+        if compact is not None:
+            has_hostel, hostel_id, builtin, custom, transfer = compact
+            if not has_hostel:
+                continue
+            entry = residences.get(event.source_id)
+            if entry is None:
+                entry = Residence(event.source_id, roots.get(event.employee_id, event.employee_id))
+                residences[event.source_id] = entry
+            snapshots = entry.snapshots
+            if snapshots:
+                last = snapshots[-1]
+                if last[1] != hostel_id or last[2] != builtin or last[3] != custom:
+                    day = event.happened_on
+                    if day < last[0]:
+                        day = last[0]
+                    snapshot_item = (day, hostel_id, builtin, custom)
+                    if day == last[0]:
+                        snapshots[-1] = snapshot_item
+                    else:
+                        snapshots.append(snapshot_item)
+            else:
+                snapshots.append((event.happened_on, hostel_id, builtin, custom))
+            if transfer is True:
+                entry.transfer_settled_on = event.happened_on
+            entry.departure_inclusive = False
+            entry.removed_on = None
+            continue
+        if "hostel_id" not in event.snapshot:
             continue
         entry = residences.get(event.source_id)
         if entry is None:
@@ -439,12 +637,21 @@ def read_residences(
             raw_builtin[7],
             raw_builtin[8],
         )
-        entry.record(
-            today if entry.snapshots else created_at.date(),
-            hostel_id,
-            builtin,
-            _clean_custom(custom_values),
-        )
+        day = today if entry.snapshots else created_at.date()
+        custom = _clean_custom(custom_values)
+        snapshots = entry.snapshots
+        if snapshots:
+            last = snapshots[-1]
+            if last[1] != hostel_id or last[2] != builtin or last[3] != custom:
+                if day < last[0]:
+                    day = last[0]
+                snapshot_item = (day, hostel_id, builtin, custom)
+                if day == last[0]:
+                    snapshots[-1] = snapshot_item
+                else:
+                    snapshots.append(snapshot_item)
+        else:
+            snapshots.append((day, hostel_id, builtin, custom))
         entry.removed_on = None
         entry.departure_inclusive = False
     return residences
@@ -654,6 +861,10 @@ class StayData:
         assigned = next((index for index, snapshot in enumerate(snapshots) if snapshot[1]), None)
         if assigned is None:
             return
+        # Соседние снимки с тем же хостелом и тем же исходом фильтра — один
+        # интервал: промежуточные «+1 / -1» в одной точке всё равно сокращаются.
+        active_hostel: int | None = None
+        active_left = active_right = 0
         for index in range(assigned, len(snapshots)):
             snapshot = snapshots[index]
             hostel = snapshot[1]
@@ -668,6 +879,15 @@ class StayData:
             else:
                 custom = snapshot[3]
                 value = custom.get(value_key) if custom is not None else None
-            if _matches_filter(value, wanted, wanted_raw):
-                changes[hostel][left] += 1
-                changes[hostel][right] -= 1
+            if not _matches_filter(value, wanted, wanted_raw):
+                continue
+            if active_hostel == hostel and active_right == left:
+                active_right = right
+                continue
+            if active_hostel is not None:
+                changes[active_hostel][active_left] += 1
+                changes[active_hostel][active_right] -= 1
+            active_hostel, active_left, active_right = hostel, left, right
+        if active_hostel is not None:
+            changes[active_hostel][active_left] += 1
+            changes[active_hostel][active_right] -= 1

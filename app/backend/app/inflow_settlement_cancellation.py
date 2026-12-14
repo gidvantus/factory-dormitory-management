@@ -210,7 +210,7 @@ def closed_settlement(
     assigned_on = [
         first_day if item.kind == "arrival" else min(item.happened_on, last_day)
         for item in resident_events
-        if item.snapshot.get("hostel_id") is not None
+        if item.hostel_id_value() is not None
     ] + [item.starts_on for item in history if item.hostel_name is not None]
     if any(balance.values()) or (
         not same_day

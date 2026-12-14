@@ -43,6 +43,7 @@ from app import db as db_module
 from app import read_cache, sql_diagnostics
 from app.api.dashboard import read_dashboard
 from app.hostel_rows import DEFAULT_ROWS, read_place_days
+from app.hostel_stays import StayData, outflow_links, read_residence_events
 from app.models.arrival_plan import ArrivalPlan
 from app.models.dashboard_block import DashboardBlock, DashboardLayout
 from app.models.dormitory import Dormitory
@@ -52,7 +53,8 @@ from app.models.personnel import Employee, EmployeeEvent
 from app.models.report import ReportCell, ReportRow
 from app.models.resident import Resident
 from app.models.user import User
-from app.schemas.hostel import HostelRow
+from app.personnel import RESIDENT_OUTFLOW_TITLE
+from app.schemas.hostel import HostelRow, HostelTableLink, StayDateSource
 from app.table_data import ensure_columns
 
 DORMITORIES = int(os.environ.get("PERF_DORMITORIES", "9"))
@@ -835,10 +837,7 @@ def test_dashboard_place_link_cost_production_shape() -> None:
 # проживающих и моделировал вахты в Python — запрос был CPU-bound на ~1,1 с.
 STAY_RESIDENTS = int(os.environ.get("PERF_STAY_RESIDENTS", "360"))
 STAY_EVENTS = int(os.environ.get("PERF_STAY_EVENTS", "3"))
-STAY_CPU_LIMITS = {
-    17: float(os.environ.get("PERF_STAY_CPU_LIMIT_17", "400")),
-    23: float(os.environ.get("PERF_STAY_CPU_LIMIT_23", "600")),
-}
+STAY_CPU_LIMITS = {17: 400.0, 23: 600.0}
 
 
 def build_stay_stand(db: Session, dormitories: int) -> tuple[int, int]:
@@ -1041,6 +1040,200 @@ def clean_stay_stand(db: Session, user_id: int, organization_id: int) -> None:
     db.execute(delete(User).where(User.id == user_id))
     db.execute(delete(Organization).where(Organization.id == organization_id))
     db.commit()
+
+
+@pytest.mark.dbtest
+def test_read_residence_events_postgres_columns_and_outflow_links() -> None:
+    """PostgreSQL-ветка колоночного чтения: компактные и полные события (#394).
+
+    Проверяет то, чего не видят SQLite-тесты: `json_to_record` для массивных
+    событий проживания, `title`/`actor_id`/`created_at` у событий оттока,
+    связь переноса и удалённый отток через `StayData`.
+    """
+    marker = uuid4().hex[:8]
+    created = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    day1, day2, day9, day10 = (
+        date(2026, 1, 1),
+        date(2026, 1, 2),
+        date(2026, 1, 9),
+        date(2026, 1, 10),
+    )
+    with db_module.SessionLocal() as db:
+        organization = Organization(name=f"События PG {marker}")
+        db.add(organization)
+        db.flush()
+        user = User(
+            email=f"events-pg-{marker}@example.com",
+            full_name="Автор событий",
+            password_hash="x",
+        )
+        db.add(user)
+        db.flush()
+        dormitory = Dormitory(
+            organization_id=organization.id,
+            name="Общежитие",
+            client_name="Клиент",
+        )
+        db.add(dormitory)
+        db.flush()
+        columns = {
+            column.builtin_key: column
+            for column in ensure_columns(db, dormitory.id, "residents")
+            if column.builtin_key
+        }
+        hostel = Hostel(
+            dormitory_id=dormitory.id,
+            name="Корпус",
+            active_from_month=day1.replace(day=1),
+            occupancy_since=day10,
+            resident_fields_since=day10,
+            layouts={},
+        )
+        db.add(hostel)
+        db.flush()
+        hostel_id = hostel.id
+        employee = Employee(full_name="Сотрудник", organization_id=organization.id)
+        db.add(employee)
+        db.flush()
+        resident = Resident(
+            dormitory_id=dormitory.id,
+            employee_id=employee.id,
+            hostel_id=hostel_id,
+            gender="М",
+            shift_start=day1,
+            shift_end=day10,
+        )
+        db.add(resident)
+        db.flush()
+        snapshot = {
+            "id": resident.id,
+            "employee_id": employee.id,
+            "dormitory_id": dormitory.id,
+            "hostel_id": hostel_id,
+            "gender": "М",
+            "personnel_number": None,
+            "full_name": "Сотрудник",
+            "shift_start": day1.isoformat(),
+            "shift_count": None,
+            "shift_end": day10.isoformat(),
+            "phone": None,
+            "medical_book": None,
+            "notes": None,
+            "custom_values": {},
+        }
+        arrival = EmployeeEvent(
+            employee_id=employee.id,
+            dormitory_id=dormitory.id,
+            kind="arrival",
+            source_table="residents",
+            source_id=resident.id,
+            title="Проживающие · добавлена запись",
+            actor_id=user.id,
+            happened_on=day1,
+            snapshot={**snapshot, "transfer_settlement": True},
+        )
+        source = EmployeeEvent(
+            employee_id=employee.id,
+            dormitory_id=dormitory.id,
+            kind="source",
+            source_table="residents",
+            source_id=resident.id,
+            title="Проживающие · обновлены данные",
+            actor_id=user.id,
+            happened_on=day2,
+            snapshot=snapshot,
+        )
+        resident_outflow = EmployeeEvent(
+            employee_id=employee.id,
+            dormitory_id=dormitory.id,
+            kind="outflow",
+            source_table="residents",
+            source_id=resident.id,
+            title=RESIDENT_OUTFLOW_TITLE,
+            actor_id=user.id,
+            happened_on=day9,
+            snapshot={**snapshot, "departure_inclusive": True, "resident_record": snapshot},
+        )
+        outflow = EmployeeEvent(
+            employee_id=employee.id,
+            dormitory_id=dormitory.id,
+            kind="outflow",
+            source_table="outflow",
+            source_id=777,
+            title="Отток · добавлена запись",
+            actor_id=user.id,
+            happened_on=day9,
+            created_at=created,
+            snapshot={"source_resident_id": resident.id, "departure_date": day9.isoformat()},
+        )
+        deleted = EmployeeEvent(
+            employee_id=employee.id,
+            dormitory_id=dormitory.id,
+            kind="deleted",
+            source_table="outflow",
+            source_id=777,
+            title="Отток · удалена запись",
+            actor_id=user.id,
+            happened_on=day9,
+            created_at=created,
+            snapshot={"source_resident_id": resident.id, "departure_date": day9.isoformat()},
+        )
+        db.add_all([arrival, source, resident_outflow, outflow, deleted])
+        db.commit()
+        dormitory_id, resident_id, hostel_id = dormitory.id, resident.id, hostel.id
+        expected_ids = [arrival.id, source.id, resident_outflow.id, outflow.id, deleted.id]
+        user_id = user.id
+        shift_start_id, shift_end_id, gender_id = (
+            columns["shift_start"].id,
+            columns["shift_end"].id,
+            columns["gender"].id,
+        )
+        organization_id = organization.id
+    try:
+        with db_module.SessionLocal() as db:
+            events = read_residence_events(db, [dormitory_id])[dormitory_id]
+            assert [event.id for event in events] == expected_ids
+            by_id = {event.id: event for event in events}
+            compact = [by_id[expected_ids[0]], by_id[expected_ids[1]]]
+            assert all(event.compact is not None for event in compact)
+            assert all(event.hostel_id_value() == hostel_id for event in compact)
+            assert compact[0].compact is not None and compact[0].compact[4] is True
+            assert by_id[expected_ids[2]].compact is None
+            assert by_id[expected_ids[2]].title == RESIDENT_OUTFLOW_TITLE
+            outflow_event = by_id[expected_ids[3]]
+            assert outflow_event.compact is None
+            assert outflow_event.title == "Отток · добавлена запись"
+            assert outflow_event.actor_id == user_id
+            assert isinstance(outflow_event.created_at, datetime)
+            assert outflow_event.created_at.astimezone(UTC) == created
+            assert outflow_links(events) == {777: resident_id}
+
+            stay = StayData(db, dormitory_id, day10)
+            assert stay.deleted_outflows[resident_id]["source_resident_id"] == resident_id
+            link = HostelTableLink(
+                table_key="residents",
+                column_id=gender_id,
+                operator="equals",
+                value="М",
+                scope="hostel",
+                count_mode="stay",
+                stay_start=StayDateSource(table_key="residents", column_id=shift_start_id),
+                stay_end=StayDateSource(table_key="residents", column_id=shift_end_id),
+            )
+            assert stay.counts(link, [day2, day9]) == {
+                (hostel_id, day2): 1,
+                (hostel_id, day9): 1,
+            }
+    finally:
+        with db_module.SessionLocal() as db:
+            db.execute(delete(EmployeeEvent).where(EmployeeEvent.dormitory_id == dormitory_id))
+            db.execute(delete(Resident).where(Resident.dormitory_id == dormitory_id))
+            db.execute(delete(Hostel).where(Hostel.id == hostel_id))
+            db.execute(delete(Dormitory).where(Dormitory.id == dormitory_id))
+            db.execute(delete(Employee).where(Employee.organization_id == organization_id))
+            db.execute(delete(User).where(User.id == user_id))
+            db.execute(delete(Organization).where(Organization.id == organization_id))
+            db.commit()
 
 
 @pytest.mark.dbtest

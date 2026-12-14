@@ -458,6 +458,17 @@ def read_place_days(
 
     result: dict[tuple[int, date], PlaceDay] = {}
     inputs_by_entry: dict[tuple[int, date], dict[str, Decimal | None]] = {}
+    row_configs: dict[int, str] = {}
+
+    def link_config(row: HostelRow) -> str:
+        """Сериализовать правило строки один раз, а не на каждый день периода."""
+        config = row_configs.get(id(row))
+        if config is None:
+            assert row.link is not None
+            config = row.link.model_dump_json()
+            row_configs[id(row)] = config
+        return config
+
     with stage("places_values"):
         for day in days:
             for hostel in selected.values():
@@ -484,7 +495,7 @@ def read_place_days(
                                 else None
                             )
                     elif isinstance(link, HostelTableLink) and link.count_mode == "snapshot":
-                        key = hostel.id, link.model_dump_json()
+                        key = hostel.id, link_config(row)
                         if key in filter_errors:
                             entry.errors[row.key] = filter_errors[key]
                             inputs[row.key] = None
@@ -516,9 +527,7 @@ def read_place_days(
                         if day > today:
                             inputs[row.key] = None
                         else:
-                            stay_counts, error = stay_values(
-                                hostel.dormitory_id, link.model_dump_json()
-                            )
+                            stay_counts, error = stay_values(hostel.dormitory_id, link_config(row))
                             if error:
                                 entry.errors[row.key] = error
                                 inputs[row.key] = None
@@ -527,7 +536,7 @@ def read_place_days(
                     elif link:
                         values, errors, error, display_percent = source_values(
                             hostel.dormitory_id,
-                            link.model_dump_json(),
+                            link_config(row),
                             hostel.id
                             if isinstance(link, HostelTableLink) and link.scope == "hostel"
                             else None,
