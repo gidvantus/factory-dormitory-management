@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from functools import cached_property
-from typing import Any
+from typing import Any, NamedTuple
 from typing import cast as type_cast
 
 from fastapi import HTTPException
@@ -106,8 +106,7 @@ def as_date(value: Any) -> date | None:
     return None
 
 
-@dataclass(slots=True, frozen=True)
-class ResidenceEvent:
+class ResidenceEvent(NamedTuple):
     """Лёгкое событие проживания: только колонки, нужные расчёту вахт.
 
     ORM-объект `EmployeeEvent` в горячем пути не создаётся: на 17 тыс. событий
