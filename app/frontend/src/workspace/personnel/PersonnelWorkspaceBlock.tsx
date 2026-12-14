@@ -122,8 +122,9 @@ type Props = {
   last: boolean;
   onPerson: (id: string) => void;
   onList: (criteria: BlockCriteria) => void;
-  onPlanning: () => void;
-  onEdit: () => void;
+  /** Без права правки раздела действие не передаётся: план заездов недоступен. */
+  onPlanning?: () => void;
+  onEdit?: () => void;
   onMove: (direction: -1 | 1) => void;
   onRemove: () => void;
 };
@@ -151,7 +152,11 @@ export function PersonnelWorkspaceBlock({
         ? model.dorms.length
         : model.total;
   const placements = model.dorms.reduce((total, dorm) => total + dorm.count, 0);
-  const openList = (): void => (block.kind === 'plans' ? onPlanning() : onList(model.criteria));
+  const planningOpen = block.kind !== 'plans' || !!onPlanning;
+  const openList = (): void => {
+    if (block.kind === 'plans') onPlanning?.();
+    else onList(model.criteria);
+  };
   return (
     <article
       className={s.card}
@@ -204,21 +209,23 @@ export function PersonnelWorkspaceBlock({
               {(block.kind === 'plans' || block.kind === 'ending') && ` · ${block.days} дн.`}
             </p>
           </div>
-          <button
-            type="button"
-            className={`link-button ${s.iconButton}`}
-            disabled={busy}
-            aria-label={`Настроить блок «${block.title}»`}
-            onClick={onEdit}
-          >
-            <Icon name="settings" />
-          </button>
+          {onEdit && (
+            <button
+              type="button"
+              className={`link-button ${s.iconButton}`}
+              disabled={busy}
+              aria-label={`Настроить блок «${block.title}»`}
+              onClick={onEdit}
+            >
+              <Icon name="settings" />
+            </button>
+          )}
         </header>
         <div className={s.visualSummary}>
           <button
             type="button"
             className={`link-button ${s.metric}`}
-            disabled={model.missingList}
+            disabled={model.missingList || !planningOpen}
             onClick={openList}
           >
             <strong>{model.total}</strong>
@@ -233,22 +240,24 @@ export function PersonnelWorkspaceBlock({
             <Icon name="saved" />
             <strong>Список не выбран или удалён</strong>
             <p>Выберите сохранённый список в настройках блока.</p>
-            <button
-              type="button"
-              className="btn btn--outline btn--compact"
-              disabled={busy}
-              onClick={onEdit}
-            >
-              Выбрать список
-            </button>
+            {onEdit && (
+              <button
+                type="button"
+                className="btn btn--outline btn--compact"
+                disabled={busy}
+                onClick={onEdit}
+              >
+                Выбрать список
+              </button>
+            )}
           </div>
         ) : (
           <>
             <ul className={s.rows}>
               {block.kind === 'plans' &&
-                model.plans.slice(0, block.limit).map((plan) => (
-                  <li key={plan.id}>
-                    <button type="button" className={`link-button ${s.row}`} onClick={onPlanning}>
+                model.plans.slice(0, block.limit).map((plan) => {
+                  const copy = (
+                    <>
                       <time className={s.dateTile} dateTime={plan.date}>
                         <strong>{Number(plan.date.slice(8, 10))}</strong>
                         <small>
@@ -263,9 +272,24 @@ export function PersonnelWorkspaceBlock({
                         <span>{plan.names.length ? plan.names.join(', ') : 'ФИО не указаны'}</span>
                       </span>
                       <span className={s.rowValue}>{plan.count} чел.</span>
-                    </button>
-                  </li>
-                ))}
+                    </>
+                  );
+                  return (
+                    <li key={plan.id}>
+                      {onPlanning ? (
+                        <button
+                          type="button"
+                          className={`link-button ${s.row}`}
+                          onClick={onPlanning}
+                        >
+                          {copy}
+                        </button>
+                      ) : (
+                        <div className={s.row}>{copy}</div>
+                      )}
+                    </li>
+                  );
+                })}
               {block.kind === 'residents' &&
                 model.dorms.slice(0, block.limit).map((dorm) => (
                   <li key={dorm.id}>
@@ -377,10 +401,12 @@ export function PersonnelWorkspaceBlock({
                   <small>Человек может проживать в нескольких общежитиях.</small>
                 )}
               </span>
-              <button type="button" className={`link-button ${s.listLink}`} onClick={openList}>
-                {block.kind === 'plans' ? 'Открыть план заездов' : 'Открыть список'}
-                <Icon name="arrow" />
-              </button>
+              {planningOpen && (
+                <button type="button" className={`link-button ${s.listLink}`} onClick={openList}>
+                  {block.kind === 'plans' ? 'Открыть план заездов' : 'Открыть список'}
+                  <Icon name="arrow" />
+                </button>
+              )}
             </footer>
           </>
         )}

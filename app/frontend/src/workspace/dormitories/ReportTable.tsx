@@ -684,6 +684,7 @@ function SaveTemplateDialog({
 export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
   const permissions = useExchangePermissions();
   const canEditTableSettings = permissions.table_settings_enabled !== false;
+  const canEditStructure = permissions.report_structure_enabled !== false;
   const settings = useSettingsNavigation();
   const settingsRevision = settings?.revision;
   const [rows, setRows] = useState<ReportRow[]>([]);
@@ -821,14 +822,16 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
         )
       }
       addRow={
-        <button
-          className="btn btn--primary btn--compact"
-          type="button"
-          onClick={() => setEditing('new')}
-          data-testid="report-add-row"
-        >
-          + Добавить строку
-        </button>
+        canEditStructure ? (
+          <button
+            className="btn btn--primary btn--compact"
+            type="button"
+            onClick={() => setEditing('new')}
+            data-testid="report-add-row"
+          >
+            + Добавить строку
+          </button>
+        ) : undefined
       }
     >
       {templateNotice && (
@@ -909,44 +912,53 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
                   <tr key={row.id} data-report-row={row.id}>
                     <th scope="row">
                       <div className={styles.rowName}>
-                        <button
-                          type="button"
-                          onClick={() => setEditing(row)}
-                          aria-label={`Настроить строку ${row.name}`}
-                          data-testid={`report-edit-row-${row.id}`}
-                        >
-                          {row.name}
-                          <ReportFormulaMark row={row} />
-                          {row.link && (
-                            <sup
-                              className="table-rule-mark"
-                              title="Количество записей из другой таблицы"
-                              aria-label="Связь с таблицей"
+                        {canEditStructure ? (
+                          <button
+                            type="button"
+                            onClick={() => setEditing(row)}
+                            aria-label={`Настроить строку ${row.name}`}
+                            data-testid={`report-edit-row-${row.id}`}
+                          >
+                            {row.name}
+                            <ReportFormulaMark row={row} />
+                            {row.link && (
+                              <sup
+                                className="table-rule-mark"
+                                title="Количество записей из другой таблицы"
+                                aria-label="Связь с таблицей"
+                              >
+                                ↗
+                              </sup>
+                            )}
+                          </button>
+                        ) : (
+                          <span>
+                            {row.name}
+                            <ReportFormulaMark row={row} />
+                          </span>
+                        )}
+                        {canEditStructure && (
+                          <span className={styles.rowMove} data-table-fixed-controls>
+                            <button
+                              type="button"
+                              aria-label={`Переместить строку ${row.name} вверх`}
+                              title="Переместить вверх"
+                              disabled={row.id === outline[0]?.id || movingRow !== null}
+                              onClick={() => void moveRow(row.id, 'up')}
                             >
-                              ↗
-                            </sup>
-                          )}
-                        </button>
-                        <span className={styles.rowMove} data-table-fixed-controls>
-                          <button
-                            type="button"
-                            aria-label={`Переместить строку ${row.name} вверх`}
-                            title="Переместить вверх"
-                            disabled={row.id === outline[0]?.id || movingRow !== null}
-                            onClick={() => void moveRow(row.id, 'up')}
-                          >
-                            ↑
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Переместить строку ${row.name} вниз`}
-                            title="Переместить вниз"
-                            disabled={row.id === outline.at(-1)?.id || movingRow !== null}
-                            onClick={() => void moveRow(row.id, 'down')}
-                          >
-                            ↓
-                          </button>
-                        </span>
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Переместить строку ${row.name} вниз`}
+                              title="Переместить вниз"
+                              disabled={row.id === outline.at(-1)?.id || movingRow !== null}
+                              onClick={() => void moveRow(row.id, 'down')}
+                            >
+                              ↓
+                            </button>
+                          </span>
+                        )}
                       </div>
                     </th>
                     {days.map((day) => {
@@ -995,7 +1007,7 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
           </div>
         </div>
       )}
-      {editing && (
+      {canEditStructure && editing && (
         <RowDialog
           dormitoryId={dormitoryId}
           row={editing === 'new' ? null : editing}

@@ -35,6 +35,11 @@ MENU_ENABLED = {
     "dormitory_manage_enabled": True,
     "hostel_manage_enabled": True,
     "table_settings_enabled": True,
+    "overview_edit_enabled": True,
+    "personnel_edit_enabled": True,
+    "statistics_edit_enabled": True,
+    "personnel_card_edit_enabled": True,
+    "report_structure_enabled": True,
 }
 
 
@@ -194,6 +199,21 @@ def test_owner_always_keeps_both_rights(client: TestClient, db_session: Session)
     exchange = f"/api/dormitories/{dorm}/data-transfer/residents"
     assert client.get(exchange + "/template").status_code == 403
     assert client.get(exchange + "/export").status_code == 200
+
+
+def test_edit_permissions_are_partial_and_independent(client: TestClient) -> None:
+    response = client.patch(
+        PLATFORM + "/manager", headers=HEADERS, json={"overview_edit_enabled": False}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["overview_edit_enabled"] is False
+    assert response.json()["personnel_edit_enabled"] is True
+    response = client.patch(
+        PLATFORM + "/manager", headers=HEADERS, json={"report_structure_enabled": False}
+    )
+    assert response.json()["overview_edit_enabled"] is False
+    assert response.json()["personnel_edit_enabled"] is True
+    assert response.json()["report_structure_enabled"] is False
 
 
 def test_permission_belongs_to_role_across_organizations(
