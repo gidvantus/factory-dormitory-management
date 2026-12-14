@@ -74,6 +74,7 @@ export function ResidentsHistoryTable({
         <div className={styles.tableScroll}>
           <ResizableTable
             className={styles.table}
+            stickyHeader
             aria-label="Проживающие на дату"
             resizeKey={`dormitories/${dormitoryId}/residents/history`}
             columnKeys={['name', 'personnel-number', 'hostel']}

@@ -11,6 +11,7 @@ from app.models.outflow import PersonnelOutflow
 from app.models.payment import PaymentEntry
 from app.models.personnel import normalized_personnel_number
 from app.models.resident import Resident
+from app.outflow_fields import is_transfer_departure
 from app.personnel import digest, group_ids, identity_lock, legacy_payments_with_number
 from app.schemas.outflow import OutflowEvictionPreview
 from app.section_state import require_section_writable
@@ -39,6 +40,8 @@ def prepare_eviction(db: Session, dormitory_id: int, row_id: int) -> EvictionPla
         raise HTTPException(404, "Строка оттока не найдена")
     if row.evicted_at:
         raise HTTPException(409, "Сотрудник уже выселен. Действия по этой строке недоступны")
+    if is_transfer_departure(db, row):
+        raise HTTPException(409, "Выезд по переводу уже оформлен")
     if not row.employee_id:
         raise HTTPException(422, "Сначала укажите сотрудника в строке оттока")
     ids = group_ids(db, row.employee_id)

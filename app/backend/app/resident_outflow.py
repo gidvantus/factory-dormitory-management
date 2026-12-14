@@ -17,8 +17,8 @@ from app.personnel import legacy_payments_with_number, resident_number_is_ambigu
 from app.schemas.outflow import UpdateOutflowRequest
 from app.schemas.resident import UpdateResidentRequest
 from app.schemas.resident_outflow import ResidentOutflowPreview
-from app.schemas.resident_transfer import TransferWarning
 from app.schemas.table_column import ColumnResponse
+from app.schemas.transfer_columns import TransferWarning
 from app.section_state import require_section_writable
 from app.table_data import ensure_columns, lock_dormitory
 from app.transfer_columns import TransferColumns, matching_value
@@ -33,7 +33,9 @@ class OutflowPlan:
     preview: ResidentOutflowPreview
 
 
-def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> OutflowPlan:
+def prepare_outflow(
+    db: Session, dormitory_id: int, resident_id: int, *, legacy_employee_id: str | None = None
+) -> OutflowPlan:
     lock_dormitory(db, dormitory_id)
     require_section_writable(db, dormitory_id, "outflow")
     resident = db.scalar(
@@ -106,11 +108,11 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
     conditions = [PaymentEntry.source_resident_id == resident_id]
     # Ручные записи узнаём по карточке (#348). Номер — только запасной ключ для
     # совсем старых строк без `employee_id` и лишь когда он однозначен.
-    if resident.employee_id:
+    if employee_id := resident.employee_id or legacy_employee_id:
         conditions.append(
             and_(
                 PaymentEntry.source_resident_id.is_(None),
-                PaymentEntry.employee_id == resident.employee_id,
+                PaymentEntry.employee_id == employee_id,
             )
         )
     if (number := resident.personnel_number) and not resident_number_is_ambiguous(

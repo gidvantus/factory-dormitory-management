@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.orm import Session
 
 from app import read_cache
@@ -14,7 +15,15 @@ from app.access import SUBSCRIBED_USER_RESPONSES, SubscribedUser, scoped_dormito
 from app.api.organization import Membership
 from app.api.reports import read_report
 from app.dashboard_blocks import calculate_widget, layout_response
+from app.dashboard_summary import CombinedValue, add_staffing_values
+from app.dashboard_summary_sources import (
+    selected_summary_reports,
+    summary_report_metrics,
+    visible_summary_report,
+)
 from app.db import get_db
+from app.models.inflow import PersonnelInflow
+from app.models.outflow import PersonnelOutflow
 from app.report_defaults import REPORT_METRIC_NAMES, ReportMetric
 from app.schemas.dashboard import (
     DashboardBreakdown,
@@ -23,9 +32,11 @@ from app.schemas.dashboard import (
     DashboardDay,
     DashboardDormitory,
     DashboardResponse,
+    DashboardSummarySeries,
     DashboardTotals,
 )
-from app.schemas.report import ReportRowResponse
+from app.schemas.dashboard_block import DashboardSummaryMetric, WidgetPoint
+from app.schemas.report import ReportResponse, ReportRowResponse
 from app.schemas.report_readiness import ReportReadinessResponse
 from app.sql_diagnostics import stage
 
@@ -52,6 +63,52 @@ def metric(row: ReportRowResponse | None, day: date) -> Decimal | None:
 
 def as_float(value: Decimal | None) -> float | None:
     return float(value) if value is not None else None
+
+
+def _dashboard_days(
+    values: dict[date, dict[ReportMetric, list[Decimal | None]]],
+) -> list[DashboardDay]:
+    return [
+        DashboardDay(
+            date=day,
+            attendance=sum_complete(points[ATTENDANCE]),
+            residents=sum_complete(points[RESIDENTS]),
+            turnover=sum_complete(points[TURNOVER]),
+        )
+        for day, points in values.items()
+    ]
+
+
+def _movement_counts(
+    db: Session, dormitory_ids: list[int], start: date, end: date | None
+) -> dict[str, dict[date, int]]:
+    counts: dict[str, dict[date, int]] = {"inflow": {}, "outflow": {}}
+    if end is None or not dormitory_ids:
+        return counts
+    arrivals = PersonnelInflow.settlement_date
+    departures = PersonnelOutflow.departure_date
+    query = union_all(
+        select(literal("inflow"), arrivals, func.count())
+        .where(PersonnelInflow.dormitory_id.in_(dormitory_ids), arrivals.between(start, end))
+        .group_by(arrivals),
+        select(literal("outflow"), departures, func.count())
+        .where(PersonnelOutflow.dormitory_id.in_(dormitory_ids), departures.between(start, end))
+        .group_by(departures),
+    )
+    for kind, day, count in db.execute(query):
+        assert day is not None
+        counts[kind][day] = count
+    return counts
+
+
+def _summary_series(
+    days: list[date], values: list[float | None], display_percent: bool = False
+) -> DashboardSummarySeries:
+    return DashboardSummarySeries(
+        value=values[-1] if values else None,
+        display_percent=display_percent,
+        daily=[WidgetPoint(date=day, value=value) for day, value in zip(days, values, strict=True)],
+    )
 
 
 @router.get("/breakdowns/{metric_key}", response_model=DashboardBreakdown)
@@ -138,9 +195,11 @@ def read_dashboard(
     by_day: dict[date, dict[ReportMetric, list[Decimal | None]]] = {
         day: {key: [] for key in REPORT_METRIC_NAMES} for day in days
     }
-    chart_by_day: dict[date, dict[ReportMetric, list[Decimal | None]]] = {
-        day: {key: [] for key in REPORT_METRIC_NAMES} for day in days
-    }
+    chart_by_day: dict[date, dict[ReportMetric, list[Decimal | None]]] = (
+        by_day
+        if dormitory_id is None
+        else {day: {key: [] for key in REPORT_METRIC_NAMES} for day in days}
+    )
     by_client: dict[str, list[Decimal | None]] = defaultdict(list)
     numeric_clients: set[str] = set()
     dormitory_results: list[DashboardDormitory] = []
@@ -149,12 +208,16 @@ def read_dashboard(
     ]
     percent_metrics = set(REPORT_METRIC_NAMES) if dormitories else set()
     chart_percent_metrics = percent_metrics.copy()
+    iso_days = [day.isoformat() for day in days]
+    staffing = [CombinedValue() for _ in days]
 
     # Раскладка нужна раньше отчётов: только сводный блок читает период до
     # `to_date`, остальным достаточно снимка. Широкий отчёт считается один раз
     # и только когда он действительно нужен сводке (#281).
     with stage("layout"):
         layout = layout_response(db, membership.organization_id)
+    report_sources = selected_summary_reports(layout.summary_settings)
+    summary_report_inputs: dict[int, ReportResponse] = {}
     visible_blocks = [block for block in layout.blocks if f"custom:{block.id}" not in layout.hidden]
     needs_wide_report = any(block.config.display == "summary" for block in visible_blocks)
     report_end = to_date if needs_wide_report else snapshot_date
@@ -167,8 +230,9 @@ def read_dashboard(
         # Строки отчёта читаются одним запросом на все общежития: иначе каждая
         # итерация ниже — отдельный `get_rows`, и его тайминг попадает в
         # `slow_sql` отдельной строкой (#283).
-        read_cache.set_dormitory_scope(db, [item.id for item in dormitories])
-        read_cache.prefetch_report_rows(db, [item.id for item in dormitories])
+        dormitory_ids = [item.id for item in dormitories]
+        read_cache.set_dormitory_scope(db, dormitory_ids)
+        read_cache.prefetch_report_rows(db, dormitory_ids)
         for dormitory in dormitories:
             # Один отчёт на общежитие за запрос. Снимок на `snapshot_date`
             # читается из того же отчёта: `read_cache.report` отдаёт
@@ -179,6 +243,10 @@ def read_dashboard(
                 else None
             )
             rows = {row.metric_key: row for row in report.rows if row.metric_key} if report else {}
+            if report is not None and days:
+                add_staffing_values(report.rows, iso_days, staffing)
+                if report_sources and visible_summary_report(membership, dormitory):
+                    summary_report_inputs[dormitory.id] = report
             dorm_percents = {name for name, row in rows.items() if row.display_percent}
             percent_metrics.intersection_update(dorm_percents)
             if dormitory_id is None or dormitory.id == dormitory_id:
@@ -190,7 +258,7 @@ def read_dashboard(
                 for name in REPORT_METRIC_NAMES:
                     value = metric(rows.get(name), day)
                     by_day[day][name].append(value)
-                    if dormitory_id is None or dormitory.id == dormitory_id:
+                    if dormitory.id == dormitory_id:
                         chart_by_day[day][name].append(value)
 
             snapshot = {
@@ -213,16 +281,26 @@ def read_dashboard(
                 )
             )
 
-    daily = [
-        DashboardDay(
-            date=day,
-            attendance=sum_complete(chart_by_day[day][ATTENDANCE]),
-            residents=sum_complete(chart_by_day[day][RESIDENTS]),
-            turnover=sum_complete(chart_by_day[day][TURNOVER]),
+    organization_daily = _dashboard_days(by_day)
+    daily = organization_daily if dormitory_id is None else _dashboard_days(chart_by_day)
+    snapshot_totals = organization_daily[-1] if organization_daily else None
+    with stage("movement"):
+        counts = _movement_counts(db, dormitory_ids, from_date, snapshot_date)
+    summary_metrics: dict[DashboardSummaryMetric, DashboardSummarySeries] = {
+        key: _summary_series(
+            days, [getattr(row, key) for row in organization_daily], key in percent_metrics
         )
-        for day in days
-    ]
-    snapshot_totals = by_day[snapshot_date] if snapshot_date is not None else None
+        for key in REPORT_METRIC_NAMES
+    }
+    summary_metrics["inflow"] = _summary_series(
+        days, [counts["inflow"].get(day, 0) for day in days]
+    )
+    summary_metrics["outflow"] = _summary_series(
+        days, [counts["outflow"].get(day, 0) for day in days]
+    )
+    summary_metrics["staffing"] = _summary_series(
+        days, [as_float(total.result()) for total in staffing], display_percent=True
+    )
     with stage("widgets"):
         # Параметр `reports` в `calculate_widget` остался ради сигнатуры, но
         # чтения внутри блока идут через `read_cache`: его ключ включает период,
@@ -249,8 +327,8 @@ def read_dashboard(
         percent_metrics=sorted(percent_metrics),
         chart_percent_metrics=sorted(chart_percent_metrics),
         totals=DashboardTotals(
-            attendance=sum_complete(snapshot_totals[ATTENDANCE]) if snapshot_totals else None,
-            residents=sum_complete(snapshot_totals[RESIDENTS]) if snapshot_totals else None,
+            attendance=snapshot_totals.attendance if snapshot_totals else None,
+            residents=snapshot_totals.residents if snapshot_totals else None,
         ),
         dormitories=dormitory_results,
         clients=[
@@ -262,4 +340,6 @@ def read_dashboard(
             for name, values in by_client.items()
         ],
         daily=daily,
+        summary_metrics=summary_metrics,
+        summary_report_metrics=summary_report_metrics(report_sources, days, summary_report_inputs),
     )

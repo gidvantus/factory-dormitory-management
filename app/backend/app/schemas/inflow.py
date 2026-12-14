@@ -9,9 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.schemas.outflow import OutflowFields
 from app.schemas.personnel import IdentityChoice
 from app.schemas.resident import HostelOption
-from app.schemas.resident_transfer import TransferWarning
 from app.schemas.table_column import ColumnResponse
-from app.schemas.transfer_columns import TransferColumnChoice
+from app.schemas.transfer_columns import TransferColumnChoice, TransferWarning
 
 
 class UpdateInflowRequest(BaseModel):
@@ -54,6 +53,11 @@ class InflowListRow(InflowResponse):
     moved_to_outflow: bool = False
 
 
+class TransferHostelOption(HostelOption):
+    active_from_month: date
+    active_until_month: date | None
+
+
 class InflowActionPreview(BaseModel):
     destination: Literal["residents", "outflow"]
     preview_token: str
@@ -63,6 +67,9 @@ class InflowActionPreview(BaseModel):
     fields: OutflowFields | None
     departure_date: date | None
     settlement_date: date | None = None
+    transfer_departure_date: date | None = None
+    transfer_hostel_id: int | None = None
+    transfer_hostels: list[TransferHostelOption] = Field(default_factory=list)
     column_choices: list[TransferColumnChoice] = Field(default_factory=list)
 
 
@@ -71,6 +78,8 @@ class InflowActionRequest(BaseModel):
     preview_token: str = Field(pattern=r"^[0-9a-f]{64}$")
     reason: str | None = Field(default=None, max_length=255)
     departure_date: date | None = None
+    settlement_date: date | None = None
+    hostel_id: int | None = Field(default=None, gt=0)
 
 
 class InflowActionResponse(BaseModel):

@@ -4,7 +4,7 @@ from bisect import bisect_left
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from functools import cached_property
 from typing import Any
 
@@ -74,6 +74,8 @@ class Residence:
     # Порядок снимков соответствует порядку сохранения изменений.
     snapshots: list[tuple[date, int | None, dict[str, Any]]] = field(default_factory=list)
     removed_on: date | None = None
+    departure_inclusive: bool = False
+    transfer_settled_on: date | None = None
 
     def record(self, day: date, hostel: int | None, fields: dict[str, Any]) -> None:
         if self.snapshots and self.snapshots[-1][1:] == (hostel, fields):
@@ -197,7 +199,15 @@ def read_residences(
             (event.snapshot.get(key) for key in BUILTIN_FIELDS), event.snapshot.get("custom_values")
         )
         entry.record(event.happened_on, event.snapshot["hostel_id"], fields)
-        entry.removed_on = event.happened_on if event.kind in ("deleted", "transfer") else None
+        if event.snapshot.get("transfer_settlement") is True:
+            entry.transfer_settled_on = event.happened_on
+        entry.departure_inclusive = (
+            event.kind == "outflow" and event.snapshot.get("departure_inclusive") is True
+        )
+        if entry.departure_inclusive:
+            entry.removed_on = event.happened_on + timedelta(days=1)
+        else:
+            entry.removed_on = event.happened_on if event.kind in ("deleted", "transfer") else None
     for row in read_cache.records(db, dormitory_id, "residents"):
         assert isinstance(row, Resident)
         if row.employee_id is None:
@@ -214,6 +224,7 @@ def read_residences(
         )
         entry.record(today if entry.snapshots else row.created_at.date(), row.hostel_id, fields)
         entry.removed_on = None
+        entry.departure_inclusive = False
     return residences
 
 
@@ -234,15 +245,18 @@ class StayData:
         self.dates: dict[tuple[int, bool], StayDates] = {}
 
     @cached_property
+    def outflow_residences(self) -> dict[int, int]:
+        return outflow_links(self.events)
+
+    @cached_property
     def deleted_outflows(self) -> dict[int, dict[str, Any]]:
-        links = outflow_links(self.events)
         return {
-            links[event.source_id]: event.snapshot
+            self.outflow_residences[event.source_id]: event.snapshot
             for event in self.events
             if event.source_table == "outflow"
             and event.kind == "deleted"
             and event.source_id is not None
-            and event.source_id in links
+            and event.source_id in self.outflow_residences
         }
 
     def date_values(self, column: TableColumn, *, beginning: bool) -> StayDates:
@@ -268,8 +282,20 @@ class StayData:
                         and not row.processed_as
                         and (row.resident_values or {}).get("settlement_cancelled")
                     )
-                    or not (day := as_date(record_value(row, column)))
                 ):
+                    continue
+                if (
+                    beginning
+                    and isinstance(row, PersonnelInflow)
+                    and (row.resident_values or {}).get("transfer")
+                ):
+                    # Ожидающий перевод ещё не открывает проживание.
+                    if row.processed_as != "residents":
+                        continue
+                    day = row.settlement_date
+                else:
+                    day = as_date(record_value(row, column))
+                if day is None:
                     continue
                 if (
                     beginning
@@ -280,6 +306,16 @@ class StayData:
                         assert row.processed_row_id is not None
                         dates.by_residence[row.processed_row_id] = day
                     continue
+                if not beginning and isinstance(row, PersonnelOutflow):
+                    resident_id = self.outflow_residences.get(row.id)
+                    linked_residence = (
+                        self.residences.get(resident_id) if resident_id is not None else None
+                    )
+                    if linked_residence is not None and linked_residence.departure_inclusive:
+                        dates.by_residence[linked_residence.id] = (
+                            day + timedelta(days=1) if day == row.departure_date else day
+                        )
+                        continue
                 employee = self.roots.get(row.employee_id, row.employee_id)
                 dates.by_employee[employee].add(day)
             if column.table_key == "outflow" and not beginning:
@@ -290,6 +326,13 @@ class StayData:
                         else (snapshot.get("custom_values") or {}).get(str(column.id))
                     )
                     if day := as_date(value):
+                        linked_residence = self.residences.get(resident_id)
+                        if (
+                            linked_residence is not None
+                            and linked_residence.departure_inclusive
+                            and day == as_date(snapshot.get("departure_date"))
+                        ):
+                            day += timedelta(days=1)
                         dates.by_residence[resident_id] = day
         self.dates[key] = dates
         return dates
@@ -316,6 +359,9 @@ class StayData:
                     first_day = min(available, key=lambda day: (abs((day - recorded).days), day))
                     available.remove(first_day)
                 if first_day is not None:
+                    # Дата из выбранного столбца может относиться к прежнему общежитию.
+                    if residence.transfer_settled_on is not None:
+                        first_day = max(first_day, residence.transfer_settled_on)
                     periods[first_day] = residence
             stop_days = sorted(ends.by_employee.get(employee, ()))
             ordered = sorted(periods)

@@ -39,9 +39,14 @@ function OutflowEntry({
   const saved = useRef(row);
   useUnsavedChanges(JSON.stringify(draft) !== JSON.stringify(saved.current));
   const { trackSave, waitForRowSaves, outflowFields, reload } = useColumns();
+  const actionResult = row.is_transfer_departure
+    ? 'Выезд по переводу'
+    : row.evicted_at
+      ? 'Выселен'
+      : undefined;
 
   async function evict(): Promise<void> {
-    if (row.evicted_at) return;
+    if (actionResult) return;
     setError('');
     try {
       await waitForRowSaves(row.id);
@@ -130,7 +135,7 @@ function OutflowEntry({
     <tr data-testid={`outflow-row-${row.id}`}>
       <ConfiguredCells
         row={row}
-        actionResult={row.evicted_at ? 'Выселен' : undefined}
+        actionResult={actionResult}
         fields={[
           'departure_date',
           'personnel_number',

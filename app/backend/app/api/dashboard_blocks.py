@@ -5,13 +5,14 @@
 `organization_id` в ответы не попадает — контракт `/api/dashboard/layout` тот же.
 """
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import read_cache
 from app.access import SUBSCRIBED_USER_RESPONSES, SubscribedUser, scoped_dormitories
 from app.api.organization import Membership
 from app.dashboard_blocks import (
@@ -22,11 +23,22 @@ from app.dashboard_blocks import (
     source_catalog,
     validate_config,
 )
+from app.dashboard_summary_sources import (
+    selected_summary_reports,
+    summary_report_catalog,
+    summary_report_metrics,
+    validate_summary_report_sources,
+    visible_summary_report,
+)
 from app.db import get_db
 from app.models.dashboard_block import DashboardBlock
 from app.report_readiness import today_moscow
+from app.schemas.dashboard import DashboardSummaryReportSeries
 from app.schemas.dashboard_block import (
     CatalogDormitory,
+    DashboardSummaryPreview,
+    DashboardSummaryReportSource,
+    DashboardSummarySettings,
     LayoutMutation,
     LayoutResponse,
     WidgetConfig,
@@ -72,6 +84,45 @@ def read_sources(
     return result
 
 
+@router.get("/summary/report-rows", response_model=list[DashboardSummaryReportSource])
+def read_summary_report_rows(
+    _user: SubscribedUser, membership: Membership, db: DbSession
+) -> list[DashboardSummaryReportSource]:
+    return summary_report_catalog(
+        db, membership, scoped_dormitories(db, membership.organization_id)
+    )
+
+
+@router.post("/summary/preview", response_model=dict[str, DashboardSummaryReportSeries])
+def preview_summary_reports(
+    payload: DashboardSummaryPreview,
+    _user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+    from_date: Annotated[date, Query(alias="from")],
+    to_date: Annotated[date, Query(alias="to")],
+) -> dict[str, DashboardSummaryReportSeries]:
+    if from_date > to_date or (to_date - from_date).days > 365:
+        raise HTTPException(422, "Выберите период не длиннее года")
+    if not payload.sources:
+        return {}
+    dormitories = scoped_dormitories(db, membership.organization_id)
+    stored = DashboardSummarySettings.model_validate(
+        layout_row(db, membership.organization_id).summary_settings
+    )
+    validate_summary_report_sources(db, membership, dormitories, payload.sources, stored)
+    end = min(to_date, today_moscow())
+    if end < from_date:
+        return summary_report_metrics(payload.sources, [], {})
+    days = [from_date + timedelta(days=index) for index in range((end - from_date).days + 1)]
+    visible = [dorm for dorm in dormitories if visible_summary_report(membership, dorm)]
+    ids = [dorm.id for dorm in visible]
+    read_cache.set_dormitory_scope(db, ids)
+    read_cache.prefetch_report_rows(db, ids)
+    reports = {dorm.id: read_cache.report(db, dorm.id, dorm, from_date, end) for dorm in visible}
+    return summary_report_metrics(payload.sources, days, reports)
+
+
 @router.get("/layout", response_model=LayoutResponse)
 def read_layout(_user: SubscribedUser, membership: Membership, db: DbSession) -> LayoutResponse:
     return layout_response(db, membership.organization_id)
@@ -84,7 +135,8 @@ def update_layout(
     organization_id = membership.organization_id
     layout = layout_row(db, organization_id, lock=True)
     check_revision(layout, payload.revision)
-    keys = set(layout_response(db, organization_id, layout).order)
+    previous = layout_response(db, organization_id, layout)
+    keys = set(previous.order)
     if (
         len(payload.order) != len(keys)
         or set(payload.order) != keys
@@ -92,6 +144,17 @@ def update_layout(
         or not set(payload.hidden) <= keys
     ):
         raise HTTPException(422, "Укажите каждый существующий блок ровно один раз")
+    if payload.summary_settings is not None:
+        sources = selected_summary_reports(payload.summary_settings)
+        if sources:
+            validate_summary_report_sources(
+                db,
+                membership,
+                scoped_dormitories(db, organization_id),
+                sources,
+                previous.summary_settings,
+            )
+        layout.summary_settings = payload.summary_settings.model_dump(mode="json")
     layout.order, layout.hidden = payload.order, payload.hidden
     if payload.builtin_settings is not None:
         layout.builtin_settings = {

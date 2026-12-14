@@ -339,6 +339,8 @@ def prepare_departure_cancellation(
     departure = linked_departure(db, dormitory, outflow)
     if departure is None:
         return None
+    if departure.snapshot.get("transfer_inflow_id") is not None:
+        raise conflict("Выезд оформлен переводом. Проверьте записи в обоих общежитиях")
     require_section_writable(db, dormitory.id, "residents")
     resident_id = departure.source_id
     if resident_id is None:

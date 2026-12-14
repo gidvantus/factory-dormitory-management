@@ -1,10 +1,10 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '../../api/client';
 import type { Dormitory, Resident, ResidentTransferPreview } from '../../api/client';
-import { mockTableFetch } from '../../test/tableColumns';
+import { defaultColumns, mockTableFetch } from '../../test/tableColumns';
 import { ResidentsTable } from './ResidentsTable';
 
 afterEach(() => {
@@ -33,6 +33,9 @@ const dormitories: Dormitory[] = [7, 8, 9, 10].map((id) => ({
   is_archived: id === 9,
   created_at: '2026-10-01T00:00:00Z',
 }));
+const transferResult = { outflow_id: 11, inflow_id: 12 };
+const chosenDeparture = '2026-10-20';
+const outflowColumns = defaultColumns('outflow');
 
 function plan(target = 8, loss = false): ResidentTransferPreview {
   return {
@@ -41,6 +44,19 @@ function plan(target = 8, loss = false): ResidentTransferPreview {
     warnings: loss ? [{ column: 'Т/н', reason: 'В новом общежитии нет этого столбца' }] : [],
     empty_columns: [],
     preview_token: String(target).repeat(64),
+    outflow: {
+      matched_columns: ['ФИО', 'Т/н'],
+      warnings: [],
+      empty_columns: [],
+      departure_date: '2026-10-19',
+      payments_to_delete: { advance: 2, settlement: 1 },
+      preview_token: 'a'.repeat(64),
+      fields: {
+        reason_column: outflowColumns.find((column) => column.builtin_key === 'reason')!,
+        departure_column: outflowColumns.find((column) => column.builtin_key === 'departure_date')!,
+        reasons: [{ value: 'Перевод', label: 'Перевод' }],
+      },
+    },
   };
 }
 
@@ -54,13 +70,17 @@ function setup() {
   const preview = vi
     .spyOn(api, 'previewResidentTransfer')
     .mockImplementation(async (_source, _resident, target) => plan(target, target === 10));
-  const transfer = vi.spyOn(api, 'transferResident').mockResolvedValue(resident);
+  const transfer = vi.spyOn(api, 'transferResident').mockResolvedValue(transferResult);
   return { preview, transfer };
+}
+
+async function chooseReason(dialog: HTMLElement, user: ReturnType<typeof userEvent.setup>) {
+  await user.selectOptions(await within(dialog).findByLabelText('Причина оттока'), 'Перевод');
 }
 
 it('выбирает другое активное общежитие, переносит строку только после успеха и блокирует повтор во время запроса', async () => {
   const { transfer } = setup();
-  let finish!: (value: Resident) => void;
+  let finish!: (value: typeof transferResult) => void;
   transfer.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
   const user = userEvent.setup();
   render(<ResidentsTable dormitoryId="7" />);
@@ -77,27 +97,36 @@ it('выбирает другое активное общежитие, пере�
     within(selector).queryByRole('option', { name: 'Общежитие 9 — Клиент 9' }),
   ).not.toBeInTheDocument();
   await user.selectOptions(selector, '8');
-  expect(
-    await within(dialog).findByText('Все исходные поля совпадают. Данные можно перенести.'),
-  ).toBeInTheDocument();
-  expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
+  const prior = within(
+    await within(dialog).findByRole('region', { name: 'Отток в прежнем общежитии' }),
+  );
+  expect(prior.getByText('Записи выплат к удалению — аванс 2, расчёт 1.')).toBeInTheDocument();
+  expect(within(dialog).getByRole('region', { name: 'Приток в новом общежитии' })).toBeVisible();
+  expect(within(dialog).getByText(/статусом «Ожидает»/)).toBeInTheDocument();
+  expect(within(dialog).queryByLabelText('Дата заселения')).not.toBeInTheDocument();
   const button = within(dialog).getByRole('button', { name: 'Перевести' });
+  const departure = prior.getByLabelText('Дата оттока');
+  expect(departure).toHaveValue('2026-10-19');
+  expect(button).toBeDisabled();
+  await chooseReason(dialog, user);
+  fireEvent.change(departure, { target: { value: '' } });
+  expect(button).toBeDisabled();
+  fireEvent.change(departure, { target: { value: chosenDeparture } });
   await user.click(button);
   expect(row).toBeInTheDocument();
   expect(button).toBeDisabled();
   expect(within(dialog).getByRole('button', { name: 'Отмена' })).toBeDisabled();
   await user.click(button);
   expect(transfer).toHaveBeenCalledTimes(1);
-  expect(transfer.mock.calls[0][0]).toBe('7');
-  expect(transfer.mock.calls[0][1]).toBe(3);
-  expect(transfer.mock.calls[0][2]).toBe(8);
-  expect(transfer.mock.calls[0][4]).toBe('8'.repeat(64));
-  expect(transfer.mock.calls[0][5]).toBe(false);
-  await act(async () => finish(resident));
+  expect(transfer).toHaveBeenCalledWith('7', 3, 8, expect.any(String), '8'.repeat(64), false, {
+    reason: 'Перевод',
+    departure_date: chosenDeparture,
+  });
+  await act(async () => finish(transferResult));
   await waitFor(() => expect(screen.queryByTestId('resident-3')).not.toBeInTheDocument());
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent(
-    'Проживающий переведён в общежитие «Общежитие 8».',
+    'В общежитии «Общежитие 8» он ожидает заселения в «Притоке».',
   );
 });
 
@@ -105,7 +134,7 @@ it('показывает несовпадающие столбцы, требуе
   const { transfer } = setup();
   transfer
     .mockRejectedValueOnce(new ApiError(503, 'Не удалось перевести'))
-    .mockResolvedValue(resident);
+    .mockResolvedValue(transferResult);
   const user = userEvent.setup();
   render(<ResidentsTable dormitoryId="7" />);
   const row = await screen.findByTestId('resident-3');
@@ -114,7 +143,7 @@ it('показывает несовпадающие столбцы, требуе
   let dialog = screen.getByRole('dialog');
   await user.selectOptions(await within(dialog).findByRole('combobox'), '10');
   expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-    'Т/н: В новом общежитии нет этого столбца',
+    'Т/н — В новом общежитии нет этого столбца',
   );
   expect(within(dialog).getByRole('button', { name: 'Перевести' })).toBeDisabled();
   vi.spyOn(window, 'confirm').mockReturnValue(true);
@@ -124,7 +153,8 @@ it('показывает несовпадающие столбцы, требуе
   expect(row).toBeInTheDocument();
   await user.click(trigger);
   dialog = screen.getByRole('dialog');
-  await user.selectOptions(await within(dialog).findByRole('combobox'), '10');
+  await user.selectOptions(within(dialog).getByLabelText('В какое общежитие перевести'), '10');
+  await chooseReason(dialog, user);
   await user.click(
     await within(dialog).findByRole('checkbox', {
       name: 'Подтверждаю перевод без перечисленных полей',
@@ -147,7 +177,7 @@ it('после изменения данных повторяет сравнен
     .mockRejectedValueOnce(
       new ApiError(409, 'Данные или столбцы изменились. Повторно проверьте перевод'),
     )
-    .mockResolvedValue(resident);
+    .mockResolvedValue(transferResult);
   const user = userEvent.setup();
   render(<ResidentsTable dormitoryId="7" />);
   await user.click(
@@ -155,6 +185,7 @@ it('после изменения данных повторяет сравнен
   );
   const dialog = screen.getByRole('dialog');
   await user.selectOptions(await within(dialog).findByRole('combobox'), '8');
+  await chooseReason(dialog, user);
   const button = within(dialog).getByRole('button', { name: 'Перевести' });
   await waitFor(() => expect(button).toBeEnabled());
   await user.click(button);
@@ -168,6 +199,72 @@ it('после изменения данных повторяет сравнен
   await waitFor(() => expect(screen.queryByTestId('resident-3')).not.toBeInTheDocument());
   expect(transfer.mock.calls[1][4]).toBe('a'.repeat(64));
   expect(transfer.mock.calls[1][5]).toBe(true);
+});
+
+it('сохраняет отдельные соответствия для оттока и будущего заселения, сохраняя введённую дату', async () => {
+  const { preview, transfer } = setup();
+  const current = plan();
+  const source = { id: 45, name: 'Фамилия Имя Отчество' };
+  const destination = {
+    ...current,
+    column_choices: [{ source, targets: [{ id: 82, name: 'ФИО' }], target_id: null }],
+  };
+  preview
+    .mockResolvedValueOnce({
+      ...destination,
+      outflow: {
+        ...current.outflow,
+        column_choices: [{ source, targets: [{ id: 81, name: 'ФИО' }], target_id: null }],
+        warnings: [{ column: source.name, reason: 'Выберите столбец для Оттока' }],
+      },
+    })
+    .mockResolvedValueOnce({
+      ...destination,
+      outflow: { ...current.outflow, departure_date: '2026-10-21' },
+    })
+    .mockResolvedValue({ ...current, preview_token: 'c'.repeat(64) });
+  const save = vi.spyOn(api, 'saveTransferColumns').mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  render(<ResidentsTable dormitoryId="7" />);
+  await user.click(
+    within(await screen.findByTestId('resident-3')).getByRole('button', { name: 'Перевести' }),
+  );
+  const dialog = screen.getByRole('dialog');
+  await user.selectOptions(within(dialog).getByLabelText('В какое общежитие перевести'), '8');
+  await chooseReason(dialog, user);
+  const prior = within(within(dialog).getByRole('region', { name: 'Отток в прежнем общежитии' }));
+  expect(prior.getByRole('alert')).toHaveTextContent('Выберите столбец для Оттока');
+  expect(within(dialog).getByRole('button', { name: 'Перевести' })).toBeDisabled();
+  fireEvent.change(prior.getByLabelText('Дата оттока'), { target: { value: chosenDeparture } });
+  await user.selectOptions(prior.getByLabelText(`Столбец назначения для «${source.name}»`), '81');
+  await user.click(prior.getByRole('button', { name: 'Сохранить соответствия' }));
+  expect(save).toHaveBeenNthCalledWith(
+    1,
+    '7',
+    { source: 'residents', target: 'outflow' },
+    { 45: 81 },
+  );
+
+  const next = within(
+    await within(dialog).findByRole('region', { name: 'Приток в новом общежитии' }),
+  );
+  await user.selectOptions(next.getByLabelText(`Столбец назначения для «${source.name}»`), '82');
+  await user.click(next.getByRole('button', { name: 'Сохранить соответствия' }));
+  expect(save).toHaveBeenNthCalledWith(
+    2,
+    '7',
+    { source: 'residents', target: 'residents', targetDormitoryId: 8 },
+    { 45: 82 },
+  );
+
+  const submit = within(dialog).getByRole('button', { name: 'Перевести' });
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(within(dialog).getByLabelText('Дата оттока')).toHaveValue(chosenDeparture);
+  await user.click(submit);
+  expect(transfer).toHaveBeenCalledWith('7', 3, 8, expect.any(String), 'c'.repeat(64), false, {
+    reason: 'Перевод',
+    departure_date: chosenDeparture,
+  });
 });
 
 it('не подменяет сравнение устаревшим ответом после смены выбранного общежития', async () => {

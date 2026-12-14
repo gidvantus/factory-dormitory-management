@@ -137,6 +137,7 @@ export function DormitoryArrivalTable({
           <WorkingTable
             className={styles.table}
             {...pager.tableProps}
+            stickyHeader
             aria-label={tab.name}
             viewKey={`dormitories/${dormitoryId}/table-views/${tab.table_key}`}
             readOnly={!tab.is_active}

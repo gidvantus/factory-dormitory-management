@@ -54,6 +54,10 @@ class OutflowResponse(BaseModel):
     additional_info: str | None
 
 
+class OutflowListRow(OutflowResponse):
+    is_transfer_departure: bool = False
+
+
 class OutflowEvictionPreview(BaseModel):
     preview_token: str
 

@@ -4,7 +4,7 @@ import type { DateRange } from './dates';
 
 export const CHART = { width: 960, height: 270, left: 50, right: 28, top: 18, bottom: 42 };
 
-export function filteredDays(rows: DailyMetrics[], range: DateRange): DailyMetrics[] {
+export function filteredDays<T extends { date: string }>(rows: T[], range: DateRange): T[] {
   return rows
     .filter((row) => isCalendarDate(row.date) && row.date >= range.from && row.date <= range.to)
     .sort((a, b) => a.date.localeCompare(b.date));

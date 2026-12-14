@@ -224,7 +224,7 @@
   font-weight: 700;
 }
 .table thead th:first-child {
-  z-index: 2;
+  z-index: 4;
   background: var(--cream-100);
 }
 .totalRow th,
@@ -235,8 +235,8 @@
 .totalRow th:first-child {
   background: var(--mint-100);
 }
-.table tr:last-child th,
-.table tr:last-child td {
+.table tbody tr:last-child th,
+.table tbody tr:last-child td {
   border-bottom: 0;
 }
 .table th:last-child,

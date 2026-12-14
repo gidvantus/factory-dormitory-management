@@ -20,14 +20,29 @@ def setup_report(
     dorm = Dormitory(name=name, client_name="Общий клиент")
     db.add(dorm)
     db.flush()
-    row = ReportRow(dormitory_id=dorm.id, name=row_name, position=20)
+    row = add_row(db, dorm.id, row_name, values)
+    db.commit()
+    return dorm.id, row.id
+
+
+def add_row(
+    db: Session,
+    dorm: int,
+    name: str,
+    values: list[str | None],
+    *,
+    formula: str | None = None,
+    percent: bool = False,
+) -> ReportRow:
+    row = ReportRow(
+        dormitory_id=dorm, name=name, position=20, formula=formula, display_percent=percent
+    )
     db.add(row)
     db.flush()
     for index, value in enumerate(values, 1):
         if value is not None:
             db.add(ReportCell(row_id=row.id, report_date=date(2026, 10, index), value=value))
-    db.commit()
-    return dorm.id, row.id
+    return row
 
 
 def payload(dorm: int, row: int) -> dict[str, Any]:
@@ -94,7 +109,7 @@ def test_summary_same_client_auto_match_aggregates_and_missing(
     assert row["label"] == "Общий клиент"
 
 
-def test_summary_no_partial_totals_and_full_31_or_32_dates(
+def test_summary_uses_recorded_days_and_keeps_all_dates(
     client: TestClient, db_session: Session
 ) -> None:
     sign_in(client, db_session)
@@ -103,10 +118,11 @@ def test_summary_no_partial_totals_and_full_31_or_32_dates(
     for end, count in [("2026-10-31", 31), ("2026-11-01", 32)]:
         response = client.post(f"/api/dashboard/preview?from=2026-10-01&to={end}", json=config)
         assert response.status_code == 200, response.text
+        assert response.json()["errors"] == []
         result = response.json()["summary"]
         assert len(result["dates"]) == count
         assert len(result["rows"][0]["daily"]) == count
-        assert result["rows"][0]["value"] is None
+        assert result["rows"][0]["value"] == 2
         assert result["rows"][0]["daily"][1]["value"] is None
         assert result["totals"] == []
 
@@ -193,7 +209,7 @@ def test_expandable_summary_totals_respect_metric_order_scope_and_units(
     assert any("смешаны числа и проценты" in error for error in widget["errors"])
 
 
-def test_expandable_summary_never_uses_partial_periods_or_missing_dormitories(
+def test_expandable_summary_aggregates_available_days_and_dormitories(
     client: TestClient, db_session: Session
 ) -> None:
     sign_in(client, db_session)
@@ -203,7 +219,7 @@ def test_expandable_summary_never_uses_partial_periods_or_missing_dormitories(
     config["summary"]["view"] = "expandable"
     url = "/api/dashboard/preview?from=2026-10-01&to=2026-10-02"
     metric = config["summary"]["metrics"][0]
-    for aggregate, expected in (("sum", None), ("average", None), ("last", 11)):
+    for aggregate, expected in (("sum", 13), ("average", 6.5), ("last", 11)):
         metric["aggregate"] = aggregate
         response = client.post(url, json=config)
         assert response.status_code == 200, response.text
@@ -214,7 +230,7 @@ def test_expandable_summary_never_uses_partial_periods_or_missing_dormitories(
                 "value": expected,
                 "display_percent": False,
                 "daily": [
-                    {"date": "2026-10-01", "value": None},
+                    {"date": "2026-10-01", "value": 2},
                     {"date": "2026-10-02", "value": 11},
                 ],
                 "percent_dates": [],
@@ -223,7 +239,104 @@ def test_expandable_summary_never_uses_partial_periods_or_missing_dormitories(
     setup_report(db_session, "Западное", "Другой показатель", ["9", "9"])
     response = client.post(url, json=config)
     assert response.status_code == 200, response.text
-    assert response.json()["summary"]["totals"][0]["value"] is None
+    assert response.json()["summary"]["totals"][0]["value"] == 11
+    assert response.json()["errors"] == [
+        "Общий клиент (Западное): показатель «Выход» отсутствует или неоднозначен"
+    ]
+
+
+@pytest.mark.parametrize("view", ["expandable", "daily", "totals"])
+def test_summary_uses_valid_pairs_for_any_named_ratio(
+    client: TestClient, db_session: Session, view: str
+) -> None:
+    sign_in(client, db_session)
+    north, north_done = setup_report(db_session, "Северное", "Сделано", ["0", "3", "0", None])
+    south, south_done = setup_report(db_session, "Южное", "Факт", ["5", "4", "4", "0"])
+    north_plan = add_row(db_session, north, "Цель", ["0", None, "2", "6"])
+    south_plan = add_row(db_session, south, "План", ["5", "8", "8", "0"])
+    north_ratio = add_row(
+        db_session, north, "Выполнение", [], formula="=([Сделано] / [Цель])", percent=True
+    )
+    south_ratio = add_row(db_session, south, "Доля", [], formula="=[Факт] / [План]", percent=True)
+    add_row(db_session, north, "Остаток", ["5", "5", "5", "5"])
+    add_row(db_session, south, "Остаток", ["10", "10", "10", "10"])
+    db_session.commit()
+
+    def metric(name: str, ids: tuple[int, int], aggregate: str = "sum") -> dict[str, Any]:
+        return {
+            "name": name,
+            "aggregate": aggregate,
+            "sources": [
+                {"kind": "report", "dormitory_id": dorm, "row_id": row}
+                for dorm, row in zip((north, south), ids, strict=True)
+            ],
+        }
+
+    config = payload(north, north_done)
+    config["summary"].update(
+        view=view,
+        metrics=[
+            metric("Факт общий", (north_done, south_done)),
+            metric("Цель общая", (north_plan.id, south_plan.id)),
+            metric("Доля общая", (north_ratio.id, south_ratio.id), "average"),
+            {"name": "Остаток", "aggregate": "sum"},
+        ],
+    )
+    path = "/api/dashboard/preview?from=2026-10-01&to=2026-10-04"
+    response = client.post(path, json=config)
+    assert response.is_success, response.text
+    widget = response.json()
+    assert widget["errors"] == [
+        "Общий клиент (Северное): «Сделано» задано при пустом или нулевом «Цель» (02.10.2026)"
+    ]
+
+    def daily(item: dict[str, Any]) -> list[float | None]:
+        return [point["value"] for point in item["daily"]]
+
+    north_rows = {
+        row["metric"]: row for row in widget["summary"]["rows"] if row["dormitory_id"] == north
+    }
+    assert daily(north_rows["Факт общий"]) == [0, None, 0, None]
+    assert daily(north_rows["Доля общая"]) == [None, None, 0, None]
+    assert north_rows["Доля общая"]["value"] == 0
+    assert north_rows["Доля общая"]["display_percent"] is True
+    if view == "expandable":
+        totals = {row["metric"]: row for row in widget["summary"]["totals"]}
+        assert daily(totals["Факт общий"]) == [5, 4, 4, 0]
+        assert daily(totals["Цель общая"]) == [5, 8, 10, 6]
+        assert daily(totals["Доля общая"]) == [1, 0.5, 0.4, None]
+        assert daily(totals["Остаток"]) == [15, 15, 15, 15]
+        assert totals["Доля общая"]["value"] == pytest.approx((1 + 0.5 + 0.4) / 3)
+
+        del config["summary"]["metrics"][1:]
+        response = client.post(path, json=config)
+        assert response.is_success, response.text
+        assert response.json()["errors"] == widget["errors"]
+        assert daily(response.json()["summary"]["totals"][0]) == [5, 4, 4, 0]
+
+
+def test_summary_distinguishes_empty_formula_inputs_from_formula_errors(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm, _ = setup_report(db_session, "Северное", "Расход", ["0", "2", "3"])
+    add_row(db_session, dorm, "Лимит", [None, "0", "4"])
+    calculated = add_row(db_session, dorm, "Расчёт", [], formula="=2 * ([Расход] / [Лимит])")
+    add_row(db_session, dorm, "Ошибочная формула", [], formula="=0/0")
+    db_session.commit()
+    config = payload(dorm, calculated.id)
+    config["summary"]["metrics"][0]["name"] = "Расчёт"
+    config["summary"]["metrics"].append({"name": "Ошибочная формула"})
+    path = "/api/dashboard/preview?from=2026-10-01&to=2026-10-03"
+    response = client.post(path, json=config)
+    assert response.is_success, response.text
+    widget = response.json()
+    assert widget["summary"]["rows"][0]["value"] == 1.5
+    assert widget["errors"] == [
+        "Общий клиент (Северное): «Расчёт» — Деление на ноль (02.10.2026)",
+        "Общий клиент (Северное): «Ошибочная формула» — Деление на ноль "
+        "(01.10.2026, 02.10.2026, 03.10.2026)",
+    ]
 
 
 def test_expandable_summary_keeps_daily_units_separate_from_last_day_format(

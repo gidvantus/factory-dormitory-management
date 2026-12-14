@@ -1143,22 +1143,15 @@ def test_rule_on_archive_fires_when_the_row_comes_from_personnel(
     assert [row.title for row in deliveries(db_session)] == ["Кадры в архив"]
 
 
-def test_rule_on_residents_fires_when_the_resident_moves_into_the_dormitory(
+def test_transfer_triggers_rules_only_for_source_outflow_and_target_inflow(
     client: TestClient, db_session: Session
 ) -> None:
-    """Перевод — штатный способ попасть в общежитие: правило целевого срабатывает."""
+    """При переводе уведомления получают обе таблицы с новыми записями."""
     user = cabinet_user(client, db_session)
     connect(db_session, user)
     source = create_dormitory(client, "Северное")
     target = create_dormitory(client, "Южное")
-    resident = client.post(f"/api/dormitories/{source}/residents").json()["id"]
-    assert (
-        client.patch(
-            f"/api/dormitories/{source}/residents/{resident}?month=2026-10-01",
-            json={"full_name": "Иванов Иван"},
-        ).status_code
-        == 200
-    )
+    resident = personnel_create(client, source)["row_id"]
     columns = table_columns(client, target, "residents")
     assert (
         create_rule(
@@ -1170,6 +1163,11 @@ def test_rule_on_residents_fires_when_the_resident_moves_into_the_dormitory(
         ).status_code
         == 201
     )
+    for dorm, table, title in (
+        (source, "outflow", "Выезд из Северного"),
+        (target, "inflow", "Приток в Южное"),
+    ):
+        assert create_rule(client, dorm, name=title, table_key=table).status_code == 201
 
     plan = transfer_preview(client, source, resident, target)
     response = client.post(
@@ -1178,7 +1176,7 @@ def test_rule_on_residents_fires_when_the_resident_moves_into_the_dormitory(
     )
 
     assert response.status_code == 200, response.text
-    assert [row.title for row in deliveries(db_session)] == ["Заселение в Южное"]
+    assert {row.title for row in deliveries(db_session)} == {"Выезд из Северного", "Приток в Южное"}
 
 
 # --- Заголовок удалённой таблицы ----------------------------------------------

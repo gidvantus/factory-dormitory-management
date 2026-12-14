@@ -7,6 +7,10 @@ import type {
   CatalogDormitory,
   DashboardBreakdown,
   DashboardLayout,
+  DashboardSummaryMetric,
+  DashboardSummaryReportMetrics,
+  DashboardSummaryReportSource,
+  DashboardSummarySeries,
   WidgetConfig,
   WidgetResult,
 } from './dashboardBlocks';
@@ -736,6 +740,7 @@ export interface ResidentTransferPreview {
   empty_columns: string[];
   preview_token: string;
   column_choices?: TransferColumnChoice[];
+  outflow: ResidentOutflowPreview;
 }
 
 export interface ResidentOutflowPreview {
@@ -799,6 +804,14 @@ export interface InflowActionPreview {
   fields: OutflowFields | null;
   departure_date: string | null;
   settlement_date?: string | null;
+  transfer_departure_date?: string | null;
+  transfer_hostel_id?: number | null;
+  transfer_hostels?: {
+    id: number;
+    name: string;
+    active_from_month: string;
+    active_until_month: string | null;
+  }[];
   column_choices?: TransferColumnChoice[];
 }
 export interface InflowActionResponse {
@@ -819,6 +832,7 @@ export interface SettlementCancellationPreview {
 export interface OutflowRow {
   employee_id?: string | null;
   evicted_at?: string | null;
+  is_transfer_departure?: boolean;
   custom_values?: Record<string, CellValue>;
   id: number;
   departure_date: string | null;
@@ -832,7 +846,7 @@ export interface OutflowRow {
 
 export type OutflowField = keyof Omit<
   OutflowRow,
-  'id' | 'custom_values' | 'employee_id' | 'evicted_at'
+  'id' | 'custom_values' | 'employee_id' | 'evicted_at' | 'is_transfer_departure'
 >;
 
 export type PaymentKind = 'advance' | 'settlement';
@@ -899,6 +913,8 @@ export interface DashboardResponse {
   snapshot_date: string | null;
   percent_metrics?: BuiltinMetric[];
   chart_percent_metrics?: BuiltinMetric[];
+  summary_metrics?: Partial<Record<DashboardSummaryMetric, DashboardSummarySeries>>;
+  summary_report_metrics?: DashboardSummaryReportMetrics;
   totals: { attendance: number | null; residents: number | null };
   dormitories: {
     id: string;
@@ -2077,8 +2093,27 @@ export const api = {
   dashboardSources(signal?: AbortSignal): Promise<CatalogDormitory[]> {
     return request<CatalogDormitory[]>('/dashboard/sources', { signal });
   },
+  dashboardSummaryRows(signal?: AbortSignal): Promise<DashboardSummaryReportSource[]> {
+    return request<DashboardSummaryReportSource[]>('/dashboard/summary/report-rows', { signal });
+  },
+  previewDashboardSummary(
+    sources: DashboardSummaryReportSource[],
+    from: string,
+    to: string,
+    signal?: AbortSignal,
+  ): Promise<DashboardSummaryReportMetrics> {
+    const query = new URLSearchParams({ from, to });
+    return request<DashboardSummaryReportMetrics>(`/dashboard/summary/preview?${query}`, {
+      method: 'POST',
+      body: JSON.stringify({ sources }),
+      signal,
+    });
+  },
   saveDashboardLayout(
-    input: Pick<DashboardLayout, 'revision' | 'order' | 'hidden' | 'builtin_settings'>,
+    input: Pick<
+      DashboardLayout,
+      'revision' | 'order' | 'hidden' | 'builtin_settings' | 'summary_settings'
+    >,
   ): Promise<DashboardLayout> {
     return request<DashboardLayout>('/dashboard/layout', {
       method: 'PUT',
@@ -2301,7 +2336,8 @@ export const api = {
     month: string,
     previewToken: string,
     confirmLoss: boolean,
-  ): Promise<Resident> {
+    fields: { reason: string; departure_date: string },
+  ): Promise<{ outflow_id: number; inflow_id: number }> {
     return request(`/dormitories/${encodeURIComponent(id)}/residents/${residentId}/transfer`, {
       method: 'POST',
       body: JSON.stringify({
@@ -2309,6 +2345,7 @@ export const api = {
         month: `${month}-01`,
         preview_token: previewToken,
         confirm_loss: confirmLoss,
+        ...fields,
       }),
     });
   },
@@ -2402,7 +2439,12 @@ export const api = {
     rowId: number,
     action: InflowAction,
     previewToken: string,
-    fields: { reason?: string; departure_date?: string } = {},
+    fields: {
+      reason?: string;
+      departure_date?: string;
+      settlement_date?: string;
+      hostel_id?: number | null;
+    } = {},
   ): Promise<InflowActionResponse> {
     return request(`/dormitories/${encodeURIComponent(id)}/inflow/${rowId}/${action}`, {
       method: 'POST',

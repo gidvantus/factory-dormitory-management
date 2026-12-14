@@ -50,10 +50,10 @@ def resident_fields(builtin: Iterable[Any], custom: dict[str, Any] | None) -> Re
     return {**(custom or {}), **dict(zip(BUILTIN_FIELDS, builtin, strict=True))}
 
 
-def set_occupancy_day(resident: Resident, day: date | None) -> None:
+def set_occupancy_day(resident: Resident, day: date | None, *, allow_future: bool = False) -> None:
     if day is not None:
-        inspect(resident).info[_EFFECTIVE_DAY] = day
-        set_history_day(resident, day)
+        inspect(resident).info[_EFFECTIVE_DAY] = (day, allow_future)
+        set_history_day(resident, day, allow_future=allow_future)
 
 
 @event.listens_for(Session, "before_flush")
@@ -124,7 +124,8 @@ def record_occupancy_changes(session: Session, _context: object) -> None:
             if new_hostel is not None
             else {}
         )
-        day = min(inspect(resident).info.pop(_EFFECTIVE_DAY, today), today)
+        effective_day, allow_future = inspect(resident).info.pop(_EFFECTIVE_DAY, (today, False))
+        day = effective_day if allow_future else min(effective_day, today)
         if deleted:
             departures[day].append(resident.id)
         for hostel_id in {old_hostel, new_hostel} - {None}:

@@ -28,7 +28,7 @@ from app.resident_history import name_columns
 from app.resident_identity import entry_fields
 from app.resident_outflow import prepare_outflow
 from app.resident_payments import copy_payment_values, existing_payment
-from app.resident_transfer import prepare_transfer
+from app.resident_transfer import execute_transfer, prepare_transfer
 from app.schemas.outflow import OutflowResponse
 from app.schemas.payment import (
     PaymentColumnsRequired,
@@ -50,6 +50,7 @@ from app.schemas.resident_transfer import (
     TransferPreviewRequest,
     TransferPreviewResponse,
     TransferResidentRequest,
+    TransferResidentResponse,
 )
 from app.section_state import require_section, require_section_writable, require_standard_add_row
 from app.standard_period_filters import filter_period
@@ -358,7 +359,7 @@ def preview_transfer(
     return plan.preview
 
 
-@router.post("/{resident_id}/transfer", response_model=ResidentResponse)
+@router.post("/{resident_id}/transfer", response_model=TransferResidentResponse)
 def transfer_resident(
     dormitory_id: DormitoryId,
     resident_id: ResidentId,
@@ -367,36 +368,28 @@ def transfer_resident(
     membership: Membership,
     db: DbSession,
     _dormitory: OwnDormitory,
-) -> ResidentResponse:
+) -> TransferResidentResponse:
     own_dormitory(db, payload.target_dormitory_id, membership)
     plan = prepare_transfer(
         db, dormitory_id, resident_id, payload.target_dormitory_id, payload.month
     )
-    if payload.preview_token != plan.preview.preview_token:
-        raise HTTPException(409, "Данные или столбцы изменились. Повторно проверьте перевод")
-    if plan.preview.warnings and not payload.confirm_loss:
-        raise HTTPException(409, "Подтвердите перевод без перечисленных полей")
-    record_changed(
-        db, plan.resident, _user.id, kind="transfer", title="Перевод · предыдущее проживание"
-    )
-    for field in UpdateResidentRequest.model_fields:
-        setattr(plan.resident, field, plan.fields.get(field))
-    plan.resident.custom_values = plan.custom
-    plan.resident.dormitory_id = payload.target_dormitory_id
-    record_changed(db, plan.resident, _user.id, kind="transfer", title="Перевод · новое проживание")
+    result = execute_transfer(db, plan, payload, _user.id)
     db.commit()
-    db.refresh(plan.resident)
-    # Перевод — штатный путь появления строки «Проживающих» в целевом общежитии,
-    # поэтому правило срабатывает у **целевого** общежития: строка теперь живёт
-    # в нём. Источник события не получает — там строка ушла.
+    notification_rules.notify_row_written(
+        db,
+        dormitory_id=dormitory_id,
+        table_key="outflow",
+        row_id=result.outflow_id,
+        actor_id=_user.id,
+    )
     notification_rules.notify_row_written(
         db,
         dormitory_id=payload.target_dormitory_id,
-        table_key="residents",
-        row_id=plan.resident.id,
+        table_key="inflow",
+        row_id=result.inflow_id,
         actor_id=_user.id,
     )
-    return resident_response(db, plan.resident)
+    return result
 
 
 @router.post("/{resident_id}/outflow/preview", response_model=ResidentOutflowPreview)
