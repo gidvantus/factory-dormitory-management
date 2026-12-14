@@ -44,6 +44,14 @@ BODY_GUARDED: dict[tuple[str, str], str] = {
     ("post", "/api/personnel/rows"): "own_dormitory(db, payload.dormitory_id, membership)",
     ("post", "/api/report-templates"): "own_dormitory(db, payload.dormitory_id, membership)",
     ("post", "/api/dormitory-templates"): "own_dormitory(db, payload.dormitory_id, membership)",
+    ("post", "/api/dashboard/summary/preview"): (
+        "источники сводки проверяются по scoped_dormitories организации "
+        "через validate_summary_report_sources"
+    ),
+    ("put", "/api/dashboard/layout"): (
+        "summary_settings проверяются по scoped_dormitories организации "
+        "через validate_summary_report_sources"
+    ),
     ("post", "/api/dashboard/preview"): "validate_config(..., organization_id) в источнике",
     ("post", "/api/dashboard/blocks"): "validate_config(..., organization_id) в источнике",
     (
