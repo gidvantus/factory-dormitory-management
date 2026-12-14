@@ -352,6 +352,20 @@ def vacuum_tables(engine: Engine) -> bool:
     return True
 
 
+def analyze_tables(engine: Engine, tables: tuple[str, ...]) -> None:
+    """Собрать статистику планировщика после массовой вставки.
+
+    Без `ANALYZE` PostgreSQL выбирает план по устаревшей статистике, и замер
+    показывает не запрос, а случайный план (#375).
+    """
+    if engine.dialect.name != "postgresql":
+        return
+    with engine.connect() as connection:
+        connection = connection.execution_options(isolation_level="AUTOCOMMIT")
+        for table in tables:
+            connection.execute(text(f"ANALYZE {table}"))
+
+
 def _measure(
     engine: Engine,
     user_id: int,
@@ -616,7 +630,7 @@ PLACE_DORMITORIES = 23
 PLACE_DAYS = 31
 PLACE_FROM = date(2025, 12, 1)
 PLACE_TO = PLACE_FROM + timedelta(days=PLACE_DAYS - 1)
-PLACE_RESIDENTS = 200
+PLACE_RESIDENTS = 220
 PLACE_STAY_METRICS = frozenset({"residents_total"})
 
 
@@ -756,10 +770,7 @@ def build_place_stand(db: Session) -> tuple[int, int, list[int], list[str]]:
                     snapshot={
                         "hostel_id": hostel.id,
                         "custom_values": {},
-                        **{
-                            key: getattr(residents[resident_index], key)
-                            for key in BUILTIN_FIELDS
-                        },
+                        **{key: getattr(residents[resident_index], key) for key in BUILTIN_FIELDS},
                     },
                 )
                 for resident_index, employee in enumerate(employees)
@@ -831,12 +842,36 @@ def test_dashboard_place_link_cost_production_shape(monkeypatch: pytest.MonkeyPa
                 .order_by(Dormitory.id)
             )
         )
+        events = db.scalar(
+            select(func.count())
+            .select_from(EmployeeEvent)
+            .where(EmployeeEvent.employee_id.in_(employee_ids))
+        )
+        inflows = db.scalar(
+            select(func.count())
+            .select_from(PersonnelInflow)
+            .where(PersonnelInflow.employee_id.in_(employee_ids))
+        )
+    analyze_tables(
+        db_module.engine,
+        ("employee_events", "personnel_inflow", "residents", "employees", "hostels"),
+    )
     try:
-        before = _time_per_dormitory_reads(dormitory_ids)
-        after = _time_place_read(hostel_ids, PLACE_STAY_METRICS)
+        runs = max(1, int(os.environ.get("PERF_RUNS", "3")))
+        per_dormitory = [_time_per_dormitory_reads(dormitory_ids) for _ in range(runs)]
+        one_set = [_time_place_read(hostel_ids, PLACE_STAY_METRICS) for _ in range(runs)]
         print(
-            f"\n  размещение {PLACE_DORMITORIES} общежитий × {PLACE_DAYS} дней, stay-связи: "
-            f"по общежитию {before:.0f} мс, один набор {after:.0f} мс"
+            f"\n  форма: {PLACE_DORMITORIES} общежитий × {PLACE_DAYS} дней, "
+            f"проживаний {PLACE_DORMITORIES * PLACE_RESIDENTS}, "
+            f"событий проживания {events}, строк притока {inflows}"
+        )
+        print(
+            f"  замыкание по общежитию: медиана {statistics.median(per_dormitory):.0f} мс, "
+            f"макс {max(per_dormitory):.0f} мс ({runs} прогона)"
+        )
+        print(
+            f"  замыкание одним набором: медиана {statistics.median(one_set):.0f} мс, "
+            f"макс {max(one_set):.0f} мс ({runs} прогона)"
         )
         # Значения замыкания: «Проживает М» и «Проживает Ж» считаются одним
         # проходом и не смешиваются, а `residents_total` — их сумма.
@@ -852,7 +887,10 @@ def test_dashboard_place_link_cost_production_shape(monkeypatch: pytest.MonkeyPa
         # События проживания — один набор на весь отчёт. Обёртка стоит вокруг
         # источника чтения, чтобы увидеть именно вызовы в запросе.
         original = hostel_stays.read_residence_events
-        runs = max(1, int(os.environ.get("PERF_RUNS", "3")))
+        durations: list[float] = []
+        link_places: list[float] = []
+        places_data: list[float] = []
+        sql_counts: list[int] = []
         for index in range(1, runs + 1):
             with db_module.SessionLocal() as db:
                 user = db.get(User, user_id)
@@ -883,6 +921,10 @@ def test_dashboard_place_link_cost_production_shape(monkeypatch: pytest.MonkeyPa
                     sql_diagnostics.finish_request(token)
                 assert request_sql is not None
                 stages = request_sql.stages_ms
+                durations.append(elapsed_ms)
+                link_places.append(stages.get("link_places", 0))
+                places_data.append(stages.get("places_data", 0))
+                sql_counts.append(request_sql.count)
                 print(
                     f"  дашборд {index}/{runs}: duration {elapsed_ms:.0f} мс | "
                     f"reports {stages.get('reports', 0):.0f} | "
@@ -905,6 +947,14 @@ def test_dashboard_place_link_cost_production_shape(monkeypatch: pytest.MonkeyPa
                 # отчёт, а не по общежитию.
                 assert len(reads) == 1, f"ожидалось одно чтение событий, было {len(reads)}"
                 assert sorted(reads[0]) == sorted(dormitory_ids)
+        print(
+            f"  дашборд ({runs} прогона): duration медиана {statistics.median(durations):.0f} мс, "
+            f"макс {max(durations):.0f} мс | "
+            f"link_places медиана {statistics.median(link_places):.0f} мс, "
+            f"макс {max(link_places):.0f} мс | "
+            f"places_data медиана {statistics.median(places_data):.0f} мс, "
+            f"макс {max(places_data):.0f} мс | SQL {statistics.median(sql_counts):.0f}"
+        )
     finally:
         with db_module.SessionLocal() as db:
             clean_stand(db, user_id, organization_id)
