@@ -169,16 +169,6 @@ def read_dashboard(
         # `slow_sql` отдельной строкой (#283).
         read_cache.set_dormitory_scope(db, [item.id for item in dormitories])
         read_cache.prefetch_report_rows(db, [item.id for item in dormitories])
-        # События проживания нужны строкам размещения. Читаем их одним набором
-        # на все общежития отчёта до цикла, а не по одному внутри
-        # `read_place_days` каждого отчёта (#384). Нет строк размещения — нет и
-        # чтения событий.
-        if any(
-            row.link and row.link.get("table_key") == "places"
-            for dormitory in dormitories
-            for row in read_cache.report_rows(db, dormitory.id)
-        ):
-            read_cache.prefetch_residence_events(db, [item.id for item in dormitories])
         for dormitory in dormitories:
             # Один отчёт на общежитие за запрос. Снимок на `snapshot_date`
             # читается из того же отчёта: `read_cache.report` отдаёт

@@ -388,11 +388,11 @@ def read_place_days(
             tuple[int, str], tuple[dict[tuple[int, date], int], str | None]
         ] = {}
         if past_days and stay_links:
-            # События проживания отчёт читает один раз на все общежития до
-            # цикла по общежитиям (`api.dashboard`), а `StayData` берёт их из
-            # кэша запроса. Здесь — один проход по проживаниям на все stay-связи
-            # общежития: «Проживает М» и «Проживает Ж» делят его, а не
-            # считаются по очереди (#384).
+            # События проживания читаются одним набором на все общежития
+            # отчёта: при объявленном `dormitory_scope` первый вызов берёт весь
+            # набор одним `SELECT`, остальные общежития видят кэш запроса
+            # (#384). Чтения нет, если в раскладке нет stay-связей.
+            read_cache.prefetch_residence_events(db, stay_links)
             for dormitory_id in sorted(stay_links):
                 prepared: list[tuple[str, HostelTableLink]] = []
                 for config, link in stay_links[dormitory_id].items():
@@ -422,19 +422,10 @@ def read_place_days(
     def stay_values(
         dormitory_id: int, config: str
     ) -> tuple[dict[tuple[int, date], int], str | None]:
-        key = (dormitory_id, config)
-        if key in stay_values_by_key:
-            return stay_values_by_key[key]
-        # Связь, которой не было в предварительном наборе: один проход по ней.
-        try:
-            link = validate_link(db, dormitory_id, HostelTableLink.model_validate_json(config))
-            assert isinstance(link, HostelTableLink)
-            single, single_error = read_cache.stay_data(db, dormitory_id, today).counts_many(
-                [link], past_days
-            )[0]
-        except HTTPException as exc:
-            return {}, str(exc.detail)
-        return single, None if single_error is None else single_error.detail
+        # Строки, которые сюда обращаются, собраны из тех же `rows_by_layout`,
+        # что наполнили `stay_values_by_key` выше; ошибка `validate_link` тоже
+        # кладёт туда значение. Отдельного пути подсчёта нет (#384, Б2).
+        return stay_values_by_key[(dormitory_id, config)]
 
     @lru_cache
     def records(dormitory_id: int, table: str) -> list[Record]:
