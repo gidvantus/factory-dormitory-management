@@ -8,6 +8,7 @@ import type {
   Source,
 } from '../../api/personnel';
 import { Modal, ModalCancelButton } from '../../components/Modal';
+import { canEdit, canEditCard, useExchangePermissions } from '../../auth/exchangePermissions';
 import { EmployeeEditForm, NoteForm } from './Forms';
 import { EmployeeArrivalAction } from './EmployeeArrivalAction';
 import type { Mutate } from './Forms';
@@ -65,7 +66,6 @@ export function PersonnelProfile({
   onReload,
   onCardFieldChoice,
   refreshError,
-  canCorrectNumber = false,
 }: {
   employee: Employee;
   data: EmployeeProfileContext;
@@ -76,10 +76,11 @@ export function PersonnelProfile({
   onReload: () => void;
   onCardFieldChoice?: (field: CardFieldConflict['field'], value: string | null) => void;
   refreshError?: string;
-  /** Владелец организации: исправление табельного номера отдельным действием (#339). */
-  canCorrectNumber?: boolean;
 }): JSX.Element {
   const [tab, setTab] = useState<ProfileTab>(initialTab);
+  const permissions = useExchangePermissions();
+  const canManage = canEdit(permissions, 'personnel');
+  const canCard = canEditCard(permissions);
   const [requestedDetail, setDetail] = useState<EmployeeDetail | null>(null);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
@@ -88,26 +89,6 @@ export function PersonnelProfile({
   const [actionBusy, setActionBusy] = useState(false);
   const [fieldChoiceNotice, setFieldChoiceNotice] = useState('');
   const [fieldChoiceError, setFieldChoiceError] = useState('');
-  const owner = canCorrectNumber;
-  const [numberEdit, setNumberEdit] = useState<string | null>(null);
-  const [numberError, setNumberError] = useState('');
-  const [numberBusy, setNumberBusy] = useState(false);
-  async function saveNumber(): Promise<void> {
-    if (numberEdit === null || !numberEdit.trim() || numberBusy) return;
-    setNumberBusy(true);
-    setNumberError('');
-    try {
-      await mutate(async () => {
-        await personnelApi.correctPersonnelNumber(employee.id, numberEdit.trim());
-        onCardFieldChoice?.('personnel_number', numberEdit.trim());
-      });
-      setNumberEdit(null);
-    } catch (caught) {
-      setNumberError(message(caught));
-    } finally {
-      setNumberBusy(false);
-    }
-  }
   useEffect(() => {
     if (loadedDetail) return;
     const controller = new AbortController();
@@ -199,19 +180,21 @@ export function PersonnelProfile({
             ['notes', 'Заметки'],
             ['actions', 'Действия'],
           ] as const
-        ).map(([id, label]) => (
-          <ModalCancelButton
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            disabled={actionBusy}
-            when={tab !== id}
-            onClick={() => setTab(id)}
-          >
-            {label}
-            {id === 'history' && detail && <b>{detail.events.length}</b>}
-          </ModalCancelButton>
-        ))}
+        )
+          .filter(([id]) => canManage || id !== 'actions')
+          .map(([id, label]) => (
+            <ModalCancelButton
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              disabled={actionBusy}
+              when={tab !== id}
+              onClick={() => setTab(id)}
+            >
+              {label}
+              {id === 'history' && detail && <b>{detail.events.length}</b>}
+            </ModalCancelButton>
+          ))}
       </div>
       {refreshError && (
         <p role="alert" className={s.error}>
@@ -235,13 +218,15 @@ export function PersonnelProfile({
             <section className={s.softCard}>
               <div className={s.cardHead}>
                 <h4>Основные данные</h4>
-                <ModalCancelButton
-                  when={editing}
-                  disabled={actionBusy}
-                  onClick={() => setEditing((value) => !value)}
-                >
-                  {editing ? 'Закрыть редактирование' : 'Уточнить данные'}
-                </ModalCancelButton>
+                {canCard && (
+                  <ModalCancelButton
+                    when={editing}
+                    disabled={actionBusy}
+                    onClick={() => setEditing((value) => !value)}
+                  >
+                    {editing ? 'Закрыть редактирование' : 'Уточнить данные'}
+                  </ModalCancelButton>
+                )}
               </div>
               {editing ? (
                 <EmployeeEditForm
@@ -267,55 +252,6 @@ export function PersonnelProfile({
                           >
                             номер не указан
                           </span>
-                        )}
-                        {owner && numberEdit === null && (
-                          <button
-                            type="button"
-                            className="btn btn--ghost btn--compact"
-                            data-testid="personnel-number-edit"
-                            onClick={() => {
-                              setNumberError('');
-                              setNumberEdit(employee.personnel_number ?? '');
-                            }}
-                          >
-                            Исправить номер
-                          </button>
-                        )}
-                        {owner && numberEdit !== null && (
-                          <div className={exchange.ownerNumber}>
-                            <label>
-                              Новый табельный номер
-                              <input
-                                value={numberEdit}
-                                maxLength={40}
-                                autoComplete="off"
-                                data-testid="personnel-number-input"
-                                onChange={(event) => setNumberEdit(event.target.value)}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              className="btn btn--primary btn--compact"
-                              data-testid="personnel-number-save"
-                              disabled={!numberEdit.trim() || numberBusy}
-                              onClick={() => void saveNumber()}
-                            >
-                              Сохранить номер
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn--ghost btn--compact"
-                              onClick={() => setNumberEdit(null)}
-                              disabled={numberBusy}
-                            >
-                              Отмена
-                            </button>
-                            {numberError && (
-                              <p role="alert" className={s.error}>
-                                {numberError}
-                              </p>
-                            )}
-                          </div>
                         )}
                       </dd>
                     </div>
@@ -345,7 +281,7 @@ export function PersonnelProfile({
                 </>
               )}
             </section>
-            {!!cardFieldConflicts.length && (
+            {canCard && !!cardFieldConflicts.length && (
               <section className={s.softCard} aria-label="Расхождения в данных карточки">
                 <h4>Расхождения в данных карточки</h4>
                 {cardFieldConflicts.map((conflict) => (
@@ -452,7 +388,7 @@ export function PersonnelProfile({
                     <p>{merge.reason}</p>
                     {merge.undone_at ? (
                       <small>Объединение отменено {dateLabel(merge.undone_at, true)}</small>
-                    ) : (
+                    ) : canManage ? (
                       <button
                         onClick={() =>
                           void mutate(() => personnelApi.undoMerge(merge.id)).catch(() => {})
@@ -460,7 +396,7 @@ export function PersonnelProfile({
                       >
                         Отменить объединение
                       </button>
-                    )}
+                    ) : null}
                   </article>
                 ))}
                 <p className={s.hint}>
@@ -505,7 +441,7 @@ export function PersonnelProfile({
           <>
             <section className={s.softCard}>
               <h4>Заметки и договорённости</h4>
-              <NoteForm employeeId={employee.id} mutate={mutate} />
+              {canManage && <NoteForm employeeId={employee.id} mutate={mutate} />}
               <div className={s.notes}>
                 {detail?.notes.map((note) => (
                   <article key={note.id}>
@@ -518,7 +454,7 @@ export function PersonnelProfile({
             </section>
           </>
         )}
-        {tab === 'actions' && (
+        {tab === 'actions' && canManage && (
           <EmployeeArrivalAction
             employeeId={employee.id}
             dormitories={data.dormitories}

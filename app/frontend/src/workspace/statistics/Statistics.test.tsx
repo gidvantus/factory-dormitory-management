@@ -7,11 +7,24 @@ import type { CatalogDormitory } from '../../api/dashboardBlocks';
 import { statisticsApi } from '../../api/statistics';
 import type { StatisticsReport, StatisticsResult } from '../../api/statistics';
 import { Statistics } from '../Statistics';
+import { renderWithExchangePermissions } from '../../test/renderWithExchangePermissions';
 import { newBlock } from './helpers';
 import { StatisticsChart } from './StatisticsChart';
 import { StatisticsEditor } from './StatisticsEditor';
 
 afterEach(() => vi.restoreAllMocks());
+it('в режиме только просмотра скрывает создание и правку отчётов', async () => {
+  mocks();
+  renderWithExchangePermissions(page('/cabinet/statistics'), {
+    import_enabled: true,
+    export_enabled: false,
+    statistics_edit_enabled: false,
+  });
+  expect(await screen.findByTestId('statistics-readonly')).toBeInTheDocument();
+  expect(await screen.findByText('Ваши отчёты')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Создать отчёт' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Собрать свой отчёт' })).not.toBeInTheDocument();
+});
 const catalog: CatalogDormitory[] = [
   {
     id: 1,

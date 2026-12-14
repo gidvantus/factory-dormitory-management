@@ -27,6 +27,11 @@ const RIGHTS = [
   { key: 'dormitory_manage_enabled', label: 'Управление общежитием' },
   { key: 'hostel_manage_enabled', label: 'Управление хостелами' },
   { key: 'table_settings_enabled', label: 'Настройки таблиц' },
+  { key: 'overview_edit_enabled', label: 'Обзор — изменение' },
+  { key: 'personnel_edit_enabled', label: 'Персонал — изменение' },
+  { key: 'statistics_edit_enabled', label: 'Статистика — изменение' },
+  { key: 'personnel_card_edit_enabled', label: 'Карточка сотрудника — изменение' },
+  { key: 'report_structure_enabled', label: 'Структура общего отчёта' },
 ] as const;
 
 export function AccessRights(): JSX.Element {
