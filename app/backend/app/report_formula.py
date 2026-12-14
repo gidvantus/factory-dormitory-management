@@ -12,6 +12,12 @@ class FormulaError(ValueError):
     pass
 
 
+class DivisionByZero(FormulaError):
+    def __init__(self, *, empty_inputs: bool) -> None:
+        super().__init__("Деление на ноль")
+        self.empty_inputs = empty_inputs
+
+
 @lru_cache(maxsize=2048)
 def compile_formula(formula: str) -> tuple[ast.Expression, frozenset[str]]:
     """Разобрать формулу один раз на процесс: она одинакова во всех общежитиях.
@@ -60,6 +66,24 @@ def compile_formula(formula: str) -> tuple[ast.Expression, frozenset[str]]:
 
     check(tree)
     return tree, frozenset(references)
+
+
+@lru_cache(maxsize=2048)
+def direct_ratio_references(formula: str) -> tuple[str, str] | None:
+    body = compile_formula(formula)[0].body
+    if not isinstance(body, ast.BinOp) or not isinstance(body.op, ast.Div):
+        return None
+    left, right = body.left, body.right
+    if isinstance(left, ast.Call) and isinstance(right, ast.Call):
+        numerator, denominator = left.args[0], right.args[0]
+        if (
+            isinstance(numerator, ast.Constant)
+            and isinstance(numerator.value, str)
+            and isinstance(denominator, ast.Constant)
+            and isinstance(denominator.value, str)
+        ):
+            return numerator.value, denominator.value
+    return None
 
 
 def calculate_formula(tree: ast.Expression, resolve: Callable[[str], Decimal]) -> Decimal:
@@ -123,6 +147,7 @@ def _formula_step(
         if isinstance(node.op, ast.Mult):
             return lambda resolve: left(resolve) * right(resolve)
         if isinstance(node.op, ast.Div):
+            divisor_uses_rows = any(isinstance(part, ast.Call) for part in ast.walk(node.right))
 
             def divide(resolve: Callable[[str], Decimal]) -> Decimal:
                 # Делимое считается первым, как в `calculate_formula`: при двух
@@ -130,7 +155,7 @@ def _formula_step(
                 dividend = left(resolve)
                 divisor = right(resolve)
                 if divisor == 0:
-                    raise FormulaError("Деление на ноль")
+                    raise DivisionByZero(empty_inputs=dividend == 0 and divisor_uses_rows)
                 return dividend / divisor
 
             return divide

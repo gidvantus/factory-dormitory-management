@@ -5,7 +5,12 @@ from datetime import date
 from pydantic import BaseModel, Field
 
 from app.report_defaults import ReportMetric
-from app.schemas.dashboard_block import LayoutResponse, WidgetResult
+from app.schemas.dashboard_block import (
+    DashboardSummaryMetric,
+    LayoutResponse,
+    WidgetPoint,
+    WidgetResult,
+)
 from app.schemas.report_readiness import ReportReadinessResponse
 
 
@@ -51,6 +56,19 @@ class DashboardBreakdown(BaseModel):
     items: list[DashboardBreakdownItem]
 
 
+class DashboardSummarySeries(BaseModel):
+    value: float | None
+    display_percent: bool
+    daily: list[WidgetPoint]
+
+
+class DashboardSummaryMixedReportSeries(DashboardSummarySeries):
+    percent_dates: list[date]
+
+
+DashboardSummaryReportSeries = DashboardSummaryMixedReportSeries | DashboardSummarySeries
+
+
 class DashboardResponse(BaseModel):
     layout: LayoutResponse
     widgets: list[WidgetResult]
@@ -62,3 +80,5 @@ class DashboardResponse(BaseModel):
     dormitories: list[DashboardDormitory]
     clients: list[DashboardClient]
     daily: list[DashboardDay]
+    summary_metrics: dict[DashboardSummaryMetric, DashboardSummarySeries]
+    summary_report_metrics: dict[str, DashboardSummaryReportSeries] = Field(default_factory=dict)

@@ -15,6 +15,7 @@ from app.models.custom_tab import CustomTab
 from app.models.dashboard_block import DEFAULT_DASHBOARD_ORDER, DashboardBlock, DashboardLayout
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel
+from app.models.organization import Organization
 from app.models.report import ReportRow
 from app.models.table_column import TableColumn
 from app.models.user import User
@@ -22,6 +23,7 @@ from app.schemas.dashboard_block import (
     ArrivalPlanWidgetSource,
     CatalogDormitory,
     CatalogSource,
+    DashboardSummarySettings,
     LayoutResponse,
     PlaceWidgetSource,
     ReportWidgetSource,
@@ -47,7 +49,7 @@ from app.table_data import (
 
 
 def layout_row(db: Session, organization_id: int, *, lock: bool = False) -> DashboardLayout:
-    """Раскладка организации; отсутствующая создаётся с порядком по умолчанию.
+    """Раскладка организации; при чтении отсутствующая отдаётся с дефолтами.
 
     `organization_id` обязателен намеренно: у раскладки без организации нет
     владельца, и `== None` вместо `IS NULL` открыл бы её первой же организации.
@@ -56,12 +58,24 @@ def layout_row(db: Session, organization_id: int, *, lock: bool = False) -> Dash
     if lock:
         query = query.with_for_update().execution_options(populate_existing=True)
     item = db.scalar(query)
+    if item is None and lock:
+        # Пока строки раскладки нет, первые записи сериализуем на организации.
+        db.execute(
+            select(Organization.id).where(Organization.id == organization_id).with_for_update()
+        )
+        item = db.scalar(query)
     if item is None:
-        # Production migrations seed one row per organization; metadata-only test
-        # databases do not, поэтому раскладка заводится здесь.
-        item = DashboardLayout(organization_id=organization_id)
-        db.add(item)
-        db.flush()
+        item = DashboardLayout(
+            organization_id=organization_id,
+            revision=0,
+            order=list(DEFAULT_DASHBOARD_ORDER),
+            hidden=[],
+            builtin_settings={},
+            summary_settings={},
+        )
+        if lock:
+            db.add(item)
+            db.flush()
     return item
 
 
@@ -85,6 +99,7 @@ def layout_response(
         order=order,
         hidden=[key for key in layout.hidden if key in keys],
         builtin_settings=layout.builtin_settings,
+        summary_settings=DashboardSummarySettings.model_validate(layout.summary_settings),
         blocks=[
             WidgetDefinition(id=block.id, config=WidgetConfig.model_validate(block.config))
             for block in blocks

@@ -7,6 +7,46 @@ import { emptyTableView } from './workingTableModel';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('закрепляет шапку с учётом сообщения над таблицей и её нижней границы', async () => {
+  render(
+    <div style={{ overflowY: 'auto' }}>
+      <p>Оформление не загружено</p>
+      <WorkingTable stickyHeader>
+        <thead>
+          <tr>
+            <th>Наименование</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Проживает</td>
+          </tr>
+        </tbody>
+      </WorkingTable>
+    </div>,
+  );
+  const table = screen.getByRole<HTMLTableElement>('table');
+  const header = table.tHead!;
+  const scrollport = table.parentElement!;
+  Object.defineProperty(scrollport, 'clientTop', { value: 1 });
+  const scrollportBounds = vi.spyOn(scrollport, 'getBoundingClientRect');
+  const tableBounds = vi.spyOn(table, 'getBoundingClientRect');
+  const headerBounds = vi.spyOn(header, 'getBoundingClientRect');
+  const scroll = (top: number): void => {
+    scrollportBounds.mockReturnValue(new DOMRect(0, top, 500, 300));
+    tableBounds.mockReturnValue(new DOMRect(0, top + 37, 500, 265));
+    headerBounds.mockReturnValue(new DOMRect(0, top + 37, 500, 28));
+    fireEvent.scroll(window);
+  };
+
+  scroll(-122);
+  await waitFor(() => expect(header.style.getPropertyValue('--table-header-offset')).toBe('121px'));
+  scroll(-290);
+  await waitFor(() => expect(header.style.getPropertyValue('--table-header-offset')).toBe('273px'));
+  scroll(100);
+  await waitFor(() => expect(header.style.getPropertyValue('--table-header-offset')).toBe('0px'));
+});
+
 it('измеряет заголовок и первые 30 строк при открытии и изменении столбца', async () => {
   const layout = vi
     .spyOn(HTMLTableElement.prototype, 'getClientRects')

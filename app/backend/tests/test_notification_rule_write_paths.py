@@ -157,9 +157,9 @@ def test_inventory_is_not_empty() -> None:
         "payments.py::create_payment",
         "payments.py::update_payment",
         "residents.py::register_payment",
-        # второй писатель таблиц каталога и перевод
+        # второй писатель таблиц каталога. Перевод пишет строки в
+        # `resident_transfer.execute_transfer`, а API зовёт хук по готовым id.
         "personnel.py::create_record",
-        "residents.py::transfer_resident",
     }
 
     assert required <= set(write_paths())

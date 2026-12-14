@@ -5,8 +5,7 @@ from datetime import date
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.outflow import OutflowFields
-from app.schemas.resident_transfer import TransferWarning
-from app.schemas.transfer_columns import TransferColumnChoice
+from app.schemas.transfer_columns import TransferColumnChoice, TransferWarning
 
 
 class ResidentOutflowRequest(BaseModel):

@@ -167,6 +167,37 @@ describe('Отток', () => {
     expect(within(loaded).getByRole('button', { name: 'Действия, строка 8' })).toBeVisible();
   });
 
+  it('показывает для перевода отметку о выезде и меню с удалением строки', async () => {
+    const transferred: OutflowRow = { ...blank, is_transfer_departure: true };
+    const manual: OutflowRow = { ...blank, id: 9 };
+    mockFetch((url) =>
+      url.includes('/outflow?') ? { status: 200, body: [transferred, manual] } : { status: 404 },
+    );
+    const user = userEvent.setup();
+    render(
+      <SettingsContext.Provider value={{ open: vi.fn(), revision: 0, readOnly: false }}>
+        <OutflowTable dormitoryId="7" range={{ from: '2026-10-01', to: '2026-10-31' }} />
+      </SettingsContext.Provider>,
+    );
+    const transferRow = await screen.findByTestId('outflow-row-8');
+    expect(transferRow).toHaveTextContent('Выезд по переводу');
+    await user.click(within(transferRow).getByRole('button', { name: 'Действия, строка 8' }));
+    const menu = screen.getByRole('group', { name: 'Действия, строка 8' });
+    expect(within(menu).queryByRole('button', { name: 'Выселение' })).not.toBeInTheDocument();
+    expect(within(menu).getByRole('button', { name: 'Удалить строку' })).toBeEnabled();
+    await user.keyboard('{Escape}');
+    await user.click(
+      within(screen.getByTestId('outflow-row-9')).getByRole('button', {
+        name: 'Действия, строка 9',
+      }),
+    );
+    expect(
+      within(screen.getByRole('group', { name: 'Действия, строка 9' })).getByRole('button', {
+        name: 'Выселение',
+      }),
+    ).toBeEnabled();
+  });
+
   it('показывает последствия обоих действий и повторно проверяет записи после конфликта', async () => {
     let rows = [{ ...blank, full_name: 'Иванов Иван', evicted_at: '2026-10-14T10:00:00Z' }];
     let revision = 'a';

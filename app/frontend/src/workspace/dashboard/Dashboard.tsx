@@ -4,6 +4,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { WorkspaceIcon } from '../WorkspaceIcon';
 import { BUILTIN_BLOCK_NAMES } from '../../api/dashboardBlocks';
 import type { BuiltinMetric } from '../../api/dashboardBlocks';
+import { canEdit, useExchangePermissions } from '../../auth/exchangePermissions';
 import { DashboardChart } from './DashboardChart';
 import { EMPTY_DASHBOARD, loadDashboard, METRICS } from './data';
 import type { DashboardData, DashboardLoader, DailyMetrics, Metric } from './data';
@@ -26,6 +27,8 @@ export function Dashboard({
   tariffSlot?: ReactNode;
 }): JSX.Element {
   const [range, setRange] = useState<DateRange>(() => currentMonth());
+  const permissions = useExchangePermissions();
+  const canManage = canEdit(permissions, 'overview');
   const [draft, setDraft] = useState<DateRange>(range);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<Metric[]>(METRICS.map((metric) => metric.key));
@@ -55,7 +58,14 @@ export function Dashboard({
     void loader(range, controller.signal, null)
       .then((data) => {
         if (!controller.signal.aborted) {
-          setResult({ range, data, status: 'ready' });
+          setResult((current) => {
+            const previousLayout = current.range === range ? current.data.layout : undefined;
+            const layout =
+              previousLayout && previousLayout.revision > (data.layout?.revision ?? -1)
+                ? previousLayout
+                : data.layout;
+            return { range, data: { ...data, layout }, status: 'ready' };
+          });
           setChartDormitoryId((current) =>
             data.dormitories.some((item) => item.id === current) ? current : '',
           );
@@ -149,6 +159,12 @@ export function Dashboard({
 
       {tariffSlot}
 
+      {!canManage && (
+        <p className="state" data-testid="overview-readonly">
+          Только просмотр: изменять блоки и раскладку может должность с правом изменения раздела.
+        </p>
+      )}
+
       <form
         className={styles.periodForm}
         onSubmit={applyPeriod}
@@ -223,7 +239,21 @@ export function Dashboard({
         </div>
       )}
 
-      <DashboardSummary data={data} range={range} snapshot={snapshot} loading={loading} />
+      <DashboardSummary
+        data={data}
+        range={range}
+        snapshot={snapshot}
+        loading={loading}
+        onSaved={(layout) => {
+          setResult((current) =>
+            (current.data.layout?.revision ?? -1) > layout.revision
+              ? current
+              : { ...current, data: { ...current.data, layout } },
+          );
+          setAttempt((value) => value + 1);
+        }}
+        onRefresh={() => setAttempt((value) => value + 1)}
+      />
 
       {chartError && !loading && (
         <div className={styles.loadError} role="alert">
@@ -254,6 +284,7 @@ export function Dashboard({
         data={data}
         range={range}
         loading={loading}
+        canManage={canManage}
         onChange={() => setAttempt((value) => value + 1)}
         cards={[
           ...breakdowns.map((metric) => ({

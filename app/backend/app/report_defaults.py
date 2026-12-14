@@ -18,6 +18,10 @@ REPORT_METRIC_BLOCK_NAMES: dict[ReportMetric, str] = {
 DEFAULT_REPORT_FORMULA = "=0"
 
 
+def normalized_report_name(value: str) -> str:
+    return " ".join(value.lower().replace("ё", "е").split())
+
+
 def legacy_report_metric(name: str) -> ReportMetric | None:
     return next(
         (key for key, label in REPORT_METRIC_NAMES.items() if label.casefold() == name.casefold()),

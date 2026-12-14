@@ -76,6 +76,9 @@
   z-index: 2;
   text-align: center;
 }
+.table thead th[data-column-key='row_number'] {
+  z-index: 4;
+}
 .table tbody th {
   background: var(--color-bg-surface);
 }

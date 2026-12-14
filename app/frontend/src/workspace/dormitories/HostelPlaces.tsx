@@ -537,6 +537,7 @@ export function HostelPlaces({
                   <WorkingTable
                     className={styles.table}
                     pasteCells
+                    stickyHeader
                     viewKey={
                       location.pathname.startsWith('/preview/')
                         ? undefined

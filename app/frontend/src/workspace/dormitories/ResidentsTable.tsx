@@ -765,7 +765,9 @@ function ResidentsContent({
             }));
             setTransferring(null);
             if (serverPaging) setAttempt((n) => n + 1);
-            setTransferNotice(`Проживающий переведён в общежитие «${destination.name}».`);
+            setTransferNotice(
+              `Сотрудник отправлен в «Отток». В общежитии «${destination.name}» он ожидает заселения в «Притоке».`,
+            );
           }}
         />
       )}

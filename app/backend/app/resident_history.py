@@ -17,9 +17,9 @@ _EFFECTIVE_DAY = "resident_history_effective_day"
 _CANCELLED = "resident_history_cancelled"
 
 
-def set_history_day(resident: Resident, day: date | None) -> None:
+def set_history_day(resident: Resident, day: date | None, *, allow_future: bool = False) -> None:
     if day is not None:
-        inspect(resident).info[_EFFECTIVE_DAY] = day
+        inspect(resident).info[_EFFECTIVE_DAY] = (day, allow_future)
 
 
 def cancel_history(resident: Resident) -> None:
@@ -56,8 +56,8 @@ def record_resident_history(session: Session, _context: object, _instances: obje
         return
     today = occupancy_today()
     for row in new:
-        day = inspect(row).info.pop(_EFFECTIVE_DAY, today)
-        row.history_started_on = min(day, today)
+        day, allow_future = inspect(row).info.pop(_EFFECTIVE_DAY, (today, False))
+        row.history_started_on = day if allow_future else min(day, today)
     if not changed:
         return
 
@@ -89,7 +89,8 @@ def record_resident_history(session: Session, _context: object, _instances: obje
             cancelled.append(row.id)
             continue
         if row in session.deleted:
-            end = min(state.pop(_EFFECTIVE_DAY, today), today)
+            day, allow_future = state.pop(_EFFECTIVE_DAY, (today, False))
+            end = day if allow_future else min(day, today)
             if end < today:
                 backdated[end].append(row.id)
         else:

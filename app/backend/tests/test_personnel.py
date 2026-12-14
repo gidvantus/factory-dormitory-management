@@ -315,14 +315,35 @@ def test_transfer_outflow_and_reentry_keep_one_identity_and_close_departure_plan
     employee, resident = row["employee_id"], row["row_id"]
     plan = transfer_preview(client, a, resident, b)
     result = client.post(
-        f"/api/dormitories/{a}/residents/{resident}/transfer", json=transfer_payload(b, plan, True)
+        f"/api/dormitories/{a}/residents/{resident}/transfer",
+        json={**transfer_payload(b, plan, True), "departure_date": today().isoformat()},
     )
     assert result.status_code == 200, result.text
-    assert result.json()["employee_id"] == employee
-    result = move(client, b, resident, preview(client, b, resident))
+    transferred = result.json()
+    source_outflow = db_session.get(PersonnelOutflow, transferred["outflow_id"])
+    target_inflow = db_session.get(PersonnelInflow, transferred["inflow_id"])
+    assert source_outflow is not None and target_inflow is not None
+    assert source_outflow.employee_id == target_inflow.employee_id == employee
+    assert target_inflow.settlement_date is None
+    assert db_session.get(Resident, resident) is None
+    settlement = f"/api/dormitories/{b}/inflow/{target_inflow.id}/settle"
+    checked = client.post(settlement + "/preview")
+    assert checked.status_code == 200, checked.text
+    checked_body = checked.json()
+    settled = client.post(
+        settlement,
+        json={
+            "preview_token": checked_body["preview_token"],
+            "settlement_date": today().isoformat(),
+        },
+    )
+    assert settled.status_code == 201, settled.text
+    target_resident = settled.json()["row_id"]
+    assert target_resident != resident
+    result = move(client, b, target_resident, preview(client, b, target_resident))
     assert result.status_code == 201, result.text
     assert result.json()["employee_id"] == employee
-    assert db_session.get(Resident, resident) is None
+    assert db_session.get(Resident, target_resident) is None
     assert not workspace(client)["plans"]
     arrival = client.put(
         f"{API}/employees/{employee}/next-shift",
@@ -718,8 +739,8 @@ def test_card_edit_syncs_rows_and_bound_identity_columns(
     assert custom is not None
     assert custom.custom_values[str(custom_column["id"])] == "Новое Имя"
 
-    renumbered = client.post(
-        f"{API}/employees/{employee_id}/personnel-number",
+    renumbered = client.patch(
+        f"{API}/employees/{employee_id}",
         json={"personnel_number": "SYNC-2"},
     )
     assert renumbered.status_code == 200, renumbered.text

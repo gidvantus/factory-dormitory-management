@@ -22,8 +22,8 @@ def residence_ids_in_outflow(
         .with_only_columns(PersonnelInflow.processed_row_id)
         .order_by(None)
     )
-    # При переводе между общежитиями ID проживания сохраняется. Порядок событий
-    # учитывает отмену выезда и переносы с датой задним числом.
+    # Старые переводы сохраняли ID проживания. Порядок событий учитывает
+    # отмену выезда и переносы с датой задним числом.
     latest = (
         select(func.max(EmployeeEvent.id))
         .join(Dormitory, Dormitory.id == EmployeeEvent.dormitory_id)

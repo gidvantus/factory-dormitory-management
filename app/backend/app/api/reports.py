@@ -12,17 +12,21 @@ from sqlalchemy.orm import Session
 
 from app import read_cache
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
+from app.api.organization import membership_role
 from app.db import get_db
 from app.models.dashboard_block import DashboardLayout
 from app.models.report import ReportCell, ReportRow
+from app.models.user import User
 from app.report_defaults import REPORT_METRIC_BLOCK_NAMES
 from app.report_formula import (
+    DivisionByZero,
     FormulaError,
     compile_formula,
     format_number,
     formula_calculator,
     validate_row_formulas,
 )
+from app.role_permissions import permissions_for
 from app.schemas.report import (
     CreateReportRowRequest,
     MoveReportRowRequest,
@@ -81,6 +85,20 @@ def get_row(db: Session, dormitory_id: int, row_id: int) -> ReportRow:
     if row is None or row.dormitory_id != dormitory_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Строка не найдена")
     return row
+
+
+REPORT_STRUCTURE_FORBIDDEN_DETAIL = "Нет права на изменение структуры отчёта"
+
+
+def require_report_structure(user: User, db: Session) -> None:
+    """Структуру «Общего отчёта» меняет должность с отдельным правом (#360).
+
+    Ячейки остаются редактируемыми: право закрывает только строки — создание,
+    переименование, формулу, перемещение и удаление.
+    """
+    role = membership_role(user, db)
+    if role is not None and not permissions_for(db, role).report_structure_enabled:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, REPORT_STRUCTURE_FORBIDDEN_DETAIL)
 
 
 def check_names_and_formulas(formulas: dict[str, str | None]) -> None:
@@ -370,6 +388,8 @@ def read_report(
                     output.values[iso_day] = rendered
                 except (FormulaError, InvalidOperation, OverflowError) as exc:
                     output.errors[iso_day] = str(exc)
+                    if isinstance(exc, DivisionByZero) and exc.empty_inputs:
+                        output._empty_division_dates.add(iso_day)
 
     return ReportResponse(from_date=from_date, to_date=to_date, rows=result)
 
@@ -387,6 +407,7 @@ def create_row(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> ReportRowResponse:
+    require_report_structure(_user, db)
     require_standard_add_row(db, dormitory_id, "report")
     lock_dormitory(db, dormitory_id)
     if payload.link and payload.formula:
@@ -425,6 +446,7 @@ def update_row(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> ReportRowResponse:
+    require_report_structure(_user, db)
     require_section_writable(db, dormitory_id, "report")
     lock_dormitory(db, dormitory_id)
     row = get_row(db, dormitory_id, row_id)
@@ -487,6 +509,7 @@ def move_row(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> ReportRowResponse:
+    require_report_structure(_user, db)
     require_section_writable(db, dormitory_id, "report")
     rows = get_rows(db, dormitory_id)
     index = next((index for index, row in enumerate(rows) if row.id == row_id), None)
@@ -514,6 +537,7 @@ def delete_row(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> None:
+    require_report_structure(_user, db)
     require_section_writable(db, dormitory_id, "report")
     row = get_row(db, dormitory_id, row_id)
     if row.metric_key:

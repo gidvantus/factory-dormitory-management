@@ -4,11 +4,12 @@ from datetime import date
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from app.models.outflow import PersonnelOutflow
 from app.models.outflow_reason import OutflowReason
+from app.models.personnel import EmployeeEvent
 from app.models.table_column import TableColumn
 from app.schemas.outflow import OutflowFields, ReasonChoice
 from app.schemas.table_column import ColumnResponse
@@ -181,6 +182,29 @@ def apply_outflow_fields(
             custom[str(departure.id)] = values["departure_date"].isoformat()
 
 
+def transfer_departure_source_ids(dormitory_id: int) -> Select[int | None]:
+    return select(EmployeeEvent.source_id).where(
+        EmployeeEvent.dormitory_id == dormitory_id,
+        EmployeeEvent.source_table == "outflow",
+        EmployeeEvent.kind == "outflow",
+        EmployeeEvent.snapshot["transfer_inflow_id"].as_integer().is_not(None),
+    )
+
+
+def is_transfer_departure(db: Session, row: PersonnelOutflow) -> bool:
+    query = (
+        transfer_departure_source_ids(row.dormitory_id)
+        .where(EmployeeEvent.source_id == row.id)
+        .limit(1)
+    )
+    return db.scalar(query) is not None
+
+
+def check_departure_date_edit(db: Session, row: PersonnelOutflow, value: date | None) -> None:
+    if value != row.departure_date and is_transfer_departure(db, row):
+        raise HTTPException(409, "Дата выезда связана с переводом в другое общежитие")
+
+
 def sync_outflow_cell(db: Session, row: PersonnelOutflow, column: TableColumn, value: Any) -> Any:
     reason, departure = field_columns(ensure_columns(db, row.dormitory_id, "outflow"))
     if reason and column.id == reason.id:
@@ -191,5 +215,7 @@ def sync_outflow_cell(db: Session, row: PersonnelOutflow, column: TableColumn, v
         else:
             row.reason = next(option["label"] for option in reason.options if option["id"] == value)
     if departure and column.id == departure.id:
-        row.departure_date = date.fromisoformat(value) if value else None
+        day = date.fromisoformat(value) if value else None
+        check_departure_date_edit(db, row, day)
+        row.departure_date = day
     return value

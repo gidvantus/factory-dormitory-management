@@ -20,8 +20,9 @@ from app.api.organization import Membership
 from app.db import get_db
 from app.dormitory_operation_conflict import log_preview_conflict
 from app.employee_card_columns import CARD_COLUMN_KINDS, configured_fields
+from app.hostel_occupancy import occupancy_today
 from app.hostel_resident_fields import set_occupancy_day
-from app.inflow_actions import InflowAction, prepare_inflow_action
+from app.inflow_actions import InflowAction, InflowPlan, prepare_inflow_action
 from app.inflow_entry import copy_entry_to_inflow, entry_form, resident_data
 from app.inflow_settlement_cancellation import cancel_settlement, prepare_cancellation
 from app.inflow_status import residence_ids_in_outflow
@@ -335,6 +336,36 @@ def create_entry(
     return row
 
 
+def set_transfer_arrival(plan: InflowPlan, payload: InflowActionRequest) -> None:
+    departure = plan.preview.transfer_departure_date
+    has_hostel_choice = "hostel_id" in payload.model_fields_set
+    if departure is None:
+        if {"settlement_date", "hostel_id"} & payload.model_fields_set:
+            raise HTTPException(422, "Эти поля доступны при заселении после перевода")
+        return
+    actual = payload.settlement_date or plan.source.settlement_date
+    if actual is None:
+        raise HTTPException(422, "Укажите дату заселения")
+    if actual < departure:
+        raise HTTPException(422, "Дата заселения раньше даты выезда из прежнего общежития")
+    if actual > occupancy_today():
+        raise HTTPException(422, "Дата заселения не может быть позже сегодняшнего дня")
+    month = actual.replace(day=1)
+    available = [
+        hostel.id
+        for hostel in plan.preview.transfer_hostels
+        if hostel.active_from_month <= month
+        and (hostel.active_until_month is None or month < hostel.active_until_month)
+    ]
+    if has_hostel_choice:
+        if payload.hostel_id is not None and payload.hostel_id not in available:
+            raise HTTPException(422, "Место проживания недоступно в месяце заселения")
+        plan.fields["hostel_id"] = payload.hostel_id
+    elif plan.fields.get("hostel_id") not in available:
+        plan.fields["hostel_id"] = available[0] if len(available) == 1 else None
+    plan.source.settlement_date = actual
+
+
 @router.post("/{row_id}/{action}", response_model=InflowActionResponse, status_code=201)
 def process_inflow(
     dormitory_id: DormitoryId,
@@ -362,6 +393,7 @@ def process_inflow(
         apply_outflow_fields(db, dormitory_id, plan.fields, plan.custom, values)
     elif values:
         raise HTTPException(422, "Причина и дата оттока не используются при заселении")
+    set_transfer_arrival(plan, payload)
     record_changed(db, plan.source, user.id)
     if not plan.source.employee_id:
         raise HTTPException(422, "Заполните данные сотрудника в притоке")
@@ -389,7 +421,15 @@ def process_inflow(
         # даже если в снимке притока остались старые значения (#350).
         write_entry_identity(db, target, {"full_name", "phone"})
         db.flush()
-    record_changed(db, target, user.id, happened_on=settlement_date)
+    record_changed(
+        db,
+        target,
+        user.id,
+        happened_on=settlement_date,
+        snapshot_extra={"transfer_settlement": True}
+        if plan.preview.transfer_departure_date
+        else None,
+    )
     if isinstance(target, Resident):
         fulfill_arrival(db, target, user.id)
     plan.source.processed_as = plan.preview.destination
@@ -432,8 +472,17 @@ def update_inflow(
     _dormitory: OwnDormitory,
 ) -> PersonnelInflow:
     require_section_writable(db, dormitory_id, "inflow")
+    lock_dormitory(db, dormitory_id)
     row = get_inflow(db, dormitory_id, row_id)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    if (
+        row.processed_as == "residents"
+        and (row.resident_values or {}).get("transfer")
+        and "settlement_date" in changes
+        and changes["settlement_date"] != row.settlement_date
+    ):
+        raise HTTPException(409, "Чтобы изменить дату, отмените заселение и оформите его заново")
+    for field, value in changes.items():
         setattr(row, field, value)
     record_changed(db, row, _user.id)
     db.commit()

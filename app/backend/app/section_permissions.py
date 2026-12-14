@@ -1,5 +1,7 @@
 """Проверка прав раздела на сервере, включая прямые запросы к API."""
 
+import re
+
 from fastapi import HTTPException, Request
 
 from app.access import DbSession
@@ -7,6 +9,31 @@ from app.action_permissions import ACTION_DETAILS, required_action
 from app.api.organization import is_presence_heartbeat, membership_role
 from app.role_permissions import permissions_for
 from app.security import CurrentUser
+
+OVERVIEW_EDIT_DETAIL = "Нет права на изменение раздела «Обзор»"
+PERSONNEL_EDIT_DETAIL = "Нет права на изменение раздела «Персонал»"
+STATISTICS_EDIT_DETAIL = "Нет права на изменение раздела «Статистика»"
+CARD_EDIT_DETAIL = "Нет права на изменение карточки сотрудника"
+
+READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# Изменяющие запросы, которые не закрывает право раздела: рабочие таблицы
+# общежития, импорт сотрудников (у него своё право), экспорт (свой текст
+# отказа), чтение карточки по имени и превью.
+PERSONNEL_WRITE_EXEMPT = frozenset(
+    {
+        "/api/personnel/check",
+        "/api/personnel/records",
+        "/api/personnel/rows",
+        "/api/personnel/link",
+        "/api/personnel/lookup",
+        "/api/personnel/export",
+        "/api/personnel/employee-profile/by-name",
+    }
+)
+PERSONNEL_IMPORT_PREFIX = "/api/personnel/import/jobs"
+EMPLOYEE_CARD = re.compile(r"^/api/personnel/employees/[^/]+$")
+EMPLOYEE_CARD_FIELD_CHOICE = re.compile(r"^/api/personnel/employees/[^/]+/card-field-choice$")
 
 SECTION_LABELS = {
     "overview": "Обзор",
@@ -67,6 +94,32 @@ def request_sections(path: str, method: str) -> tuple[str, ...]:
     return ()
 
 
+def required_edit(path: str, method: str) -> tuple[str, str] | None:
+    """Какое право изменения закрывает запрос, и текст отказа.
+
+    `None` — запрос читающий или относится к белому списку. Проверка отдельная
+    от «видеть раздел»: должность может открывать Обзор, Персонал и Статистику
+    только для чтения.
+    """
+    if method.upper() in READ_METHODS:
+        return None
+    if path.startswith("/api/dashboard"):
+        if path == "/api/dashboard/preview":
+            return None
+        return ("overview_edit_enabled", OVERVIEW_EDIT_DETAIL)
+    if path.startswith("/api/statistics"):
+        if path == "/api/statistics/preview":
+            return None
+        return ("statistics_edit_enabled", STATISTICS_EDIT_DETAIL)
+    if path.startswith("/api/personnel"):
+        if path in PERSONNEL_WRITE_EXEMPT or path.startswith(PERSONNEL_IMPORT_PREFIX):
+            return None
+        if EMPLOYEE_CARD.fullmatch(path) or EMPLOYEE_CARD_FIELD_CHOICE.fullmatch(path):
+            return ("personnel_card_edit_enabled", CARD_EDIT_DETAIL)
+        return ("personnel_edit_enabled", PERSONNEL_EDIT_DETAIL)
+    return None
+
+
 def require_section_access(request: Request, user: CurrentUser, db: DbSession) -> None:
     sections = request_sections(request.url.path, request.method)
     if not sections:
@@ -82,3 +135,6 @@ def require_section_access(request: Request, user: CurrentUser, db: DbSession) -
     action = required_action(request.url.path, request.method)
     if action is not None and not getattr(permissions, action + "_enabled"):
         raise HTTPException(403, ACTION_DETAILS[action])
+    edit = required_edit(request.url.path, request.method)
+    if edit is not None and not getattr(permissions, edit[0]):
+        raise HTTPException(403, edit[1])

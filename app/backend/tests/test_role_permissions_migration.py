@@ -118,3 +118,69 @@ def test_action_permissions_migration_sets_commandant_defaults_and_reverts() -> 
             *sidebar.FIELDS,
         }
     engine.dispose()
+
+
+def test_edit_permissions_migration_sets_defaults_and_reverts() -> None:
+    def read_migration(filename: str) -> Any:
+        spec = importlib.util.spec_from_file_location(
+            filename, Path(__file__).parents[1] / "alembic/versions" / filename
+        )
+        assert spec is not None and spec.loader is not None
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        return migration
+
+    original = read_migration("0069_role_permissions.py")
+    sidebar = read_migration("0070_sidebar_permissions.py")
+    action = read_migration("0092_action_permissions.py")
+    edit = read_migration("0097_role_edit_permissions.py")
+    engine = sa.create_engine("sqlite:///:memory:")
+    with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+        original.upgrade()
+        sidebar.upgrade()
+        action.upgrade()
+        # Оператор уже настраивал должности: миграция возвращает новые дефолты.
+        connection.execute(
+            sa.text("UPDATE role_permissions SET export_enabled = true WHERE role = 'manager'")
+        )
+        edit.upgrade()
+        rows = (
+            connection.execute(sa.text("SELECT * FROM role_permissions ORDER BY role"))
+            .mappings()
+            .all()
+        )
+        admin = next(row for row in rows if row["role"] == "admin")
+        manager = next(row for row in rows if row["role"] == "manager")
+        commandant = next(row for row in rows if row["role"] == "commandant")
+        assert all(admin[field] == 1 for field in edit.FIELDS)
+        for row in (manager, commandant):
+            assert row["overview_enabled"] == 1
+            assert row["personnel_enabled"] == 1
+            assert row["statistics_enabled"] == 1
+            assert row["personnel_card_edit_enabled"] == 1
+            assert row["overview_edit_enabled"] == 0
+            assert row["personnel_edit_enabled"] == 0
+            assert row["statistics_edit_enabled"] == 0
+            assert row["report_structure_enabled"] == 0
+            assert row["export_enabled"] == 0
+            assert row["documents_enabled"] == 0
+            assert row["shop_enabled"] == 0
+            assert row["organization_enabled"] == 0
+            assert row["members_enabled"] == 0
+            assert row["profile_enabled"] == 1
+            assert row["hostel_manage_enabled"] == 0
+            assert row["table_settings_enabled"] == 0
+        assert manager["dormitory_manage_enabled"] == 1
+        assert commandant["dormitory_manage_enabled"] == 0
+
+        edit.downgrade()
+        assert {
+            column["name"] for column in sa.inspect(connection).get_columns("role_permissions")
+        } == {
+            "role",
+            "import_enabled",
+            "export_enabled",
+            *sidebar.FIELDS,
+            *action.FIELDS,
+        }
+    engine.dispose()

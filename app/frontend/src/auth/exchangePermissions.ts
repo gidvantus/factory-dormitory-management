@@ -15,6 +15,28 @@ export interface ExchangePermissions {
   dormitory_manage_enabled?: boolean;
   hostel_manage_enabled?: boolean;
   table_settings_enabled?: boolean;
+  overview_edit_enabled?: boolean;
+  personnel_edit_enabled?: boolean;
+  statistics_edit_enabled?: boolean;
+  personnel_card_edit_enabled?: boolean;
+  report_structure_enabled?: boolean;
+}
+
+export type EditableSection = 'overview' | 'personnel' | 'statistics';
+
+const EDIT_KEYS: Record<EditableSection, keyof ExchangePermissions> = {
+  overview: 'overview_edit_enabled',
+  personnel: 'personnel_edit_enabled',
+  statistics: 'statistics_edit_enabled',
+};
+
+/** Раздел можно менять: отсутствие поля — старый ответ, право считается включённым. */
+export function canEdit(permissions: ExchangePermissions, section: EditableSection): boolean {
+  return permissions[EDIT_KEYS[section]] !== false;
+}
+
+export function canEditCard(permissions: ExchangePermissions): boolean {
+  return permissions.personnel_card_edit_enabled !== false;
 }
 
 export const NO_EXCHANGE_PERMISSIONS: ExchangePermissions = {

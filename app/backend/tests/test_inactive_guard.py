@@ -207,6 +207,11 @@ def test_me_stays_open_for_inactive_user(client: TestClient, db_session: Session
             "dormitory_manage_enabled": False,
             "hostel_manage_enabled": False,
             "table_settings_enabled": False,
+            "overview_edit_enabled": False,
+            "personnel_edit_enabled": False,
+            "statistics_edit_enabled": False,
+            "personnel_card_edit_enabled": False,
+            "report_structure_enabled": False,
         },
     }
 

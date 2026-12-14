@@ -1,6 +1,13 @@
 import { api } from '../../api/client';
 import type { DailyReportReadiness } from '../../api/client';
-import type { BuiltinMetric, DashboardLayout, WidgetResult } from '../../api/dashboardBlocks';
+import type {
+  BuiltinMetric,
+  DashboardLayout,
+  DashboardSummaryMetric,
+  DashboardSummaryReportMetrics,
+  DashboardSummarySeries,
+  WidgetResult,
+} from '../../api/dashboardBlocks';
 import { formatPercent } from '../../components/formatPercent';
 import { formatWholeNumber } from '../../components/formatWholeNumber';
 import type { DateRange } from './dates';
@@ -37,6 +44,8 @@ export interface DashboardData {
   snapshotDate: string | null;
   percentMetrics?: Metric[];
   chartPercentMetrics?: Metric[];
+  summaryMetrics?: Partial<Record<DashboardSummaryMetric, DashboardSummarySeries>>;
+  summaryReportMetrics?: DashboardSummaryReportMetrics;
   totals: { attendance: number | null; residents: number | null };
   dormitories: DormitoryMetrics[];
   clients: { name: string; attendance: number | null; display_percent?: boolean }[];
@@ -66,6 +75,8 @@ export const loadDashboard: DashboardLoader = async (range, signal, dormitoryId)
     snapshotDate: response.snapshot_date,
     percentMetrics: response.percent_metrics,
     chartPercentMetrics: response.chart_percent_metrics,
+    summaryMetrics: response.summary_metrics,
+    summaryReportMetrics: response.summary_report_metrics,
     totals: response.totals,
     dormitories: response.dormitories,
     clients: response.clients,

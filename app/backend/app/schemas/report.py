@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
 from app.report_defaults import ReportMetric
 from app.schemas.table_column import ReportSourceLink
@@ -101,6 +101,7 @@ class ReportRowResponse(BaseModel):
     percent_dates: set[str] = Field(default_factory=set)
     values: dict[str, str]
     errors: dict[str, str]
+    _empty_division_dates: set[str] = PrivateAttr(default_factory=set)
 
     def shows_percent(self, day: str) -> bool:
         return self.display_percent or day in self.percent_dates
