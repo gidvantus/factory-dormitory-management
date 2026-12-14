@@ -12,7 +12,9 @@ import { createPortal } from 'react-dom';
 
 import { ColumnResizeHandle, useColumnWidths } from './columnResize';
 import { EditorSurfaceContext } from './EditorSurface';
+import { useStickyTableHeader } from './useStickyTableHeader';
 import styles from './columnResize.module.css';
+import headerStyles from './StickyTableHeader.module.css';
 
 type Header = {
   cell: HTMLTableCellElement;
@@ -63,6 +65,7 @@ function sameHeaders(a: Header[], b: Header[]): boolean {
 export function ResizableTable({
   resizeKey,
   columnKeys,
+  stickyHeader = false,
   children,
   className,
   style,
@@ -70,8 +73,10 @@ export function ResizableTable({
 }: ComponentPropsWithoutRef<'table'> & {
   resizeKey?: string;
   columnKeys?: readonly string[];
+  stickyHeader?: boolean;
 }): JSX.Element {
   const tableRef = useRef<HTMLTableElement>(null);
+  useStickyTableHeader(tableRef, stickyHeader);
   const portalHosts = useRef(new WeakMap<HTMLTableCellElement, HTMLSpanElement>());
   const [headers, setHeaders] = useState<Header[]>([]);
   const [drag, setDrag] = useState<{ table?: string; key: string; width: number } | null>(null);
@@ -200,7 +205,9 @@ export function ResizableTable({
       <table
         {...props}
         ref={tableRef}
-        className={[className, styles.table].filter(Boolean).join(' ')}
+        className={[className, styles.table, stickyHeader && headerStyles.withStickyHeader]
+          .filter(Boolean)
+          .join(' ')}
         data-manual-widths={sized ? 'true' : undefined}
         style={
           sized

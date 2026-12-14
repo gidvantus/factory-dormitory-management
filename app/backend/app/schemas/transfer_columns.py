@@ -19,6 +19,11 @@ class TransferColumnChoice(BaseModel):
     target_id: int | None = None
 
 
+class TransferWarning(BaseModel):
+    column: str
+    reason: str
+
+
 class TransferColumnUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mappings: dict[ColumnId, ColumnId | None] = Field(min_length=1, max_length=200)

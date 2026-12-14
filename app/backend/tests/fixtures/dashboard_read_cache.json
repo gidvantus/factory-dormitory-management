@@ -132,7 +132,16 @@
                 }
             }
         ],
-        "builtin_settings": {}
+        "builtin_settings": {},
+        "summary_settings": {
+            "title": "Общежития в одном ритме",
+            "primary": "residents",
+            "chart": "attendance",
+            "movement_title": "Текучка",
+            "movement": ["inflow", "outflow"],
+            "show_reports": true,
+            "show_charts": true
+        }
     },
     "widgets": [
         {
@@ -300,5 +309,62 @@
         }
     ],
     "percent_metrics": [],
-    "chart_percent_metrics": []
+    "chart_percent_metrics": [],
+    "summary_metrics": {
+        "residents": {
+            "value": 36.0,
+            "display_percent": false,
+            "daily": [
+                {"date": "2026-10-01", "value": 32.0},
+                {"date": "2026-10-02", "value": 34.0},
+                {"date": "2026-10-03", "value": 36.0}
+            ]
+        },
+        "attendance": {
+            "value": 36.0,
+            "display_percent": false,
+            "daily": [
+                {"date": "2026-10-01", "value": 32.0},
+                {"date": "2026-10-02", "value": 34.0},
+                {"date": "2026-10-03", "value": 36.0}
+            ]
+        },
+        "turnover": {
+            "value": 36.0,
+            "display_percent": false,
+            "daily": [
+                {"date": "2026-10-01", "value": 32.0},
+                {"date": "2026-10-02", "value": 34.0},
+                {"date": "2026-10-03", "value": 36.0}
+            ]
+        },
+        "inflow": {
+            "value": 0.0,
+            "display_percent": false,
+            "daily": [
+                {"date": "2026-10-01", "value": 0.0},
+                {"date": "2026-10-02", "value": 0.0},
+                {"date": "2026-10-03", "value": 0.0}
+            ]
+        },
+        "outflow": {
+            "value": 0.0,
+            "display_percent": false,
+            "daily": [
+                {"date": "2026-10-01", "value": 0.0},
+                {"date": "2026-10-02", "value": 0.0},
+                {"date": "2026-10-03", "value": 0.0}
+            ]
+        },
+        "staffing": {
+            "value": null,
+            "display_percent": true,
+            "daily": [
+                {"date": "2026-10-01", "value": null},
+                {"date": "2026-10-02", "value": null},
+                {"date": "2026-10-03", "value": null}
+            ]
+        }
+    },
+    "summary_report_metrics": {}
 }

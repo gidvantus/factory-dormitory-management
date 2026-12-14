@@ -104,7 +104,7 @@ def test_cancellation_rolls_back_both_occupancy_views_and_enables_deletion(
     assert db_session.get(PersonnelInflow, inflow_id) is None
 
 
-def test_cancellation_follows_linked_transfer_and_payments_but_skips_manual_entries(
+def test_cancellation_of_source_settlement_preserves_both_sides_of_transfer(
     client: TestClient, db_session: Session
 ) -> None:
     dorm, _ = setup(client, db_session)
@@ -123,25 +123,15 @@ def test_cancellation_follows_linked_transfer_and_payments_but_skips_manual_entr
         f"{base}/residents/{resident_id}/transfer", json=transfer_payload(target, move, True)
     )
     assert moved.status_code == 200, moved.text
-    target_path = f"/api/dormitories/{target}/residents/{resident_id}"
-    assert client.post(target_path + "/payments/settlement").status_code == 201
-    manual = PaymentEntry(dormitory_id=dorm, kind="advance", personnel_number="0012")
-    db_session.add(manual)
-    db_session.commit()
-    manual_id = manual.id
+    moved_rows = moved.json()
     cancel = f"{base}/inflow/{inflow_id}/settlement/cancel"
     response = client.post(cancel + "/preview")
-    assert response.status_code == 200, response.text
-    assert [(item["table"], item["count"]) for item in response.json()["deletes"]] == [
-        ("advance", 1),
-        ("residents", 1),
-        ("settlement", 1),
-    ]
-    cancelled = client.post(cancel, json={"preview_token": response.json()["preview_token"]})
-    assert cancelled.status_code == 200, cancelled.text
+    assert response.status_code == 409, response.text
     assert db_session.get(Resident, resident_id) is None
-    assert list(db_session.scalars(select(PaymentEntry.id))) == [manual_id]
-    assert client.delete(f"{base}/inflow/{inflow_id}").status_code == 204
+    assert db_session.get(PersonnelInflow, inflow_id) is not None
+    assert db_session.get(PersonnelInflow, moved_rows["inflow_id"]) is not None
+    assert db_session.get(PersonnelOutflow, moved_rows["outflow_id"]) is not None
+    assert db_session.scalar(select(PaymentEntry.id)) is None
 
 
 def test_closed_settlement_requires_review_instead_of_guessing_its_links(

@@ -32,7 +32,28 @@ export function InflowActionDialog({
   const [error, setError] = useState('');
   const [reason, setReason] = useState('');
   const [departureOverride, setDepartureOverride] = useState<string>();
-  const departure = departureOverride ?? preview?.departure_date ?? todayDate();
+  const [settlementOverride, setSettlementOverride] = useState<string>();
+  const [hostelOverride, setHostelOverride] = useState<number | null>();
+  const today = todayDate();
+  const departure = departureOverride ?? preview?.departure_date ?? today;
+  const transferDeparture = action === 'settle' ? preview?.transfer_departure_date : null;
+  const settlementInFuture = !!transferDeparture && transferDeparture > today;
+  const settlement =
+    settlementOverride ?? preview?.settlement_date ?? (settlementInFuture ? '' : today);
+  const validSettlement =
+    !transferDeparture || (settlement >= transferDeparture && settlement <= today);
+  const settlementMonth = settlement.slice(0, 7);
+  const hostelOptions = transferDeparture ? preview?.transfer_hostels : undefined;
+  const hostels = (hostelOptions ?? []).filter(
+    (hostel) =>
+      hostel.active_from_month.slice(0, 7) <= settlementMonth &&
+      (!hostel.active_until_month || hostel.active_until_month.slice(0, 7) > settlementMonth),
+  );
+  const preferredHostel =
+    hostelOverride === undefined ? preview?.transfer_hostel_id : hostelOverride;
+  const hostelId =
+    hostels.find((hostel) => hostel.id === preferredHostel)?.id ??
+    (hostelOverride === undefined && hostels.length === 1 ? hostels[0].id : null);
   const inFlight = useRef(false);
   useEffect(() => {
     const previous = document.body.style.overflow;
@@ -75,6 +96,7 @@ export function InflowActionDialog({
       checking ||
       inFlight.current ||
       mappingBusy ||
+      !validSettlement ||
       (choices.length && !skipMappings)
     )
       return;
@@ -85,6 +107,8 @@ export function InflowActionDialog({
       const result = await api.processInflow(dormitoryId, row.id, action, preview.preview_token, {
         ...(preview.fields?.reason_column ? { reason: reason.trim() } : {}),
         ...(preview.fields?.departure_column ? { departure_date: departure } : {}),
+        ...(transferDeparture ? { settlement_date: settlement } : {}),
+        ...(hostelOptions ? { hostel_id: hostelId } : {}),
       });
       onProcessed(result.inflow);
     } catch (caught) {
@@ -142,7 +166,52 @@ export function InflowActionDialog({
             </label>
           </>
         )}
-        {action === 'settle' && !checking && preview?.settlement_date && (
+        {transferDeparture && !checking && (
+          <label className={styles.field}>
+            Дата заселения
+            <input
+              aria-label="Дата заселения"
+              type="date"
+              min={transferDeparture}
+              max={today}
+              value={settlement}
+              required
+              disabled={saving || mappingBusy || settlementInFuture}
+              onChange={(event) => setSettlementOverride(event.target.value)}
+            />
+            {!settlementInFuture && (
+              <small>
+                Можно выбрать дату с {formatDate(transferDeparture)} по сегодня включительно.
+              </small>
+            )}
+          </label>
+        )}
+        {transferDeparture && settlementInFuture && !checking && (
+          <p role="alert" className={styles.warning}>
+            Заселение станет доступно с даты выезда из прежнего общежития —{' '}
+            {formatDate(transferDeparture)}.
+          </p>
+        )}
+        {!checking && validSettlement && hostels.length > 0 && (
+          <label className={styles.field}>
+            Место проживания
+            <select
+              value={hostelId ?? ''}
+              disabled={saving || mappingBusy}
+              onChange={(event) =>
+                setHostelOverride(event.target.value ? Number(event.target.value) : null)
+              }
+            >
+              <option value="">Без места</option>
+              {hostels.map((hostel) => (
+                <option key={hostel.id} value={hostel.id}>
+                  {hostel.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {action === 'settle' && !checking && !transferDeparture && preview?.settlement_date && (
           <p>
             Дата заселения в «Притоке» <strong>{formatDate(preview.settlement_date)}</strong>
           </p>
@@ -186,6 +255,7 @@ export function InflowActionDialog({
               (choices.length > 0 && !skipMappings) ||
               checking ||
               !preview ||
+              !validSettlement ||
               (!!preview.fields?.reason_column && !reason.trim()) ||
               (!!preview.fields?.departure_column && !departure)
             }

@@ -31,6 +31,9 @@ class DashboardLayout(Base):
     builtin_settings: Mapped[dict[str, Any]] = mapped_column(
         JSON, default=dict, server_default=text("'{}'"), nullable=False
     )
+    summary_settings: Mapped[dict[str, Any]] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'"), nullable=False
+    )
 
 
 class DashboardBlock(Base):

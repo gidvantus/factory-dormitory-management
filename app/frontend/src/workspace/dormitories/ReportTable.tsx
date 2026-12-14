@@ -883,6 +883,7 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
           <div className={styles.tableScroll}>
             <WorkingTable
               className={styles.table}
+              stickyHeader
               {...pager.tableProps}
               pasteCells={pasteReportCells}
               readOnly={settings?.readOnly}

@@ -276,6 +276,8 @@ def test_transfer_to_a_foreign_dormitory_is_not_found(
             "target_dormitory_id": foreign,
             "month": MONTH,
             "preview_token": "0" * 64,
+            "reason": "Перевод",
+            "departure_date": MONTH,
         },
     )
 

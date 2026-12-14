@@ -1,0 +1,124 @@
+.settings {
+  margin-top: 16px;
+  padding: clamp(16px, 2.5vw, 25px);
+  background: #fff;
+  border: 1px solid #e6decb;
+  border-radius: 14px;
+}
+
+.settingsHeader h2 {
+  margin: 0;
+  font: 850 21px/1.15 var(--font-display);
+}
+
+.settingsHeader p {
+  margin: 6px 0 0;
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+.fieldGroups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 32px;
+  margin-top: 20px;
+}
+
+.fieldGroups fieldset {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.fieldGroups legend {
+  margin: 0 0 2px;
+  padding: 0;
+  font: 850 16px var(--font-display);
+}
+
+.field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  margin-top: 9px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.field select,
+.field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 39px;
+  padding: 6px 10px;
+  border: 1px solid #e2d9c4;
+  border-radius: 8px;
+  color: var(--color-text);
+  background: #fffefa;
+  font: 600 14px var(--font-body);
+}
+
+.visibility,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  margin-top: 18px;
+}
+
+.visibility label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.visibility input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-accent);
+}
+
+.actions {
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid #eee6d4;
+}
+
+.resetButton {
+  margin-inline-end: auto;
+  padding: 8px 0;
+  border: 0;
+  color: var(--color-accent);
+  background: transparent;
+  cursor: pointer;
+  font: 800 13px var(--font-body);
+  text-align: start;
+}
+
+.resetButton:hover {
+  text-decoration: underline;
+}
+
+.error {
+  margin-top: 14px;
+  color: var(--color-danger);
+  font-size: 13px;
+}
+
+.reportStatus {
+  margin-top: 12px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+@media (max-width: 580px) {
+  .fieldGroups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

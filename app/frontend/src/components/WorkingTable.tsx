@@ -1,6 +1,8 @@
 import { OrderContext } from './workingTableContext';
 import { navigateTable } from './tableKeyboard';
 import { useTableZoom } from './useTableZoom';
+import { useStickyTableHeader } from './useStickyTableHeader';
+import headerStyles from './StickyTableHeader.module.css';
 import { ColumnResizeHandle, useColumnWidths } from './columnResize';
 import { bodyCell, fillPastedCell, parseClipboardGrid, pasteTargets } from './tablePaste';
 import type { TablePasteCell } from './tablePaste';
@@ -120,6 +122,7 @@ export function WorkingTable({
   pasteCells = false,
   pagedRows,
   sortable = true,
+  stickyHeader = false,
   children,
   className = '',
   style,
@@ -135,11 +138,13 @@ export function WorkingTable({
   pasteCells?: boolean | ((cells: TablePasteCell[]) => Promise<void>);
   pagedRows?: PagedTableRows;
   sortable?: boolean;
+  stickyHeader?: boolean;
 }): JSX.Element {
   const surface = useContext(EditorSurfaceContext);
   const viewKey = surface ? undefined : providedViewKey;
   const widthKey = surface ? undefined : (resizeKey ?? viewKey ?? zoomKey);
   const ref = useRef<HTMLTableElement>(null);
+  useStickyTableHeader(ref, stickyHeader);
   const { scale, saveFailed: zoomSaveFailed } = useTableZoom(
     ref,
     surface ? undefined : (zoomKey ?? viewKey),
@@ -794,7 +799,9 @@ export function WorkingTable({
       <table
         {...props}
         ref={ref}
-        className={`working-table ${className}`}
+        className={['working-table', className, stickyHeader && headerStyles.withStickyHeader]
+          .filter(Boolean)
+          .join(' ')}
         data-has-manual-width={hasManualWidth || undefined}
         style={{
           ...style,

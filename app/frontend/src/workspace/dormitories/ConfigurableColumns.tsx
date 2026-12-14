@@ -700,6 +700,7 @@ export function ConfiguredTable({
     <WorkingTable
       className={className}
       configured
+      stickyHeader
       pasteCells
       pagedRows={pagedRows}
       readOnly={settings?.readOnly}

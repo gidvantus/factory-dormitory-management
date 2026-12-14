@@ -19,6 +19,7 @@ from app.models.report import ReportCell, ReportRow
 from app.models.user import User
 from app.report_defaults import REPORT_METRIC_BLOCK_NAMES
 from app.report_formula import (
+    DivisionByZero,
     FormulaError,
     compile_formula,
     format_number,
@@ -387,6 +388,8 @@ def read_report(
                     output.values[iso_day] = rendered
                 except (FormulaError, InvalidOperation, OverflowError) as exc:
                     output.errors[iso_day] = str(exc)
+                    if isinstance(exc, DivisionByZero) and exc.empty_inputs:
+                        output._empty_division_dates.add(iso_day)
 
     return ReportResponse(from_date=from_date, to_date=to_date, rows=result)
 

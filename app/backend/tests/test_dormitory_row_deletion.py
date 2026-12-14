@@ -269,25 +269,26 @@ def test_deleting_inflow_after_manual_resident_removal_respects_linked_records(
     assert list(counts().values()) == ([0, 0, 0, 1] if full_delete else [1, 1, 0, 1])
 
 
-def test_deleting_inflow_cannot_bypass_transfer_after_resident_removal(
+def test_deleting_source_inflow_cannot_remove_a_linked_transfer(
     client: TestClient, db_session: Session
 ) -> None:
     dormitory, hostel = setup(client, db_session)
     inflow, resident, _ = open_stay(client, dormitory, hostel)
     target = create_dormitory(client, "Другое общежитие")
     plan = transfer_preview(client, dormitory, resident, target)
-    moved = client.post(
-        f"/api/dormitories/{dormitory}/residents/{resident}/transfer",
-        json=transfer_payload(target, plan, confirm=True),
-    )
+    url = f"/api/dormitories/{dormitory}/residents/{resident}/transfer"
+    request = transfer_payload(target, plan, confirm=True)
+    before_arrival = client.post(url, json={**request, "departure_date": "2026-10-19"})
+    assert before_arrival.status_code == 422, before_arrival.text
+    moved = client.post(url, json={**request, "departure_date": "2026-10-21"})
     assert moved.status_code == 200, moved.text
-    removed = client.delete(f"/api/dormitories/{target}/residents/{resident}")
-    assert removed.status_code == 204, removed.text
+    target_inflow = moved.json()["inflow_id"]
     preview = client.get(
         f"/api/dormitories/{dormitory}/tables/inflow/rows/{inflow}/deletion/preview"
     )
     assert preview.status_code == 409, preview.text
     assert db_session.get(PersonnelInflow, inflow) is not None
+    assert db_session.get(PersonnelInflow, target_inflow) is not None
 
 
 @pytest.mark.parametrize("mode", ["cancel_departure", "delete_stay"])

@@ -269,6 +269,7 @@ def stay_deletion(
                 EmployeeEvent.dormitory_id != dormitory.id,
                 EmployeeEvent.dormitory_id.is_(None),
                 EmployeeEvent.kind == "transfer",
+                EmployeeEvent.snapshot["transfer_inflow_id"].as_integer().is_not(None),
             ),
         )
         .limit(1)

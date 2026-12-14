@@ -90,9 +90,6 @@
   font-variant-numeric: tabular-nums;
 }
 .report .table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
   background: var(--cream-100);
   color: var(--color-text-body);
   font-size: var(--table-report-heading-size);
@@ -111,7 +108,7 @@
 }
 .report .table thead th[data-table-column='name'] {
   left: 0;
-  z-index: 3;
+  z-index: 4;
   width: auto;
   min-width: 0;
   max-width: none;
@@ -122,8 +119,8 @@
 .report .table tbody tr:nth-child(even) td {
   background: var(--cream-50);
 }
-.report .table tr:last-child th,
-.report .table tr:last-child td {
+.report .table tbody tr:last-child th,
+.report .table tbody tr:last-child td {
   border-bottom: 0;
 }
 .report .table tr th:last-child,

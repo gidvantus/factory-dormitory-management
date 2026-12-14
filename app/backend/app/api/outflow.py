@@ -12,18 +12,26 @@ from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
 from app.db import get_db
 from app.hostel_resident_fields import set_occupancy_day
 from app.models.outflow import PersonnelOutflow
+from app.models.personnel import EmployeeEvent
 from app.outflow_departure_cancellation import (
     OUTFLOW_EVICTION_TITLE,
     RESIDENT_EVICTION_TITLE,
     resident_restore_snapshot,
 )
 from app.outflow_eviction import prepare_eviction
-from app.outflow_fields import field_columns, outflow_fields, remember_reason
+from app.outflow_fields import (
+    check_departure_date_edit,
+    field_columns,
+    outflow_fields,
+    remember_reason,
+    transfer_departure_source_ids,
+)
 from app.personnel import record_changed
 from app.schemas.outflow import (
     OutflowEvictionPreview,
     OutflowEvictionRequest,
     OutflowFields,
+    OutflowListRow,
     OutflowResponse,
     UpdateOutflowRequest,
 )
@@ -51,7 +59,7 @@ def get_outflow(db: Session, dormitory_id: int, row_id: int) -> PersonnelOutflow
 
 @router.get(
     "",
-    response_model=list[OutflowResponse] | TablePage[OutflowResponse],
+    response_model=list[OutflowListRow] | TablePage[OutflowListRow],
     summary="Отток персонала за период",
 )
 def list_outflow(
@@ -62,18 +70,33 @@ def list_outflow(
     to_date: Annotated[date, Query(alias="to")],
     dormitory: OwnDormitory,
     paging: Paging,
-) -> list[PersonnelOutflow] | TablePage[OutflowResponse]:
+) -> list[OutflowListRow] | TablePage[OutflowListRow]:
     query = (
         select(PersonnelOutflow)
         .where(PersonnelOutflow.dormitory_id == dormitory_id)
         .order_by(PersonnelOutflow.id.desc())
     )
     query = filter_period(db, dormitory, "outflow", query, PersonnelOutflow, from_date, to_date)
-    if paging.page is None:
-        return list(db.scalars(query))
-    return record_page(db, dormitory, "outflow", query, paging).response(
-        OutflowResponse.model_validate
-    )
+    page = record_page(db, dormitory, "outflow", query, paging) if paging.page is not None else None
+    rows = page.rows if page is not None else list(db.scalars(query))
+    transfer_ids: set[int | None] = set()
+    if rows:
+        visible_ids = (
+            query.with_only_columns(PersonnelOutflow.id).order_by(None)
+            if page is None
+            else [row.id for row in rows]
+        )
+        transfer_query = transfer_departure_source_ids(dormitory_id).where(
+            EmployeeEvent.source_id.in_(visible_ids)
+        )
+        transfer_ids = set(db.scalars(transfer_query))
+
+    def render(row: PersonnelOutflow) -> OutflowListRow:
+        result = OutflowListRow.model_validate(row)
+        result.is_transfer_departure = row.id in transfer_ids
+        return result
+
+    return [render(row) for row in rows] if page is None else page.response(render)
 
 
 @router.post(
@@ -121,6 +144,8 @@ def update_outflow(
     lock_dormitory(db, dormitory_id)
     row = get_outflow(db, dormitory_id, row_id)
     for field, value in payload.model_dump(exclude_unset=True).items():
+        if field == "departure_date":
+            check_departure_date_edit(db, row, value)
         if field == "reason" and value:
             reason, _ = field_columns(ensure_columns(db, dormitory_id, "outflow"))
             if reason and reason.kind == "text" and reason.builtin_key == "reason":

@@ -1,6 +1,8 @@
 """Приток остаётся журналом; результат создаётся из совпадающих активных столбцов."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Literal
 
 from fastapi import HTTPException
@@ -9,14 +11,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.inflow_entry import saved_resident_data
+from app.models.hostel import Hostel
 from app.models.inflow import PersonnelInflow
+from app.models.personnel import EmployeeEvent
 from app.outflow_fields import manual_outflow_columns, outflow_fields, sync_copied_departure_date
 from app.personnel import digest
-from app.schemas.inflow import InflowActionPreview, UpdateInflowRequest
+from app.schemas.inflow import InflowActionPreview, TransferHostelOption, UpdateInflowRequest
 from app.schemas.outflow import UpdateOutflowRequest
 from app.schemas.resident import UpdateResidentRequest
-from app.schemas.resident_transfer import TransferWarning
 from app.schemas.table_column import ColumnResponse
+from app.schemas.transfer_columns import TransferWarning
 from app.section_state import require_section_writable
 from app.table_data import ensure_columns, lock_dormitory, named_phone_column
 from app.transfer_columns import TransferColumns, matching_value
@@ -30,6 +34,31 @@ class InflowPlan:
     fields: dict[str, Any]
     custom: dict[str, Any]
     preview: InflowActionPreview
+
+
+def previously_filled_cells(db: Session, row: PersonnelInflow) -> set[str]:
+    """По истории строки отличить очищенные ячейки от изначально пустых."""
+    snapshots: Iterable[dict[str, Any]] = db.scalars(
+        select(EmployeeEvent.snapshot).where(
+            EmployeeEvent.employee_id == row.employee_id,
+            EmployeeEvent.dormitory_id == row.dormitory_id,
+            EmployeeEvent.source_table == "inflow",
+            EmployeeEvent.source_id == row.id,
+        )
+    )
+    filled: set[str] = set()
+    for snapshot in snapshots:
+        filled.update(
+            field
+            for field in UpdateInflowRequest.model_fields
+            if snapshot.get(field) not in (None, "")
+        )
+        filled.update(
+            key
+            for key, value in (snapshot.get("custom_values") or {}).items()
+            if value not in (None, "")
+        )
+    return filled
 
 
 def prepare_inflow_action(
@@ -49,6 +78,9 @@ def prepare_inflow_action(
         raise HTTPException(404, "Строка притока не найдена")
     if row.processed_as:
         raise HTTPException(409, "Эта строка притока уже обработана. Обновите список")
+    transfer = (row.resident_values or {}).get("transfer") if action == "settle" else None
+    transfer_departure = date.fromisoformat(transfer["departure_date"]) if transfer else None
+    filled_before = previously_filled_cells(db, row) if transfer else set()
     sources = ensure_columns(db, dormitory_id, "inflow")
     targets = ensure_columns(db, dormitory_id, destination)
     mapping = TransferColumns(
@@ -69,7 +101,9 @@ def prepare_inflow_action(
         # `fields["phone"]` попадает сохранённое значение строки.
         phone_column = named_phone_column(sources, include_archived=True)
         if phone_column is not None:
-            fields["phone"] = (row.custom_values or {}).get(str(phone_column.id))
+            phone = (row.custom_values or {}).get(str(phone_column.id))
+            if not transfer or phone is not None or "phone" not in fields:
+                fields["phone"] = phone
     matched: list[str] = []
     warnings: list[TransferWarning] = []
     used = {
@@ -100,7 +134,12 @@ def prepare_inflow_action(
             current = (
                 fields.get(target.builtin_key) if target.builtin_key else custom.get(str(target.id))
             )
-            if target.id in mapping.reserved and value is None and current not in (None, ""):
+            if (
+                (transfer or target.id in mapping.reserved)
+                and value is None
+                and current not in (None, "")
+                and (source.builtin_key or str(source.id)) not in filled_before
+            ):
                 continue
             if target.builtin_key:
                 validated = schema.model_validate({target.builtin_key: value})
@@ -130,6 +169,19 @@ def prepare_inflow_action(
     form_fields = outflow_fields(db, dormitory_id, targets) if action == "outflow" else None
     if form_fields is not None:
         sync_copied_departure_date(form_fields.departure_column, fields, custom)
+    transfer_hostels = (
+        [
+            TransferHostelOption.model_validate(hostel, from_attributes=True)
+            for hostel in db.scalars(
+                select(Hostel)
+                .where(Hostel.dormitory_id == dormitory_id)
+                .order_by(Hostel.name, Hostel.id)
+            )
+        ]
+        if transfer_departure
+        and any(col.builtin_key == "hostel_id" and not col.archived for col in targets)
+        else []
+    )
     # Место проживания берётся из формы добавления, а не из даты заселения.
     token = digest(
         {
@@ -145,6 +197,7 @@ def prepare_inflow_action(
             "fields": fields,
             "custom": custom,
             "column_mappings": mapping.stored,
+            "transfer_hostels": [hostel.model_dump() for hostel in transfer_hostels],
         }
     )
     return InflowPlan(
@@ -164,6 +217,9 @@ def prepare_inflow_action(
             fields=form_fields,
             departure_date=fields.get("departure_date"),
             settlement_date=row.settlement_date if action == "settle" else None,
+            transfer_departure_date=transfer_departure,
+            transfer_hostel_id=fields.get("hostel_id") if transfer else None,
+            transfer_hostels=transfer_hostels,
             column_choices=mapping.choices(row, copied=copied, occupied=occupied, schema=schema),
         ),
     )

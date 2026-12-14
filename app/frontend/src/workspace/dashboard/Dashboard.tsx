@@ -58,7 +58,14 @@ export function Dashboard({
     void loader(range, controller.signal, null)
       .then((data) => {
         if (!controller.signal.aborted) {
-          setResult({ range, data, status: 'ready' });
+          setResult((current) => {
+            const previousLayout = current.range === range ? current.data.layout : undefined;
+            const layout =
+              previousLayout && previousLayout.revision > (data.layout?.revision ?? -1)
+                ? previousLayout
+                : data.layout;
+            return { range, data: { ...data, layout }, status: 'ready' };
+          });
           setChartDormitoryId((current) =>
             data.dormitories.some((item) => item.id === current) ? current : '',
           );
@@ -232,7 +239,21 @@ export function Dashboard({
         </div>
       )}
 
-      <DashboardSummary data={data} range={range} snapshot={snapshot} loading={loading} />
+      <DashboardSummary
+        data={data}
+        range={range}
+        snapshot={snapshot}
+        loading={loading}
+        onSaved={(layout) => {
+          setResult((current) =>
+            (current.data.layout?.revision ?? -1) > layout.revision
+              ? current
+              : { ...current, data: { ...current.data, layout } },
+          );
+          setAttempt((value) => value + 1);
+        }}
+        onRefresh={() => setAttempt((value) => value + 1)}
+      />
 
       {chartError && !loading && (
         <div className={styles.loadError} role="alert">
