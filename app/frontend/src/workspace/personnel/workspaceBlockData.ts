@@ -6,14 +6,7 @@ import type {
   SavedList,
   Source,
 } from '../../api/personnel';
-import {
-  addDays,
-  dateLabel,
-  endingRange,
-  filterPeople,
-  shiftEndsInPeriod,
-  value,
-} from './helpers';
+import { addDays, dateLabel, endingRange, filterPeople, shiftEndsInPeriod, value } from './helpers';
 
 export type BlockCriteria = Omit<SavedList, 'id' | 'name'>;
 export type ChartPoint = { label: string; count: number };

@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom';
 import { ApiError } from '../../api/client';
 import { personnelApi } from '../../api/personnel';
 import type { EmployeeProfileData, EmployeeProfileTarget, SourceTable } from '../../api/personnel';
-import { useOptionalSession } from '../../auth/SessionProvider';
 import { Modal } from '../../components/Modal';
 import { lockBodyScroll } from '../../components/bodyScrollLock';
 import { message } from './helpers';
@@ -27,8 +26,6 @@ export function EmployeeProfileDialog({
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const mutating = useRef(false);
-  // Карточка одна и та же: владелец правит номер и отсюда, а не только со страницы.
-  const canCorrectNumber = useOptionalSession()?.user?.role === 'owner';
 
   useLayoutEffect(() => {
     const release = lockBodyScroll();
@@ -99,7 +96,6 @@ export function EmployeeProfileDialog({
           }
         }}
         refreshError={error}
-        canCorrectNumber={canCorrectNumber}
       />
     ) : (
       <Modal
