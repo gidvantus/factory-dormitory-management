@@ -4,16 +4,17 @@ from bisect import bisect_left
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import cached_property
 from typing import Any
+from typing import cast as type_cast
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import String, and_, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app import read_cache
-from app.hostel_resident_fields import BUILTIN_FIELDS, field_key, fingerprint, resident_fields
+from app.hostel_resident_fields import BUILTIN_FIELDS, field_key, fingerprint
 from app.models.custom_tab import CustomTabEntry
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
@@ -27,6 +28,44 @@ from app.table_data import record_value
 
 DATE_TABLES = frozenset({"residents", "inflow", "outflow", "archive"})
 CANCELLED_DEPARTURE_EVENT = "departure_cancelled"
+_BUILTIN_INDEX = {key: index for index, key in enumerate(BUILTIN_FIELDS)}
+_BUILTIN_KEYS = frozenset(BUILTIN_FIELDS)
+
+# Снимок проживания без ORM и без скопированного словаря полей:
+# (день, хостел, значения builtin-полей по порядку BUILTIN_FIELDS, custom_values).
+_Snapshot = tuple[date, int | None, tuple[Any, ...], dict[str, Any] | None]
+ResidentRow = tuple[
+    int,
+    str | None,
+    int | None,
+    dict[str, Any] | None,
+    datetime,
+    tuple[Any, ...],
+]
+
+
+def _clean_custom(custom: dict[str, Any] | None) -> dict[str, Any] | None:
+    """`custom_values` в той же форме, что у прежнего `resident_fields`.
+
+    Ключи, совпадающие с builtin-полями, в прежнем словаре перекрывались
+    builtin-значениями; здесь они отбрасываются, чтобы сравнение снимков
+    осталось тем же.
+    """
+    if not custom:
+        return None
+    if any(key in _BUILTIN_KEYS for key in custom):
+        return {key: value for key, value in custom.items() if key not in _BUILTIN_KEYS}
+    return custom
+
+
+def _matches_filter(value: Any, wanted: str | None, wanted_raw: Any) -> bool:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return False
+    if wanted is None:
+        return True
+    if isinstance(value, str) and isinstance(wanted_raw, str):
+        return value == wanted_raw
+    return fingerprint(value) == wanted
 
 
 def stay_date_column(db: Session, dormitory_id: int, source: StayDateSource) -> TableColumn:
@@ -67,40 +106,69 @@ def as_date(value: Any) -> date | None:
     return None
 
 
-@dataclass
+@dataclass(slots=True, frozen=True)
+class ResidenceEvent:
+    """Лёгкое событие проживания: только колонки, нужные расчёту вахт.
+
+    ORM-объект `EmployeeEvent` в горячем пути не создаётся: на 17 тыс. событий
+    гидратация и identity map стоили дороже самого расчёта (#394).
+    """
+
+    id: int
+    employee_id: str
+    dormitory_id: int | None
+    kind: str
+    source_table: str | None
+    source_id: int | None
+    title: str
+    happened_on: date
+    snapshot: dict[str, Any]
+    actor_id: int | None
+    created_at: datetime
+
+
+@dataclass(slots=True)
 class Residence:
     id: int
     employee: str
     # Порядок снимков соответствует порядку сохранения изменений.
-    snapshots: list[tuple[date, int | None, dict[str, Any]]] = field(default_factory=list)
+    snapshots: list[_Snapshot] = field(default_factory=list)
     removed_on: date | None = None
     departure_inclusive: bool = False
     transfer_settled_on: date | None = None
 
-    def record(self, day: date, hostel: int | None, fields: dict[str, Any]) -> None:
-        if self.snapshots and self.snapshots[-1][1:] == (hostel, fields):
-            return
+    def record(
+        self,
+        day: date,
+        hostel: int | None,
+        builtin: tuple[Any, ...],
+        custom: dict[str, Any] | None,
+    ) -> None:
         if self.snapshots:
-            day = max(day, self.snapshots[-1][0])
-        snapshot = (day, hostel, fields)
-        if self.snapshots and self.snapshots[-1][0] == day:
-            self.snapshots[-1] = snapshot
-        else:
-            self.snapshots.append(snapshot)
+            last = self.snapshots[-1]
+            if last[1] == hostel and last[2] == builtin and last[3] == custom:
+                return
+            if day < last[0]:
+                day = last[0]
+            if day == last[0]:
+                self.snapshots[-1] = (day, hostel, builtin, custom)
+                return
+        self.snapshots.append((day, hostel, builtin, custom))
 
 
 def read_residence_events(
     db: Session, dormitory_ids: "Iterable[int]"
-) -> dict[int, list[EmployeeEvent]]:
+) -> dict[int, list[ResidenceEvent]]:
     """События проживания и удаления оттока по набору общежитий одним `SELECT`.
 
     Отменённые заселения отсекаются тем же подзапросом, что и раньше: берётся
     событие отмены с максимальным `id` для `source_id`. Порядок событий — `id`,
     как требовал `read_residences`. Общежитие без событий получает пустой
-    список.
+    список. Читаются колонки, а не ORM-сущности: снимок JSON нужен, а
+    гидратация и identity map — нет (#394).
     """
     ids = list(dict.fromkeys(dormitory_ids))
-    grouped: dict[int, list[EmployeeEvent]] = {item: [] for item in ids}
+    grouped: dict[int, list[ResidenceEvent]] = {item: [] for item in ids}
     if not ids:
         return grouped
     cancelled = (
@@ -112,8 +180,27 @@ def read_residence_events(
         .group_by(EmployeeEvent.source_id)
         .subquery()
     )
-    for event in db.scalars(
-        select(EmployeeEvent)
+    # `title`, `actor_id` и `created_at` нужны только событиям оттока и
+    # завершения проживания (`outflow_links`, отмена заселения). Для остальных
+    # событий они не читаются из базы и не тащат разбор даты-времени на каждую
+    # из 17 тыс. строк (#394).
+    needs_extra = or_(EmployeeEvent.kind == "outflow", EmployeeEvent.source_table == "outflow")
+    statement = (
+        select(
+            EmployeeEvent.id,
+            EmployeeEvent.employee_id,
+            EmployeeEvent.dormitory_id,
+            EmployeeEvent.kind,
+            EmployeeEvent.source_table,
+            EmployeeEvent.source_id,
+            EmployeeEvent.happened_on,
+            EmployeeEvent.snapshot,
+            case((needs_extra, EmployeeEvent.title), else_=None).label("title"),
+            case((needs_extra, EmployeeEvent.actor_id), else_=None).label("actor_id"),
+            case((needs_extra, cast(EmployeeEvent.created_at, String)), else_=None).label(
+                "created_at"
+            ),
+        )
         .outerjoin(cancelled, cancelled.c.source_id == EmployeeEvent.source_id)
         .where(
             EmployeeEvent.dormitory_id.in_(ids),
@@ -130,21 +217,126 @@ def read_residence_events(
             ),
         )
         .order_by(EmployeeEvent.id)
-    ):
-        if event.dormitory_id is None:
+    )
+    # В PostgreSQL компилируем в текст и идём через `exec_driver_sql`: построчный
+    # ORM-результат SQLAlchemy на 17 тыс. строк сам по себе стоил сотни
+    # миллисекунд CPU (#394). SQLite (юнит-прогон) оставляет обычный путь с
+    # обработчиками типов JSON/Date.
+    db.flush()
+    bind = db.get_bind()
+    rows: Iterable[Any]
+    if bind.dialect.name == "postgresql":
+        sql = str(
+            statement.compile(
+                dialect=bind.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+        rows = db.connection().exec_driver_sql(sql)
+    else:
+        rows = db.execute(statement)
+    for raw in rows:
+        row = type_cast("tuple[Any, ...]", raw)
+        (
+            event_id,
+            employee_id,
+            dormitory_id,
+            kind,
+            source_table,
+            source_id,
+            happened_on,
+            snapshot,
+            title,
+            actor_id,
+            created_at,
+        ) = row
+        if dormitory_id is None:
             continue
-        grouped[event.dormitory_id].append(event)
+        created: datetime | None = None
+        if created_at is not None:
+            created = (
+                created_at
+                if isinstance(created_at, datetime)
+                else datetime.fromisoformat(str(created_at))
+            )
+        grouped[dormitory_id].append(
+            ResidenceEvent(
+                event_id,
+                employee_id,
+                dormitory_id,
+                kind,
+                source_table,
+                source_id,
+                title or "",
+                happened_on,
+                snapshot,
+                actor_id,
+                created or datetime.min,
+            )
+        )
     return grouped
 
 
-def outflow_links(events: list[EmployeeEvent]) -> dict[int, int]:
+def read_resident_rows(db: Session, dormitory_ids: "Iterable[int]") -> dict[int, list[ResidentRow]]:
+    """Текущие проживающие по набору общежитий колонками, без ORM-объектов.
+
+    Порядок внутри общежития — `id`, как у `read_cache.records`: от него зависит
+    порядок снимков при первом появлении проживания в событиях.
+    """
+    ids = list(dict.fromkeys(dormitory_ids))
+    grouped: dict[int, list[ResidentRow]] = {item: [] for item in ids}
+    if not ids:
+        return grouped
+    builtin = [getattr(Resident, key) for key in BUILTIN_FIELDS]
+    statement = (
+        select(
+            Resident.dormitory_id,
+            Resident.id,
+            Resident.employee_id,
+            Resident.hostel_id,
+            Resident.custom_values,
+            Resident.created_at,
+            *builtin,
+        )
+        .where(Resident.dormitory_id.in_(ids))
+        .order_by(Resident.dormitory_id, Resident.id)
+    )
+    db.flush()
+    bind = db.get_bind()
+    rows: Iterable[Any]
+    if bind.dialect.name == "postgresql":
+        sql = str(
+            statement.compile(
+                dialect=bind.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+        rows = db.connection().exec_driver_sql(sql)
+    else:
+        rows = db.execute(statement)
+    for raw in rows:
+        row = type_cast("tuple[Any, ...]", raw)
+        grouped[row[0]].append(
+            (
+                row[1],
+                row[2],
+                row[3],
+                row[4],
+                row[5],
+                tuple(row[6:]),
+            )
+        )
+    return grouped
+
+
+def outflow_links(events: list[ResidenceEvent]) -> dict[int, int]:
     """Связь созданной переносом строки оттока с исходным проживанием."""
     cancelled = {
         event.source_id
         for event in events
         if event.source_table == "outflow" and event.kind == CANCELLED_DEPARTURE_EVENT
     }
-    transfers: dict[int, EmployeeEvent] = {}
+    transfers: dict[int, ResidenceEvent] = {}
     residence_by_outflow: dict[int, int] = {}
     for event in events:
         if event.source_id is None:
@@ -181,7 +373,7 @@ def read_residences(
     dormitory_id: int,
     roots: dict[str, str],
     today: date,
-    events: list[EmployeeEvent],
+    events: list[ResidenceEvent],
 ) -> dict[int, Residence]:
     residences: dict[int, Residence] = {}
     for event in events:
@@ -191,38 +383,69 @@ def read_residences(
             or event.source_id is None
         ):
             continue
-        entry = residences.setdefault(
-            event.source_id,
-            Residence(event.source_id, roots.get(event.employee_id, event.employee_id)),
+        entry = residences.get(event.source_id)
+        if entry is None:
+            entry = Residence(event.source_id, roots.get(event.employee_id, event.employee_id))
+            residences[event.source_id] = entry
+        snapshot = event.snapshot
+        get = snapshot.get
+        entry.record(
+            event.happened_on,
+            snapshot["hostel_id"],
+            (
+                get("gender"),
+                get("personnel_number"),
+                get("full_name"),
+                get("shift_start"),
+                get("shift_count"),
+                get("shift_end"),
+                get("phone"),
+                get("medical_book"),
+                get("notes"),
+            ),
+            _clean_custom(get("custom_values")),
         )
-        fields = resident_fields(
-            (event.snapshot.get(key) for key in BUILTIN_FIELDS), event.snapshot.get("custom_values")
-        )
-        entry.record(event.happened_on, event.snapshot["hostel_id"], fields)
-        if event.snapshot.get("transfer_settlement") is True:
+        if snapshot.get("transfer_settlement") is True:
             entry.transfer_settled_on = event.happened_on
         entry.departure_inclusive = (
-            event.kind == "outflow" and event.snapshot.get("departure_inclusive") is True
+            event.kind == "outflow" and snapshot.get("departure_inclusive") is True
         )
         if entry.departure_inclusive:
             entry.removed_on = event.happened_on + timedelta(days=1)
         else:
             entry.removed_on = event.happened_on if event.kind in ("deleted", "transfer") else None
-    for row in read_cache.records(db, dormitory_id, "residents"):
-        assert isinstance(row, Resident)
-        if row.employee_id is None:
+    for (
+        row_id,
+        employee_id,
+        hostel_id,
+        custom_values,
+        created_at,
+        raw_builtin,
+    ) in read_cache.resident_rows(db, dormitory_id):
+        if employee_id is None:
             continue
-        entry = residences.setdefault(
-            row.id, Residence(row.id, roots.get(row.employee_id, row.employee_id))
+        entry = residences.get(row_id)
+        if entry is None:
+            entry = Residence(row_id, roots.get(employee_id, employee_id))
+            residences[row_id] = entry
+        shift_start, shift_end = raw_builtin[3], raw_builtin[5]
+        builtin = (
+            raw_builtin[0],
+            raw_builtin[1],
+            raw_builtin[2],
+            shift_start.isoformat() if isinstance(shift_start, date) else shift_start,
+            raw_builtin[4],
+            shift_end.isoformat() if isinstance(shift_end, date) else shift_end,
+            raw_builtin[6],
+            raw_builtin[7],
+            raw_builtin[8],
         )
-        fields = resident_fields(
-            (
-                value.isoformat() if isinstance(value := getattr(row, key), date) else value
-                for key in BUILTIN_FIELDS
-            ),
-            row.custom_values,
+        entry.record(
+            today if entry.snapshots else created_at.date(),
+            hostel_id,
+            builtin,
+            _clean_custom(custom_values),
         )
-        entry.record(today if entry.snapshots else row.created_at.date(), row.hostel_id, fields)
         entry.removed_on = None
         entry.departure_inclusive = False
     return residences
@@ -259,6 +482,20 @@ class StayData:
             and event.source_id in self.outflow_residences
         }
 
+    @cached_property
+    def residences_by_employee(self) -> dict[str, list[Residence]]:
+        """Проживания по сотруднику, упорядоченные один раз на запрос.
+
+        Раньше `counts` для каждой связи заново группировал и сортировал все
+        проживания общежития; порядок от связи не зависит (#394).
+        """
+        grouped: dict[str, list[Residence]] = defaultdict(list)
+        for residence in self.residences.values():
+            grouped[residence.employee].append(residence)
+        for items in grouped.values():
+            items.sort(key=lambda item: (item.snapshots[0][0], item.id))
+        return grouped
+
     def date_values(self, column: TableColumn, *, beginning: bool) -> StayDates:
         key = column.id, beginning
         if key in self.dates:
@@ -266,8 +503,15 @@ class StayData:
         dates = StayDates()
         if column.table_key == "residents":
             value_key = field_key(column)
+            value_index = _BUILTIN_INDEX.get(value_key)
             for residence in self.residences.values():
-                if day := as_date(residence.snapshots[-1][2].get(value_key)):
+                last_snapshot = residence.snapshots[-1]
+                if value_index is not None:
+                    value = last_snapshot[2][value_index]
+                else:
+                    custom = last_snapshot[3]
+                    value = custom.get(value_key) if custom is not None else None
+                if day := as_date(value):
                     dates.by_residence[residence.id] = day
         else:
             for row in read_cache.records(self.db, self.dormitory_id, column.table_key):
@@ -344,15 +588,14 @@ class StayData:
         ends = self.date_values(end_column, beginning=False)
         column = read_cache.column(self.db, self.dormitory_id, "residents", link.column_id)
         value_key = field_key(column)
-        wanted = fingerprint(link.value)
-        by_employee: dict[str, list[Residence]] = defaultdict(list)
-        for residence in self.residences.values():
-            by_employee[residence.employee].append(residence)
+        value_index = _BUILTIN_INDEX.get(value_key)
+        wanted_raw = link.value if link.operator == "equals" else None
+        wanted = fingerprint(wanted_raw) if link.operator == "equals" else None
         changes: dict[int, Counter[int]] = defaultdict(Counter)
-        for employee, residences in by_employee.items():
+        for employee, residences in self.residences_by_employee.items():
             available = set(starts.by_employee.get(employee, ()))
             periods: dict[date, Residence] = {}
-            for residence in sorted(residences, key=lambda item: (item.snapshots[0][0], item.id)):
+            for residence in residences:
                 first_day = starts.by_residence.get(residence.id)
                 if first_day is None and available:
                     recorded = residence.snapshots[0][0]
@@ -383,8 +626,10 @@ class StayData:
                     residence,
                     max(first_day, day_zero).toordinal(),
                     min(limits),
+                    value_index,
                     value_key,
-                    wanted if link.operator == "equals" else None,
+                    wanted,
+                    wanted_raw,
                 )
         result = {}
         for hostel_id, deltas in changes.items():
@@ -400,26 +645,30 @@ class StayData:
         residence: Residence,
         start: int,
         end: int,
+        value_index: int | None,
         value_key: str,
         wanted: str | None,
+        wanted_raw: Any,
     ) -> None:
         snapshots = residence.snapshots
         # Первое назначение хостела распространяется на выбранную дату заселения.
-        assigned = next((index for index, (_, hostel, _) in enumerate(snapshots) if hostel), None)
+        assigned = next((index for index, snapshot in enumerate(snapshots) if snapshot[1]), None)
         if assigned is None:
             return
         for index in range(assigned, len(snapshots)):
-            day, hostel, fields = snapshots[index]
-            left = start if index == assigned else max(start, day.toordinal())
+            snapshot = snapshots[index]
+            hostel = snapshot[1]
+            left = start if index == assigned else max(start, snapshot[0].toordinal())
             right = (
                 min(end, snapshots[index + 1][0].toordinal()) if index + 1 < len(snapshots) else end
             )
-            value = fingerprint(fields.get(value_key))
-            if (
-                hostel
-                and left < right
-                and value is not None
-                and (wanted is None or value == wanted)
-            ):
+            if not hostel or left >= right:
+                continue
+            if value_index is not None:
+                value = snapshot[2][value_index]
+            else:
+                custom = snapshot[3]
+                value = custom.get(value_key) if custom is not None else None
+            if _matches_filter(value, wanted, wanted_raw):
                 changes[hostel][left] += 1
                 changes[hostel][right] -= 1

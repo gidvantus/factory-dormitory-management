@@ -48,6 +48,7 @@ from app.models.dashboard_block import DashboardBlock, DashboardLayout
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel, HostelCell
 from app.models.organization import Organization, OrganizationMember
+from app.models.personnel import Employee, EmployeeEvent
 from app.models.report import ReportCell, ReportRow
 from app.models.resident import Resident
 from app.models.user import User
@@ -358,12 +359,16 @@ def _measure(
     cells: int,
     dormitories: int,
     expect_link_stages: bool,
-) -> list[tuple[float, sql_diagnostics.RequestSql]]:
+) -> list[tuple[float, float, sql_diagnostics.RequestSql]]:
     """Сделать `RUNS` замеров, вакуумируя таблицы перед каждым.
 
     Первый запрос прогревает ленивые импорты и кэши процесса, поэтому он
     выполняется до счётчика: критерий — тёплый запрос, а холодный выброс
     (`SQL/IO/конкуренция`) в замер не входит и фиксируется отдельно.
+
+    Рядом со стенными часами (`perf_counter`) считается CPU текущего потока
+    (`thread_time`): дашборд CPU-bound, и под конкуренцией за процессор стена
+    растёт, хотя работа запроса та же (#394).
     """
     with db_module.SessionLocal() as db:
         user = db.get(User, user_id)
@@ -375,7 +380,7 @@ def _measure(
         )
         assert user is not None and membership is not None
         read_dashboard(user, membership, db, FROM_DATE, TO_DATE)
-    measured: list[tuple[float, sql_diagnostics.RequestSql]] = []
+    measured: list[tuple[float, float, sql_diagnostics.RequestSql]] = []
     for index in range(1, RUNS + 1):
         vacuumed = vacuum_tables(engine)
         with db_module.SessionLocal() as db:
@@ -389,19 +394,21 @@ def _measure(
             assert user is not None and membership is not None
             token = sql_diagnostics.start_request("perf-dashboard")
             started = time.perf_counter()
+            cpu_started = time.thread_time()
             try:
                 data = read_dashboard(user, membership, db, FROM_DATE, TO_DATE)
             finally:
                 elapsed_ms = (time.perf_counter() - started) * 1000
+                cpu_ms = (time.thread_time() - cpu_started) * 1000
                 request_sql = sql_diagnostics.current()
                 sql_diagnostics.finish_request(token)
             assert request_sql is not None
-            measured.append((elapsed_ms, request_sql))
+            measured.append((elapsed_ms, cpu_ms, request_sql))
             state = "VACUUM" if vacuumed else "без VACUUM"
             stages = request_sql.stages_ms
             print(
                 f"  {title} прогон {index}/{RUNS} | БД: {state} | ячеек: {cells} | "
-                f"duration: {elapsed_ms:.0f} мс | reports: "
+                f"wall: {elapsed_ms:.0f} мс | thread_cpu: {cpu_ms:.0f} мс | reports: "
                 f"{stages.get('reports', 0):.0f} мс | "
                 f"load: {stages.get('report_load', 0):.0f} мс | "
                 f"links: {stages.get('report_links', 0):.0f} мс "
@@ -465,15 +472,18 @@ def _measure(
     return measured
 
 
-def _print_median(title: str, measured: list[tuple[float, sql_diagnostics.RequestSql]]) -> None:
+def _print_median(
+    title: str, measured: list[tuple[float, float, sql_diagnostics.RequestSql]]
+) -> None:
     elapsed = statistics.median(item[0] for item in measured)
-    reports = statistics.median(item[1].stages_ms.get("reports", 0) for item in measured)
-    load = statistics.median(item[1].stages_ms.get("report_load", 0) for item in measured)
-    days = statistics.median(item[1].stages_ms.get("report_days", 0) for item in measured)
-    widgets = statistics.median(item[1].stages_ms.get("widgets", 0) for item in measured)
-    links = statistics.median(item[1].stages_ms.get("report_links", 0) for item in measured)
+    cpu = statistics.median(item[1] for item in measured)
+    reports = statistics.median(item[2].stages_ms.get("reports", 0) for item in measured)
+    load = statistics.median(item[2].stages_ms.get("report_load", 0) for item in measured)
+    days = statistics.median(item[2].stages_ms.get("report_days", 0) for item in measured)
+    widgets = statistics.median(item[2].stages_ms.get("widgets", 0) for item in measured)
+    links = statistics.median(item[2].stages_ms.get("report_links", 0) for item in measured)
     link_parts = {
-        name: statistics.median(item[1].stages_ms.get(name, 0) for item in measured)
+        name: statistics.median(item[2].stages_ms.get(name, 0) for item in measured)
         for name in (
             "link_validate",
             "link_arrivals",
@@ -486,10 +496,10 @@ def _print_median(title: str, measured: list[tuple[float, sql_diagnostics.Reques
             "places_formula",
         )
     }
-    sql_count = statistics.median(item[1].count for item in measured)
+    sql_count = statistics.median(item[2].count for item in measured)
     print(f"\n{title}: медиана из {len(measured)} прогонов")
     print(
-        f"  duration: {elapsed:.0f} мс | reports: {reports:.0f} мс "
+        f"  wall: {elapsed:.0f} мс | thread_cpu: {cpu:.0f} мс | reports: {reports:.0f} мс "
         f"(load {load:.0f}, links {links:.0f}, days {days:.0f}) | widgets: {widgets:.0f} мс"
     )
     print(
@@ -735,7 +745,7 @@ def build_place_stand(db: Session) -> tuple[int, int, list[int]]:
     return user.id, organization.id, hostel_ids
 
 
-def _time_place_read(hostel_ids: list[int], metrics: frozenset[str] | None) -> float:
+def _time_place_read(hostel_ids: list[int], metrics: frozenset[str] | None) -> tuple[float, float]:
     """Время одного `read_place_days` на чистой сессии — без кэша прошлых прогонов."""
     with db_module.SessionLocal() as db:
         read_cache.clear(db)
@@ -743,8 +753,12 @@ def _time_place_read(hostel_ids: list[int], metrics: frozenset[str] | None) -> f
             db.scalars(select(Hostel).where(Hostel.id.in_(hostel_ids)).order_by(Hostel.id))
         )
         started = time.perf_counter()
+        cpu_started = time.thread_time()
         read_place_days(db, hostels, PLACE_FROM, PLACE_TO, metrics)
-        return (time.perf_counter() - started) * 1000
+        return (
+            (time.perf_counter() - started) * 1000,
+            (time.thread_time() - cpu_started) * 1000,
+        )
 
 
 @pytest.mark.dbtest
@@ -758,9 +772,13 @@ def test_dashboard_place_link_cost_production_shape() -> None:
     with db_module.SessionLocal() as db:
         user_id, organization_id, hostel_ids = build_place_stand(db)
     try:
-        before = _time_place_read(hostel_ids, None)
-        after = _time_place_read(hostel_ids, frozenset({"residents_total"}))
-        print(f"\n  размещение 23 общежития × 31 день: до {before:.0f} мс, после {after:.0f} мс")
+        before, before_cpu = _time_place_read(hostel_ids, None)
+        after, after_cpu = _time_place_read(hostel_ids, frozenset({"residents_total"}))
+        print(
+            f"\n  размещение 23 общежития × 31 день: "
+            f"до {before:.0f} мс (cpu {before_cpu:.0f} мс), "
+            f"после {after:.0f} мс (cpu {after_cpu:.0f} мс)"
+        )
         runs = max(1, int(os.environ.get("PERF_RUNS", "3")))
         for index in range(1, runs + 1):
             with db_module.SessionLocal() as db:
@@ -774,16 +792,19 @@ def test_dashboard_place_link_cost_production_shape() -> None:
                 assert user is not None and membership is not None
                 token = sql_diagnostics.start_request("perf-places")
                 started = time.perf_counter()
+                cpu_started = time.thread_time()
                 try:
                     data = read_dashboard(user, membership, db, PLACE_FROM, PLACE_TO)
                 finally:
                     elapsed_ms = (time.perf_counter() - started) * 1000
+                    cpu_ms = (time.thread_time() - cpu_started) * 1000
                     request_sql = sql_diagnostics.current()
                     sql_diagnostics.finish_request(token)
                 assert request_sql is not None
                 stages = request_sql.stages_ms
                 print(
-                    f"  дашборд {index}/{runs}: duration {elapsed_ms:.0f} мс | "
+                    f"  дашборд {index}/{runs}: wall {elapsed_ms:.0f} мс | "
+                    f"thread_cpu {cpu_ms:.0f} мс | "
                     f"reports {stages.get('reports', 0):.0f} | "
                     f"link_places {stages.get('link_places', 0):.0f} "
                     f"[data {stages.get('places_data', 0):.0f}, "
@@ -807,3 +828,310 @@ def test_dashboard_place_link_cost_production_shape() -> None:
     finally:
         with db_module.SessionLocal() as db:
             clean_stand(db, user_id, organization_id)
+
+
+# Форма проживания для #394: 17 и 23 общежития, в каждом ~360 проживающих и
+# по три события на каждого. Раньше дашборд поднимал ORM-объекты на события и
+# проживающих и моделировал вахты в Python — запрос был CPU-bound на ~1,1 с.
+STAY_RESIDENTS = int(os.environ.get("PERF_STAY_RESIDENTS", "360"))
+STAY_EVENTS = int(os.environ.get("PERF_STAY_EVENTS", "3"))
+STAY_CPU_LIMITS = {
+    17: float(os.environ.get("PERF_STAY_CPU_LIMIT_17", "400")),
+    23: float(os.environ.get("PERF_STAY_CPU_LIMIT_23", "600")),
+}
+
+
+def build_stay_stand(db: Session, dormitories: int) -> tuple[int, int]:
+    """Форма проживания: отчёты со связью «срок», проживающие и события."""
+    marker = uuid4().hex[:8]
+    organization = Organization(name=f"Дашборд проживание {marker}")
+    db.add(organization)
+    db.flush()
+    user = User(
+        email=f"dashboard-stay-{marker}@example.com",
+        full_name="Нагрузка Проживание",
+        password_hash="x",
+    )
+    db.add(user)
+    db.flush()
+    db.add(
+        OrganizationMember(
+            organization_id=organization.id,
+            user_id=user.id,
+            role="owner",
+        )
+    )
+    user.active_organization_id = organization.id
+    db.flush()
+
+    source_rows: list[dict[str, Any]] = []
+    month = PLACE_FROM.replace(day=1)
+    created_at = datetime(2025, 12, 1, 12, tzinfo=UTC)
+    for dormitory_index in range(dormitories):
+        dormitory = Dormitory(
+            organization_id=organization.id,
+            created_by_id=user.id,
+            name=f"Общежитие {dormitory_index + 1}",
+            client_name="Проживание",
+        )
+        db.add(dormitory)
+        db.flush()
+        columns = {
+            column.builtin_key: column for column in ensure_columns(db, dormitory.id, "residents")
+        }
+        stay_row = HostelRow(
+            key="residents_m",
+            name="Проживает М",
+            link={
+                "table_key": "residents",
+                "column_id": columns["gender"].id,
+                "value": "М",
+                "scope": "hostel",
+                "count_mode": "stay",
+                "stay_start": {
+                    "table_key": "residents",
+                    "column_id": columns["shift_start"].id,
+                },
+                "stay_end": {
+                    "table_key": "residents",
+                    "column_id": columns["shift_end"].id,
+                },
+            },
+        )
+        layouts = [row.model_dump() for row in DEFAULT_ROWS if row.key != "residents_m"]
+        layouts.append(stay_row.model_dump())
+        hostel = Hostel(
+            dormitory_id=dormitory.id,
+            name="Корпус",
+            active_from_month=month,
+            occupancy_since=PLACE_TO + timedelta(days=1),
+            resident_fields_since=PLACE_TO + timedelta(days=1),
+            layouts={month.isoformat(): layouts},
+        )
+        db.add(hostel)
+        db.flush()
+        report_row = ReportRow(
+            dormitory_id=dormitory.id,
+            name="Итого проживает",
+            position=1,
+            link={"table_key": "places", "metric": "residents_total"},
+        )
+        db.add(report_row)
+        db.flush()
+        source_rows.append(
+            {"kind": "report", "dormitory_id": dormitory.id, "row_id": report_row.id}
+        )
+
+        employees: list[dict[str, Any]] = []
+        residents: list[dict[str, Any]] = []
+        specs: list[tuple[str, date, date, str, str]] = []
+        for resident_index in range(STAY_RESIDENTS):
+            employee_id = str(uuid4())
+            start = PLACE_FROM + timedelta(
+                days=(dormitory_index * 13 + resident_index) % PLACE_DAYS
+            )
+            end = start + timedelta(days=10 + resident_index % 7)
+            gender = "М" if resident_index % 2 == 0 else "Ж"
+            full_name = f"Сотрудник {dormitory_index + 1}-{resident_index + 1}"
+            employees.append(
+                {
+                    "id": employee_id,
+                    "full_name": full_name,
+                    "organization_id": organization.id,
+                }
+            )
+            residents.append(
+                {
+                    "dormitory_id": dormitory.id,
+                    "employee_id": employee_id,
+                    "hostel_id": hostel.id,
+                    "gender": gender,
+                    "full_name": full_name,
+                    "shift_start": start,
+                    "shift_end": end,
+                    "notes": None,
+                    "custom_values": {},
+                    "created_at": created_at,
+                }
+            )
+            specs.append((employee_id, start, end, gender, full_name))
+        for start_at in range(0, len(employees), CHUNK):
+            db.execute(insert(Employee), employees[start_at : start_at + CHUNK])
+            db.execute(insert(Resident), residents[start_at : start_at + CHUNK])
+        db.flush()
+        resident_ids = dict(
+            db.execute(
+                select(Resident.employee_id, Resident.id).where(
+                    Resident.dormitory_id == dormitory.id
+                )
+            ).all()
+        )
+        events: list[dict[str, Any]] = []
+        for employee_id, start, end, gender, full_name in specs:
+            resident_id = resident_ids[employee_id]
+            for event_index in range(STAY_EVENTS):
+                snapshot = {
+                    "id": resident_id,
+                    "employee_id": employee_id,
+                    "dormitory_id": dormitory.id,
+                    "hostel_id": hostel.id,
+                    "gender": gender,
+                    "personnel_number": None,
+                    "full_name": full_name,
+                    "shift_start": start.isoformat(),
+                    "shift_count": None,
+                    "shift_end": end.isoformat(),
+                    "phone": None,
+                    "medical_book": None,
+                    "notes": None if event_index == 0 else f"заметка {event_index}",
+                    "custom_values": {},
+                }
+                events.append(
+                    {
+                        "employee_id": employee_id,
+                        "dormitory_id": dormitory.id,
+                        "kind": "source",
+                        "source_table": "residents",
+                        "source_id": resident_id,
+                        "title": "Проживающие · обновлены данные",
+                        "happened_on": start + timedelta(days=event_index * 3),
+                        "snapshot": snapshot,
+                    }
+                )
+        for start_at in range(0, len(events), CHUNK):
+            db.execute(insert(EmployeeEvent), events[start_at : start_at + CHUNK])
+
+    db.add_all(
+        [
+            DashboardBlock(
+                organization_id=organization.id,
+                config=_block_config(source_rows, "Отчёт числом", "number"),
+            ),
+            DashboardBlock(
+                organization_id=organization.id,
+                config=_block_config(source_rows, "Отчёт графиком", "chart"),
+            ),
+            DashboardBlock(
+                organization_id=organization.id,
+                config=_block_config(source_rows, "Отчёт списком", "list"),
+            ),
+        ]
+    )
+    db.commit()
+    return user.id, organization.id
+
+
+def clean_stay_stand(db: Session, user_id: int, organization_id: int) -> None:
+    dormitory_ids = select(Dormitory.id).where(Dormitory.organization_id == organization_id)
+    row_ids = select(ReportRow.id).where(ReportRow.dormitory_id.in_(dormitory_ids))
+    hostel_ids = select(Hostel.id).where(Hostel.dormitory_id.in_(dormitory_ids))
+    db.execute(delete(EmployeeEvent).where(EmployeeEvent.dormitory_id.in_(dormitory_ids)))
+    db.execute(delete(ReportCell).where(ReportCell.row_id.in_(row_ids)))
+    db.execute(delete(ReportRow).where(ReportRow.dormitory_id.in_(dormitory_ids)))
+    db.execute(delete(HostelCell).where(HostelCell.hostel_id.in_(hostel_ids)))
+    db.execute(delete(Hostel).where(Hostel.dormitory_id.in_(dormitory_ids)))
+    db.execute(delete(Resident).where(Resident.dormitory_id.in_(dormitory_ids)))
+    db.execute(delete(DashboardBlock).where(DashboardBlock.organization_id == organization_id))
+    db.execute(delete(DashboardLayout).where(DashboardLayout.organization_id == organization_id))
+    db.execute(delete(Dormitory).where(Dormitory.organization_id == organization_id))
+    db.execute(
+        delete(OrganizationMember).where(OrganizationMember.organization_id == organization_id)
+    )
+    db.execute(delete(Employee).where(Employee.organization_id == organization_id))
+    db.execute(delete(User).where(User.id == user_id))
+    db.execute(delete(Organization).where(Organization.id == organization_id))
+    db.commit()
+
+
+@pytest.mark.dbtest
+@pytest.mark.parametrize("dormitories", [17, 23])
+def test_dashboard_stay_cost_production_shape(dormitories: int) -> None:
+    """Критерий #394: CPU дашборда на форме проживания — 17 и 23 общежития.
+
+    Порог ставится по `thread_cpu`: на общем хосте стенные часы шумят из-за
+    конкуренции за процессор, а процессорное время запроса от этого не зависит.
+    """
+    with db_module.SessionLocal() as db:
+        user_id, organization_id = build_stay_stand(db, dormitories)
+        events = db.scalar(
+            select(func.count())
+            .select_from(EmployeeEvent)
+            .where(
+                EmployeeEvent.dormitory_id.in_(
+                    select(Dormitory.id).where(Dormitory.organization_id == organization_id)
+                )
+            )
+        )
+        print(f"  событий проживания: {events}")
+    try:
+        with db_module.SessionLocal() as db:
+            user = db.get(User, user_id)
+            membership = db.scalar(
+                select(OrganizationMember).where(
+                    OrganizationMember.organization_id == organization_id,
+                    OrganizationMember.user_id == user_id,
+                )
+            )
+            assert user is not None and membership is not None
+            read_dashboard(user, membership, db, PLACE_FROM, PLACE_TO)
+        runs = max(1, int(os.environ.get("PERF_RUNS", "3")))
+        measured: list[tuple[float, float, sql_diagnostics.RequestSql]] = []
+        for index in range(1, runs + 1):
+            with db_module.SessionLocal() as db:
+                user = db.get(User, user_id)
+                membership = db.scalar(
+                    select(OrganizationMember).where(
+                        OrganizationMember.organization_id == organization_id,
+                        OrganizationMember.user_id == user_id,
+                    )
+                )
+                assert user is not None and membership is not None
+                token = sql_diagnostics.start_request("perf-dashboard-stay")
+                started = time.perf_counter()
+                cpu_started = time.thread_time()
+                try:
+                    data = read_dashboard(user, membership, db, PLACE_FROM, PLACE_TO)
+                finally:
+                    elapsed_ms = (time.perf_counter() - started) * 1000
+                    cpu_ms = (time.thread_time() - cpu_started) * 1000
+                    request_sql = sql_diagnostics.current()
+                    sql_diagnostics.finish_request(token)
+                assert request_sql is not None
+                measured.append((elapsed_ms, cpu_ms, request_sql))
+                stages = request_sql.stages_ms
+                print(
+                    f"  проживание {dormitories} общежитий, прогон {index}/{runs}: "
+                    f"wall {elapsed_ms:.0f} мс | thread_cpu {cpu_ms:.0f} мс | "
+                    f"reports {stages.get('reports', 0):.0f} мс | "
+                    f"link_places {stages.get('link_places', 0):.0f} мс "
+                    f"[data {stages.get('places_data', 0):.0f}, "
+                    f"layout {stages.get('places_layout', 0):.0f}, "
+                    f"values {stages.get('places_values', 0):.0f}, "
+                    f"formula {stages.get('places_formula', 0):.0f}] | "
+                    f"SQL {request_sql.total_ms:.0f} мс / {request_sql.count}"
+                )
+                assert len(data.dormitories) == dormitories
+                assert len(data.widgets) == 3
+                event_stages = sql_diagnostics.stages_breakdown(request_sql)
+                assert set(event_stages) >= {
+                    "places_data",
+                    "places_layout",
+                    "places_values",
+                    "places_formula",
+                }
+                assert request_sql.count <= 58, f"SQL: {request_sql.count}, предел: 58"
+        median_wall = statistics.median(item[0] for item in measured)
+        median_cpu = statistics.median(item[1] for item in measured)
+        sql_count = statistics.median(item[2].count for item in measured)
+        print(
+            f"\n  проживание {dormitories} общежитий: медиана wall {median_wall:.0f} мс, "
+            f"thread_cpu {median_cpu:.0f} мс, SQL {sql_count:.0f}"
+        )
+        cpu_limit = STAY_CPU_LIMITS[dormitories]
+        assert median_cpu < cpu_limit, (
+            f"thread_cpu {median_cpu:.0f} мс при пределе {cpu_limit:.0f} мс "
+            f"({dormitories} общежитий)"
+        )
+    finally:
+        with db_module.SessionLocal() as db:
+            clean_stay_stand(db, user_id, organization_id)

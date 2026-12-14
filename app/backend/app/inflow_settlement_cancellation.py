@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app import hostel_occupancy, read_cache
 from app.dormitory_operation_conflict import OperationConflict
 from app.hostel_resident_fields import set_occupancy_day
-from app.hostel_stays import as_date, outflow_links
+from app.hostel_stays import ResidenceEvent, as_date, outflow_links
 from app.models.arrival_plan import ArrivalPlan, ArrivalVisit
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel, HostelOccupancyChange
@@ -40,7 +40,7 @@ from app.section_state import locked_dormitory, require_section_writable
 @dataclass
 class ClosedSettlement:
     arrival: EmployeeEvent
-    departure: EmployeeEvent
+    departure: EmployeeEvent | ResidenceEvent
     outflow_id: int
     outflow: PersonnelOutflow | None
     history: list[ResidentHistory]

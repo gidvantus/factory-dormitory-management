@@ -81,9 +81,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from app.hostel_rows import PlaceDay, PlaceLayout
-    from app.hostel_stays import StayData
+    from app.hostel_stays import ResidenceEvent, ResidentRow, StayData
     from app.models.dormitory import Dormitory
-    from app.models.personnel import Employee, EmployeeEvent
+    from app.models.personnel import Employee
     from app.schemas.report import ReportResponse
     from app.schemas.table_column import ReportSourceLink
     from app.table_data import Record
@@ -135,7 +135,8 @@ class _Cache:
     ] = field(default_factory=dict)
     arrivals: dict[tuple[int, date, date], dict[date, int]] = field(default_factory=dict)
     links: dict[tuple[int, str], Any] = field(default_factory=dict)
-    residence_events: dict[int, "list[EmployeeEvent]"] = field(default_factory=dict)
+    residence_events: dict[int, "list[ResidenceEvent]"] = field(default_factory=dict)
+    resident_rows: dict[int, "list[ResidentRow]"] = field(default_factory=dict)
     all_table_columns: dict[int, dict[str, list[TableColumn]]] = field(default_factory=dict)
     dormitory_tabs: dict[int, list[CustomTab]] = field(default_factory=dict)
     builder_configs: dict[int, "PersonnelBuilder | None"] = field(default_factory=dict)
@@ -577,6 +578,30 @@ def roots(db: Session) -> "dict[str, str]":
     return cache.light_roots
 
 
+def resident_rows(db: Session, dormitory_id: int) -> "list[ResidentRow]":
+    """Текущие проживающие общежития колонками — один раз за запрос.
+
+    `StayData` раньше читал их через `read_cache.records` и создавал ORM-объекты
+    `Resident`; на боевом дашборде это 6 130 объектов в расчёте размещения
+    (#394). При объявленном наборе общежитий строки всего набора читаются одним
+    `SELECT` и раскладываются по кэшу, поэтому число запросов не растёт с числом
+    общежитий.
+    """
+    cache = _cache(db)
+    if dormitory_id not in cache.resident_rows:
+        from app.hostel_stays import read_resident_rows
+
+        scope = cache.dormitory_scope
+        if scope is not None and len(scope) > 1 and dormitory_id in scope:
+            missing = [item for item in scope if item not in cache.resident_rows]
+        else:
+            missing = [dormitory_id]
+        if missing:
+            cache.resident_rows.update(read_resident_rows(db, missing))
+        cache.resident_rows.setdefault(dormitory_id, [])
+    return cache.resident_rows[dormitory_id]
+
+
 def stay_data(db: Session, dormitory_id: int, today: date) -> "StayData":
     """Строки проживания общежития — один раз на запрос.
 
@@ -618,7 +643,7 @@ def prefetch_residence_events(db: Session, dormitory_ids: "Iterable[int]") -> No
     cache.residence_events.update(read_residence_events(db, missing))
 
 
-def residence_events(db: Session, dormitory_id: int) -> "list[EmployeeEvent]":
+def residence_events(db: Session, dormitory_id: int) -> "list[ResidenceEvent]":
     """События проживания общежития — один `SELECT` на весь набор дашборда.
 
     При объявленном наборе общежитий читаются события всех общежитий сразу и
