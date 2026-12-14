@@ -40,14 +40,17 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app import db as db_module
-from app import read_cache, sql_diagnostics
+from app import hostel_stays, read_cache, sql_diagnostics
 from app.api.dashboard import read_dashboard
+from app.hostel_resident_fields import BUILTIN_FIELDS
 from app.hostel_rows import DEFAULT_ROWS, read_place_days
 from app.models.arrival_plan import ArrivalPlan
 from app.models.dashboard_block import DashboardBlock, DashboardLayout
 from app.models.dormitory import Dormitory
-from app.models.hostel import Hostel, HostelCell
+from app.models.hostel import Hostel
+from app.models.inflow import PersonnelInflow
 from app.models.organization import Organization, OrganizationMember
+from app.models.personnel import Employee, EmployeeEvent
 from app.models.report import ReportCell, ReportRow
 from app.models.resident import Resident
 from app.models.user import User
@@ -603,19 +606,45 @@ def test_dashboard_cost_on_synthetic_stress() -> None:
     )
 
 
-# Форма размещения на проде 11.12.2026: 23 общежития, 31 день, у раскладки есть
-# строка со связью «срок», отчёт просит только `residents_total`. Строка «срок»
-# в замыкание этой метрики не входит, поэтому после оптимизации `StayData` не
-# строится вовсе (#376).
+# Форма размещения на проде после #376: 23 общежития, 31 день. Раскладка — как
+# на бою: «Проживает М» и «Проживает Ж» это `HostelTableLink` со
+# `count_mode="stay"`, отчётная строка одна — `residents_total`. Замыкание
+# `residents_total` тянет `residents_m`/`residents_f`, те — `StayData`, поэтому
+# без батча событий и общего прохода по проживаниям замыкание остаётся дорогим
+# (#384). Прежняя форма #376 повторяла не боевую раскладку и этого не ловила.
 PLACE_DORMITORIES = 23
 PLACE_DAYS = 31
 PLACE_FROM = date(2025, 12, 1)
 PLACE_TO = PLACE_FROM + timedelta(days=PLACE_DAYS - 1)
 PLACE_RESIDENTS = 200
+PLACE_STAY_METRICS = frozenset({"residents_total"})
 
 
-def build_place_stand(db: Session) -> tuple[int, int, list[int]]:
-    """23 общежития с раскладкой размещения и строкой «срок» в каждом."""
+def _stay_rule(
+    residents_columns: dict[Any, Any],
+    inflow: dict[Any, Any],
+    outflow: dict[Any, Any],
+    value: str,
+) -> dict[str, Any]:
+    """Связь «срок» по полу: как у боевых «Проживает М»/«Проживает Ж»."""
+    return {
+        "table_key": "residents",
+        "column_id": residents_columns["gender"].id,
+        "operator": "equals",
+        "value": value,
+        "scope": "hostel",
+        "count_mode": "stay",
+        "stay_start": {"table_key": "inflow", "column_id": inflow["settlement_date"].id},
+        "stay_end": {"table_key": "outflow", "column_id": outflow["departure_date"].id},
+    }
+
+
+def build_place_stand(db: Session) -> tuple[int, int, list[int], list[str]]:
+    """23 общежития в боевой раскладке: «Проживает М/Ж» — связи «срок».
+
+    Возвращает `id` организации, хостелов и заведённых сотрудников: сотрудники
+    не уходят каскадом вместе с общежитием, их убирает тест.
+    """
     marker = uuid4().hex[:8]
     organization = Organization(name=f"Дашборд размещение {marker}")
     db.add(organization)
@@ -638,6 +667,7 @@ def build_place_stand(db: Session) -> tuple[int, int, list[int]]:
     db.flush()
 
     hostel_ids: list[int] = []
+    employee_ids: list[str] = []
     month = PLACE_FROM.replace(day=1)
     occupancy_since = PLACE_TO + timedelta(days=1)
     for index in range(PLACE_DORMITORIES):
@@ -666,73 +696,90 @@ def build_place_stand(db: Session) -> tuple[int, int, list[int]]:
         outflow = {
             column.builtin_key: column for column in ensure_columns(db, dormitory.id, "outflow")
         }
+        layout = [
+            HostelRow(
+                key=row.key,
+                name=row.name,
+                formula=row.formula,
+                link=_stay_rule(
+                    residents_columns, inflow, outflow, "М" if row.key == "residents_m" else "Ж"
+                ),
+            ).model_dump()
+            if row.key in ("residents_m", "residents_f")
+            else row.model_dump()
+            for row in DEFAULT_ROWS
+        ]
         hostel = Hostel(
             dormitory_id=dormitory.id,
             name="Корпус",
             active_from_month=month,
             occupancy_since=occupancy_since,
             resident_fields_since=occupancy_since,
-            layouts={
-                month.isoformat(): [row.model_dump() for row in DEFAULT_ROWS]
-                + [
-                    HostelRow(
-                        key="stay_total",
-                        name="Проживает по датам",
-                        link={
-                            "table_key": "residents",
-                            "column_id": residents_columns["gender"].id,
-                            "operator": "not_empty",
-                            "scope": "hostel",
-                            "count_mode": "stay",
-                            "stay_start": {
-                                "table_key": "inflow",
-                                "column_id": inflow["settlement_date"].id,
-                            },
-                            "stay_end": {
-                                "table_key": "outflow",
-                                "column_id": outflow["departure_date"].id,
-                            },
-                        },
-                    ).model_dump()
-                ]
-            },
+            layouts={month.isoformat(): layout},
         )
         db.add(hostel)
         db.flush()
         hostel_ids.append(hostel.id)
+        employees = [
+            Employee(full_name=f"Проживает {marker}-{index}-{resident_index}")
+            for resident_index in range(PLACE_RESIDENTS)
+        ]
+        db.add_all(employees)
+        db.flush()
+        residents = [
+            Resident(
+                dormitory_id=dormitory.id,
+                hostel_id=hostel.id,
+                employee_id=employee.id,
+                gender="М" if resident_index % 2 else "Ж",
+                created_at=datetime.combine(
+                    month, datetime.min.time().replace(hour=12), tzinfo=UTC
+                ),
+            )
+            for resident_index, employee in enumerate(employees)
+        ]
+        db.add_all(residents)
+        db.flush()
         db.add_all(
             [
-                Resident(
+                EmployeeEvent(
+                    employee_id=employee.id,
                     dormitory_id=dormitory.id,
-                    hostel_id=hostel.id,
-                    gender="М" if resident_index % 2 else "Ж",
-                    created_at=datetime.combine(
-                        month, datetime.min.time().replace(hour=12), tzinfo=UTC
-                    ),
+                    kind="created",
+                    source_table="residents",
+                    source_id=residents[resident_index].id,
+                    title="Заселение",
+                    happened_on=PLACE_FROM + timedelta(days=resident_index % PLACE_DAYS),
+                    actor_id=user.id,
+                    # Снимок как у настоящего заселения: из него `StayData`
+                    # строит вахту, а запись проживания его уже не переписывает.
+                    snapshot={
+                        "hostel_id": hostel.id,
+                        "custom_values": {},
+                        **{
+                            key: getattr(residents[resident_index], key)
+                            for key in BUILTIN_FIELDS
+                        },
+                    },
                 )
-                for resident_index in range(PLACE_RESIDENTS)
+                for resident_index, employee in enumerate(employees)
             ]
         )
-        for day_index in range(PLACE_DAYS):
-            day = PLACE_FROM + timedelta(days=day_index)
-            db.add_all(
-                [
-                    HostelCell(
-                        hostel_id=hostel.id,
-                        report_date=day,
-                        field="residents_m",
-                        value=50 + day_index % 7,
-                    ),
-                    HostelCell(
-                        hostel_id=hostel.id,
-                        report_date=day,
-                        field="residents_f",
-                        value=40 + day_index % 5,
-                    ),
-                ]
-            )
+        db.add_all(
+            [
+                PersonnelInflow(
+                    dormitory_id=dormitory.id,
+                    employee_id=employee.id,
+                    settlement_date=PLACE_FROM + timedelta(days=resident_index % PLACE_DAYS),
+                    processed_as="residents",
+                    processed_row_id=residents[resident_index].id,
+                )
+                for resident_index, employee in enumerate(employees)
+            ]
+        )
+        employee_ids.extend(employee.id for employee in employees)
     db.commit()
-    return user.id, organization.id, hostel_ids
+    return user.id, organization.id, hostel_ids, employee_ids
 
 
 def _time_place_read(hostel_ids: list[int], metrics: frozenset[str] | None) -> float:
@@ -747,20 +794,64 @@ def _time_place_read(hostel_ids: list[int], metrics: frozenset[str] | None) -> f
         return (time.perf_counter() - started) * 1000
 
 
-@pytest.mark.dbtest
-def test_dashboard_place_link_cost_production_shape() -> None:
-    """Стоимость размещения на форме прода: 23 общежития, 31 день (#376).
+def _time_per_dormitory_reads(dormitory_ids: list[int]) -> float:
+    """Схема вызовов отчёта до #384: размещение по одному общежитию.
 
-    `до` — раскладка целиком (`metrics=None`), как считал прежний `link_places`;
-    `после` — замыкание запрошенной метрики `residents_total`. Отдельно печатается
-    событие дашборда с подэтапами `places_*`.
+    У каждого общежития свой кэш запроса, поэтому `employee_events` и
+    `table_columns` читаются заново. Так отчёт и вызывал `read_place_days`, пока
+    не появился общий проход на весь отчёт.
+    """
+    total = 0.0
+    for dormitory_id in dormitory_ids:
+        with db_module.SessionLocal() as db:
+            read_cache.clear(db)
+            hostels = list(db.scalars(select(Hostel).where(Hostel.dormitory_id == dormitory_id)))
+            started = time.perf_counter()
+            read_place_days(db, hostels, PLACE_FROM, PLACE_TO, PLACE_STAY_METRICS)
+            total += (time.perf_counter() - started) * 1000
+    return total
+
+
+@pytest.mark.dbtest
+def test_dashboard_place_link_cost_production_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Стоимость размещения на боевой раскладке со stay-связями (#384).
+
+    `до` — `read_place_days` по одному общежитию со своим кэшем (схема вызовов
+    отчёта до задачи). `после` — один запрос дашборда: события проживания
+    читаются одним набором на отчёт, все stay-связи общежития считаются одним
+    проходом. Время печатается, а не утверждается — оно плавает по машинам;
+    утверждения касаются состава ответа и того, что значения М и Ж не смешаны.
     """
     with db_module.SessionLocal() as db:
-        user_id, organization_id, hostel_ids = build_place_stand(db)
+        user_id, organization_id, hostel_ids, employee_ids = build_place_stand(db)
+        dormitory_ids = list(
+            db.scalars(
+                select(Dormitory.id)
+                .where(Dormitory.organization_id == organization_id)
+                .order_by(Dormitory.id)
+            )
+        )
     try:
-        before = _time_place_read(hostel_ids, None)
-        after = _time_place_read(hostel_ids, frozenset({"residents_total"}))
-        print(f"\n  размещение 23 общежития × 31 день: до {before:.0f} мс, после {after:.0f} мс")
+        before = _time_per_dormitory_reads(dormitory_ids)
+        after = _time_place_read(hostel_ids, PLACE_STAY_METRICS)
+        print(
+            f"\n  размещение {PLACE_DORMITORIES} общежитий × {PLACE_DAYS} дней, stay-связи: "
+            f"по общежитию {before:.0f} мс, один набор {after:.0f} мс"
+        )
+        # Значения замыкания: «Проживает М» и «Проживает Ж» считаются одним
+        # проходом и не смешиваются, а `residents_total` — их сумма.
+        with db_module.SessionLocal() as db:
+            hostels = list(
+                db.scalars(select(Hostel).where(Hostel.dormitory_id == dormitory_ids[0]))
+            )
+            values = read_place_days(db, hostels, PLACE_FROM, PLACE_TO, PLACE_STAY_METRICS)
+            last_day = values[(hostels[0].id, PLACE_TO)]
+            assert last_day.values["residents_m"] == PLACE_RESIDENTS // 2
+            assert last_day.values["residents_f"] == PLACE_RESIDENTS // 2
+            assert last_day.values["residents_total"] == PLACE_RESIDENTS
+        # События проживания — один набор на весь отчёт. Обёртка стоит вокруг
+        # источника чтения, чтобы увидеть именно вызовы в запросе.
+        original = hostel_stays.read_residence_events
         runs = max(1, int(os.environ.get("PERF_RUNS", "3")))
         for index in range(1, runs + 1):
             with db_module.SessionLocal() as db:
@@ -772,6 +863,16 @@ def test_dashboard_place_link_cost_production_shape() -> None:
                     )
                 )
                 assert user is not None and membership is not None
+                reads: list[list[int]] = []
+
+                def counting(
+                    db: Session, ids: Any, _original: Any = original, _reads: Any = reads
+                ) -> Any:
+                    dormitories_read = list(ids)
+                    _reads.append(dormitories_read)
+                    return _original(db, dormitories_read)
+
+                monkeypatch.setattr(hostel_stays, "read_residence_events", counting)
                 token = sql_diagnostics.start_request("perf-places")
                 started = time.perf_counter()
                 try:
@@ -800,10 +901,15 @@ def test_dashboard_place_link_cost_production_shape() -> None:
                     "places_formula",
                 }
                 assert len(data.dormitories) == PLACE_DORMITORIES
-                assert after < before, (
-                    f"замыкание метрики не быстрее полной раскладки: "
-                    f"до {before:.0f} мс, после {after:.0f} мс"
-                )
+                # Критерий #384: события проживания читаются одним набором на
+                # отчёт, а не по общежитию.
+                assert len(reads) == 1, f"ожидалось одно чтение событий, было {len(reads)}"
+                assert sorted(reads[0]) == sorted(dormitory_ids)
     finally:
         with db_module.SessionLocal() as db:
             clean_stand(db, user_id, organization_id)
+            # Сотрудники и их события не уходят каскадом с общежитием: у
+            # события `dormitory_id` обнуляется, у сотрудника каскада нет.
+            db.execute(delete(EmployeeEvent).where(EmployeeEvent.employee_id.in_(employee_ids)))
+            db.execute(delete(Employee).where(Employee.id.in_(employee_ids)))
+            db.commit()

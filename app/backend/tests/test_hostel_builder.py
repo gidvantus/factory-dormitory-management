@@ -130,6 +130,99 @@ def test_stay_uses_two_selected_columns_and_counts_through_today_after_outflow(
     assert counts() == {"2026-11-27": 1, "2026-11-28": 0, "2026-11-29": 0}
 
 
+def test_two_stay_links_count_separately(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """«Проживает М» и «Проживает Ж» — две stay-связи, значения не смешиваются.
+
+    Обе связи раскладки считаются одним проходом по проживаниям
+    (`StayData.counts_many`), поэтому тест закрепляет, что общий проход копит
+    дельты по каждой связи отдельно: у сотрудника своего пола плюс один, у
+    чужого — ноль (#384).
+    """
+    sign_in(client, db_session)
+    today = date(2026, 11, 30)
+    monkeypatch.setattr(hostel_occupancy, "occupancy_today", lambda: today)
+    monkeypatch.setattr(personnel, "today", lambda: today)
+    dormitory_id = create_dormitory(client)
+    base = f"/api/dormitories/{dormitory_id}"
+    month = "2026-10-01"
+    gender = next(
+        col["id"]
+        for col in client.get(f"{base}/tables/residents/columns").json()
+        if col["builtin_key"] == "gender"
+    )
+    arrival = column(client, dormitory_id, "inflow", "Начало проживания", "date")
+    departure = column(client, dormitory_id, "outflow", "Конец проживания", "date")
+
+    def rule(value: str) -> dict[str, object]:
+        return {
+            "table_key": "residents",
+            "column_id": gender,
+            "value": value,
+            "scope": "hostel",
+            "count_mode": "stay",
+            "stay_start": {"table_key": "inflow", "column_id": arrival["id"]},
+            "stay_end": {"table_key": "outflow", "column_id": departure["id"]},
+        }
+
+    hostel = client.post(
+        f"{base}/hostels",
+        json={
+            "name": "Корпус",
+            "month": month,
+            "rows": [
+                {"key": "residents_m", "name": "Проживает М", "link": rule("М")},
+                {"key": "residents_f", "name": "Проживает Ж", "link": rule("Ж")},
+            ],
+        },
+    )
+    assert hostel.status_code == 201, hostel.text
+    hostel_id = hostel.json()["id"]
+    definition = form(client, dormitory_id)
+    arrivals = {"М": "2026-11-10", "Ж": "2026-11-12"}
+    for gender_value, day in arrivals.items():
+        entered = client.post(
+            f"{base}/inflow/entries",
+            json=payload(
+                client,
+                definition,
+                {
+                    "full_name": f"Проживающий {gender_value}",
+                    "gender": gender_value,
+                    "hostel_id": hostel_id,
+                },
+            ),
+        )
+        assert entered.status_code == 201, entered.text
+        inflow_id = entered.json()["id"]
+        assert (
+            client.patch(f"{base}/inflow/{inflow_id}", json={"settlement_date": day}).status_code
+            == 200
+        )
+        cell = f"{base}/tables/inflow/rows/{inflow_id}/cells/{arrival['id']}"
+        assert client.put(cell, json={"value": day}).status_code == 200
+        settle(client, dormitory_id, inflow_id)
+
+    response = client.get(f"{base}/hostels?from=2026-11-09&to=2026-11-13")
+    assert response.status_code == 200, response.text
+    values = response.json()["months"][0]["hostels"][0]["values"]
+    assert values["residents_m"] == {
+        "2026-11-09": 0,
+        "2026-11-10": 1,
+        "2026-11-11": 1,
+        "2026-11-12": 1,
+        "2026-11-13": 1,
+    }
+    assert values["residents_f"] == {
+        "2026-11-09": 0,
+        "2026-11-10": 0,
+        "2026-11-11": 0,
+        "2026-11-12": 1,
+        "2026-11-13": 1,
+    }
+
+
 @pytest.mark.parametrize(
     ("clear_list", "legacy"),
     [(False, False), (True, False), (False, True)],

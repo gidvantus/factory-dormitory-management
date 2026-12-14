@@ -3,6 +3,7 @@
 import ast
 import json
 import re
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -18,7 +19,7 @@ from sqlalchemy.orm import Session
 from app import read_cache
 from app.hostel_occupancy import Counts, occupancy_by_day
 from app.hostel_resident_fields import Histogram, field_key, filtered_occupancy, fingerprint
-from app.hostel_stays import StayData, validate_stay_sources
+from app.hostel_stays import validate_stay_sources
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel, HostelCell
 from app.models.report import ReportRow
@@ -376,32 +377,64 @@ def read_place_days(
     filtered = layout.filtered
 
     with stage("places_data"):
-        stay_dormitories = {
-            selected[hostel_id].dormitory_id
-            for (hostel_id, _), layout_rows in rows_by_layout.items()
-            for row in layout_rows
-            if isinstance(row.link, HostelTableLink) and row.link.count_mode == "stay"
-        }
-        if past_days and stay_dormitories:
-            # Один проход по событиям на весь набор: `StayData` каждого общежития
-            # берёт их из кэша запроса, а не ходит в `employee_events` заново.
-            read_cache.prefetch_residence_events(db, stay_dormitories)
-            for dormitory_id in sorted(stay_dormitories):
-                read_cache.stay_data(db, dormitory_id, today)
+        # Stay-связи раскладки по общежитию, без повторов между месяцами.
+        stay_links: dict[int, dict[str, HostelTableLink]] = defaultdict(dict)
+        for (hostel_id, _), layout_rows in rows_by_layout.items():
+            for row in layout_rows:
+                link = row.link
+                if isinstance(link, HostelTableLink) and link.count_mode == "stay":
+                    stay_links[selected[hostel_id].dormitory_id][link.model_dump_json()] = link
+        stay_values_by_key: dict[
+            tuple[int, str], tuple[dict[tuple[int, date], int], str | None]
+        ] = {}
+        if past_days and stay_links:
+            # События проживания отчёт читает один раз на все общежития до
+            # цикла по общежитиям (`api.dashboard`), а `StayData` берёт их из
+            # кэша запроса. Здесь — один проход по проживаниям на все stay-связи
+            # общежития: «Проживает М» и «Проживает Ж» делят его, а не
+            # считаются по очереди (#384).
+            for dormitory_id in sorted(stay_links):
+                prepared: list[tuple[str, HostelTableLink]] = []
+                for config, link in stay_links[dormitory_id].items():
+                    try:
+                        checked = validate_link(db, dormitory_id, link)
+                        assert isinstance(checked, HostelTableLink)
+                    except HTTPException as exc:
+                        stay_values_by_key[(dormitory_id, config)] = ({}, str(exc.detail))
+                        continue
+                    prepared.append((config, checked))
+                if not prepared:
+                    continue
+                # Один проход по проживаниям на все stay-связи общежития:
+                # «Проживает М» и «Проживает Ж» делят его, а не считаются по
+                # очереди (#384).
+                batch = read_cache.stay_data(db, dormitory_id, today).counts_many(
+                    [link for _, link in prepared], past_days
+                )
+                for (config, _), (prepared_values, prepared_error) in zip(
+                    prepared, batch, strict=True
+                ):
+                    stay_values_by_key[(dormitory_id, config)] = (
+                        prepared_values,
+                        prepared_error.detail if prepared_error is not None else None,
+                    )
 
-    def stay_data(dormitory_id: int) -> StayData:
-        return read_cache.stay_data(db, dormitory_id, today)
-
-    @lru_cache
     def stay_values(
         dormitory_id: int, config: str
     ) -> tuple[dict[tuple[int, date], int], str | None]:
+        key = (dormitory_id, config)
+        if key in stay_values_by_key:
+            return stay_values_by_key[key]
+        # Связь, которой не было в предварительном наборе: один проход по ней.
         try:
             link = validate_link(db, dormitory_id, HostelTableLink.model_validate_json(config))
             assert isinstance(link, HostelTableLink)
-            return stay_data(dormitory_id).counts(link, past_days), None
+            single, single_error = read_cache.stay_data(db, dormitory_id, today).counts_many(
+                [link], past_days
+            )[0]
         except HTTPException as exc:
             return {}, str(exc.detail)
+        return single, None if single_error is None else single_error.detail
 
     @lru_cache
     def records(dormitory_id: int, table: str) -> list[Record]:

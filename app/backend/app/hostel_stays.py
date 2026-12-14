@@ -223,6 +223,17 @@ class StayDates:
     by_employee: dict[str, set[date]] = field(default_factory=lambda: defaultdict(set))
 
 
+def daily_counts(deltas: dict[int, Counter[int]], days: list[date]) -> dict[tuple[int, date], int]:
+    """Развернуть дельты по хостелам в численность на каждый день периода."""
+    result: dict[tuple[int, date], int] = {}
+    for hostel_id, hostel_deltas in deltas.items():
+        count = 0
+        for day in days:
+            count += hostel_deltas[day.toordinal()]
+            result[hostel_id, day] = count
+    return result
+
+
 class StayData:
     def __init__(self, db: Session, dormitory_id: int, today: date) -> None:
         self.db = db
@@ -295,58 +306,99 @@ class StayData:
         return dates
 
     def counts(self, link: HostelTableLink, days: list[date]) -> dict[tuple[int, date], int]:
-        start_column, end_column = validate_stay_sources(self.db, self.dormitory_id, link)
+        values, error = self.counts_many([link], days)[0]
+        if error is not None:
+            raise error
+        return values
+
+    def counts_many(
+        self, links: list[HostelTableLink], days: list[date]
+    ) -> list[tuple[dict[tuple[int, date], int], HTTPException | None]]:
+        """Дневная численность сразу по нескольким stay-связям — одним проходом.
+
+        `counts` обходил все проживания на каждую связь: у раскладки, где
+        «Проживает М» и «Проживает Ж» — связи «срок», проход по проживаниям
+        повторялся дважды. Здесь проживания группируются по сотруднику, границы
+        вахты (`removed_on`, конец по столбцу, следующее заселение) считаются
+        один раз, а дельты копятся по каждой связи отдельно (#384). Связи с
+        общими столбцами начала и конца делят и разбор дат.
+
+        Возвращает результат по каждой связи в порядке `links`: словарь
+        `(хостел, день) -> count` и отказ проверки связи, если связь сломана.
+        Правила «начало/конец вахты», `removed_on` и `deleted_outflows` те же,
+        что у `counts`.
+        """
+        results: list[tuple[dict[tuple[int, date], int], HTTPException | None]] = [
+            ({}, None) for _ in links
+        ]
+        if not links or not days:
+            return results
         day_zero, last_day = days[0], days[-1]
-        starts = self.date_values(start_column, beginning=True)
-        ends = self.date_values(end_column, beginning=False)
-        column = read_cache.column(self.db, self.dormitory_id, "residents", link.column_id)
-        value_key = field_key(column)
-        wanted = fingerprint(link.value)
+        # (столбец начала, столбец конца) -> [(индекс связи, ключ значения, искомое)]
+        groups: dict[
+            tuple[int, int], tuple[TableColumn, TableColumn, list[tuple[int, str, str | None]]]
+        ] = {}
+        for index, link in enumerate(links):
+            try:
+                start_column, end_column = validate_stay_sources(self.db, self.dormitory_id, link)
+                column = read_cache.column(self.db, self.dormitory_id, "residents", link.column_id)
+            except HTTPException as exc:
+                results[index] = ({}, exc)
+                continue
+            wanted = fingerprint(link.value) if link.operator == "equals" else None
+            members = groups.setdefault(
+                (start_column.id, end_column.id), (start_column, end_column, [])
+            )[2]
+            members.append((index, field_key(column), wanted))
         by_employee: dict[str, list[Residence]] = defaultdict(list)
         for residence in self.residences.values():
             by_employee[residence.employee].append(residence)
-        changes: dict[int, Counter[int]] = defaultdict(Counter)
-        for employee, residences in by_employee.items():
-            available = set(starts.by_employee.get(employee, ()))
-            periods: dict[date, Residence] = {}
-            for residence in sorted(residences, key=lambda item: (item.snapshots[0][0], item.id)):
-                first_day = starts.by_residence.get(residence.id)
-                if first_day is None and available:
-                    recorded = residence.snapshots[0][0]
-                    first_day = min(available, key=lambda day: (abs((day - recorded).days), day))
-                    available.remove(first_day)
-                if first_day is not None:
-                    periods[first_day] = residence
-            stop_days = sorted(ends.by_employee.get(employee, ()))
-            ordered = sorted(periods)
-            for index, first_day in enumerate(ordered):
-                residence = periods[first_day]
-                stop = bisect_left(stop_days, first_day)
-                limits = [last_day.toordinal() + 1]
-                departure = ends.by_residence.get(residence.id)
-                if departure is None and stop < len(stop_days):
-                    departure = stop_days[stop]
-                if departure is not None:
-                    limits.append(departure.toordinal())
-                if residence.removed_on is not None:
-                    limits.append(residence.removed_on.toordinal())
-                if index + 1 < len(ordered):
-                    limits.append(ordered[index + 1].toordinal())
-                self.add_residence(
-                    changes,
-                    residence,
-                    max(first_day, day_zero).toordinal(),
-                    min(limits),
-                    value_key,
-                    wanted if link.operator == "equals" else None,
-                )
-        result = {}
-        for hostel_id, deltas in changes.items():
-            count = 0
-            for day in days:
-                count += deltas[day.toordinal()]
-                result[hostel_id, day] = count
-        return result
+        for start_column, end_column, members in groups.values():
+            starts = self.date_values(start_column, beginning=True)
+            ends = self.date_values(end_column, beginning=False)
+            changes: dict[int, dict[int, Counter[int]]] = {
+                index: defaultdict(Counter) for index, _, _ in members
+            }
+            for employee, residences in by_employee.items():
+                available = set(starts.by_employee.get(employee, ()))
+                periods: dict[date, Residence] = {}
+                for residence in sorted(
+                    residences, key=lambda item: (item.snapshots[0][0], item.id)
+                ):
+                    first_day = starts.by_residence.get(residence.id)
+                    if first_day is None and available:
+                        recorded = residence.snapshots[0][0]
+                        first_day = min(
+                            available, key=lambda day: (abs((day - recorded).days), day)
+                        )
+                        available.remove(first_day)
+                    if first_day is not None:
+                        periods[first_day] = residence
+                stop_days = sorted(ends.by_employee.get(employee, ()))
+                ordered = sorted(periods)
+                for index, first_day in enumerate(ordered):
+                    residence = periods[first_day]
+                    stop = bisect_left(stop_days, first_day)
+                    limits = [last_day.toordinal() + 1]
+                    departure = ends.by_residence.get(residence.id)
+                    if departure is None and stop < len(stop_days):
+                        departure = stop_days[stop]
+                    if departure is not None:
+                        limits.append(departure.toordinal())
+                    if residence.removed_on is not None:
+                        limits.append(residence.removed_on.toordinal())
+                    if index + 1 < len(ordered):
+                        limits.append(ordered[index + 1].toordinal())
+                    start = max(first_day, day_zero).toordinal()
+                    end = min(limits)
+                    # Один разбор вахты — дельты по каждой связи своего значения.
+                    for member, value_key, wanted in members:
+                        self.add_residence(
+                            changes[member], residence, start, end, value_key, wanted
+                        )
+            for member, _, _ in members:
+                results[member] = (daily_counts(changes[member], days), None)
+        return results
 
     @staticmethod
     def add_residence(
