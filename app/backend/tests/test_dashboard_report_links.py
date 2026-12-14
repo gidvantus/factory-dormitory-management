@@ -26,6 +26,7 @@ from app.hostel_stays import ResidenceEvent, StayData
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel, HostelCell
 from app.models.organization import Organization
+from app.models.outflow import PersonnelOutflow
 from app.models.personnel import Employee, EmployeeEvent
 from app.models.resident import Resident
 from app.schemas.hostel import HostelRow, HostelTableLink, StayDateSource
@@ -566,6 +567,73 @@ def test_stay_counts_use_deleted_outflow_departure(db_session: Session) -> None:
         ),
     )
     assert stay.counts(link, [day2, day3]) == {(10, day2): 1, (10, day3): 0}
+
+
+def test_stay_counts_skip_extra_residence_when_start_dates_exhausted(
+    db_session: Session,
+) -> None:
+    """Проживаний больше, чем дат старта из «Оттока»: лишнее пропускается (#394)."""
+    organization = Organization(name="Размещение даты старта")
+    db_session.add(organization)
+    db_session.flush()
+    dormitory = Dormitory(organization_id=organization.id, name="Общежитие", client_name="Клиент")
+    db_session.add(dormitory)
+    db_session.flush()
+    residents_columns = {
+        column.builtin_key: column
+        for column in ensure_columns(db_session, dormitory.id, "residents")
+        if column.builtin_key
+    }
+    outflow_columns = {
+        column.builtin_key: column
+        for column in ensure_columns(db_session, dormitory.id, "outflow")
+        if column.builtin_key
+    }
+    employee = Employee(full_name="Сотрудник")
+    db_session.add(employee)
+    db_session.flush()
+    day1, day2, day3, day10 = (
+        date(2026, 1, 1),
+        date(2026, 1, 2),
+        date(2026, 1, 3),
+        date(2026, 1, 10),
+    )
+    for hostel_id in (10, 11):
+        db_session.add(
+            Resident(
+                dormitory_id=dormitory.id,
+                employee_id=employee.id,
+                hostel_id=hostel_id,
+                gender="М",
+                shift_start=day1,
+                shift_end=day10,
+            )
+        )
+    # Одна дата старта на два проживания: вторую дату брать неоткуда.
+    db_session.add(
+        PersonnelOutflow(
+            dormitory_id=dormitory.id,
+            employee_id=employee.id,
+            departure_date=day1,
+        )
+    )
+    db_session.commit()
+    read_cache.clear(db_session)
+
+    stay = StayData(db_session, dormitory.id, day10)
+    link = HostelTableLink(
+        table_key="residents",
+        column_id=residents_columns["gender"].id,
+        operator="equals",
+        value="М",
+        scope="hostel",
+        count_mode="stay",
+        stay_start=StayDateSource(
+            table_key="outflow", column_id=outflow_columns["departure_date"].id
+        ),
+        stay_end=StayDateSource(table_key="residents", column_id=residents_columns["shift_end"].id),
+    )
+    assert stay.counts(link, [day2, day3]) == {(10, day2): 1, (10, day3): 1}
 
 
 def test_validate_link_is_checked_once_per_rule(

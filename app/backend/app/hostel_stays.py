@@ -796,7 +796,7 @@ class StayData:
             periods: dict[date, Residence] = {}
             for residence in residences:
                 first_day = starts.by_residence.get(residence.id)
-                if first_day is None and available is not None:
+                if first_day is None and available:
                     recorded = residence.snapshots[0][0]
                     first_day = min(available, key=lambda day: (abs((day - recorded).days), day))
                     available.remove(first_day)

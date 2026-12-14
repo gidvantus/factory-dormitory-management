@@ -838,6 +838,9 @@ def test_dashboard_place_link_cost_production_shape() -> None:
 STAY_RESIDENTS = int(os.environ.get("PERF_STAY_RESIDENTS", "360"))
 STAY_EVENTS = int(os.environ.get("PERF_STAY_EVENTS", "3"))
 STAY_CPU_LIMITS = {17: 400.0, 23: 600.0}
+# Стена одиночного запроса постановкой ограничена 600 мс; на 23 общежитиях
+# порог не ставим — там форма больше, а критерий задан для 17 (#394).
+STAY_WALL_LIMITS = {17: 600.0}
 
 
 def build_stay_stand(db: Session, dormitories: int) -> tuple[int, int]:
@@ -1325,6 +1328,12 @@ def test_dashboard_stay_cost_production_shape(dormitories: int) -> None:
             f"thread_cpu {median_cpu:.0f} мс при пределе {cpu_limit:.0f} мс "
             f"({dormitories} общежитий)"
         )
+        wall_limit = STAY_WALL_LIMITS.get(dormitories)
+        if wall_limit is not None:
+            assert median_wall < wall_limit, (
+                f"wall {median_wall:.0f} мс при пределе {wall_limit:.0f} мс "
+                f"({dormitories} общежитий)"
+            )
     finally:
         with db_module.SessionLocal() as db:
             clean_stay_stand(db, user_id, organization_id)
