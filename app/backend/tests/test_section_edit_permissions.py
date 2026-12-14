@@ -140,6 +140,8 @@ def test_personnel_whitelist_and_export_detail(
 
     # Рабочие таблицы общежития и импорт не закрыты правом раздела.
     assert client.post("/api/personnel/records", json={}).status_code == 422
+    assert client.post("/api/personnel/rows", json={}).status_code != 403
+    assert client.post("/api/personnel/link", json={}).status_code != 403
     assert client.post("/api/personnel/import/jobs").status_code == 422
     assert client.post("/api/personnel/check", json={}).status_code != 403
     assert (

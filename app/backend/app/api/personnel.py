@@ -1277,10 +1277,9 @@ def update_employee(
     membership: Membership,
     db: DbSession,
 ) -> dict[str, bool]:
-    # Смена табельного номера дедуплицируется в пределах организации, как и в
-    # owner-ручке: общий и организационный замки берутся до чтения карточки.
-    if "personnel_number" in payload.model_fields_set:
-        organization_identity_lock(db, membership.organization_id)
+    # Организационный замок берётся только при фактической смене номера (см. ниже):
+    # форма всегда присылает `personnel_number`, и блокировка на каждом сохранении
+    # карточки заставляла бы её ждать коммита импорта Excel.
     identity_lock(db)
     item = employee_in_scope(
         db,
@@ -1300,6 +1299,9 @@ def update_employee(
             )
         }
         if normalized_personnel_number(payload.personnel_number) not in numbers:
+            # Дедупликация в пределах организации, как в owner-ручке: замок нужен
+            # ровно на проверку и запись нового номера.
+            organization_identity_lock(db, membership.organization_id)
             matches = conflicting_cards(
                 db,
                 membership.organization_id,
@@ -1313,10 +1315,12 @@ def update_employee(
     changes = payload.model_dump(exclude_unset=True, exclude={"personnel_number"})
     for field, value in changes.items():
         setattr(item, field, value)
-    sync_card_identity(db, item.id, changes)
+    identity_changes = (
+        {**changes, "personnel_number": item.personnel_number} if number_changed else changes
+    )
+    sync_card_identity(db, item.id, identity_changes)
     add_aliases(db, item.id, {field: getattr(item, field) for field in IDENTITY_FIELDS})
     if number_changed:
-        sync_card_identity(db, item.id, {"personnel_number": item.personnel_number})
         event(
             db,
             item.id,

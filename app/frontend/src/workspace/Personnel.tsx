@@ -14,7 +14,7 @@ import type {
   SavedList,
 } from '../api/personnel';
 import { useSession } from '../auth/SessionProvider';
-import { useExchangePermissions } from '../auth/exchangePermissions';
+import { canEdit as canEditSection, useExchangePermissions } from '../auth/exchangePermissions';
 import { currentMonth, dateNumber } from './dashboard/dates';
 import type { DateRange } from './dashboard/dates';
 import { DormitoryPeriod } from './dormitories/DormitoryPeriod';
@@ -93,7 +93,7 @@ function directoryCard(person: Employee, archived: ReadonlySet<number>): Employe
 export function Personnel({ extension }: { extension?: PersonnelPageExtension } = {}): JSX.Element {
   const [params] = useSearchParams();
   const permissions = useExchangePermissions();
-  const canEdit = permissions.personnel_edit_enabled !== false;
+  const canEdit = canEditSection(permissions, 'personnel');
   return params.get('view') === 'planning' && !extension?.active && canEdit ? (
     <ArrivalPlanningPage extension={extension} />
   ) : (
@@ -105,7 +105,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   const { user } = useSession();
   const permissions = useExchangePermissions();
   const canImport = permissions.import_enabled !== false;
-  const canEdit = permissions.personnel_edit_enabled !== false;
+  const canEdit = canEditSection(permissions, 'personnel');
   const [params, setParams] = useSearchParams();
   const selectedId = params.get('employee');
   const [profileTab, setProfileTab] = useState<ProfileTab>('overview');
@@ -848,8 +848,8 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                     last={index === blocks.length - 1}
                     onPerson={onPerson}
                     onList={onList}
-                    onPlanning={() => setView('planning')}
-                    onEdit={() => setBlockEditor(block)}
+                    onPlanning={canEdit ? () => setView('planning') : undefined}
+                    onEdit={canEdit ? () => setBlockEditor(block) : undefined}
                     onMove={(direction) => {
                       const next = [...blocks];
                       [next[index], next[index + direction]] = [
@@ -899,7 +899,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
               )}
             </>
           )}
-          {view === 'planning' && (
+          {view === 'planning' && canEdit && (
             <ArrivalPlanningBoard data={data} dormitory={dormitory} mutate={mutate} />
           )}
           {view === 'list' && (

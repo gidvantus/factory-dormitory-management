@@ -273,7 +273,9 @@ describe('страница персонала: импорт и реестр', ()
   it('разрешает менять табельный номер в обычной форме карточки', async () => {
     const user = userEvent.setup();
     const update = vi.spyOn(personnelApi, 'updateEmployee').mockResolvedValue({ ok: true });
-    const mutate = vi.fn((action: () => Promise<unknown>) => action());
+    const mutate = vi.fn(async (action: () => Promise<unknown>) => {
+      await action();
+    });
     render(
       <EmployeeEditForm employee={sourceEmployee('current')} mutate={mutate} onDone={vi.fn()} />,
     );
