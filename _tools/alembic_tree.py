@@ -32,6 +32,12 @@ NUMBER_PREFIX = re.compile(r"^(\d{4})_")
 # Слаг в идентификаторе ревизии: строчная латиница, цифры, подчёркивания.
 SLUG = re.compile(r"^[a-z][a-z0-9_]*$")
 
+# Предел длины идентификатора. Колонка alembic_version.version_num создаётся
+# Alembic как varchar(32): ревизия с более длинным id выполняется, а запись
+# версии после неё падает с «value too long for type character varying(32)»,
+# и `api` уходит в цикл перезапуска на `alembic upgrade head`.
+MAX_REVISION_LENGTH = 32
+
 # Транслитерация для имён ревизий: описания в проекте русские, а идентификатор
 # должен остаться читаемым (`svod_golov`, а не `migration`).
 TRANSLIT = str.maketrans(
@@ -194,6 +200,13 @@ def collect(versions: Path) -> tuple[dict[str, Path], dict[str, list[str]]]:
         if parsed is None:
             continue
         revision, down_revisions = parsed
+        if len(revision) > MAX_REVISION_LENGTH:
+            raise ValueError(
+                f"идентификатор ревизии {revision!r} в {path.name} длиннее "
+                f"{MAX_REVISION_LENGTH} символов: alembic_version.version_num — "
+                "varchar(32), и `alembic upgrade head` падает на записи версии, "
+                "а api уходит в цикл перезапуска. Сократите revision и имя файла."
+            )
         if revision in files:
             raise ValueError(
                 f"идентификатор ревизии {revision!r} встречается дважды: "
@@ -250,10 +263,16 @@ def timestamp_revision_id(message: str, files: dict[str, Path]) -> str:
     и не сталкиваются номерами. Если две ревизии созданы в одну секунду,
     к идентификатору добавляется `x`.
     """
-    revision = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
-    revision = f"{revision}_{slugify(message)}"
+    stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+    # Метка времени (14 символов), подчёркивание и слаг обязаны уложиться в
+    # MAX_REVISION_LENGTH — иначе ревизия сломает запись версии в базе.
+    revision = f"{stamp}_{slugify(message, limit=MAX_REVISION_LENGTH - 15)}"
+    # Суффикс тоже не выводит id за предел: старый вариант с `+= "x"` на
+    # идентификаторе ровно в 32 символа давал 33 и падал на той же записи версии.
+    suffix = "x"
     while revision in files:
-        revision += "x"
+        revision = f"{revision[: MAX_REVISION_LENGTH - len(suffix)]}{suffix}"
+        suffix += "x"
     return revision
 
 
