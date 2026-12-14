@@ -152,6 +152,8 @@ export type ArrivalConfiguration = Settings & {
 export type EmployeePage = {
   items: Employee[];
   total: number;
+  /** Число людей по каждому фильтру срока из того же отбора (#375). */
+  totals?: Partial<Record<Filter, number>>;
   page: number;
   per_page: number;
   pages: number;
@@ -417,9 +419,6 @@ export const personnelApi = {
   /** Создание карточки напрямую по табельному номеру (#339). */
   createEmployee: (values: EmployeeCreateInput): Promise<EmployeeCreateResult> =>
     send('/employees', 'POST', values),
-  /** Смена номера владельцем: единственное исключение из «номер не редактируется». */
-  correctPersonnelNumber: (id: string, personnel_number: string): Promise<{ ok: boolean }> =>
-    send(`/employees/${encodeURIComponent(id)}/personnel-number`, 'POST', { personnel_number }),
   /** Шаблон XLSX импорта персонала (#339). */
   importTemplate: (): Promise<Blob> => requestBlob('/personnel/import/template'),
   /** Постановка файла в очередь: сервер отвечает `202` и заданием. */

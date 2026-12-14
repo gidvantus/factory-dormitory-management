@@ -387,7 +387,7 @@ def place_daily_values(
     hostels = read_cache.hostels(db, source.dormitory_id)
     if source.hostel_id is not None:
         hostels = [hostel for hostel in hostels if hostel.id == source.hostel_id]
-    calculated = read_cache.place_days(db, hostels, days[0], days[-1])
+    calculated = read_cache.place_days(db, hostels, days[0], days[-1], {source.metric})
     values, errors, percent_days = aggregate_place_metric(
         calculated, source.metric, require_value=True
     )

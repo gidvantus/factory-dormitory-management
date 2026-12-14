@@ -91,8 +91,9 @@ def test_workspace_and_page_serialise_their_bodies_themselves(
     response = client.get(PAGE)
     assert response.status_code == 200
     assert len(calls) == 1, "страница должна собирать тело через json_response"
-    # Договор прежний — поменялся только путь сборки тела.
-    assert set(response.json()) == {"items", "total", "page", "per_page", "pages"}
+    # Договор прежний плюс `totals` (#375): сводка по фильтрам приходит со страницей.
+    assert set(response.json()) == {"items", "total", "totals", "page", "per_page", "pages"}
+    assert set(response.json()["totals"]) == {"all", "current", "ending"}
 
 
 def test_workspace_and_page_contain_only_json_types(
