@@ -65,7 +65,6 @@ export function PersonnelProfile({
   onReload,
   onCardFieldChoice,
   refreshError,
-  canCorrectNumber = false,
 }: {
   employee: Employee;
   data: EmployeeProfileContext;
@@ -76,8 +75,6 @@ export function PersonnelProfile({
   onReload: () => void;
   onCardFieldChoice?: (field: CardFieldConflict['field'], value: string | null) => void;
   refreshError?: string;
-  /** Владелец организации: исправление табельного номера отдельным действием (#339). */
-  canCorrectNumber?: boolean;
 }): JSX.Element {
   const [tab, setTab] = useState<ProfileTab>(initialTab);
   const [requestedDetail, setDetail] = useState<EmployeeDetail | null>(null);
@@ -88,26 +85,6 @@ export function PersonnelProfile({
   const [actionBusy, setActionBusy] = useState(false);
   const [fieldChoiceNotice, setFieldChoiceNotice] = useState('');
   const [fieldChoiceError, setFieldChoiceError] = useState('');
-  const owner = canCorrectNumber;
-  const [numberEdit, setNumberEdit] = useState<string | null>(null);
-  const [numberError, setNumberError] = useState('');
-  const [numberBusy, setNumberBusy] = useState(false);
-  async function saveNumber(): Promise<void> {
-    if (numberEdit === null || !numberEdit.trim() || numberBusy) return;
-    setNumberBusy(true);
-    setNumberError('');
-    try {
-      await mutate(async () => {
-        await personnelApi.correctPersonnelNumber(employee.id, numberEdit.trim());
-        onCardFieldChoice?.('personnel_number', numberEdit.trim());
-      });
-      setNumberEdit(null);
-    } catch (caught) {
-      setNumberError(message(caught));
-    } finally {
-      setNumberBusy(false);
-    }
-  }
   useEffect(() => {
     if (loadedDetail) return;
     const controller = new AbortController();
@@ -267,55 +244,6 @@ export function PersonnelProfile({
                           >
                             номер не указан
                           </span>
-                        )}
-                        {owner && numberEdit === null && (
-                          <button
-                            type="button"
-                            className="btn btn--ghost btn--compact"
-                            data-testid="personnel-number-edit"
-                            onClick={() => {
-                              setNumberError('');
-                              setNumberEdit(employee.personnel_number ?? '');
-                            }}
-                          >
-                            Исправить номер
-                          </button>
-                        )}
-                        {owner && numberEdit !== null && (
-                          <div className={exchange.ownerNumber}>
-                            <label>
-                              Новый табельный номер
-                              <input
-                                value={numberEdit}
-                                maxLength={40}
-                                autoComplete="off"
-                                data-testid="personnel-number-input"
-                                onChange={(event) => setNumberEdit(event.target.value)}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              className="btn btn--primary btn--compact"
-                              data-testid="personnel-number-save"
-                              disabled={!numberEdit.trim() || numberBusy}
-                              onClick={() => void saveNumber()}
-                            >
-                              Сохранить номер
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn--ghost btn--compact"
-                              onClick={() => setNumberEdit(null)}
-                              disabled={numberBusy}
-                            >
-                              Отмена
-                            </button>
-                            {numberError && (
-                              <p role="alert" className={s.error}>
-                                {numberError}
-                              </p>
-                            )}
-                          </div>
                         )}
                       </dd>
                     </div>

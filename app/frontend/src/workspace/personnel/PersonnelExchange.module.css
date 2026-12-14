@@ -175,16 +175,3 @@
   /* Не --color-text-subtle: на белом контраст ниже 4.5 при 11px. */
   color: var(--color-text-muted);
 }
-
-.ownerNumber {
-  display: grid;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.ownerNumber label {
-  display: grid;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--muted, #64748b);
-}
