@@ -18,6 +18,7 @@ import {
   REPORT_PREVIEW_LIMIT,
 } from './PersonnelImportDialog';
 import { EmployeeEditForm } from './Forms';
+import personnelStyles from './Personnel.module.css';
 import { Personnel } from '../Personnel';
 import { renderWithExchangePermissions as render } from '../../test/renderWithExchangePermissions';
 import { mockPersonnelServer } from '../../test/personnelServer';
@@ -56,6 +57,12 @@ type PersonnelImportDialogProps = ComponentProps<typeof PersonnelImportDialog>;
 afterEach(() => vi.restoreAllMocks());
 
 describe('PersonnelImportDialog', () => {
+  it('вешает на панель класс modal из Personnel.module.css', () => {
+    render(<PersonnelImportDialog {...empty()} />);
+
+    expect(screen.getByTestId('personnel-import-modal')).toHaveClass(personnelStyles.modal);
+  });
+
   it('скачивает шаблон и передаёт выбранный файл на загрузку', async () => {
     const user = userEvent.setup();
     const props = empty();

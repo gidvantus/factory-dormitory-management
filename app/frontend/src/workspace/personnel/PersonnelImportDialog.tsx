@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import type { ChangeEvent } from 'react';
 import type { PersonnelImportJob } from '../../api/personnel';
 import { Modal, ModalCancelButton } from '../../components/Modal';
+import s from './Personnel.module.css';
 import styles from './PersonnelExchange.module.css';
 
 /** Лимит сжатого файла — тот же, что у импорта таблиц общежитий. */
@@ -76,6 +77,7 @@ export function PersonnelImportDialog({
     <Modal
       title="Импорт сотрудников"
       testId="personnel-import-modal"
+      panelClassName={s.modal}
       onClose={onClose}
       closeDisabled={busy}
     >
