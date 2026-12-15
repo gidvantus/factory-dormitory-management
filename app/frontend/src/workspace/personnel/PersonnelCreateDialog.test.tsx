@@ -12,6 +12,7 @@ import type {
   PersonnelData,
 } from '../../api/personnel';
 import { PersonnelCreateDialog } from './PersonnelCreateDialog';
+import personnelStyles from './Personnel.module.css';
 import { Personnel } from '../Personnel';
 import { UnsavedChangesProvider } from '../../components/UnsavedChanges';
 import { renderWithExchangePermissions as render } from '../../test/renderWithExchangePermissions';
@@ -45,6 +46,13 @@ afterEach(() => {
 });
 
 describe('PersonnelCreateDialog', () => {
+  it('вешает на панель и форму классы modal и form из Personnel.module.css', () => {
+    render(<PersonnelCreateDialog onClose={vi.fn()} onCreated={vi.fn()} onOpen={vi.fn()} />);
+
+    expect(screen.getByTestId('personnel-create-modal')).toHaveClass(personnelStyles.modal);
+    expect(screen.getByTestId('personnel-create-form')).toHaveClass(personnelStyles.form);
+  });
+
   it('создаёт карточку по номеру и сообщает странице об успехе', async () => {
     const user = userEvent.setup();
     const created = vi

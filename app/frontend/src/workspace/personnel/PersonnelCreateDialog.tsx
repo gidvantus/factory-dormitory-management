@@ -4,6 +4,7 @@ import { personnelApi } from '../../api/personnel';
 import type { Employee, EmployeeBrief } from '../../api/personnel';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import { message } from './helpers';
+import s from './Personnel.module.css';
 import styles from './PersonnelExchange.module.css';
 
 /** `detail` ответа `409`: текст и найденная карточка (#339). */
@@ -95,6 +96,7 @@ export function PersonnelCreateDialog({
     <Modal
       title="Новый сотрудник"
       testId="personnel-create-modal"
+      panelClassName={s.modal}
       onClose={onClose}
       closeDisabled={busy}
       // Открытие найденной карточки — не уход с формы: не спрашиваем о черновике.
@@ -127,7 +129,8 @@ export function PersonnelCreateDialog({
         </div>
       ) : (
         <form
-          className={styles.form}
+          className={s.form}
+          data-testid="personnel-create-form"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();

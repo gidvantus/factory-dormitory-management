@@ -84,7 +84,13 @@ export function EmployeePicker({
   }
 
   return (
-    <Modal title={title} testId="employee-picker" onClose={onClose} closeDisabled={busy}>
+    <Modal
+      title={title}
+      testId="employee-picker"
+      panelClassName={s.modal}
+      onClose={onClose}
+      closeDisabled={busy}
+    >
       <form
         className={s.form}
         onSubmit={(event) => {
