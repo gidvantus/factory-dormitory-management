@@ -26,7 +26,7 @@ def setup(client: TestClient, db: Session) -> dict[str, Any]:
         f"{base}/tabs/{source['id']}/table",
         json={
             "columns": [
-                {"name": "ФИО", "kind": "text"},
+                {"name": "Человек", "kind": "text"},
                 {"name": "Заселение", "kind": "date"},
                 {"name": "Сумма", "kind": "number"},
                 {"name": "Отметка", "kind": "checkbox"},
@@ -48,7 +48,7 @@ def setup(client: TestClient, db: Session) -> dict[str, Any]:
     target = tab(client, dorm, "Отпуск")
     fills = [
         {
-            "name": "ФИО",
+            "name": "Выбранный человек",
             "kind": "text",
             "client_id": -1,
             "fill": {"mode": "pick", "source": source["table_key"], "field": str(columns[0]["id"])},
@@ -470,7 +470,7 @@ def test_commandant_sees_only_his_dormitory_in_personnel_source(
         json={
             "columns": [
                 {
-                    "name": "ФИО",
+                    "name": "Связанный человек",
                     "kind": "text",
                     "client_id": -1,
                     "fill": {"mode": "pick", "source": "personnel", "field": "full_name"},

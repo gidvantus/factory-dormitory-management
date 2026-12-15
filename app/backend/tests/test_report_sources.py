@@ -341,7 +341,14 @@ def test_report_template_restores_custom_and_places_sources_once_without_values(
     copied_columns = client.get(
         f"/api/dormitories/{target}/tables/{copied_tab['table_key']}/columns"
     ).json()
-    assert [column["name"] for column in copied_columns] == ["Статус", "Дата события", "Удалить"]
+    assert [column["name"] for column in copied_columns] == [
+        "Статус",
+        "Дата события",
+        "ФИО",
+        "Т/н",
+        "Телефон",
+        "Удалить",
+    ]
     assert copied_columns[0]["options"] == status["options"]
     assert client.get(f"/api/dormitories/{target}/tabs/{copied_tab['id']}/rows").json() == []
     copied_hostels = client.get(f"/api/dormitories/{target}/hostels/sources").json()

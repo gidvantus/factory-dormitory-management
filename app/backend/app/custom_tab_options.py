@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.custom_system_columns import ensure_custom_system_columns
 from app.dormitory_arrivals import source_fields
 from app.models.custom_tab import CustomTab, CustomTabEntry
 from app.models.dormitory import Dormitory
@@ -146,6 +147,8 @@ def initialize_options(db: Session, tab: CustomTab, options: TabOptions) -> None
             if kind == "date":
                 options = options.model_copy(update={"date_column_id": column.id})
         tab.table_created = True
+        if options.table_format == "list":
+            ensure_custom_system_columns(db, tab.dormitory_id, tab.table_key)
     tab.options = options.model_dump()
 
 

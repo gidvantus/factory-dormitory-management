@@ -25,6 +25,7 @@ from app.cell_fill import (
     remap_copied_fills,
     table_fill_dependencies,
 )
+from app.custom_system_columns import ensure_custom_system_columns
 from app.custom_tab_options import initialize_options, mapped_options, options_for
 from app.db import get_db
 from app.dormitory_arrivals import arrival_rows, source_fields
@@ -373,6 +374,14 @@ def create_table(
         )
     )
     db.add_all(columns)
+    db.flush()
+    options = options_for(tab)
+    if (
+        tab.kind != "archive"
+        and options.table_format == "list"
+        and options.data_source != "arrival_plan"
+    ):
+        ensure_custom_system_columns(db, dormitory_id, tab.table_key)
     tab.table_created = True
     db.flush()
     client_ids = [item.client_id for item in payload.columns if item.client_id is not None]

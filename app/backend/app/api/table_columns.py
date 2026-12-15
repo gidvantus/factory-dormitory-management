@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app import notification_rules
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
 from app.cell_fill import assign_fill, checked_fill_changes
+from app.custom_system_columns import is_identity_bound_column
 from app.custom_tab_options import options_for
 from app.db import get_db
 from app.dormitory_operation_conflict import log_preview_conflict
@@ -243,7 +244,13 @@ def save_custom_cell(
     lock_dormitory(db, dormitory_id)
     require_writable_table(db, dormitory_id, table_key, data=True)
     column = get_column(db, dormitory_id, table_key, column_id)
-    if column.archived or column.builtin_key or column.fill or system_named_column(column):
+    if (
+        column.archived
+        or column.builtin_key
+        or column.fill
+        or system_named_column(column)
+        or is_identity_bound_column(db, dormitory_id, table_key, column.id)
+    ):
         raise HTTPException(409, "Этот столбец недоступен для записи")
     row = get_record(db, dormitory_id, table_key, row_id)
     old = row.custom_values.get(str(column.id))

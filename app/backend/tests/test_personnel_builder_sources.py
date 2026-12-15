@@ -28,7 +28,7 @@ def source_table(client: TestClient, dorm: int) -> tuple[dict[str, Any], list[di
     columns = [
         c
         for c in client.get(f"{base}/tables/{source['table_key']}/columns").json()
-        if c["kind"] != "action"
+        if c["kind"] != "action" and not c["archived"]
     ]
     for day, amount in (("2026-11-02", "125"), ("2026-11-03", "275")):
         row = client.post(f"{base}/tabs/{source['id']}/rows").json()

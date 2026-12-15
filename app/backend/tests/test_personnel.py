@@ -570,7 +570,7 @@ def test_custom_binding_uses_column_id_and_does_not_merge(
     existing = create(client, dorm)["employee_id"]
     item = tab(client, dorm)
     base, table = create_table(client, dorm, item)
-    column = next(col for col in client.get(table + "/columns").json() if col["name"] == "ФИО")
+    column = next(col for col in client.get(table + "/columns").json() if col["name"] == "Текст")
     row = client.post(base + "/rows").json()
     assert (
         client.put(
@@ -616,7 +616,7 @@ def test_row_by_card_fills_bound_identity_columns(client: TestClient, db_session
     dorm = create_dormitory(client)
     item = tab(client, dorm)
     _base, table = create_table(client, dorm, item)
-    column = next(col for col in client.get(table + "/columns").json() if col["name"] == "ФИО")
+    column = next(col for col in client.get(table + "/columns").json() if col["name"] == "Текст")
     binding = f"{API}/bindings/{dorm}/{item['table_key']}"
     assert client.put(binding, json={"fields": {"full_name": column["id"]}}).status_code == 200
     created = client.post(
@@ -697,7 +697,7 @@ def test_card_edit_syncs_rows_and_bound_identity_columns(
     item = tab(client, dorm)
     _base, custom_table = create_table(client, dorm, item)
     custom_column = next(
-        col for col in client.get(custom_table + "/columns").json() if col["name"] == "ФИО"
+        col for col in client.get(custom_table + "/columns").json() if col["name"] == "Текст"
     )
     assert (
         client.put(
