@@ -4,8 +4,16 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client';
 import { personnelApi } from '../../api/personnel';
 import { EmployeePicker } from './EmployeePicker';
+import personnelStyles from './Personnel.module.css';
 
 afterEach(() => vi.restoreAllMocks());
+
+it('вешает на панель класс modal из Personnel.module.css', () => {
+  render(
+    <EmployeePicker dormitoryId="7" tableKey="residents" onClose={vi.fn()} onSaved={vi.fn()} />,
+  );
+  expect(screen.getByTestId('employee-picker')).toHaveClass(personnelStyles.modal);
+});
 
 const lookup = (id: string, name: string) => ({
   id,
