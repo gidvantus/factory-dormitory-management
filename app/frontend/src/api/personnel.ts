@@ -101,7 +101,12 @@ export type ArrivalPlan = {
   date: string;
   count: number;
   names: string[];
-  people?: { id: string; full_name: string; custom_values: Record<string, Value> }[];
+  people?: {
+    id: string;
+    full_name: string;
+    employee_id?: string;
+    custom_values: Record<string, Value>;
+  }[];
   employee_ids?: Record<string, string>;
   custom_values?: Record<string, Value>;
   revision: number;

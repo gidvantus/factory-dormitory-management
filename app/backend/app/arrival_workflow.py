@@ -230,7 +230,14 @@ def guard_edit(plan: ArrivalPlan, values: dict[str, Any]) -> None:
                 raise HTTPException(409, "Перенесённый человек уже находится в другой дате.")
             continue
         before, after = old.get(visit.person_id), new.get(visit.person_id)
-        if not after or not before or after["full_name"] != before["full_name"]:
+        before_employee = before.get("employee_id") if before else None
+        after_employee = after.get("employee_id") if after else None
+        if (
+            not after
+            or not before
+            or before_employee != after_employee
+            or (not before_employee and after["full_name"] != before["full_name"])
+        ):
             raise HTTPException(
                 409,
                 "Нельзя удалить или заменить человека с отметками. Его история должна сохраниться.",

@@ -17,16 +17,21 @@ export function EmployeePicker({
   dormitoryId,
   tableKey,
   title = 'Добавить строку',
+  intro,
   onClose,
   onSaved,
+  onSelect,
   renderExtra,
   save,
 }: {
-  dormitoryId: string;
-  tableKey: SourceTable;
+  dormitoryId?: string;
+  tableKey?: SourceTable;
   title?: string;
+  intro?: ReactNode;
   onClose: () => void;
   onSaved: () => void;
+  /** Выбрать карточку без создания строки общежития. */
+  onSelect?: (employee: EmployeeLookup) => void | Promise<void>;
   renderExtra?: (employee: EmployeeLookup) => ReactNode;
   save?: (employee: EmployeeLookup) => Promise<unknown>;
 }): JSX.Element {
@@ -72,12 +77,23 @@ export function EmployeePicker({
     setBusy(true);
     setError('');
     try {
-      await waitForDormitoryWrites(dormitoryId);
-      if (save) await save(selected);
-      else await personnelApi.createRow(Number(dormitoryId), tableKey, selected.id);
+      if (onSelect) {
+        await onSelect(selected);
+      } else {
+        if (!dormitoryId || !tableKey) return;
+        await waitForDormitoryWrites(dormitoryId);
+        if (save) await save(selected);
+        else await personnelApi.createRow(Number(dormitoryId), tableKey, selected.id);
+      }
       onSaved();
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Не удалось добавить строку.');
+      setError(
+        caught instanceof ApiError
+          ? caught.message
+          : onSelect
+            ? 'Не удалось выбрать сотрудника.'
+            : 'Не удалось добавить строку.',
+      );
     } finally {
       setBusy(false);
     }
@@ -99,8 +115,12 @@ export function EmployeePicker({
         }}
       >
         <p>
-          Найдите сотрудника по ФИО, табельному номеру или телефону. Карточки создаются в разделе
-          «Персонал».
+          {intro ?? (
+            <>
+              Найдите сотрудника по ФИО, табельному номеру или телефону. Карточки создаются в
+              разделе «Персонал».
+            </>
+          )}
         </p>
         <label>
           Сотрудник
@@ -120,7 +140,7 @@ export function EmployeePicker({
           />
         </label>
         {searching && <p role="status">Ищем сотрудника…</p>}
-        {!searching && trimmed && !results.length && (
+        {!searching && trimmed && !error && !results.length && (
           <p data-testid="employee-picker-empty">
             Создайте карточку в разделе{' '}
             <a href="/cabinet/personnel?view=list" target="_blank" rel="noreferrer">
@@ -171,7 +191,7 @@ export function EmployeePicker({
             data-testid="employee-picker-submit"
             disabled={!selected || busy}
           >
-            {busy ? 'Добавляем…' : 'Добавить строку'}
+            {onSelect ? (busy ? 'Выбираем…' : 'Выбрать') : busy ? 'Добавляем…' : 'Добавить строку'}
           </button>
         </div>
       </form>

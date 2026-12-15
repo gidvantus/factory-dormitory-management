@@ -29,7 +29,12 @@ export type Display = {
   namesLimit: number;
 };
 export type Settings = { fields: Field[]; display: Display };
-export type Person = { id: string; name: string; values: Record<string, Value> };
+export type Person = {
+  id: string;
+  name: string;
+  employeeId?: string;
+  values: Record<string, Value>;
+};
 export type Arrival = {
   id: string;
   dorm: string;
@@ -123,6 +128,7 @@ export function peopleAtCount(people: Person[], count: number): Person[] {
 export function hasPersonData(person: Person): boolean {
   return (
     !!person.name.trim() ||
+    !!person.employeeId ||
     Object.values(person.values).some(
       (value) => value === true || (typeof value === 'string' && !!value.trim()),
     )

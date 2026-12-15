@@ -113,6 +113,17 @@ export function Modal({
     (event: KeyboardEvent) => {
       if (inline && !(event.target instanceof Node && panelRef.current?.contains(event.target)))
         return;
+      if (!inline) {
+        // Вложенный диалог владеет клавиатурой: Esc и Tab обрабатывает только
+        // верхнее окно, иначе Esc в пикере закрывает форму под ним. Если фокус
+        // ушёл на body, targetDialog === null, поэтому смотрим на наличие
+        // вложенного диалога в собственной панели.
+        const targetDialog =
+          event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
+        const nested = panelRef.current?.querySelector('[role="dialog"]') ?? null;
+        if (targetDialog !== null && targetDialog !== panelRef.current) return;
+        if (nested !== null && targetDialog !== panelRef.current) return;
+      }
       if (event.key === 'Escape') {
         requestClose();
         return;

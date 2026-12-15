@@ -42,6 +42,32 @@ it('показывает несколько совпадений и добавл
   expect(saved).toHaveBeenCalledOnce();
 });
 
+it('в режиме выбора отдаёт карточку без создания строки общежития', async () => {
+  vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
+    items: [lookup('one', 'Иванов Иван')],
+  });
+  const create = vi.spyOn(personnelApi, 'createRow');
+  const select = vi.fn();
+  const saved = vi.fn();
+  render(
+    <EmployeePicker
+      title="Выбрать сотрудника"
+      onClose={vi.fn()}
+      onSaved={saved}
+      onSelect={select}
+    />,
+  );
+  const user = userEvent.setup();
+  expect(screen.getByTestId('employee-picker-submit')).toHaveTextContent('Выбрать');
+  await user.type(screen.getByTestId('employee-picker-search'), 'Иванов');
+  expect(await screen.findByTestId('employee-picker-option-one')).toBeInTheDocument();
+  expect(screen.getByTestId('employee-picker-submit')).toBeEnabled();
+  await user.click(screen.getByTestId('employee-picker-submit'));
+  await waitFor(() => expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: 'one' })));
+  expect(saved).toHaveBeenCalledOnce();
+  expect(create).not.toHaveBeenCalled();
+});
+
 it('не ищет по пустому вводу и не показывает ошибку', async () => {
   const search = vi.spyOn(personnelApi, 'searchEmployees');
   render(<EmployeePicker dormitoryId="7" tableKey="inflow" onClose={vi.fn()} onSaved={vi.fn()} />);

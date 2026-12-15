@@ -17,6 +17,7 @@ export function viewOf(plan: ArrivalPlan, dorm: string): Arrival {
     plan.people?.map((person) => ({
       id: person.id,
       name: person.full_name,
+      ...(plan.employee_ids?.[person.id] ? { employeeId: plan.employee_ids[person.id] } : {}),
       values: { ...person.custom_values },
     })) ?? plan.names.map((name) => ({ id: crypto.randomUUID(), name, values: {} }));
   return {
@@ -62,6 +63,7 @@ export function inputOf(draft: ArrivalDraft, settings: Settings): ArrivalInput {
   const people = draft.people.slice(0, Number(draft.count)).map((person) => ({
     id: person.id,
     full_name: person.name.trim(),
+    ...(person.employeeId ? { employee_id: person.employeeId } : {}),
     custom_values: valuesFor(person.values, 'person'),
   }));
   return {
