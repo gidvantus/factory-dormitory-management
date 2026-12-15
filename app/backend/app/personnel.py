@@ -561,14 +561,21 @@ def sync_card_identity(db: Session, employee_id: str, fields: dict[str, Any]) ->
         if binding is None:
             return
         custom: dict[str, Any] = dict(row.custom_values)
+        # У пользовательских таблиц системные ФИО/Т·н/телефон живут в binding и
+        # пишутся даже скрытыми. У стандартных таблиц телефон остаётся в системном
+        # поле строки, а связанный пользовательский столбец не трогаем (#366).
+        custom_table = key.startswith("custom_")
         for field, column_id in binding.fields.items():
-            # Телефон в связанные пользовательские столбцы не пишется: у него есть
-            # единственное системное поле выше (#366).
-            if field not in ("full_name", "personnel_number") or field not in changes:
+            if field not in changes:
+                continue
+            if field == "phone" and not custom_table:
                 continue
             column = db.get(TableColumn, column_id)
-            if column is not None and not column.archived:
-                custom[str(column_id)] = normalize_value(column, changes[field])
+            if column is None or (not custom_table and column.archived):
+                continue
+            value = normalize_value(column, changes[field])
+            if value is not None:
+                custom[str(column_id)] = value
         row.custom_values = custom
 
     def apply_named_phone(row: Any, key: str) -> None:

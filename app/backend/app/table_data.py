@@ -17,6 +17,7 @@ from app.models.hostel import Hostel
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
 from app.models.payment import PaymentEntry
+from app.models.personnel import PersonnelBinding
 from app.models.report import ReportRow
 from app.models.resident import Resident
 from app.models.table_column import ArchiveEntry, TableColumn
@@ -1050,6 +1051,14 @@ def snapshot_table(
             parents.insert(0, {"id": current.id, "name": current.name})
         snapshot["parent_tabs"] = parents
         snapshot["parent_section"] = current.parent_section
+        binding = db.scalar(
+            select(PersonnelBinding).where(
+                PersonnelBinding.dormitory_id == dormitory_id,
+                PersonnelBinding.table_key == table_key,
+            )
+        )
+        if binding and binding.fields:
+            snapshot["binding"] = dict(binding.fields)
     return snapshot
 
 
@@ -1150,6 +1159,29 @@ def restore_link(
         else:
             target.name = source["name"]
         mapped[source["id"]] = target.id
+    binding_fields = snapshot.get("binding")
+    if rule["table_key"].startswith("custom_") and binding_fields:
+        mapped_fields: dict[str, int] = {}
+        for field, column_id in binding_fields.items():
+            try:
+                original_id = int(column_id)
+            except (TypeError, ValueError):
+                continue
+            if original_id in mapped:
+                mapped_fields[field] = mapped[original_id]
+        if mapped_fields:
+            target_key = rule["table_key"]
+            binding = db.scalar(
+                select(PersonnelBinding).where(
+                    PersonnelBinding.dormitory_id == dormitory_id,
+                    PersonnelBinding.table_key == target_key,
+                )
+            )
+            if binding is None:
+                binding = PersonnelBinding(dormitory_id=dormitory_id, table_key=target_key)
+            binding.fields = {**(binding.fields or {}), **mapped_fields}
+            db.add(binding)
+            db.flush()
     restore_table_colors(db, dorm, rule["table_key"], colors, row_ids={}, column_ids=mapped)
     for dependency in snapshot.get("fill_sources", []):
         restore_link(db, dormitory_id, dependency, mapped, sources, remap_fill=False)

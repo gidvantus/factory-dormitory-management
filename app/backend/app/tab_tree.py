@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.custom_tab import CustomTab
 from app.models.dormitory import Dormitory
+from app.models.personnel import PersonnelBinding
 from app.models.table_column import TableColumn
 from app.table_views import restore_table_colors, table_colors
 
@@ -87,4 +88,26 @@ def copy_columns(
             row_ids={},
             column_ids=mapping,
         )
+    if source_key.startswith("custom_"):
+        binding = db.scalar(
+            select(PersonnelBinding).where(
+                PersonnelBinding.dormitory_id == source_dormitory,
+                PersonnelBinding.table_key == source_key,
+            )
+        )
+        if binding and binding.fields:
+            copied_fields = {
+                field: mapping[column_id]
+                for field, column_id in binding.fields.items()
+                if column_id in mapping
+            }
+            if copied_fields:
+                db.add(
+                    PersonnelBinding(
+                        dormitory_id=target_dormitory,
+                        table_key=target_key,
+                        fields=copied_fields,
+                    )
+                )
+                db.flush()
     return mapping

@@ -30,11 +30,12 @@ from app.models.dormitory_history import DormitoryDataEvent
 from app.models.hostel import Hostel, HostelCell
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
+from app.models.personnel import PersonnelBinding
 from app.models.report import ReportCell, ReportRow
 from app.models.resident import Resident
 from app.models.table_column import ArchiveEntry, TableColumn
 from app.outflow_fields import sync_outflow_cell
-from app.personnel import record_changed
+from app.personnel import IDENTITY_FIELDS, record_changed
 from app.place_values import active_in_month
 from app.places_import import FIELD_LABELS
 from app.resident_identity import ENTRY_ROLES, compatible, entry_fields
@@ -198,10 +199,24 @@ def prepare_table(
                 for key, rows in layouts.items()
             }
     else:
+        excluded_ids: set[int] = set()
+        if importing:
+            binding = db.scalar(
+                select(PersonnelBinding).where(
+                    PersonnelBinding.dormitory_id == dorm.id,
+                    PersonnelBinding.table_key == key,
+                )
+            )
+            if binding:
+                excluded_ids = {
+                    int(column_id)
+                    for field, column_id in binding.fields.items()
+                    if field in IDENTITY_FIELDS
+                }
         columns = [
             col
             for col in ensure_columns(db, dorm.id, key)
-            if not col.archived and col.kind != "action"
+            if not col.archived and col.kind != "action" and col.id not in excluded_ids
         ]
         table.columns = [ExchangeColumn(col.name, col.kind, col) for col in columns]
         table.resolver = FillResolver(db, dorm.id)
