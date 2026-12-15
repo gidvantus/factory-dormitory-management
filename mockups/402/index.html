@@ -1,0 +1,1556 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Макет #402 — Иконка ярлыка «Домовой» на домашнем экране iPhone</title>
+    <style>
+      /* ==========================================================================
+         Макет постановки #402. Статичная страница: без сборки, без сети, без
+         внешних шрифтов. Палитра и шрифты — из app/frontend/src/index.css
+         (cream, ink, mint); знак дома — геометрия logo.svg / SiteHeader.
+         ========================================================================== */
+
+      :root {
+        --cream-50: #fffdf9;
+        --cream-100: #fbf6ec;
+        --cream-200: #f4ebdc;
+        --cream-300: #e8dcc7;
+        --ink-900: #27313d;
+        --ink-700: #3f4c5c;
+        --ink-500: #4a5a6b;
+        --ink-300: #7b8794;
+        --mint-100: #dceee4;
+        --mint-200: #a9d6c1;
+        --mint-600: #2f7d62;
+        --mint-700: #26654f;
+        --sky-100: #dce9f7;
+        --peach-100: #fbe0d2;
+        --butter-100: #fcefc7;
+        --lilac-100: #e6e1f5;
+        --danger: #a43c32;
+        --danger-bg: #fff1eb;
+
+        --font-display: 'Nunito', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial,
+          sans-serif;
+        --font-body: 'Nunito Sans', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial,
+          sans-serif;
+        --font-mono: ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace;
+
+        --radius-sm: 8px;
+        --radius-md: 12px;
+        --radius-lg: 18px;
+        --shadow-card: 0 1px 2px rgba(39, 49, 61, 0.05);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        -webkit-text-size-adjust: 100%;
+      }
+
+      body {
+        margin: 0;
+        background: var(--cream-100);
+        color: var(--ink-900);
+        font-family: var(--font-body);
+        font-size: 16px;
+        line-height: 1.55;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--mint-600);
+        outline-offset: 2px;
+        border-radius: 4px;
+      }
+
+      .page {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 40px 40px 72px;
+      }
+
+      .page-head {
+        padding-bottom: 28px;
+        border-bottom: 1px solid var(--cream-300);
+      }
+
+      h1 {
+        margin: 0 0 12px;
+        max-width: 20ch;
+        font-family: var(--font-display);
+        font-size: 36px;
+        font-weight: 800;
+        line-height: 1.14;
+        letter-spacing: -0.01em;
+      }
+
+      .lead {
+        margin: 0;
+        max-width: 68ch;
+        color: var(--ink-700);
+        font-size: 16px;
+      }
+
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        margin: 18px 0 0;
+        padding: 0;
+        list-style: none;
+        color: var(--ink-500);
+        font-size: 13.5px;
+      }
+
+      .meta li + li::before {
+        content: '·';
+        margin-right: 20px;
+        color: var(--ink-300);
+      }
+
+      section {
+        padding-top: 40px;
+      }
+
+      h2 {
+        margin: 0 0 8px;
+        font-family: var(--font-display);
+        font-size: 24px;
+        font-weight: 800;
+        line-height: 1.2;
+      }
+
+      .section-lead {
+        margin: 0 0 22px;
+        max-width: 68ch;
+        color: var(--ink-700);
+        font-size: 15px;
+      }
+
+      /* --- карточки ------------------------------------------------------------ */
+      .card {
+        background: #fff;
+        border: 1px solid var(--cream-300);
+        border-radius: var(--radius-md);
+        box-shadow: var(--shadow-card);
+      }
+
+      .icon-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+        gap: 24px;
+        align-items: start;
+      }
+
+      .construction {
+        margin: 0;
+        padding: 28px;
+      }
+
+      .icon-stage {
+        position: relative;
+        width: min(360px, 100%);
+        aspect-ratio: 1;
+        margin: 0 auto;
+        background: var(--cream-50);
+      }
+
+      .icon-stage svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+
+      .icon-grid {
+        position: absolute;
+        inset: 0;
+        background-image:
+          linear-gradient(to right, rgba(39, 49, 61, 0.09) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(39, 49, 61, 0.09) 1px, transparent 1px);
+        background-size: 9px 9px;
+        pointer-events: none;
+      }
+
+      .emblem-box {
+        position: absolute;
+        inset: 18.75%;
+        border: 1px dashed rgba(39, 49, 61, 0.55);
+        pointer-events: none;
+      }
+
+      .construction figcaption {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 18px;
+        justify-content: center;
+        margin-top: 18px;
+        color: var(--ink-500);
+        font-size: 13.5px;
+      }
+
+      .construction figcaption strong {
+        color: var(--ink-900);
+        font-weight: 700;
+      }
+
+      .icon-side {
+        display: grid;
+        gap: 16px;
+      }
+
+      .actual-size {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+        padding: 22px 24px;
+      }
+
+      .icon-square {
+        flex: none;
+        width: 180px;
+        height: 180px;
+        border: 1px solid var(--cream-300);
+      }
+
+      .icon-square svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+
+      .actual-size h3,
+      .swatches h3,
+      .spec h3,
+      .snippet h3 {
+        margin: 0 0 6px;
+        font-family: var(--font-display);
+        font-size: 15px;
+        font-weight: 800;
+      }
+
+      .actual-size p,
+      .swatches p,
+      .snippet p {
+        margin: 0;
+        color: var(--ink-500);
+        font-size: 13.5px;
+      }
+
+      .swatches {
+        padding: 20px 24px;
+      }
+
+      .swatch-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-top: 14px;
+      }
+
+      .swatch {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 13px;
+        color: var(--ink-700);
+      }
+
+      .swatch-chip {
+        width: 34px;
+        height: 34px;
+        border-radius: 6px;
+        border: 1px solid rgba(39, 49, 61, 0.14);
+      }
+
+      .swatch code {
+        display: block;
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        color: var(--ink-900);
+      }
+
+      .spec {
+        padding: 20px 24px;
+      }
+
+      .spec dl {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 7px 16px;
+        margin: 12px 0 0;
+        font-size: 13.5px;
+      }
+
+      .spec dt {
+        color: var(--ink-500);
+        white-space: nowrap;
+      }
+
+      .spec dd {
+        margin: 0;
+        color: var(--ink-900);
+        overflow-wrap: anywhere;
+      }
+
+      .spec code {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        background: var(--cream-100);
+        border-radius: 4px;
+        padding: 1px 5px;
+      }
+
+      /* --- домашний экран ------------------------------------------------------ */
+      .phones {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 40px;
+        justify-content: center;
+      }
+
+      .phone-figure {
+        margin: 0;
+        width: 296px;
+        max-width: 100%;
+      }
+
+      .phone {
+        padding: 10px;
+        background: #1c242e;
+        border: 1px solid #39434f;
+        border-radius: 46px;
+        box-shadow: 0 18px 40px -22px rgba(39, 49, 61, 0.45);
+      }
+
+      .phone-screen {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        height: 560px;
+        padding: 10px 16px 14px;
+        overflow: hidden;
+        border-radius: 37px;
+        background: #3b4a5a;
+        color: #fff;
+        font-family: var(--font-body);
+      }
+
+      .status-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 28px;
+        padding: 0 8px;
+        font-family: var(--font-display);
+        font-size: 13px;
+        font-weight: 700;
+      }
+
+      .status-icons {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .status-icons svg {
+        display: block;
+        width: 17px;
+        height: 12px;
+      }
+
+      .app-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 16px 12px;
+        margin-top: 24px;
+      }
+
+      .app {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+      }
+
+      .app-icon {
+        display: grid;
+        place-items: center;
+        width: 56px;
+        height: 56px;
+        border-radius: 22.37%;
+      }
+
+      .app-icon svg {
+        display: block;
+        width: 28px;
+        height: 28px;
+        color: var(--ink-900);
+      }
+
+      .app-icon--sky {
+        background: var(--sky-100);
+      }
+      .app-icon--peach {
+        background: var(--peach-100);
+      }
+      .app-icon--butter {
+        background: var(--butter-100);
+      }
+      .app-icon--lilac {
+        background: var(--lilac-100);
+      }
+      .app-icon--mint {
+        background: var(--mint-200);
+      }
+      .app-icon--cream {
+        background: var(--cream-200);
+      }
+
+      .app-label {
+        max-width: 100%;
+        overflow: hidden;
+        font-size: 10.5px;
+        line-height: 1.2;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+      }
+
+      .app--brand .app-icon {
+        overflow: hidden;
+        background: var(--mint-100);
+      }
+
+      .app--brand .app-icon svg {
+        width: 100%;
+        height: 100%;
+        color: inherit;
+      }
+
+      .placeholder-icon {
+        display: grid;
+        place-items: center;
+        width: 100%;
+        height: 100%;
+        background: #fff;
+        color: var(--ink-300);
+        font-family: var(--font-display);
+        font-size: 28px;
+        font-weight: 800;
+      }
+
+      .dock {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 12px;
+        margin-top: auto;
+        padding: 10px 12px;
+        border-radius: 26px;
+        background: rgba(255, 255, 255, 0.14);
+      }
+
+      .dock .app-icon {
+        width: 52px;
+        height: 52px;
+        justify-self: center;
+      }
+
+      .phone-caption {
+        margin: 16px 4px 0;
+        font-size: 14px;
+        color: var(--ink-700);
+      }
+
+      .phone-caption strong {
+        display: block;
+        margin-bottom: 2px;
+        font-family: var(--font-display);
+        font-size: 15px;
+        color: var(--ink-900);
+      }
+
+      .phone-caption--before strong {
+        color: var(--danger);
+      }
+
+      .phone-caption--after strong {
+        color: var(--mint-700);
+      }
+
+      /* --- маска и браки ------------------------------------------------------- */
+      .variants {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      .variant {
+        margin: 0;
+        padding: 22px 20px 20px;
+      }
+
+      .variant-stage {
+        display: grid;
+        place-items: center;
+        min-height: 148px;
+      }
+
+      .masked {
+        position: relative;
+        width: 120px;
+        height: 120px;
+        overflow: hidden;
+        border-radius: 22.37%;
+      }
+
+      .masked svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+
+      .masked--black {
+        background: #000;
+      }
+
+      .masked--white {
+        background: #fff;
+        border: 1px solid var(--cream-300);
+      }
+
+      .bad-rounded-corners {
+        position: absolute;
+        inset: 0;
+        background: var(--mint-100);
+        border-radius: 20%;
+      }
+
+      .bad-rounded-corners svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+
+      .variant h3 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 14px 0 5px;
+        font-family: var(--font-display);
+        font-size: 15px;
+        font-weight: 800;
+      }
+
+      .variant p {
+        margin: 0;
+        color: var(--ink-500);
+        font-size: 13.5px;
+      }
+
+      .tag {
+        display: inline-grid;
+        place-items: center;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        font-size: 11px;
+        font-weight: 800;
+        line-height: 1;
+      }
+
+      .tag--ok {
+        background: var(--mint-100);
+        color: var(--mint-700);
+      }
+
+      .tag--bad {
+        background: var(--danger-bg);
+        color: var(--danger);
+      }
+
+      .sizes {
+        padding: 22px 24px;
+        margin-bottom: 16px;
+      }
+
+      .sizes h3 {
+        margin: 0 0 6px;
+        font-family: var(--font-display);
+        font-size: 15px;
+        font-weight: 800;
+      }
+
+      .sizes p {
+        margin: 0;
+        color: var(--ink-500);
+        font-size: 13.5px;
+      }
+
+      .sizes-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 28px;
+        margin-top: 18px;
+      }
+
+      .size-sample {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        color: var(--ink-500);
+        font-size: 12.5px;
+      }
+
+      .size-sample strong {
+        color: var(--ink-900);
+        font-weight: 700;
+      }
+
+      .size-sample .masked {
+        box-shadow: 0 0 0 1px rgba(39, 49, 61, 0.08);
+      }
+
+      .size-60 {
+        width: 60px;
+        height: 60px;
+      }
+      .size-40 {
+        width: 40px;
+        height: 40px;
+      }
+      .size-29 {
+        width: 29px;
+        height: 29px;
+      }
+
+      /* --- разметка ------------------------------------------------------------ */
+      .snippet {
+        padding: 20px 24px;
+      }
+
+      .snippet pre {
+        margin: 12px 0 8px;
+        padding: 14px 16px;
+        overflow-x: auto;
+        background: var(--cream-50);
+        border: 1px solid var(--cream-300);
+        border-radius: var(--radius-sm);
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        line-height: 1.5;
+        color: var(--ink-900);
+      }
+
+      @media (max-width: 900px) {
+        .icon-layout {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .variants {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+
+      @media (max-width: 760px) {
+        .page {
+          padding: 28px 20px 56px;
+        }
+
+        h1 {
+          font-size: 29px;
+        }
+
+        .phones {
+          gap: 28px;
+        }
+      }
+
+      @media (max-width: 560px) {
+        .page {
+          padding: 22px 16px 48px;
+        }
+
+        h1 {
+          font-size: 25px;
+        }
+
+        section {
+          padding-top: 32px;
+        }
+
+        .card {
+          border-radius: var(--radius-sm);
+        }
+
+        .construction {
+          padding: 16px;
+        }
+
+        .actual-size {
+          flex-direction: column;
+          align-items: flex-start;
+          padding: 18px;
+        }
+
+        .swatches,
+        .spec,
+        .sizes,
+        .snippet {
+          padding: 18px;
+        }
+
+        .spec dl {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 2px 0;
+        }
+
+        .spec dd {
+          margin-bottom: 10px;
+        }
+
+        .variants {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .phone-figure {
+          width: 100%;
+          max-width: 320px;
+        }
+
+        .phone-screen {
+          height: 540px;
+        }
+
+        .meta {
+          flex-direction: column;
+          gap: 4px;
+        }
+
+        .meta li + li::before {
+          content: none;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="page-head">
+        <h1>Иконка ярлыка «Домовой» на домашнем экране iPhone</h1>
+        <p class="lead">
+          Сейчас iOS на «На экран „Домой“» показывает заглушку с буквой: Safari не берёт inline-SVG
+          favicon как иконку ярлыка. Добавляем одну непрозрачную PNG-иконку 180×180 в
+          <code>app/frontend/public/</code> и одну ссылку <code>apple-touch-icon</code>. Favicon
+          вкладки и остальное содержимое <code>&lt;head&gt;</code> не меняются.
+        </p>
+        <ul class="meta">
+          <li>Задача #402</li>
+          <li>app/frontend</li>
+          <li>Знак: logo.svg / favicon · #DCEEE4 и #27313D</li>
+        </ul>
+      </header>
+
+      <section aria-labelledby="icon-title">
+        <h2 id="icon-title">Иконка 180×180</h2>
+        <p class="section-lead">
+          Фон залит целиком, углы прямоугольные — скругление и маску iOS делает сама. Дом —
+          тот же знак, что в шапке сайта, масштабированный из сетки 40×40 в 180×180.
+        </p>
+
+        <div class="icon-layout">
+          <figure class="card construction">
+            <div class="icon-stage">
+              <svg viewBox="0 0 40 40" role="img" aria-label="Эмблема дома на зелёном фоне с сеткой">
+                <rect width="40" height="40" fill="#DCEEE4" />
+                <path
+                  d="M9 19 20 9l11 10"
+                  fill="none"
+                  stroke="#27313D"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M12.5 19v12h15V19"
+                  fill="none"
+                  stroke="#27313D"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M17 31v-6h6v6"
+                  fill="none"
+                  stroke="#27313D"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span class="icon-grid" aria-hidden="true"></span>
+              <span class="emblem-box" aria-hidden="true"></span>
+            </div>
+            <figcaption>
+              <span><strong>Сетка</strong> 40×40 ед. → 180×180 px, шаг 4,5 px</span>
+              <span><strong>Эмблема</strong> 112,5×112,5 px</span>
+              <span><strong>Поле</strong> 33,75 px с каждой стороны</span>
+            </figcaption>
+          </figure>
+
+          <div class="icon-side">
+            <div class="card actual-size">
+              <div class="icon-square" aria-hidden="true">
+                <svg viewBox="0 0 40 40">
+                  <rect width="40" height="40" fill="#DCEEE4" />
+                  <path
+                    d="M9 19 20 9l11 10"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M12.5 19v12h15V19"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M17 31v-6h6v6"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </div>
+              <div>
+                <h3>В натуральную величину</h3>
+                <p>180×180 px, 1:1. На iPhone это 60×60 pt при плотности @3x.</p>
+              </div>
+            </div>
+
+            <div class="card swatches">
+              <h3>Два цвета, оба из токенов продукта</h3>
+              <p>Никаких теней, градиентов, рамок и дополнительных тонов.</p>
+              <div class="swatch-row">
+                <div class="swatch">
+                  <span class="swatch-chip" style="background: #dceee4"></span>
+                  <span>
+                    <code>#DCEEE4</code>
+                    --mint-100 · фон
+                  </span>
+                </div>
+                <div class="swatch">
+                  <span class="swatch-chip" style="background: #27313d"></span>
+                  <span>
+                    <code>#27313D</code>
+                    --ink-900 · знак
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div class="card spec">
+              <h3>Что должно лежать в репозитории</h3>
+              <dl>
+                <dt>Файл</dt>
+                <dd><code>app/frontend/public/apple-touch-icon.png</code></dd>
+                <dt>PNG</dt>
+                <dd>180×180 px, RGB, 8 бит, color type 2, без альфа-канала</dd>
+                <dt>Углы</dt>
+                <dd>прямые, фон до самого края — без скруглений и прозрачности</dd>
+                <dt>Знак</dt>
+                <dd>три пути из <code>logo.svg</code>, stroke 3 ед., масштаб ×4,5</dd>
+                <dt>Разметка</dt>
+                <dd>
+                  одна ссылка в <code>&lt;head&gt;</code>;
+                  <code>rel="icon"</code> с inline-SVG остаётся как есть
+                </dd>
+              </dl>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="home-title">
+        <h2 id="home-title">Домашний экран iPhone</h2>
+        <p class="section-lead">
+          Один и тот же слот в сетке: до правки iOS рисует заглушку с буквой, после — зелёный
+          квадрат с домом, обрезанный родной маской iPhone. Остальные приложения — условные
+          плитки из палитры продукта, чтобы показать соседство и размер.
+        </p>
+
+        <div class="phones">
+          <figure class="phone-figure">
+            <div class="phone">
+              <div class="phone-screen">
+                <div class="status-bar" aria-hidden="true">
+                  <span>9:41</span>
+                  <span class="status-icons">
+                    <svg viewBox="0 0 17 12" fill="currentColor">
+                      <rect x="0" y="8" width="3" height="4" rx="1" />
+                      <rect x="4.5" y="6" width="3" height="6" rx="1" />
+                      <rect x="9" y="3" width="3" height="9" rx="1" />
+                      <rect x="13.5" y="0" width="3" height="12" rx="1" />
+                    </svg>
+                    <svg viewBox="0 0 17 12" fill="none" stroke="currentColor" stroke-width="1.6">
+                      <path d="M1.5 4.5a10 10 0 0 1 14 0" stroke-linecap="round" />
+                      <path d="M4.5 7.5a6 6 0 0 1 8 0" stroke-linecap="round" />
+                      <circle cx="8.5" cy="10.4" r="1" fill="currentColor" stroke="none" />
+                    </svg>
+                    <svg viewBox="0 0 24 12">
+                      <rect
+                        x="1"
+                        y="1.5"
+                        width="19"
+                        height="9"
+                        rx="2.5"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.4"
+                      />
+                      <rect x="3" y="3.5" width="13" height="5" rx="1" fill="currentColor" />
+                      <rect x="21.5" y="4" width="2" height="4" rx="1" fill="currentColor" />
+                    </svg>
+                  </span>
+                </div>
+
+                <div class="app-grid">
+                  <div class="app">
+                    <div class="app-icon app-icon--mint" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path
+                          d="M6.5 3.5h3l1.5 3.5-2 1.5a11 11 0 0 0 5.5 5.5l1.5-2 3.5 1.5v3a2 2 0 0 1-2.2 2A15 15 0 0 1 4.5 5.7a2 2 0 0 1 2-2.2Z"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </div>
+                    <span class="app-label">Телефон</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--sky" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path
+                          d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5Z"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </div>
+                    <span class="app-label">Сообщения</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--cream" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <rect x="4" y="5" width="16" height="15" rx="2.5" />
+                        <path d="M4 10h16M8.5 3v3M15.5 3v3" stroke-linecap="round" />
+                      </svg>
+                    </div>
+                    <span class="app-label">Календарь</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--lilac" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <circle cx="12" cy="12" r="8" />
+                        <path d="m8 15 3-4 2.5 2.5L16 9" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </div>
+                    <span class="app-label">Фото</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--butter" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <circle cx="9" cy="9" r="3" />
+                        <path
+                          d="M7 17.5h10a3.5 3.5 0 0 0 .4-7 5 5 0 0 0-9.4 1.2A3 3 0 0 0 7 17.5Z"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </div>
+                    <span class="app-label">Погода</span>
+                  </div>
+                  <div class="app app--brand">
+                    <div class="app-icon" aria-hidden="true">
+                      <div class="placeholder-icon">Д</div>
+                    </div>
+                    <span class="app-label">Домовой</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--peach" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path
+                          d="M12 21s6-5.3 6-10a6 6 0 1 0-12 0c0 4.7 6 10 6 10Z"
+                          stroke-linejoin="round"
+                        />
+                        <circle cx="12" cy="11" r="2.2" />
+                      </svg>
+                    </div>
+                    <span class="app-label">Карты</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--lilac" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <rect x="5" y="4" width="14" height="16" rx="2.5" />
+                        <path d="M8.5 9h7M8.5 13h7M8.5 17h4" stroke-linecap="round" />
+                      </svg>
+                    </div>
+                    <span class="app-label">Заметки</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--sky" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <rect x="4" y="6" width="16" height="12" rx="2.5" />
+                        <path d="m5 8 7 5 7-5" stroke-linejoin="round" />
+                      </svg>
+                    </div>
+                    <span class="app-label">Почта</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--mint" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path
+                          d="M4 8.5A2.5 2.5 0 0 1 6.5 6h3l2 2h6A2.5 2.5 0 0 1 20 10.5v6A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </div>
+                    <span class="app-label">Файлы</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--cream" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <circle cx="12" cy="12" r="3.2" />
+                        <path
+                          d="M12 4v2.5M12 17.5V20M4 12h2.5M17.5 12H20M6.3 6.3l1.8 1.8M15.9 15.9l1.8 1.8M17.7 6.3l-1.8 1.8M8.1 15.9l-1.8 1.8"
+                          stroke-linecap="round"
+                        />
+                      </svg>
+                    </div>
+                    <span class="app-label">Настройки</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--peach" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <rect x="3.5" y="7" width="17" height="11" rx="2.5" />
+                        <circle cx="12" cy="12.5" r="3" />
+                        <path d="M8 7l1.2-2h5.6L16 7" stroke-linejoin="round" />
+                      </svg>
+                    </div>
+                    <span class="app-label">Камера</span>
+                  </div>
+                </div>
+
+                <div class="dock" aria-hidden="true">
+                  <div class="app-icon app-icon--sky">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <circle cx="12" cy="12" r="8" />
+                      <path d="M15.5 8.5 13 13l-4.5 2.5L11 11Z" stroke-linejoin="round" />
+                    </svg>
+                  </div>
+                  <div class="app-icon app-icon--mint">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <circle cx="12" cy="12" r="8" />
+                      <path d="M12 7.5V12l3 2" stroke-linecap="round" />
+                    </svg>
+                  </div>
+                  <div class="app-icon app-icon--butter">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <rect x="4" y="5" width="16" height="14" rx="2.5" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  </div>
+                  <div class="app-icon app-icon--lilac">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <path d="M5 6.5h14M5 12h14M5 17.5h9" stroke-linecap="round" />
+                    </svg>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="phone-caption phone-caption--before">
+              <strong>Было — заглушка с буквой</strong>
+              iOS не использует SVG data-URI как иконку ярлыка и рисует белый квадрат с «Д».
+            </figcaption>
+          </figure>
+
+          <figure class="phone-figure">
+            <div class="phone">
+              <div class="phone-screen">
+                <div class="status-bar" aria-hidden="true">
+                  <span>9:41</span>
+                  <span class="status-icons">
+                    <svg viewBox="0 0 17 12" fill="currentColor">
+                      <rect x="0" y="8" width="3" height="4" rx="1" />
+                      <rect x="4.5" y="6" width="3" height="6" rx="1" />
+                      <rect x="9" y="3" width="3" height="9" rx="1" />
+                      <rect x="13.5" y="0" width="3" height="12" rx="1" />
+                    </svg>
+                    <svg viewBox="0 0 17 12" fill="none" stroke="currentColor" stroke-width="1.6">
+                      <path d="M1.5 4.5a10 10 0 0 1 14 0" stroke-linecap="round" />
+                      <path d="M4.5 7.5a6 6 0 0 1 8 0" stroke-linecap="round" />
+                      <circle cx="8.5" cy="10.4" r="1" fill="currentColor" stroke="none" />
+                    </svg>
+                    <svg viewBox="0 0 24 12">
+                      <rect
+                        x="1"
+                        y="1.5"
+                        width="19"
+                        height="9"
+                        rx="2.5"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.4"
+                      />
+                      <rect x="3" y="3.5" width="13" height="5" rx="1" fill="currentColor" />
+                      <rect x="21.5" y="4" width="2" height="4" rx="1" fill="currentColor" />
+                    </svg>
+                  </span>
+                </div>
+
+                <div class="app-grid">
+                  <div class="app">
+                    <div class="app-icon app-icon--mint" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path
+                          d="M6.5 3.5h3l1.5 3.5-2 1.5a11 11 0 0 0 5.5 5.5l1.5-2 3.5 1.5v3a2 2 0 0 1-2.2 2A15 15 0 0 1 4.5 5.7a2 2 0 0 1 2-2.2Z"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </div>
+                    <span class="app-label">Телефон</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--sky" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path
+                          d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5Z"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </div>
+                    <span class="app-label">Сообщения</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--cream" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <rect x="4" y="5" width="16" height="15" rx="2.5" />
+                        <path d="M4 10h16M8.5 3v3M15.5 3v3" stroke-linecap="round" />
+                      </svg>
+                    </div>
+                    <span class="app-label">Календарь</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--lilac" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <circle cx="12" cy="12" r="8" />
+                        <path d="m8 15 3-4 2.5 2.5L16 9" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </div>
+                    <span class="app-label">Фото</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--butter" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <circle cx="9" cy="9" r="3" />
+                        <path
+                          d="M7 17.5h10a3.5 3.5 0 0 0 .4-7 5 5 0 0 0-9.4 1.2A3 3 0 0 0 7 17.5Z"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </div>
+                    <span class="app-label">Погода</span>
+                  </div>
+                  <div class="app app--brand">
+                    <div class="app-icon" aria-hidden="true">
+                      <svg viewBox="0 0 40 40">
+                        <rect width="40" height="40" fill="#DCEEE4" />
+                        <path
+                          d="M9 19 20 9l11 10"
+                          fill="none"
+                          stroke="#27313D"
+                          stroke-width="3"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                        <path
+                          d="M12.5 19v12h15V19"
+                          fill="none"
+                          stroke="#27313D"
+                          stroke-width="3"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                        <path
+                          d="M17 31v-6h6v6"
+                          fill="none"
+                          stroke="#27313D"
+                          stroke-width="3"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </div>
+                    <span class="app-label">Домовой</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--peach" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path
+                          d="M12 21s6-5.3 6-10a6 6 0 1 0-12 0c0 4.7 6 10 6 10Z"
+                          stroke-linejoin="round"
+                        />
+                        <circle cx="12" cy="11" r="2.2" />
+                      </svg>
+                    </div>
+                    <span class="app-label">Карты</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--lilac" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <rect x="5" y="4" width="14" height="16" rx="2.5" />
+                        <path d="M8.5 9h7M8.5 13h7M8.5 17h4" stroke-linecap="round" />
+                      </svg>
+                    </div>
+                    <span class="app-label">Заметки</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--sky" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <rect x="4" y="6" width="16" height="12" rx="2.5" />
+                        <path d="m5 8 7 5 7-5" stroke-linejoin="round" />
+                      </svg>
+                    </div>
+                    <span class="app-label">Почта</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--mint" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path
+                          d="M4 8.5A2.5 2.5 0 0 1 6.5 6h3l2 2h6A2.5 2.5 0 0 1 20 10.5v6A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </div>
+                    <span class="app-label">Файлы</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--cream" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <circle cx="12" cy="12" r="3.2" />
+                        <path
+                          d="M12 4v2.5M12 17.5V20M4 12h2.5M17.5 12H20M6.3 6.3l1.8 1.8M15.9 15.9l1.8 1.8M17.7 6.3l-1.8 1.8M8.1 15.9l-1.8 1.8"
+                          stroke-linecap="round"
+                        />
+                      </svg>
+                    </div>
+                    <span class="app-label">Настройки</span>
+                  </div>
+                  <div class="app">
+                    <div class="app-icon app-icon--peach" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <rect x="3.5" y="7" width="17" height="11" rx="2.5" />
+                        <circle cx="12" cy="12.5" r="3" />
+                        <path d="M8 7l1.2-2h5.6L16 7" stroke-linejoin="round" />
+                      </svg>
+                    </div>
+                    <span class="app-label">Камера</span>
+                  </div>
+                </div>
+
+                <div class="dock" aria-hidden="true">
+                  <div class="app-icon app-icon--sky">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <circle cx="12" cy="12" r="8" />
+                      <path d="M15.5 8.5 13 13l-4.5 2.5L11 11Z" stroke-linejoin="round" />
+                    </svg>
+                  </div>
+                  <div class="app-icon app-icon--mint">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <circle cx="12" cy="12" r="8" />
+                      <path d="M12 7.5V12l3 2" stroke-linecap="round" />
+                    </svg>
+                  </div>
+                  <div class="app-icon app-icon--butter">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <rect x="4" y="5" width="16" height="14" rx="2.5" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  </div>
+                  <div class="app-icon app-icon--lilac">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <path d="M5 6.5h14M5 12h14M5 17.5h9" stroke-linecap="round" />
+                    </svg>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="phone-caption phone-caption--after">
+              <strong>Стало — иконка «Домовой»</strong>
+              Тот же HTML, добавлена одна ссылка и PNG. Углы скруглила iOS, фон и знак — из
+              токенов продукта.
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section aria-labelledby="mask-title">
+        <h2 id="mask-title">Маска iOS и частые браки</h2>
+        <p class="section-lead">
+          iPhone сам обрезает квадратную картинку по скруглённому контуру. Поэтому исходник должен
+          быть непрозрачным и прямоугольным: любые «заранее красивые» углы превращаются в дефект.
+        </p>
+
+        <div class="variants">
+          <figure class="card variant">
+            <div class="variant-stage">
+              <div class="masked" role="img" aria-label="Правильная иконка, обрезанная маской iOS">
+                <svg viewBox="0 0 40 40">
+                  <rect width="40" height="40" fill="#DCEEE4" />
+                  <path
+                    d="M9 19 20 9l11 10"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M12.5 19v12h15V19"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M17 31v-6h6v6"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </div>
+            </div>
+            <h3><span class="tag tag--ok" aria-hidden="true">✓</span> Так правильно</h3>
+            <p>RGB-квадрат 180×180 с фоном до самого края; маску и скругление накладывает iOS.</p>
+          </figure>
+
+          <figure class="card variant">
+            <div class="variant-stage">
+              <div
+                class="masked masked--black"
+                role="img"
+                aria-label="Ошибка: прозрачные углы выглядят чёрными"
+              >
+                <div class="bad-rounded-corners">
+                  <svg viewBox="0 0 40 40">
+                    <path
+                      d="M9 19 20 9l11 10"
+                      fill="none"
+                      stroke="#27313D"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M12.5 19v12h15V19"
+                      fill="none"
+                      stroke="#27313D"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M17 31v-6h6v6"
+                      fill="none"
+                      stroke="#27313D"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <h3><span class="tag tag--bad" aria-hidden="true">✕</span> Прозрачный фон</h3>
+            <p>Альфа-канал на iOS просвечивает чёрным — по углам появятся тёмные клинья.</p>
+          </figure>
+
+          <figure class="card variant">
+            <div class="variant-stage">
+              <div
+                class="masked masked--white"
+                role="img"
+                aria-label="Ошибка: заранее скруглённые углы дают светлую кайму"
+              >
+                <div class="bad-rounded-corners">
+                  <svg viewBox="0 0 40 40">
+                    <path
+                      d="M9 19 20 9l11 10"
+                      fill="none"
+                      stroke="#27313D"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M12.5 19v12h15V19"
+                      fill="none"
+                      stroke="#27313D"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M17 31v-6h6v6"
+                      fill="none"
+                      stroke="#27313D"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <h3><span class="tag tag--bad" aria-hidden="true">✕</span> Скруглённые углы</h3>
+            <p>Своё скругление не совпадёт с маской iOS — по углам вылезет светлая кайма.</p>
+          </figure>
+        </div>
+
+        <div class="card sizes" style="margin-top: 16px">
+          <h3>Один файл — три размера на экране</h3>
+          <p>
+            iOS сам уменьшает 180×180: ярлык на домашнем экране, строка поиска Spotlight и
+            настройки. Дом остаётся читаемым, поэтому отдельные PNG под размеры не нужны.
+          </p>
+          <div class="sizes-row">
+            <div class="size-sample">
+              <div class="masked size-60" aria-hidden="true">
+                <svg viewBox="0 0 40 40">
+                  <rect width="40" height="40" fill="#DCEEE4" />
+                  <path
+                    d="M9 19 20 9l11 10"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M12.5 19v12h15V19"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M17 31v-6h6v6"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </div>
+              <span><strong>60 pt</strong> домашний экран</span>
+            </div>
+            <div class="size-sample">
+              <div class="masked size-40" aria-hidden="true">
+                <svg viewBox="0 0 40 40">
+                  <rect width="40" height="40" fill="#DCEEE4" />
+                  <path
+                    d="M9 19 20 9l11 10"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M12.5 19v12h15V19"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M17 31v-6h6v6"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </div>
+              <span><strong>40 pt</strong> Spotlight</span>
+            </div>
+            <div class="size-sample">
+              <div class="masked size-29" aria-hidden="true">
+                <svg viewBox="0 0 40 40">
+                  <rect width="40" height="40" fill="#DCEEE4" />
+                  <path
+                    d="M9 19 20 9l11 10"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M12.5 19v12h15V19"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M17 31v-6h6v6"
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </div>
+              <span><strong>29 pt</strong> Настройки</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card snippet">
+          <h3>Разметка в app/frontend/index.html</h3>
+          <p>Ровно одна строка в &lt;head&gt;, рядом с существующим rel="icon"; favicon не трогаем.</p>
+          <pre>&lt;link rel="apple-touch-icon" href="/apple-touch-icon.png" /&gt;</pre>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
