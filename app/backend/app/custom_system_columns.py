@@ -23,6 +23,24 @@ SYSTEM_COLUMN_NAMES: tuple[tuple[str, str], ...] = (
     ("personnel_number", "Т/н"),
     ("phone", "Телефон"),
 )
+IDENTITY_ROLES = frozenset(role for role, _label in SYSTEM_COLUMN_NAMES)
+
+
+def is_identity_bound_column(
+    db: Session, dormitory_id: int, table_key: str, column_id: int
+) -> bool:
+    """Столбец пользовательской таблицы привязан к ФИО/Т·н/телефону карточки."""
+    if not table_key.startswith("custom_"):
+        return False
+    binding = db.scalar(
+        select(PersonnelBinding).where(
+            PersonnelBinding.dormitory_id == dormitory_id,
+            PersonnelBinding.table_key == table_key,
+        )
+    )
+    if binding is None or not binding.fields:
+        return False
+    return any(binding.fields.get(role) == column_id for role in IDENTITY_ROLES)
 
 
 def normalized_column_name(value: str) -> str:

@@ -532,3 +532,70 @@ def test_apply_binding_preserves_existing_custom_values_when_card_has_other_colu
     assert entry_row["custom_values"][str(by_name["Заметка"]["id"])] == "Моя заметка"
     card = db_session.get(Employee, employee)
     assert card is not None
+
+
+def test_bound_identity_columns_are_read_only_in_row(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    item, columns, table = make_table(client, dorm)
+    by_name = {column["name"]: column for column in columns}
+    employee = create_employee(client, phone="+7 900 374-00-02")
+    row = client.post(
+        API + "/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": item["table_key"],
+            "employee_id": employee,
+            "values": {},
+        },
+    )
+    assert row.status_code == 201, row.text
+    row_id = row.json()["row_id"]
+    phone_id = by_name["Телефон"]["id"]
+
+    # Скрытый системный столбец тоже недоступен для записи.
+    hidden = client.put(f"{table}/rows/{row_id}/cells/{phone_id}", json={"value": "ЧУЖОЕ"})
+    assert hidden.status_code == 409, hidden.text
+
+    # После показа столбец остаётся read-only: значение приходит из карточки.
+    assert client.post(f"{table}/columns/{phone_id}/restore").status_code == 200
+    shown = client.put(f"{table}/rows/{row_id}/cells/{phone_id}", json={"value": "ЧУЖОЕ"})
+    assert shown.status_code == 409, shown.text
+    db_session.expire_all()
+    stored = next(
+        r
+        for r in client.get(f"/api/dormitories/{dorm}/tabs/{item['id']}/rows").json()
+        if r["id"] == row_id
+    )
+    assert stored["custom_values"][str(phone_id)] == "+7 900 374-00-02"
+
+    # Обычный пользовательский столбец по-прежнему редактируется.
+    note = client.put(
+        f"{table}/rows/{row_id}/cells/{by_name['Заметка']['id']}", json={"value": "Правка"}
+    )
+    assert note.status_code == 200, note.text
+
+    # Усыновлённый видимый столбец «ФИО» тоже read-only.
+    adopted_tab = make_tab(client, dorm, "Усыновлённая")
+    adopted_item, adopted_columns, adopted_table = make_table(
+        client, dorm, [{"name": "ФИО", "kind": "text"}], tab_item=adopted_tab
+    )
+    adopted_by_name = {column["name"]: column for column in adopted_columns}
+    adopted_row = client.post(
+        API + "/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": adopted_item["table_key"],
+            "employee_id": employee,
+            "values": {},
+        },
+    )
+    assert adopted_row.status_code == 201, adopted_row.text
+    name_id = adopted_by_name["ФИО"]["id"]
+    edited = client.put(
+        f"{adopted_table}/rows/{adopted_row.json()['row_id']}/cells/{name_id}",
+        json={"value": "Подмена"},
+    )
+    assert edited.status_code == 409, edited.text

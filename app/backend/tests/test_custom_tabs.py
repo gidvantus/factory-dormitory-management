@@ -26,7 +26,7 @@ def create_table(client: TestClient, dorm: int, item: dict[str, Any]) -> tuple[s
         base + "/table",
         json={
             "columns": [
-                {"name": "ФИО", "kind": "text"},
+                {"name": "Текст", "kind": "text"},
                 {"name": "Дата", "kind": "date"},
                 {"name": "Количество", "kind": "number"},
                 {"name": "Отметка", "kind": "checkbox"},
@@ -80,7 +80,7 @@ def test_typed_cells_archiving_and_row_isolation(client: TestClient, db_session:
     by_name = {column["name"]: column for column in columns}
     row = client.post(base + "/rows").json()
     values = {
-        "ФИО": "Иванов Иван",
+        "Текст": "Иванов Иван",
         "Дата": "2026-10-09",
         "Количество": "12,5",
         "Отметка": True,
@@ -115,7 +115,7 @@ def test_typed_cells_archiving_and_row_isolation(client: TestClient, db_session:
         ).status_code
         == 404
     )
-    column = by_name["ФИО"]
+    column = by_name["Текст"]
     assert client.delete(f"{table}/columns/{column['id']}").status_code == 204
     assert client.post(f"{table}/columns/{column['id']}/restore").status_code == 200
     assert client.get(base + "/rows").json()[0]["custom_values"] == stored

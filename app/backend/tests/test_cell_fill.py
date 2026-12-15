@@ -26,7 +26,7 @@ def setup(client: TestClient, db: Session) -> dict[str, Any]:
         f"{base}/tabs/{source['id']}/table",
         json={
             "columns": [
-                {"name": "ФИО", "kind": "text"},
+                {"name": "Человек", "kind": "text"},
                 {"name": "Заселение", "kind": "date"},
                 {"name": "Сумма", "kind": "number"},
                 {"name": "Отметка", "kind": "checkbox"},
