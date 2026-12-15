@@ -20,7 +20,7 @@ export function PeopleEditor({
   page: number;
   onPage: (page: number) => void;
   onChange: (index: number, person: Person) => void;
-  onPick: (index: number) => void;
+  onPick?: (index: number) => void;
   zoomKey?: string;
 }): JSX.Element {
   const pages = Math.max(1, Math.ceil(count / PEOPLE_PAGE_SIZE));
@@ -100,7 +100,8 @@ export function PeopleEditor({
                               : `btn btn--ghost btn--compact ${s.personSlotAction}`
                           }
                           data-testid={`arrival-person-pick-${number}`}
-                          onClick={() => onPick(number)}
+                          disabled={!onPick}
+                          onClick={() => onPick?.(number)}
                         >
                           {selected ? 'Заменить' : 'Выбрать сотрудника'}
                         </button>

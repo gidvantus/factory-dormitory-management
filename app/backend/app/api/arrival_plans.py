@@ -27,7 +27,15 @@ from app.employee_arrival import employee_arrival_values
 from app.models.arrival_plan import ArrivalPlan
 from app.models.dormitory import Dormitory
 from app.models.personnel import Employee
-from app.personnel import employee_in_scope, event, group_identities, group_ids, today
+from app.personnel import (
+    employee_group_in_scope,
+    employee_in_scope,
+    event,
+    group_identities,
+    group_ids,
+    group_of,
+    today,
+)
 from app.schemas.arrival_settings import ArrivalSettingsInput
 from app.schemas.arrival_workflow import VisitMark, VisitMove, VisitVersion
 from app.schemas.personnel import ArrivalInput, ArrivalUpdate, EmployeeArrivalInput
@@ -98,37 +106,99 @@ def get_plan(db: Session, plan_id: UUID, membership: Membership) -> ArrivalPlan:
     return plan
 
 
+def load_employee_chains(db: Session, ids: list[str]) -> dict[str, Employee]:
+    """Карточки и их цепочки слияния: один запрос на волну, а не на человека."""
+    loaded: dict[str, Employee] = {}
+    pending = set(ids)
+    while pending:
+        rows = list(db.scalars(select(Employee).where(Employee.id.in_(pending))))
+        for row in rows:
+            loaded[row.id] = row
+        pending = {
+            row.merged_into_id
+            for row in rows
+            if row.merged_into_id and row.merged_into_id not in loaded
+        }
+    return loaded
+
+
+def employee_root(employees: dict[str, Employee], employee_id: str) -> Employee:
+    current = employees.get(employee_id)
+    if current is None:
+        raise HTTPException(404, "Карточка сотрудника не найдена")
+    seen: set[str] = set()
+    while current.merged_into_id:
+        if current.id in seen:
+            raise HTTPException(409, "Обнаружена некорректная связь карточек")
+        seen.add(current.id)
+        target = employees.get(current.merged_into_id)
+        if target is None:
+            raise HTTPException(409, "Связанная карточка не найдена")
+        current = target
+    return current
+
+
 def apply_employee_cards(db: Session, membership: Membership, people: list[dict[str, Any]]) -> None:
     """Проверить карточки выбранных людей и взять ФИО из карточки, а не из тела.
 
     Повтор одного сотрудника (с учётом группы слияния) в заезде запрещён.
     Строки без `employee_id` остаются ручными и проверяются как раньше.
+    Карточки, группы и права читаются пачкой: запросов не больше, чем
+    различных групп и волн слияния, а не по несколько на каждого человека.
     """
+    requested: list[str] = []
+    for person in people:
+        employee_id = person.get("employee_id")
+        if employee_id:
+            requested.append(str(employee_id))
+        else:
+            person.pop("employee_id", None)
+    if not requested:
+        return
+    chains = load_employee_chains(db, requested)
+    roots = {employee_id: employee_root(chains, employee_id) for employee_id in requested}
+    groups: dict[str, list[str]] = {}
+    for root_id in dict.fromkeys(root.id for root in roots.values()):
+        groups[root_id] = group_of(db, chains[root_id])
+    all_members = {member_id for ids in groups.values() for member_id in ids}
+    members = {
+        item.id: item for item in db.scalars(select(Employee).where(Employee.id.in_(all_members)))
+    }
+    group_roots = {member_id: root_id for root_id, ids in groups.items() for member_id in ids}
+    identities = group_identities(members, group_roots)
     dormitories = [dorm.id for dorm in scoped_dormitories(db, membership.organization_id)]
+    allowed: dict[str, bool] = {}
     seen: set[str] = set()
     for person in people:
         employee_id = person.get("employee_id")
         if not employee_id:
-            person.pop("employee_id", None)
             continue
-        employee = employee_in_scope(
-            db,
-            str(employee_id),
-            dormitories,
-            organization_id=membership.organization_id,
-        )
-        ids = group_ids(db, employee.id)
-        members = {
-            member.id: member for member in db.scalars(select(Employee).where(Employee.id.in_(ids)))
-        }
-        identity = group_identities(members, dict.fromkeys(ids, employee.id))[employee.id]
+        root = roots[str(employee_id)]
+        if root.id not in allowed:
+            ids = groups[root.id]
+            known = {
+                members[member_id].organization_id
+                for member_id in ids
+                if members[member_id].organization_id is not None
+            }
+            organization_id = membership.organization_id
+            if known and organization_id not in known:
+                ok = False
+            elif organization_id in known:
+                ok = True
+            else:
+                ok = employee_group_in_scope(db, ids, dormitories)
+            if not ok:
+                raise HTTPException(404, "Карточка сотрудника не найдена")
+            allowed[root.id] = True
+        identity = identities[root.id]
         full_name = " ".join(str(identity.get("full_name") or "").split())
         if not full_name or len(full_name) > 255 or "\x00" in full_name:
             raise HTTPException(422, "Заполните ФИО в карточке сотрудника")
-        if employee.id in seen:
+        if root.id in seen:
             raise HTTPException(409, "Этот сотрудник уже есть в заезде")
-        seen.add(employee.id)
-        person["employee_id"] = employee.id
+        seen.add(root.id)
+        person["employee_id"] = root.id
         person["full_name"] = full_name
 
 
@@ -274,8 +344,10 @@ def update_arrival(
     if plan.revision != payload.revision:
         raise HTTPException(409, "План уже изменён. Закройте окно и откройте запись заново.")
     values = plan_values(payload, plan, config)
-    apply_employee_cards(db, membership, values["people"])
+    # Сначала сверяем с прежним снимком, потом канонизируем ФИО из карточек:
+    # иначе переименование в карточке выглядело бы заменой человека с отметками.
     workflow.guard_edit(plan, values)
+    apply_employee_cards(db, membership, values["people"])
     # Скрытые исходные строки нужны только для истории и повтора запроса переноса.
     moved_ids = {visit.person_id for visit in plan.visits if visit.status == "moved"}
     values["people"].extend(

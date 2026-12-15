@@ -430,6 +430,100 @@ def test_selected_employee_uses_card_full_name_link_and_rejects_errors(
     assert merged_json["employee_ids"] == {merged_json["people"][0]["id"]: target}
 
 
+def test_renamed_card_keeps_marked_person_editable(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    employee = create_employee(
+        client,
+        dorm,
+        fields={"full_name": "Иванов Иван", "personnel_number": "Т-403-Р", "phone": None},
+    )["employee_id"]
+    payload = body(dorm)
+    payload["count"] = 1
+    payload["people"] = [
+        {
+            "id": str(uuid4()),
+            "full_name": "",
+            "employee_id": employee,
+            "custom_values": {"shifts": "15"},
+        }
+    ]
+    created = client.post(API, json=payload)
+    assert created.status_code == 201, created.text
+    plan = created.json()
+    person = plan["people"][0]
+    assert person["full_name"] == "Иванов Иван"
+    marked = client.post(
+        f"{API}/{plan['id']}/people/{person['id']}/status",
+        json={"revision": plan["revision"], "status": "arrived"},
+    )
+    assert marked.status_code == 200, marked.text
+    marked_plan = marked.json()["plans"][0]
+    renamed = client.patch(
+        f"/api/personnel/employees/{employee}", json={"full_name": "Иванов Иван Петрович"}
+    )
+    assert renamed.status_code == 200, renamed.text
+
+    update = {
+        **payload,
+        "count": 1,
+        "people": [{**person, "employee_id": employee, "custom_values": {"shifts": "18"}}],
+        "revision": marked_plan["revision"],
+    }
+    edited = client.put(f"{API}/{plan['id']}", json=update)
+    assert edited.status_code == 200, edited.text
+    saved = edited.json()
+    assert saved["people"][0]["full_name"] == "Иванов Иван Петрович"
+    assert saved["employee_ids"] == {person["id"]: employee}
+    assert saved["people"][0]["custom_values"] == {"shifts": "18"}
+
+
+def test_replacing_marked_employee_with_same_name_is_rejected(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    first = create_employee(
+        client,
+        dorm,
+        fields={"full_name": "Иванов Иван", "personnel_number": "Т-403-А", "phone": None},
+    )["employee_id"]
+    second = create_employee(
+        client,
+        dorm,
+        fields={"full_name": "Иванов Иван", "personnel_number": "Т-403-Б", "phone": None},
+    )["employee_id"]
+    payload = body(dorm)
+    payload["count"] = 1
+    payload["people"] = [
+        {
+            "id": str(uuid4()),
+            "full_name": "",
+            "employee_id": first,
+            "custom_values": {},
+        }
+    ]
+    plan = client.post(API, json=payload).json()
+    person = plan["people"][0]
+    marked = client.post(
+        f"{API}/{plan['id']}/people/{person['id']}/status",
+        json={"revision": plan["revision"], "status": "arrived"},
+    )
+    assert marked.status_code == 200, marked.text
+    marked_plan = marked.json()["plans"][0]
+
+    update = {
+        **payload,
+        "count": 1,
+        "people": [{**person, "employee_id": second}],
+        "revision": marked_plan["revision"],
+    }
+    replaced = client.put(f"{API}/{plan['id']}", json=update)
+    assert replaced.status_code == 409
+    detail = "Нельзя удалить или заменить человека с отметками. Его история должна сохраниться."
+    assert replaced.json() == {"detail": detail}
+
+
 def test_audit_masks_arrival_names_and_arbitrary_custom_values() -> None:
     data = {
         "names": ["Секретное Имя"],

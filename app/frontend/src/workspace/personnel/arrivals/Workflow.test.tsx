@@ -278,6 +278,18 @@ it('показывает прежнюю отметку заселения как
   expect(within(alex).getByRole('button', { name: 'Изменить статус' })).toBeEnabled();
 });
 
+it('Escape в пикере закрывает только пикер, форму заезда не трогает', async () => {
+  const user = userEvent.setup();
+  show({ ...plan, count: 0, people: [], names: [], workflow: {} });
+  await user.click(screen.getByRole('button', { name: 'Добавить заезд: Северное, 2026-10-27' }));
+  const dialog = screen.getByRole('dialog');
+  await user.click(within(dialog).getByTestId('arrival-person-pick-0'));
+  expect(screen.getByTestId('employee-picker')).toBeInTheDocument();
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByTestId('employee-picker')).not.toBeInTheDocument());
+  expect(screen.getByTestId('arrival-dialog')).toBeInTheDocument();
+});
+
 it('позволяет добавить человека в освободившийся день без перенесённых строк в форме', async () => {
   const user = userEvent.setup();
   const update = vi
