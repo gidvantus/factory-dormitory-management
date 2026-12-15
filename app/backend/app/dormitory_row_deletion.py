@@ -15,7 +15,7 @@ from app.arrival_workflow import history as visit_history
 from app.custom_tab_options import options_for
 from app.dormitory_operation_conflict import OperationConflict
 from app.hostel_occupancy import occupancy_today
-from app.hostel_stays import outflow_links
+from app.hostel_stays import ResidenceEvent, outflow_links
 from app.inflow_settlement_cancellation import closed_settlement, moscow_day
 from app.models.arrival_plan import ArrivalPlan, ArrivalVisit
 from app.models.custom_tab import CustomTabEntry
@@ -105,7 +105,7 @@ class DeletionPreview(BaseModel):
 class StayDeletion:
     resident_id: int
     first_day: date
-    closed_event: EmployeeEvent | None
+    closed_event: EmployeeEvent | ResidenceEvent | None
     history: list[ResidentHistory]
     occupancy: list[HostelOccupancyChange]
     visit: tuple[ArrivalVisit, ArrivalPlan] | None
@@ -250,7 +250,7 @@ def stay_deletion(
     dormitory: Dormitory,
     mode: DeletionMode,
     resident: Resident | None,
-    closed_event: EmployeeEvent | None,
+    closed_event: EmployeeEvent | ResidenceEvent | None,
     outflow: PersonnelOutflow | None = None,
 ) -> DeletionPlan:
     resident_id = closed_event.source_id if closed_event is not None else None
