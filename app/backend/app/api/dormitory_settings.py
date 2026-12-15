@@ -284,7 +284,12 @@ def read_settings(
 
 
 def save_table(
-    db: Session, dormitory_id: int, key: str, payload: TableSetting
+    db: Session,
+    dormitory_id: int,
+    key: str,
+    payload: TableSetting,
+    *,
+    options: TabOptions | None = None,
 ) -> tuple[list[tuple[TableColumn, CellFill | None]], dict[int, int]]:
     require_writable_table(db, dormitory_id, key)
     existing = {col.id: col for col in columns_for(db, dormitory_id, key)}
@@ -351,11 +356,11 @@ def save_table(
                 )
             )
             db.flush()
-            options = options_for(tab)
+            effective = options if options is not None else options_for(tab)
             if (
                 tab.kind != "archive"
-                and options.table_format == "list"
-                and options.data_source != "arrival_plan"
+                and effective.table_format == "list"
+                and effective.data_source != "arrival_plan"
             ):
                 ensure_custom_system_columns(db, dormitory_id, key)
     db.flush()
@@ -483,6 +488,13 @@ def write_settings(
         db.flush()
         pending_fills: list[tuple[TableColumn, CellFill | None]] = []
         column_mapping: dict[int, int] = {}
+        # `tabs[].options` применяются после таблиц; формат новой таблицы решается
+        # по действующим опциям из этого же запроса, а не по устаревшим в БД.
+        tab_options = {
+            by_key[aliases.get(item.key, item.key)].table_key: item.options
+            for item in payload.tabs
+            if item.options is not None
+        }
         if payload.tables:
             from app.table_views import prefetch_views
 
@@ -495,7 +507,9 @@ def write_settings(
             # раздел, восстановленный этим же запросом: его столбцов в снимке нет.
             if key in DEFAULT_COLUMNS and key not in current["tables"]:
                 ensure_columns(db, dormitory_id, key)
-            fills, mapping = save_table(db, dormitory_id, key, table)
+            fills, mapping = save_table(
+                db, dormitory_id, key, table, options=tab_options.get(key)
+            )
             if column_mapping.keys() & mapping.keys():
                 raise HTTPException(422, "Временные идентификаторы столбцов повторяются")
             pending_fills.extend(fills)

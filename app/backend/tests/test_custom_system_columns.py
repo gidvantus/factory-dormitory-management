@@ -805,6 +805,56 @@ def test_settings_save_keeps_period_calendar_and_arrival_plan_without_extra_syst
     assert set(period_binding["fields"]) == {"full_name", "personnel_number", "phone"}
 
 
+def test_settings_save_uses_options_from_same_request_for_calendar(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    item = make_tab(client, dorm, "Календарь из диалога")
+    assert item["table_created"] is False
+    snapshot = client.get(f"/api/dormitories/{dorm}/settings").json()
+    response = client.put(
+        f"/api/dormitories/{dorm}/settings",
+        json={
+            "revision": snapshot["revision"],
+            "tabs": [
+                {
+                    "key": item["table_key"],
+                    "name": item["name"],
+                    "options": {"table_format": "calendar", "period_mode": "month"},
+                }
+            ],
+            "tables": [
+                {
+                    "key": item["table_key"],
+                    "columns": [
+                        {"name": "Показатель", "kind": "text", "options": [], "archived": False}
+                    ],
+                }
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    columns = client.get(f"/api/dormitories/{dorm}/tables/{item['table_key']}/columns").json()
+    assert [column["name"] for column in columns] == ["Показатель", "Удалить"]
+    db_session.expire_all()
+    assert (
+        db_session.scalar(
+            select(PersonnelBinding).where(
+                PersonnelBinding.dormitory_id == dorm,
+                PersonnelBinding.table_key == item["table_key"],
+            )
+        )
+        is None
+    )
+    tab = next(
+        tab for tab in response.json()["tabs"] if tab["table_key"] == item["table_key"]
+    )
+    assert tab["table_created"] is True
+    assert tab["options"]["table_format"] == "calendar"
+    assert tab["options"]["period_mode"] == "month"
+
+
 def test_report_link_snapshot_restores_binding_for_new_table(
     client: TestClient, db_session: Session
 ) -> None:
