@@ -507,9 +507,7 @@ def write_settings(
             # раздел, восстановленный этим же запросом: его столбцов в снимке нет.
             if key in DEFAULT_COLUMNS and key not in current["tables"]:
                 ensure_columns(db, dormitory_id, key)
-            fills, mapping = save_table(
-                db, dormitory_id, key, table, options=tab_options.get(key)
-            )
+            fills, mapping = save_table(db, dormitory_id, key, table, options=tab_options.get(key))
             if column_mapping.keys() & mapping.keys():
                 raise HTTPException(422, "Временные идентификаторы столбцов повторяются")
             pending_fills.extend(fills)

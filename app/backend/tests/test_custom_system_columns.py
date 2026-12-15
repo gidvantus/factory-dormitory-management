@@ -847,9 +847,7 @@ def test_settings_save_uses_options_from_same_request_for_calendar(
         )
         is None
     )
-    tab = next(
-        tab for tab in response.json()["tabs"] if tab["table_key"] == item["table_key"]
-    )
+    tab = next(tab for tab in response.json()["tabs"] if tab["table_key"] == item["table_key"])
     assert tab["table_created"] is True
     assert tab["options"]["table_format"] == "calendar"
     assert tab["options"]["period_mode"] == "month"
