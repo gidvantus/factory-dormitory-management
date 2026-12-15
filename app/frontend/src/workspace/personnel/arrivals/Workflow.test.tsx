@@ -290,6 +290,23 @@ it('Escape в пикере закрывает только пикер, форм�
   expect(screen.getByTestId('arrival-dialog')).toBeInTheDocument();
 });
 
+it('Escape в пикере при фокусе на body закрывает только пикер', async () => {
+  const user = userEvent.setup();
+  show({ ...plan, count: 0, people: [], names: [], workflow: {} });
+  await user.click(screen.getByRole('button', { name: 'Добавить заезд: Северное, 2026-10-27' }));
+  const dialog = screen.getByRole('dialog');
+  await user.click(within(dialog).getByTestId('arrival-person-pick-0'));
+  expect(screen.getByTestId('employee-picker')).toBeInTheDocument();
+  // Клик по неинтерактивному тексту пикера в браузере уводит фокус на body.
+  const active = document.activeElement;
+  expect(active).toBeInstanceOf(HTMLElement);
+  (active as HTMLElement).blur();
+  expect(document.activeElement).toBe(document.body);
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByTestId('employee-picker')).not.toBeInTheDocument());
+  expect(screen.getByTestId('arrival-dialog')).toBeInTheDocument();
+});
+
 it('позволяет добавить человека в освободившийся день без перенесённых строк в форме', async () => {
   const user = userEvent.setup();
   const update = vi
