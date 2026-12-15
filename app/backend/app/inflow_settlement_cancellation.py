@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app import hostel_occupancy, read_cache
 from app.dormitory_operation_conflict import OperationConflict
 from app.hostel_resident_fields import set_occupancy_day
-from app.hostel_stays import as_date, outflow_links
+from app.hostel_stays import ResidenceEvent, as_date, outflow_links
 from app.models.arrival_plan import ArrivalPlan, ArrivalVisit
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel, HostelOccupancyChange
@@ -40,7 +40,7 @@ from app.section_state import locked_dormitory, require_section_writable
 @dataclass
 class ClosedSettlement:
     arrival: EmployeeEvent
-    departure: EmployeeEvent
+    departure: EmployeeEvent | ResidenceEvent
     outflow_id: int
     outflow: PersonnelOutflow | None
     history: list[ResidentHistory]
@@ -210,7 +210,7 @@ def closed_settlement(
     assigned_on = [
         first_day if item.kind == "arrival" else min(item.happened_on, last_day)
         for item in resident_events
-        if item.snapshot.get("hostel_id") is not None
+        if item.hostel_id_value() is not None
     ] + [item.starts_on for item in history if item.hostel_name is not None]
     if any(balance.values()) or (
         not same_day
