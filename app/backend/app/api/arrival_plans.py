@@ -26,7 +26,8 @@ from app.db import get_db
 from app.employee_arrival import employee_arrival_values
 from app.models.arrival_plan import ArrivalPlan
 from app.models.dormitory import Dormitory
-from app.personnel import employee_in_scope, event, group_ids, today
+from app.models.personnel import Employee
+from app.personnel import employee_in_scope, event, group_identities, group_ids, today
 from app.schemas.arrival_settings import ArrivalSettingsInput
 from app.schemas.arrival_workflow import VisitMark, VisitMove, VisitVersion
 from app.schemas.personnel import ArrivalInput, ArrivalUpdate, EmployeeArrivalInput
@@ -97,6 +98,40 @@ def get_plan(db: Session, plan_id: UUID, membership: Membership) -> ArrivalPlan:
     return plan
 
 
+def apply_employee_cards(db: Session, membership: Membership, people: list[dict[str, Any]]) -> None:
+    """Проверить карточки выбранных людей и взять ФИО из карточки, а не из тела.
+
+    Повтор одного сотрудника (с учётом группы слияния) в заезде запрещён.
+    Строки без `employee_id` остаются ручными и проверяются как раньше.
+    """
+    dormitories = [dorm.id for dorm in scoped_dormitories(db, membership.organization_id)]
+    seen: set[str] = set()
+    for person in people:
+        employee_id = person.get("employee_id")
+        if not employee_id:
+            person.pop("employee_id", None)
+            continue
+        employee = employee_in_scope(
+            db,
+            str(employee_id),
+            dormitories,
+            organization_id=membership.organization_id,
+        )
+        ids = group_ids(db, employee.id)
+        members = {
+            member.id: member for member in db.scalars(select(Employee).where(Employee.id.in_(ids)))
+        }
+        identity = group_identities(members, dict.fromkeys(ids, employee.id))[employee.id]
+        full_name = " ".join(str(identity.get("full_name") or "").split())
+        if not full_name or len(full_name) > 255 or "\x00" in full_name:
+            raise HTTPException(422, "Заполните ФИО в карточке сотрудника")
+        if employee.id in seen:
+            raise HTTPException(409, "Этот сотрудник уже есть в заезде")
+        seen.add(employee.id)
+        person["employee_id"] = employee.id
+        person["full_name"] = full_name
+
+
 def commit_plan(db: Session, plan: ArrivalPlan) -> dict[str, Any]:
     try:
         db.commit()
@@ -145,7 +180,10 @@ def create_arrival(
         names=[],
         custom_values={},
     )
-    for field, value in plan_values(payload, plan, config).items():
+    values = plan_values(payload, plan, config)
+    apply_employee_cards(db, membership, values["people"])
+    values["names"] = [person["full_name"] for person in values["people"] if person["full_name"]]
+    for field, value in values.items():
         setattr(plan, field, value)
     db.add(plan)
     return commit_plan(db, plan)
@@ -236,6 +274,7 @@ def update_arrival(
     if plan.revision != payload.revision:
         raise HTTPException(409, "План уже изменён. Закройте окно и откройте запись заново.")
     values = plan_values(payload, plan, config)
+    apply_employee_cards(db, membership, values["people"])
     workflow.guard_edit(plan, values)
     # Скрытые исходные строки нужны только для истории и повтора запроса переноса.
     moved_ids = {visit.person_id for visit in plan.visits if visit.status == "moved"}

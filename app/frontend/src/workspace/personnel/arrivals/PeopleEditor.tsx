@@ -11,6 +11,7 @@ export function PeopleEditor({
   page,
   onPage,
   onChange,
+  onPick,
   zoomKey,
 }: {
   people: Person[];
@@ -19,6 +20,7 @@ export function PeopleEditor({
   page: number;
   onPage: (page: number) => void;
   onChange: (index: number, person: Person) => void;
+  onPick: (index: number) => void;
   zoomKey?: string;
 }): JSX.Element {
   const pages = Math.max(1, Math.ceil(count / PEOPLE_PAGE_SIZE));
@@ -30,7 +32,9 @@ export function PeopleEditor({
       <div className={s.sectionHeading}>
         <div>
           <h3>Приезжающие</h3>
-          <p className={s.muted}>Отдельная строка на человека. ФИО можно заполнить позже.</p>
+          <p className={s.muted}>
+            Отдельная строка на человека. Сотрудник выбирается из карточек раздела «Персонал».
+          </p>
         </div>
         <span className={s.peopleCount}>Строк: {count}</span>
       </div>
@@ -71,6 +75,8 @@ export function PeopleEditor({
             <tbody>
               {people.slice(offset, end).map((person, index) => {
                 const number = offset + index;
+                const name = person.name.trim();
+                const selected = Boolean(name || person.employeeId);
                 return (
                   <tr
                     key={person.id}
@@ -79,15 +85,26 @@ export function PeopleEditor({
                   >
                     <th scope="row">{number + 1}</th>
                     <td>
-                      <input
-                        className={s.personNameInput}
-                        aria-label={`ФИО, человек ${number + 1}`}
-                        autoComplete="off"
-                        maxLength={255}
-                        placeholder="Фамилия Имя Отчество"
-                        value={person.name}
-                        onChange={(e) => onChange(number, { ...person, name: e.target.value })}
-                      />
+                      <div className={s.personSlot}>
+                        <span
+                          className={selected ? s.personSlotName : s.personSlotEmpty}
+                          title={name || undefined}
+                        >
+                          {selected ? name || 'ФИО не указано' : 'Сотрудник не выбран'}
+                        </span>
+                        <button
+                          type="button"
+                          className={
+                            selected
+                              ? `link-button ${s.personSlotAction}`
+                              : `btn btn--ghost btn--compact ${s.personSlotAction}`
+                          }
+                          data-testid={`arrival-person-pick-${number}`}
+                          onClick={() => onPick(number)}
+                        >
+                          {selected ? 'Заменить' : 'Выбрать сотрудника'}
+                        </button>
+                      </div>
                     </td>
                     {fields.map((field) => (
                       <td key={field.id}>

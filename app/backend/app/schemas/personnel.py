@@ -138,6 +138,7 @@ class NoteInput(StrictModel):
 class ArrivalPerson(StrictModel):
     id: UUID
     full_name: str = Field(default="", max_length=255)
+    employee_id: UUID | None = None
     custom_values: dict[str, StrictStr | StrictBool] = Field(default_factory=dict, max_length=240)
 
     @field_validator("full_name")

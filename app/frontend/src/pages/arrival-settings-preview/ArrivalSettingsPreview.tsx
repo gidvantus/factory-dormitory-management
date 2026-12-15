@@ -520,6 +520,7 @@ export function ArrivalSettingsPreview(): JSX.Element {
                     people: arrivalDraft.people.map((old, i) => (i === index ? person : old)),
                   })
                 }
+                onPick={() => undefined}
               />
               {extraPeople > 0 && (
                 <div className={s.trimNotice}>
