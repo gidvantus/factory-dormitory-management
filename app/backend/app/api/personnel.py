@@ -961,11 +961,12 @@ def create_record(
             )
         )
         if binding:
-            available = {col.id: col for col in columns if not col.archived}
+            by_id = {col.id: col for col in columns if col.kind != "action"}
             for field, column_id in binding.fields.items():
-                if column_id in available and field in IDENTITY_FIELDS:
+                if column_id in by_id and field in IDENTITY_FIELDS:
                     value = getattr(payload.identity, field) or getattr(employee, field)
-                    custom[str(column_id)] = normalize_value(available[column_id], value)
+                    if value is not None:
+                        custom[str(column_id)] = normalize_value(by_id[column_id], value)
         row = (
             CustomTabEntry(
                 dormitory_id=payload.dormitory_id,
@@ -1083,28 +1084,36 @@ def create_row(
                 str(phone_column.id): normalize_value(phone_column, employee.phone),
             }
     else:
-        available = {
-            str(column.id): column
+        by_id = {
+            column.id: column
             for column in columns
-            if not column.archived and not column.builtin_key and column.kind != "action"
+            if not column.builtin_key and column.kind != "action"
         }
-        custom: dict[str, Any] = {}
-        for key, value in values.items():
-            column = available.get(str(key))
-            if column is None:
-                raise HTTPException(422, "Выберите столбцы этой таблицы для новых значений")
-            custom[str(column.id)] = normalize_value(column, value)
+        available = {str(column.id): column for column in by_id.values() if not column.archived}
         binding = db.scalar(
             select(PersonnelBinding).where(
                 PersonnelBinding.dormitory_id == payload.dormitory_id,
                 PersonnelBinding.table_key == payload.table_key,
             )
         )
+        bound_ids = {
+            int(column_id)
+            for field, column_id in (binding.fields.items() if binding else ())
+            if field in IDENTITY_FIELDS
+        }
+        custom: dict[str, Any] = {}
+        for key, value in values.items():
+            column = available.get(str(key))
+            if column is None or column.id in bound_ids:
+                raise HTTPException(422, "Выберите столбцы этой таблицы для новых значений")
+            custom[str(column.id)] = normalize_value(column, value)
         if binding:
             for field, column_id in binding.fields.items():
-                column = available.get(str(column_id))
+                column = by_id.get(int(column_id))
                 if column is not None and field in IDENTITY_FIELDS:
-                    custom[str(column_id)] = normalize_value(column, getattr(employee, field))
+                    value = getattr(employee, field)
+                    if value is not None:
+                        custom[str(column_id)] = normalize_value(column, value)
         row = (
             CustomTabEntry(
                 dormitory_id=payload.dormitory_id,

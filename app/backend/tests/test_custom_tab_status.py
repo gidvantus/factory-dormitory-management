@@ -33,7 +33,7 @@ def test_empty_tab_deletion_removes_whole_schema_and_checks_dormitory(
     item = tab(client, first)
     base, table_base = create_table(client, first, item)
     columns = client.get(table_base + "/columns").json()
-    assert len(columns) == 6
+    assert len(columns) == 8
     assert client.patch(base, json={"is_active": False}).status_code == 200
     assert client.delete(base).status_code == 204
     assert client.get(f"/api/dormitories/{first}/tabs").json() == []

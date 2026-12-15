@@ -220,8 +220,15 @@ def test_table_creation_accepts_more_than_one_hundred_columns(
     assert response.status_code == 201, response.text
     stored = client.get(f"/api/dormitories/{dorm}/tables/{item['table_key']}/columns").json()
     assert [column["name"] for column in stored] == [column["name"] for column in columns] + [
-        "Удалить"
+        "ФИО",
+        "Т/н",
+        "Телефон",
+        "Удалить",
     ]
+    hidden = {
+        column["name"]: column for column in stored if column["name"] in ("ФИО", "Т/н", "Телефон")
+    }
+    assert all(column["archived"] for column in hidden.values())
 
 
 def test_duplicate_names_and_missing_template_are_rejected(
