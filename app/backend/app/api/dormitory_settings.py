@@ -16,6 +16,7 @@ from app.api.organization import Membership
 from app.api.sections import metadata, section_keys
 from app.api.table_columns import prepare_options, update_column_options
 from app.cell_fill import assign_fill, refresh_copies, validate_fills
+from app.custom_system_columns import ensure_custom_system_columns
 from app.custom_tab_options import (
     initialize_options,
     options_for,
@@ -349,6 +350,14 @@ def save_table(
                     archived=False,
                 )
             )
+            db.flush()
+            options = options_for(tab)
+            if (
+                tab.kind != "archive"
+                and options.table_format == "list"
+                and options.data_source != "arrival_plan"
+            ):
+                ensure_custom_system_columns(db, dormitory_id, key)
     db.flush()
     from app.table_views import clear_view_order
 

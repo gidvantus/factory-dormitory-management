@@ -396,6 +396,11 @@ def test_old_table_without_binding_is_not_changed_on_open(
     db_session.commit()
     columns = client.get(f"/api/dormitories/{dorm}/tables/{item['table_key']}/columns").json()
     assert [column["name"] for column in columns] == ["Поле", "Удалить"]
+    settings = client.get(f"/api/dormitories/{dorm}/settings").json()
+    assert [column["name"] for column in settings["tables"][item["table_key"]]] == [
+        "Поле",
+        "Удалить",
+    ]
     db_session.expire_all()
     assert (
         db_session.scalar(
@@ -599,3 +604,263 @@ def test_bound_identity_columns_are_read_only_in_row(
         json={"value": "Подмена"},
     )
     assert edited.status_code == 409, edited.text
+
+
+def put_settings(
+    client: TestClient,
+    dorm: int,
+    *,
+    tables: list[dict[str, Any]] | None = None,
+) -> Any:
+    snapshot = client.get(f"/api/dormitories/{dorm}/settings").json()
+    payload: dict[str, Any] = {"revision": snapshot["revision"]}
+    if tables is not None:
+        payload["tables"] = tables
+    return client.put(f"/api/dormitories/{dorm}/settings", json=payload)
+
+
+def test_settings_save_creates_system_columns_binding_and_fills_from_card(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    item = make_tab(
+        client,
+        dorm,
+        "Из настроек",
+        options={"table_format": "list", "period_mode": "none", "data_source": "manual"},
+    )
+    assert item["table_created"] is False
+    response = put_settings(
+        client,
+        dorm,
+        tables=[
+            {
+                "key": item["table_key"],
+                "columns": [{"name": "Заметка", "kind": "text", "options": [], "archived": False}],
+            }
+        ],
+    )
+    assert response.status_code == 200, response.text
+    table = f"/api/dormitories/{dorm}/tables/{item['table_key']}"
+    columns = client.get(table + "/columns").json()
+    by_name = {column["name"]: column for column in columns}
+    assert set(by_name) == {"Заметка", "Удалить"} | SYSTEM_NAMES
+    for name in SYSTEM_NAMES:
+        assert by_name[name]["kind"] == "text"
+        assert by_name[name]["archived"] is True
+    binding = client.get(f"{API}/bindings/{dorm}/{item['table_key']}").json()
+    assert binding["fields"] == {
+        "full_name": by_name["ФИО"]["id"],
+        "personnel_number": by_name["Т/н"]["id"],
+        "phone": by_name["Телефон"]["id"],
+    }
+    tabs = client.get(f"/api/dormitories/{dorm}/tabs").json()
+    assert next(tab for tab in tabs if tab["id"] == item["id"])["table_created"] is True
+
+    employee = create_employee(client)
+    created = client.post(
+        API + "/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": item["table_key"],
+            "employee_id": employee,
+            "values": {},
+        },
+    )
+    assert created.status_code == 201, created.text
+    db_session.expire_all()
+    row = next(
+        row
+        for row in client.get(f"/api/dormitories/{dorm}/tabs/{item['id']}/rows").json()
+        if row["id"] == created.json()["row_id"]
+    )
+    assert row["custom_values"][str(by_name["ФИО"]["id"])] == "Иванов Иван"
+    assert row["custom_values"][str(by_name["Т/н"]["id"])] == "SYS-1"
+    assert row["custom_values"][str(by_name["Телефон"]["id"])] == "+7 900 000-00-01"
+
+
+def test_settings_save_adopts_collision_and_rejects_wrong_type(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    adopted = make_tab(
+        client, dorm, "Усыновление", options={"table_format": "list", "period_mode": "none"}
+    )
+    response = put_settings(
+        client,
+        dorm,
+        tables=[
+            {
+                "key": adopted["table_key"],
+                "columns": [
+                    {"name": "ф и о", "kind": "text", "options": [], "archived": False},
+                    {"name": "Заметка", "kind": "text", "options": [], "archived": False},
+                ],
+            }
+        ],
+    )
+    assert response.status_code == 200, response.text
+    columns = client.get(f"/api/dormitories/{dorm}/tables/{adopted['table_key']}/columns").json()
+    by_name = {column["name"]: column for column in columns}
+    assert set(by_name) == {"ф и о", "Заметка", "Удалить", "Т/н", "Телефон"}
+    assert by_name["ф и о"]["archived"] is False
+    assert by_name["Т/н"]["archived"] is True and by_name["Телефон"]["archived"] is True
+    binding = client.get(f"{API}/bindings/{dorm}/{adopted['table_key']}").json()
+    assert binding["fields"] == {
+        "full_name": by_name["ф и о"]["id"],
+        "personnel_number": by_name["Т/н"]["id"],
+        "phone": by_name["Телефон"]["id"],
+    }
+
+    bad = make_tab(
+        client, dorm, "Плохой тип", options={"table_format": "list", "period_mode": "none"}
+    )
+    rejected = put_settings(
+        client,
+        dorm,
+        tables=[
+            {
+                "key": bad["table_key"],
+                "columns": [{"name": "ФИО", "kind": "number", "options": [], "archived": False}],
+            }
+        ],
+    )
+    assert rejected.status_code == 422
+    assert "текстовым" in rejected.json()["detail"]
+    db_session.expire_all()
+    tabs = client.get(f"/api/dormitories/{dorm}/tabs").json()
+    assert next(tab for tab in tabs if tab["id"] == bad["id"])["table_created"] is False
+    assert (
+        db_session.scalars(
+            select(TableColumn).where(
+                TableColumn.dormitory_id == dorm,
+                TableColumn.table_key == bad["table_key"],
+            )
+        ).all()
+        == []
+    )
+    assert (
+        db_session.scalar(
+            select(PersonnelBinding).where(
+                PersonnelBinding.dormitory_id == dorm,
+                PersonnelBinding.table_key == bad["table_key"],
+            )
+        )
+        is None
+    )
+
+
+def test_settings_save_keeps_period_calendar_and_arrival_plan_without_extra_systems(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    calendar = make_tab(
+        client, dorm, "Календарь", options={"table_format": "calendar", "period_mode": "month"}
+    )
+    plan = make_tab(client, dorm, "План", options={"data_source": "arrival_plan"})
+    period = make_tab(client, dorm, "Период", options={"period_mode": "month"})
+    snapshot = client.get(f"/api/dormitories/{dorm}/settings").json()
+    tables_payload = [
+        {
+            "key": key,
+            "columns": [
+                {field: column[field] for field in ("id", "name", "kind", "options", "archived")}
+                for column in snapshot["tables"][key]
+            ],
+        }
+        for key in (calendar["table_key"], plan["table_key"], period["table_key"])
+    ]
+    response = client.put(
+        f"/api/dormitories/{dorm}/settings",
+        json={"revision": snapshot["revision"], "tables": tables_payload},
+    )
+    assert response.status_code == 200, response.text
+    calendar_columns = client.get(
+        f"/api/dormitories/{dorm}/tables/{calendar['table_key']}/columns"
+    ).json()
+    assert [column["name"] for column in calendar_columns] == ["Показатель", "Удалить"]
+    plan_columns = client.get(f"/api/dormitories/{dorm}/tables/{plan['table_key']}/columns").json()
+    assert {column["name"] for column in plan_columns} == {"ФИО", "Дата", "Статус"}
+    period_columns = client.get(
+        f"/api/dormitories/{dorm}/tables/{period['table_key']}/columns"
+    ).json()
+    period_names = [column["name"] for column in period_columns]
+    for name in SYSTEM_NAMES:
+        assert period_names.count(name) == 1
+    for item in (calendar, plan):
+        db_session.expire_all()
+        assert (
+            db_session.scalar(
+                select(PersonnelBinding).where(
+                    PersonnelBinding.dormitory_id == dorm,
+                    PersonnelBinding.table_key == item["table_key"],
+                )
+            )
+            is None
+        )
+    period_binding = client.get(f"{API}/bindings/{dorm}/{period['table_key']}").json()
+    assert set(period_binding["fields"]) == {"full_name", "personnel_number", "phone"}
+
+
+def test_report_link_snapshot_restores_binding_for_new_table(
+    client: TestClient, db_session: Session
+) -> None:
+    from app.models.report import ReportRow
+    from app.table_data import restore_link, snapshot_link
+
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    item, columns, _table = make_table(client, dorm)
+    by_name = {column["name"]: column for column in columns}
+    report_row = ReportRow(
+        dormitory_id=dorm,
+        name="Связанный отчёт",
+        position=1,
+        link={
+            "table_key": item["table_key"],
+            "column_id": by_name["Заметка"]["id"],
+            "operator": "not_empty",
+            "value": None,
+            "date_column_id": None,
+        },
+    )
+    db_session.add(report_row)
+    db_session.flush()
+    snapshot = snapshot_link(db_session, report_row)
+    assert snapshot and snapshot.get("binding")
+    original = db_session.get(Dormitory, dorm)
+    assert original is not None
+    target = Dormitory(
+        name="Копия отчёта",
+        client_name="Клиент",
+        organization_id=original.organization_id,
+        created_by_id=original.created_by_id,
+    )
+    db_session.add(target)
+    db_session.flush()
+    mapping: dict[int, int] = {}
+    sources: dict[str, int] = {}
+    restored = restore_link(db_session, target.id, snapshot, mapping, sources)
+    assert restored
+    key = restored["table_key"]
+    target_columns = db_session.scalars(
+        select(TableColumn).where(
+            TableColumn.dormitory_id == target.id, TableColumn.table_key == key
+        )
+    ).all()
+    target_by_name = {column.name: column.id for column in target_columns}
+    binding = db_session.scalar(
+        select(PersonnelBinding).where(
+            PersonnelBinding.dormitory_id == target.id, PersonnelBinding.table_key == key
+        )
+    )
+    assert binding is not None
+    assert binding.fields == {
+        "full_name": target_by_name["ФИО"],
+        "personnel_number": target_by_name["Т/н"],
+        "phone": target_by_name["Телефон"],
+    }
+    db_session.commit()
