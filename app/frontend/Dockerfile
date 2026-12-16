@@ -12,6 +12,10 @@ CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
 
 FROM deps AS build
 COPY . .
+# Открытый ключ VAPID попадает в сборку Vite: без него браузер не создаст
+# подписку на пуши. Передаётся build-аргументом из docker-compose/CI.
+ARG VITE_VAPID_PUBLIC_KEY=""
+ENV VITE_VAPID_PUBLIC_KEY=${VITE_VAPID_PUBLIC_KEY}
 RUN npm run build
 
 # Раздача статики и проксирование /api на api: фронт ходит на свой же origin,
