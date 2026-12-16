@@ -65,9 +65,18 @@ def require_push_enabled() -> None:
     контракта.
     """
     if not get_settings().push_notifications_enabled:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, PUSH_NOTIFICATIONS_DISABLED_DETAIL
-        )
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, PUSH_NOTIFICATIONS_DISABLED_DETAIL)
+
+
+def require_push_configured() -> None:
+    """503, если пуши включены, но ключи VAPID не заданы.
+
+    Без пары ключей подписка и отправка заведомо не работают; отвечаем сразу
+    понятной причиной, а не ошибкой внешнего пуш-сервиса.
+    """
+    settings = get_settings()
+    if not settings.vapid_public_key.strip() or not settings.vapid_private_key.strip():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, PUSH_NOT_CONFIGURED_DETAIL)
 
 
 NOT_CONFIGURED_RESPONSES: dict[int | str, dict[str, object]] = {
@@ -117,6 +126,7 @@ def subscribe(
     `PushManager.subscribe`. Повторная подписка обновляет ту же строку.
     """
     require_push_enabled()
+    require_push_configured()
     notifications_push.subscribe_push(
         db,
         user,
@@ -154,6 +164,7 @@ def unsubscribe(user: SolutionUser, db: DbSession) -> PushSubscriptionResponse:
 def send_test_push(user: SolutionUser, db: DbSession) -> PushTestResponse:
     """Проверить цепочку: подписка → очередь → пуш-сервис браузера."""
     require_push_enabled()
+    require_push_configured()
     if not notifications_push.queue_test_push(db, user):
         raise HTTPException(status.HTTP_409_CONFLICT, PUSH_NOT_SUBSCRIBED_DETAIL)
     db.commit()

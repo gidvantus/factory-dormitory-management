@@ -18,6 +18,11 @@ down_revision: str | None = "0098_dashboard_role_permissions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+PUSH_SUBSCRIPTIONS_USER_INDEX = "ix_push_subscriptions_user_id"
+PUSH_SUBSCRIPTIONS_USER_UNIQUE = "uq_push_subscriptions_user_id"
+DELIVERIES_PUSH_SUBSCRIPTION_INDEX = "ix_notification_deliveries_push_subscription_id"
+DELIVERIES_PUSH_SUBSCRIPTION_FK = "fk_notification_deliveries_push_subscription_id"
+
 
 def upgrade() -> None:
     op.create_table(
@@ -28,8 +33,6 @@ def upgrade() -> None:
             sa.Integer(),
             sa.ForeignKey("users.id", ondelete="CASCADE"),
             nullable=False,
-            unique=True,
-            index=True,
         ),
         sa.Column("endpoint", sa.Text(), nullable=False),
         sa.Column("p256dh_key", sa.Text(), nullable=False),
@@ -45,7 +48,6 @@ def upgrade() -> None:
             sa.DateTime(timezone=True),
             nullable=False,
             server_default=sa.func.now(),
-            onupdate=sa.func.now(),
         ),
         sa.Column(
             "is_active",
@@ -53,34 +55,44 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.true(),
         ),
+        sa.UniqueConstraint("user_id", name=PUSH_SUBSCRIPTIONS_USER_UNIQUE),
     )
+    op.create_index(PUSH_SUBSCRIPTIONS_USER_INDEX, "push_subscriptions", ["user_id"])
 
     # chat_id становится nullable: для пушей адрес берётся из push_subscriptions.
-    op.alter_column(
-        "notification_deliveries",
-        "chat_id",
-        existing_type=sa.String(length=32),
-        nullable=True,
-    )
-
-    op.add_column(
-        "notification_deliveries",
-        sa.Column(
-            "push_subscription_id",
-            sa.Integer(),
-            sa.ForeignKey("push_subscriptions.id", ondelete="SET NULL"),
+    # batch_alter_table нужен ради SQLite: прямой ALTER COLUMN там не работает.
+    with op.batch_alter_table("notification_deliveries") as batch_op:
+        batch_op.alter_column(
+            "chat_id",
+            existing_type=sa.String(length=32),
             nullable=True,
-            index=True,
-        ),
-    )
+        )
+        batch_op.add_column(
+            sa.Column("push_subscription_id", sa.Integer(), nullable=True)
+        )
+        batch_op.create_index(
+            DELIVERIES_PUSH_SUBSCRIPTION_INDEX,
+            ["push_subscription_id"],
+        )
+        batch_op.create_foreign_key(
+            DELIVERIES_PUSH_SUBSCRIPTION_FK,
+            "push_subscriptions",
+            ["push_subscription_id"],
+            ["id"],
+            ondelete="SET NULL",
+        )
 
 
 def downgrade() -> None:
-    op.drop_column("notification_deliveries", "push_subscription_id")
-    op.alter_column(
-        "notification_deliveries",
-        "chat_id",
-        existing_type=sa.String(length=32),
-        nullable=False,
-    )
+    with op.batch_alter_table("notification_deliveries") as batch_op:
+        batch_op.drop_constraint(DELIVERIES_PUSH_SUBSCRIPTION_FK, type_="foreignkey")
+        batch_op.drop_index(DELIVERIES_PUSH_SUBSCRIPTION_INDEX)
+        batch_op.drop_column("push_subscription_id")
+        batch_op.alter_column(
+            "chat_id",
+            existing_type=sa.String(length=32),
+            nullable=False,
+        )
+
+    op.drop_index(PUSH_SUBSCRIPTIONS_USER_INDEX, table_name="push_subscriptions")
     op.drop_table("push_subscriptions")

@@ -40,6 +40,9 @@ dependencies = [
     # Браузерные пуши: отправка в пуш-сервис браузера по протоколу Web Push
     # (`app/push.py`). Обрабатывает VAPID-JWT, ECDH-обмен ключей и AES-GCM.
     "pywebpush>=1.13,<2.0",
+    # HTTP-клиент pywebpush: `requests`. Импортируется напрямую в `app/push.py`
+    # ради типа исключений, поэтому зависимость объявлена явно.
+    "requests>=2.31,<3.0",
 ]
 
 [project.optional-dependencies]
@@ -85,6 +88,12 @@ exclude = ["alembic/versions"]
 # `get_object`). Падение mypy на импорте здесь ничего не проверяет, поэтому
 # модули объявлены нетипизированными.
 module = ["boto3", "boto3.*", "botocore", "botocore.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# У pywebpush тоже нет `py.typed`: модуль небольшой и подменяется в тестах,
+# поэтому типы его вызовов не нужны.
+module = ["pywebpush", "pywebpush.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

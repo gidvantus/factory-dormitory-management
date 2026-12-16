@@ -10,16 +10,7 @@ import './seasonal/snow.css';
 
 // Регистрация сервис-воркера для браузерных пушей.
 if ('serviceWorker' in navigator) {
-  void navigator.serviceWorker
-    .register('/sw.js')
-    .then((registration) => {
-      // eslint-disable-next-line no-console
-      console.log('Service worker зарегистрирован:', registration.scope);
-    })
-    .catch((error) => {
-      // eslint-disable-next-line no-console
-      console.error('Ошибка регистрации сервис-воркера:', error);
-    });
+  void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
 }
 
 const container = document.getElementById('root');

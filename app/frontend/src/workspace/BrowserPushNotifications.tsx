@@ -1,21 +1,15 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '../api/client';
-import type {
-  PushStatus,
-  PushSubscriptionRequest,
-  PushTestResponse,
-} from '../api/client';
+import type { PushStatus, PushSubscriptionRequest, PushTestResponse } from '../api/client';
 import styles from './Workspace.module.css';
 
 /** Общий текст ошибки: технических подробностей пользователю не показываем. */
 export const PUSH_ERROR_TEXT = 'Не удалось подписаться на браузерные пуши.';
-export const PUSH_UNSUBSCRIBE_ERROR_TEXT =
-  'Не удалось отписаться от браузерных пушей.';
+export const PUSH_UNSUBSCRIBE_ERROR_TEXT = 'Не удалось отписаться от браузерных пушей.';
 export const PUSH_TEST_ERROR_TEXT = 'Не удалось отправить тестовое пуш-уведомление.';
 export const PUSH_TEST_SENT_TEXT = 'Тестовое пуш-уведомление отправлено.';
-export const PUSH_NOT_SUPPORTED_TEXT =
-  'Ваш браузер не поддерживает браузерные пуши.';
+export const PUSH_NOT_SUPPORTED_TEXT = 'Ваш браузер не поддерживает браузерные пуши.';
 
 /**
  * Карточка «Браузерные пуши» на странице уведомлений.
@@ -37,7 +31,8 @@ export function BrowserPushNotifications(): JSX.Element {
   const [permission, setPermission] = useState<NotificationPermission | null>(null);
 
   const subscribed = status?.subscribed === true;
-  const supported = 'serviceWorker' in navigator && 'PushManager' in window;
+  const supported =
+    'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -97,9 +92,7 @@ export function BrowserPushNotifications(): JSX.Element {
     let subscription: PushSubscription;
     try {
       const registration = await navigator.serviceWorker.ready;
-      const serverKey = urlBase64ToUint8Array(
-        import.meta.env.VITE_VAPID_PUBLIC_KEY ?? '',
-      );
+      const serverKey = urlBase64ToUint8Array(import.meta.env.VITE_VAPID_PUBLIC_KEY ?? '');
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: serverKey as unknown as BufferSource,
@@ -110,12 +103,18 @@ export function BrowserPushNotifications(): JSX.Element {
       return;
     }
 
+    const p256dhKey = subscription.getKey('p256dh');
+    const authKey = subscription.getKey('auth');
+    if (p256dhKey === null || authKey === null) {
+      setError(PUSH_ERROR_TEXT);
+      setBusy(false);
+      return;
+    }
+
     const input: PushSubscriptionRequest = {
       endpoint: subscription.endpoint,
-      p256dh: arrayBufferToBase64(
-        subscription.getKey('p256dh') as ArrayBuffer,
-      ),
-      auth: arrayBufferToBase64(subscription.getKey('auth') as ArrayBuffer),
+      p256dh: arrayBufferToBase64(p256dhKey),
+      auth: arrayBufferToBase64(authKey),
     };
 
     try {
@@ -145,6 +144,8 @@ export function BrowserPushNotifications(): JSX.Element {
   }
 
   async function sendTestPush(): Promise<void> {
+    if (busy) return;
+    setBusy(true);
     setError('');
     setNotice('');
     try {
@@ -156,6 +157,8 @@ export function BrowserPushNotifications(): JSX.Element {
       }
     } catch {
       setError(PUSH_TEST_ERROR_TEXT);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -198,11 +201,7 @@ export function BrowserPushNotifications(): JSX.Element {
                   type="button"
                   data-testid="push-subscribe-button"
                   onClick={() => void subscribe()}
-                  disabled={
-                    busy ||
-                    permission === 'denied' ||
-                    permission === 'default'
-                  }
+                  disabled={busy || permission === 'denied'}
                 >
                   {permission === 'denied'
                     ? 'Разрешение отозвано'
@@ -260,9 +259,7 @@ export function BrowserPushNotifications(): JSX.Element {
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
   if (!base64String) return new Uint8Array(0);
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding)
-    .replace(/-/g, '+')
-    .replace(/_/g, '/');
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
   const rawData = window.atob(base64);
   const outputArray = new Uint8Array(rawData.length);
   for (let i = 0; i < rawData.length; ++i) {

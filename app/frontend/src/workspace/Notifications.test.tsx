@@ -50,6 +50,7 @@ function pageRoutes(catalog: MockResponse, telegram: MockResponse = TELEGRAM_STA
     if (url.endsWith('/api/me')) return { status: 200, body: OWNER_PROFILE };
     if (url.endsWith('/api/solutions')) return catalog;
     if (url.endsWith('/api/telegram/status')) return telegram;
+    if (url.endsWith('/api/push/status')) return { status: 200, body: { subscribed: false } };
     return NOT_FOUND;
   };
 }

@@ -48,9 +48,7 @@ def subscribe_push(
     У пользователя не больше одной строки: повторная подписка обновляет ключи
     той же и отмечает её активной. Коммитит вызывающий.
     """
-    sub = db.scalar(
-        select(PushSubscription).where(PushSubscription.user_id == user.id)
-    )
+    sub = db.scalar(select(PushSubscription).where(PushSubscription.user_id == user.id))
     if sub is None:
         sub = PushSubscription(
             user_id=user.id,
@@ -75,9 +73,7 @@ def unsubscribe_push(db: Session, user: User) -> None:
     Строка не удаляется: помечается неактивной, чтобы история доставок осталась.
     Коммитит вызывающий.
     """
-    sub = db.scalar(
-        select(PushSubscription).where(PushSubscription.user_id == user.id)
-    )
+    sub = db.scalar(select(PushSubscription).where(PushSubscription.user_id == user.id))
     if sub is None or not sub.is_active:
         return
     sub.is_active = False
@@ -183,11 +179,8 @@ def send_pending_pushes(
 
     sent = 0
     failed = 0
+    sent_ids: list[int] = []
 
-    # Группируем по подписке, чтобы не дублировать запросы к пуш-сервису
-    # для одной подписки подряд.
-    deliveries: list[NotificationDelivery] = []
-    seen_user_ids: set[int] = set()
     for row in db.scalars(
         select(NotificationDelivery)
         .where(
@@ -197,12 +190,6 @@ def send_pending_pushes(
         .order_by(NotificationDelivery.id)
         .limit(limit)
     ):
-        if row.user_id in seen_user_ids:
-            continue
-        seen_user_ids.add(row.user_id)
-        deliveries.append(row)
-
-    for row in deliveries:
         sub = db.get(PushSubscription, row.push_subscription_id)
         if sub is None or not sub.is_active:
             mark_failed(db, row.id, "subscription_inactive")
@@ -218,10 +205,12 @@ def send_pending_pushes(
             settings=settings,
         )
         if ok:
+            sent_ids.append(row.id)
             sent += 1
         else:
             mark_failed(db, row.id, "push_service_failed")
             failed += 1
 
+    mark_sent(db, sent_ids)
     db.commit()
     return sent, failed
