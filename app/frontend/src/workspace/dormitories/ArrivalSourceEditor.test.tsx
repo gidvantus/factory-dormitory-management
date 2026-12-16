@@ -96,6 +96,32 @@ it('фиксирует системное ФИО и убирает его из �
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
+it('не блокирует ФИО в не-текстовом столбце и предлагает перенести поле', async () => {
+  mockFetch(() => ({ status: 200, body: arrivalFields }));
+  render(
+    <CustomTabOptionsEditor
+      dormitoryId="37"
+      value={{
+        ...defaultTabOptions,
+        data_source: 'arrival_plan',
+        arrival_columns: { '1': 'full_name', '2': 'person:shifts' },
+      }}
+      onChange={vi.fn()}
+      columns={[
+        { id: 1, name: 'Дата', kind: 'date', archived: false },
+        { id: 2, name: 'Смены', kind: 'number', archived: false },
+      ]}
+    />,
+  );
+  const dateColumn = await screen.findByRole('combobox', {
+    name: 'Поле плана заездов: Дата',
+  });
+  expect(dateColumn).not.toBeDisabled();
+  expect(within(dateColumn).queryByRole('option', { name: 'ФИО' })).not.toBeInTheDocument();
+  expect(within(dateColumn).getByRole('option', { name: 'Количество смен' })).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('«ФИО»');
+});
+
 it('требует назначить ФИО в старой вкладке без системного столбца', async () => {
   mockFetch(() => ({ status: 200, body: arrivalFields }));
   render(

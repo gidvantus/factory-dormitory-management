@@ -12,24 +12,39 @@ def _clean(value: str | None) -> str:
     return " ".join((value or "").split())
 
 
+def load_employee_chains(db: Session, ids: Iterable[str]) -> dict[str, Employee]:
+    """Карточки и их цепочки слияния: один запрос на волну, а не на человека."""
+    loaded: dict[str, Employee] = {}
+    pending = set(ids)
+    while pending:
+        rows = list(db.scalars(select(Employee).where(Employee.id.in_(pending))))
+        for row in rows:
+            loaded[row.id] = row
+        pending = {
+            row.merged_into_id
+            for row in rows
+            if row.merged_into_id and row.merged_into_id not in loaded
+        }
+    return loaded
+
+
 def employee_names(db: Session, employee_ids: Iterable[str | None]) -> dict[str, str]:
     """ФИО карточек для переданных `employee_id` с учётом `merged_into_id`.
 
-    Один `SELECT` по узкой проекции карточек: пустая карточка или отсутствующая
-    запись дают пустую строку, и вызывающий код сохраняет прежний снимок.
+    Читаются только нужные карточки и их цепочки слияния — волнами по
+    `Employee.id.in_(pending)`, без скана всего реестра. В результат попадают
+    только найденные id: отсутствие записи отличает отсутствующую карточку от
+    пустого ФИО, и вызывающий код не отдаёт ссылку на несуществующую карточку.
+    Пустое ФИО даёт пустую строку, и вызывающий код сохраняет прежний снимок.
     Цепочка слияния разрешается до корня; если у корня пустое ФИО, берётся
     первое непустое ФИО группы, как в `group_identities`.
     """
     ids = {str(item) for item in employee_ids if item}
     if not ids:
         return {}
-    full_names: dict[str, str] = {}
-    links: dict[str, str | None] = {}
-    for employee_id, full_name, merged_into_id in db.execute(
-        select(Employee.id, Employee.full_name, Employee.merged_into_id)
-    ):
-        full_names[employee_id] = _clean(full_name)
-        links[employee_id] = merged_into_id
+    employees = load_employee_chains(db, ids)
+    full_names = {employee_id: _clean(card.full_name) for employee_id, card in employees.items()}
+    links = {employee_id: card.merged_into_id for employee_id, card in employees.items()}
     roots: dict[str, str | None] = {}
     for employee_id in full_names:
         current = employee_id
@@ -51,6 +66,6 @@ def employee_names(db: Session, employee_ids: Iterable[str | None]) -> dict[str,
         if root and not group_names.get(root) and full_names[employee_id]:
             group_names[root] = full_names[employee_id]
     return {
-        employee_id: group_names.get(roots.get(employee_id) or "", full_names.get(employee_id, ""))
-        for employee_id in ids
+        employee_id: group_names.get(roots.get(employee_id) or "", full_names[employee_id])
+        for employee_id in sorted(ids & full_names.keys())
     }

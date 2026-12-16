@@ -24,6 +24,7 @@ from app.arrival_settings import (
 )
 from app.db import get_db
 from app.employee_arrival import employee_arrival_values
+from app.employee_names import load_employee_chains
 from app.models.arrival_plan import ArrivalPlan
 from app.models.dormitory import Dormitory
 from app.models.personnel import Employee
@@ -104,22 +105,6 @@ def get_plan(db: Session, plan_id: UUID, membership: Membership) -> ArrivalPlan:
     if plan is None:
         raise HTTPException(404, "Запись плана не найдена")
     return plan
-
-
-def load_employee_chains(db: Session, ids: list[str]) -> dict[str, Employee]:
-    """Карточки и их цепочки слияния: один запрос на волну, а не на человека."""
-    loaded: dict[str, Employee] = {}
-    pending = set(ids)
-    while pending:
-        rows = list(db.scalars(select(Employee).where(Employee.id.in_(pending))))
-        for row in rows:
-            loaded[row.id] = row
-        pending = {
-            row.merged_into_id
-            for row in rows
-            if row.merged_into_id and row.merged_into_id not in loaded
-        }
-    return loaded
 
 
 def employee_root(employees: dict[str, Employee], employee_id: str) -> Employee:

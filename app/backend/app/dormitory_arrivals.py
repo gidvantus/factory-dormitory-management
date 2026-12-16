@@ -95,7 +95,11 @@ def arrival_rows(
     result = []
     for row, values, employee_id in records:
         if employee_id:
-            values["full_name"] = names.get(employee_id) or values["full_name"]
+            if employee_id in names:
+                values["full_name"] = names[employee_id] or values["full_name"]
+            else:
+                # Карточки нет — строка остаётся текстом-снимком без ссылки.
+                row["employee_id"] = None
         row["custom_values"] = {column: values.get(field) for column, field in mapping.items()}
         result.append(row)
     # Ближайшие будущие заезды выше; прошедшие доступны при выборе периода.

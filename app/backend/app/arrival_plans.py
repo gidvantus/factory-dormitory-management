@@ -34,11 +34,16 @@ def plan_response(
     if names is None and db is not None:
         resolved = employee_names(db, [person.get("employee_id") for person in people])
     exposed = []
+    employee_ids: dict[str, Any] = {}
     for person in people:
         item = {key: value for key, value in person.items() if key != "employee_id"}
         employee_id = person.get("employee_id")
-        if employee_id and resolved.get(str(employee_id)):
-            item["full_name"] = resolved[str(employee_id)]
+        # Ссылку на карточку отдаём только для найденной записи: отсутствующая
+        # карточка оставляет строку текстом-снимком.
+        if employee_id and str(employee_id) in resolved:
+            if resolved[str(employee_id)]:
+                item["full_name"] = resolved[str(employee_id)]
+            employee_ids[person["id"]] = employee_id
         exposed.append(item)
     return {
         "id": plan.id,
@@ -47,9 +52,7 @@ def plan_response(
         "count": len(people),
         "names": [person["full_name"] for person in exposed if person["full_name"]],
         "people": exposed,
-        "employee_ids": {
-            person["id"]: person["employee_id"] for person in people if person.get("employee_id")
-        },
+        "employee_ids": employee_ids,
         "custom_values": plan.custom_values or {},
         "revision": plan.revision,
         "workflow": {

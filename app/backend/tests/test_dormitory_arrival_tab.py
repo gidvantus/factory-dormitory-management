@@ -219,6 +219,58 @@ def test_arrival_rows_employee_card_name_rename_manual_and_fallback(
     assert resolved["names"] == ["Ручной Иван", "Соколов Алексей Петрович"]
 
 
+def test_arrival_rows_and_plan_response_omit_missing_employee_card(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    tab = create(client, dorm, data_source="arrival_plan", period_mode="month")
+    mapping = tab["options"]["arrival_columns"]
+    names = next(key for key, value in mapping.items() if value == "full_name")
+    employee = create_employee(
+        client,
+        dorm,
+        fields={
+            "full_name": "Соколов Алексей Петрович",
+            "personnel_number": "Т-406-У",
+            "phone": None,
+        },
+    )["employee_id"]
+    payload = body(dorm)
+    payload["date"] = "2026-11-15"
+    payload["count"] = 1
+    payload["people"] = [
+        {
+            "id": str(uuid4()),
+            "full_name": "",
+            "employee_id": employee,
+            "custom_values": {},
+        }
+    ]
+    created = client.post(API, json=payload)
+    assert created.status_code == 201, created.text
+    plan = created.json()
+
+    card = db_session.get(Employee, employee)
+    assert card is not None
+    db_session.delete(card)
+    db_session.commit()
+
+    base = f"/api/dormitories/{dorm}/tabs/{tab['id']}"
+    rows = client.get(base + "/arrival-rows?from=2026-11-01&to=2026-11-30").json()
+    assert len(rows) == 1
+    assert rows[0]["employee_id"] is None
+    assert rows[0]["custom_values"][names] == "Соколов Алексей Петрович"
+    resolved = next(
+        item
+        for item in client.get("/api/personnel").json()["arrival_plans"]
+        if item["id"] == plan["id"]
+    )
+    assert resolved["employee_ids"] == {}
+    assert resolved["people"][0]["full_name"] == "Соколов Алексей Петрович"
+    assert resolved["names"] == ["Соколов Алексей Петрович"]
+
+
 def test_arrival_rows_and_plan_response_resolve_merged_card_name(
     client: TestClient, db_session: Session
 ) -> None:

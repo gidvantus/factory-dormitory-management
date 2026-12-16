@@ -123,6 +123,9 @@ export function ArrivalSourceEditor({
     return value.arrival_columns?.[key] ?? value.arrival_columns?.['name:' + column.name] ?? '';
   }
   const fullNameAssigned = visible.some((column) => sourceOf(column) === 'full_name');
+  const fullNameLocked = visible.some(
+    (column) => sourceOf(column) === 'full_name' && column.kind === 'text',
+  );
   return (
     <EditorSection
       title="Поля плана заездов"
@@ -136,7 +139,7 @@ export function ArrivalSourceEditor({
           </button>
         </p>
       )}
-      {visible.length > 0 && !fullNameAssigned && (
+      {visible.length > 0 && !fullNameLocked && (
         <p role="alert">Для плана заездов назначьте поле «ФИО» текстовому столбцу.</p>
       )}
       {visible.length ? (
@@ -144,7 +147,7 @@ export function ArrivalSourceEditor({
           {visible.map((column) => {
             const key = column.id ? String(column.id) : 'name:' + column.name;
             const source = sourceOf(column);
-            if (source === 'full_name') {
+            if (source === 'full_name' && column.kind === 'text') {
               return (
                 <label key={key}>
                   {column.name || 'Новый столбец'}
