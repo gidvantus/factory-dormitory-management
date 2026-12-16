@@ -104,8 +104,8 @@ def test_upgrade_adds_subscriptions_and_keeps_existing_deliveries() -> None:
         assert push_row[0] is None
         assert push_row[1] == 1
 
-        # Перед откатом убираем пуш-доставку: chat_id снова становится NOT NULL.
-        connection.execute(sa.text("DELETE FROM notification_deliveries WHERE id = 2"))
+        # Откат сам удаляет пуш-доставки без chat_id: старая схема требует
+        # chat_id NOT NULL. Telegram-доставка при этом остаётся.
         module.downgrade()
 
         inspector = sa.inspect(connection)
@@ -119,4 +119,8 @@ def test_upgrade_adds_subscriptions_and_keeps_existing_deliveries() -> None:
             sa.text("SELECT chat_id FROM notification_deliveries WHERE id = 1")
         ).one()
         assert row[0] == "100500"
+        push_rows = connection.execute(
+            sa.text("SELECT COUNT(*) FROM notification_deliveries WHERE id = 2")
+        ).scalar_one()
+        assert push_rows == 0
     engine.dispose()

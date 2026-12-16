@@ -36,18 +36,21 @@ interface BrowserMock {
   permission: NotificationPermission;
   requestPermission?: ReturnType<typeof vi.fn>;
   subscribe?: ReturnType<typeof vi.fn>;
+  existingSubscription?: boolean;
 }
 
 function installBrowser(browser: BrowserMock = { permission: 'default' }): {
   requestPermission: ReturnType<typeof vi.fn>;
   subscribe: ReturnType<typeof vi.fn>;
   getSubscription: ReturnType<typeof vi.fn>;
+  existingSubscription: ReturnType<typeof makeSubscription> | null;
 } {
   const requestPermission =
     browser.requestPermission ?? vi.fn(async () => browser.permission as NotificationPermission);
   const subscription = makeSubscription();
   const subscribe = browser.subscribe ?? vi.fn(async () => subscription);
-  const getSubscription = vi.fn(async () => null);
+  const existingSubscription = browser.existingSubscription ? makeSubscription() : null;
+  const getSubscription = vi.fn(async () => existingSubscription);
 
   vi.stubGlobal('Notification', {
     permission: browser.permission,
@@ -63,7 +66,7 @@ function installBrowser(browser: BrowserMock = { permission: 'default' }): {
       }),
     },
   });
-  return { requestPermission, subscribe, getSubscription };
+  return { requestPermission, subscribe, getSubscription, existingSubscription };
 }
 
 function mount(handler: (url: string) => { status: number; body?: unknown }) {
@@ -153,7 +156,7 @@ describe('Карточка браузерных пушей', () => {
   });
 
   it('отписывает и возвращает кнопку подписки', async () => {
-    installBrowser({ permission: 'granted' });
+    const browser = installBrowser({ permission: 'granted', existingSubscription: true });
     const fetchMock = mount((url) => {
       if (url.endsWith('/api/push/status')) return { status: 200, body: { subscribed: true } };
       if (url.endsWith('/api/push/unsubscribe')) {
@@ -169,6 +172,8 @@ describe('Карточка браузерных пушей', () => {
     expect(
       fetchMock.mock.calls.some((call) => String(call[0]).endsWith('/api/push/unsubscribe')),
     ).toBe(true);
+    // Подписка в браузере тоже снимается, иначе после перезагрузки она остаётся живой.
+    expect(browser.existingSubscription?.unsubscribe).toHaveBeenCalledTimes(1);
     expect(await screen.findByTestId('push-status')).toHaveTextContent('Не подписано');
     expect(screen.getByTestId('push-subscribe-button')).toBeInTheDocument();
     expect(screen.queryByTestId('push-test-button')).not.toBeInTheDocument();

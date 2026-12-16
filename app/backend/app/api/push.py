@@ -165,34 +165,27 @@ def send_test_push(user: SolutionUser, db: DbSession) -> PushTestResponse:
     """Проверить цепочку: подписка → очередь → пуш-сервис браузера."""
     require_push_enabled()
     require_push_configured()
-    if not notifications_push.queue_test_push(db, user):
+    delivery = notifications_push.queue_test_push(db, user)
+    if delivery is None:
         raise HTTPException(status.HTTP_409_CONFLICT, PUSH_NOT_SUBSCRIBED_DETAIL)
-    db.commit()
 
     # Сразу пробуем доставить: пользователь ждёт ответа и хочет видеть, ушёл
-    # пуш или нет. Доставляем только что поставили порцию pending для этого
-    # пользователя.
-    deliveries = notifications_push.pending_for_user(db, user.id)
-    sent = 0
-    failed = 0
-    for row in deliveries:
-        sub = db.get(PushSubscription, row.push_subscription_id)
-        if sub is None or not sub.is_active:
-            notifications_push.mark_failed(db, row.id, "subscription_inactive")
-            failed += 1
-            continue
-        ok = push_client.send_push(
-            endpoint=sub.endpoint,
-            p256dh_key=sub.p256dh_key,
-            auth_key=sub.auth_key,
-            title=row.title,
-            body=row.body,
-        )
-        if ok:
-            notifications_push.mark_sent(db, [row.id])
-            sent += 1
-        else:
-            notifications_push.mark_failed(db, row.id, "push_service_failed")
-            failed += 1
+    # пуш или нет. Доставляем только что поставленную тестовую доставку —
+    # зависшие pending-строки пользователя эта кнопка не трогает.
+    sub = db.get(PushSubscription, delivery.push_subscription_id)
+    sent = False
+    if sub is None or not sub.is_active:
+        notifications_push.mark_failed(db, delivery.id, "subscription_inactive")
+    elif push_client.send_push(
+        endpoint=sub.endpoint,
+        p256dh_key=sub.p256dh_key,
+        auth_key=sub.auth_key,
+        title=delivery.title,
+        body=delivery.body,
+    ):
+        notifications_push.mark_sent(db, [delivery.id])
+        sent = True
+    else:
+        notifications_push.mark_failed(db, delivery.id, "push_service_failed")
     db.commit()
-    return PushTestResponse(queued=sent > 0)
+    return PushTestResponse(queued=sent)

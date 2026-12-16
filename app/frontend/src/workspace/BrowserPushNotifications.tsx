@@ -133,14 +133,28 @@ export function BrowserPushNotifications(): JSX.Element {
     setError('');
     setNotice('');
 
+    let unsubscribedOnServer = false;
     try {
       await api.unsubscribePush();
-      setStatus({ subscribed: false });
+      unsubscribedOnServer = true;
     } catch {
       setError(PUSH_UNSUBSCRIBE_ERROR_TEXT);
-    } finally {
-      setBusy(false);
     }
+    if (unsubscribedOnServer) {
+      // Сервер уже отписал; подписку в браузере снимаем best-effort, чтобы
+      // после перезагрузки PushManager не показывал её активной.
+      try {
+        if ('serviceWorker' in navigator) {
+          const registration = await navigator.serviceWorker.ready;
+          const subscription = await registration.pushManager.getSubscription();
+          await subscription?.unsubscribe();
+        }
+      } catch {
+        // Ошибка снятия подписки в браузере не отменяет серверную отписку.
+      }
+      setStatus({ subscribed: false });
+    }
+    setBusy(false);
   }
 
   async function sendTestPush(): Promise<void> {

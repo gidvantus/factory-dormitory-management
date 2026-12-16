@@ -4,13 +4,15 @@
 колонка `chat_id` становится nullable (для пушей адрес берётся из подписки),
 появляется nullable FK `push_subscription_id`. Существующие данные не пересекаются.
 
-Откат удаляет таблицу подписок и откатывает изменения в `notification_deliveries`
-— данные доставок и пользователей не затрагиваются.
+Откат удаляет таблицу подписок и откатывает изменения в `notification_deliveries`,
+возвращая `chat_id` в `NOT NULL`. Пуш-доставки без `chat_id` в старой схеме
+несовместимы, поэтому откат удаляет их; Telegram-доставки сохраняются.
 """
 
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision: str = "0099_push_notifications"
@@ -67,9 +69,7 @@ def upgrade() -> None:
             existing_type=sa.String(length=32),
             nullable=True,
         )
-        batch_op.add_column(
-            sa.Column("push_subscription_id", sa.Integer(), nullable=True)
-        )
+        batch_op.add_column(sa.Column("push_subscription_id", sa.Integer(), nullable=True))
         batch_op.create_index(
             DELIVERIES_PUSH_SUBSCRIPTION_INDEX,
             ["push_subscription_id"],
@@ -84,6 +84,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Старая схема требует chat_id NOT NULL: пуш-доставки без chat_id удаляем.
+    op.execute(sa.text("DELETE FROM notification_deliveries WHERE chat_id IS NULL"))
+
     with op.batch_alter_table("notification_deliveries") as batch_op:
         batch_op.drop_constraint(DELIVERIES_PUSH_SUBSCRIPTION_FK, type_="foreignkey")
         batch_op.drop_index(DELIVERIES_PUSH_SUBSCRIPTION_INDEX)

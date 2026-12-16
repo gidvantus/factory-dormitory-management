@@ -264,13 +264,16 @@ def test_queue_test_push_requires_enabled_flag_and_active_subscription(
     push_env: None,
 ) -> None:
     user = create_user(db_session)
-    assert notifications_push.queue_test_push(db_session, user) is False
+    assert notifications_push.queue_test_push(db_session, user) is None
     assert not list(db_session.scalars(select(NotificationDelivery)))
 
     notifications_push.subscribe_push(db_session, user, endpoint=ENDPOINT, p256dh=P256DH, auth=AUTH)
     db_session.commit()
-    assert notifications_push.queue_test_push(db_session, user) is True
-    assert notifications_push.queue_test_push(db_session, user) is True
+    first_queued = notifications_push.queue_test_push(db_session, user)
+    second_queued = notifications_push.queue_test_push(db_session, user)
+    assert first_queued is not None
+    assert second_queued is not None
+    assert first_queued.id != second_queued.id
     db_session.commit()
 
     deliveries = list(db_session.scalars(select(NotificationDelivery)))
@@ -653,6 +656,67 @@ def test_test_message_reports_failed_delivery(
     # Telegram-механика не задействована: строка без chat_id и правила.
     assert delivery.chat_id is None
     assert delivery.rule_id is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"endpoint": "http://api:8000/api/health", "p256dh": "x", "auth": "y"},
+        {"endpoint": "https:///no-host", "p256dh": "x", "auth": "y"},
+        {"endpoint": "not-a-url", "p256dh": "x", "auth": "y"},
+        {"endpoint": "https://user:pass@push.example.test/send/1", "p256dh": "x", "auth": "y"},
+        {"endpoint": ENDPOINT, "p256dh": "k" * 513, "auth": AUTH},
+        {"endpoint": ENDPOINT, "p256dh": P256DH, "auth": "k" * 513},
+    ],
+)
+def test_subscribe_rejects_non_https_endpoint_and_oversized_keys(
+    client: TestClient,
+    db_session: Session,
+    push_env: None,
+    payload: dict[str, str],
+) -> None:
+    cabinet_user(client, db_session)
+
+    response = client.post("/api/push/subscribe", json=payload)
+
+    assert response.status_code == 422
+    assert not list(db_session.scalars(select(PushSubscription)))
+
+
+def test_test_message_sends_only_the_newly_queued_delivery(
+    client: TestClient,
+    db_session: Session,
+    push_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = cabinet_user(client, db_session)
+    subscription = notifications_push.subscribe_push(
+        db_session, user, endpoint=ENDPOINT, p256dh=P256DH, auth=AUTH
+    )
+    stuck = NotificationDelivery(
+        user_id=user.id,
+        chat_id=None,
+        push_subscription_id=subscription.id,
+        kind=PUSH_TEST_KIND,
+        event_key="push_test:stuck",
+        title="Зависший",
+        body="Старая доставка",
+        status="pending",
+    )
+    db_session.add(stuck)
+    db_session.commit()
+
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(push_module, "send_push", lambda **kwargs: calls.append(kwargs) or True)
+
+    response = client.post("/api/push/test-message")
+
+    assert response.status_code == 200
+    assert response.json() == {"queued": True}
+    assert [call["body"] for call in calls] == [TEST_BODY]
+    db_session.expire_all()
+    stuck_row = db_session.get(NotificationDelivery, stuck.id)
+    assert stuck_row is not None and stuck_row.status == "pending"
 
 
 def test_telegram_delivery_keeps_chat_id_required_for_telegram_links(

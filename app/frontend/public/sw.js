@@ -1,7 +1,9 @@
 // Сервис-воркер для браузерных пушей кабинета «Домовой».
 //
 // При push-событии показывает уведомление. При клике по уведомлению — открывает
-// кабинет на странице уведомлений. Файл лежит в public/, поэтому отдаётся по
+// кабинет на странице уведомлений: фокусирует уже открытую вкладку этой страницы
+// или открывает новое окно. Чужие вкладки не навигируются, чтобы клик не сбросил
+// несохранённые правки в форме. Файл лежит в public/, поэтому отдаётся по
 // адресу /sw.js, а область действия сервис-воркера — весь origin.
 
 const CABINET_NOTIFICATIONS_PATH = '/cabinet/notifications';
@@ -37,28 +39,20 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = new URL(CABINET_NOTIFICATIONS_PATH, self.location.origin).href;
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clients) => {
       for (const client of clients) {
-        if (new URL(client.url).origin !== self.location.origin) continue;
-        if (client.url !== targetUrl && 'navigate' in client) {
-          try {
-            const navigated = await client.navigate(targetUrl);
-            if (navigated && 'focus' in navigated) {
-              await navigated.focus();
-              return;
-            }
-          } catch {
-            // Навигация недоступна — просто фокусируем открытое окно.
+        const url = new URL(client.url);
+        if (url.origin !== self.location.origin) continue;
+        if (url.pathname === CABINET_NOTIFICATIONS_PATH) {
+          if ('focus' in client) {
+            await client.focus();
           }
-        }
-        if ('focus' in client) {
-          await client.focus();
           return;
         }
       }
+      // Вкладку с кабинетом не навигируем: в ней могут быть несохранённые правки.
       if (self.clients.openWindow) {
         await self.clients.openWindow(CABINET_NOTIFICATIONS_PATH);
       }

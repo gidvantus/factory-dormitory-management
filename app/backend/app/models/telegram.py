@@ -33,9 +33,6 @@ from app.models.base import Base
 # владельцу, а не всем коллегам по организации.
 NOTIFICATION_RULE_KIND = "notification_rule"
 
-# Вид доставки браузерного пуша: адресована подписке пользователя в `push_subscriptions`.
-PUSH_DELIVERY_KIND = "push"
-
 # Служебный вид тестового сообщения: оно всегда адресное, и отдельный код нужен,
 # чтобы тестовая доставка не путалась с настоящим событием.
 TELEGRAM_TEST_KIND = "telegram_test"

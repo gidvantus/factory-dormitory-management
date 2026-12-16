@@ -9,7 +9,6 @@
 из `app/push.py`.
 """
 
-import logging
 from uuid import uuid4
 
 from sqlalchemy import func, select, update
@@ -25,8 +24,6 @@ from app.models.telegram import (
     NotificationDelivery,
 )
 from app.models.user import User
-
-logger = logging.getLogger(__name__)
 
 # Сколько доставок отдаётся на обработку за один заход по умолчанию.
 DEFAULT_FEED_LIMIT = 20
@@ -90,37 +87,38 @@ def push_subscription(db: Session, user: User) -> PushSubscription | None:
     )
 
 
-def queue_test_push(db: Session, user: User) -> bool:
+def queue_test_push(db: Session, user: User) -> NotificationDelivery | None:
     """Поставить текущему пользователю тестовое пуш-сообщение.
 
     Это способ проверить цепочку «кабинет → подписка → пуш-сервис браузера»
     без настоящего события. Ключ с `uuid4` не уникален по смыслу, но повтор
     тестового сообщения не должен упираться в `UNIQUE (user_id, event_key)`.
-    Коммитит вызывающий.
+    Пишет строку в сессию и делает `flush`, чтобы у неё был `id`; коммитит
+    вызывающий.
 
-    `False` — подписка не активна: доставлять некуда, либо пуши выключены
+    `None` — подписка не активна: доставлять некуда, либо пуши выключены
     флагом `PUSH_NOTIFICATIONS_ENABLED`.
     """
     if not get_settings().push_notifications_enabled:
-        return False
+        return None
     sub = push_subscription(db, user)
     if sub is None:
-        return False
+        return None
 
     event_key = f"{PUSH_TEST_KIND}:{uuid4()}"
-    db.add(
-        NotificationDelivery(
-            user_id=user.id,
-            chat_id=None,
-            push_subscription_id=sub.id,
-            kind=PUSH_TEST_KIND,
-            event_key=event_key,
-            title=push_kind_title(PUSH_TEST_KIND),
-            body="Проверка связи: браузерные пуши из кабинета приходят.",
-            status=DELIVERY_PENDING,
-        )
+    delivery = NotificationDelivery(
+        user_id=user.id,
+        chat_id=None,
+        push_subscription_id=sub.id,
+        kind=PUSH_TEST_KIND,
+        event_key=event_key,
+        title=push_kind_title(PUSH_TEST_KIND),
+        body="Проверка связи: браузерные пуши из кабинета приходят.",
+        status=DELIVERY_PENDING,
     )
-    return True
+    db.add(delivery)
+    db.flush()
+    return delivery
 
 
 def pending_for_user(
@@ -153,13 +151,16 @@ def mark_sent(db: Session, ids: list[int]) -> None:
 
 
 def mark_failed(db: Session, delivery_id: int, error: str) -> None:
-    """Пометить доставку неудачной, обрезав текст ошибки до длины колонки."""
+    """Пометить доставку неудачной, обрезав текст ошибки до длины колонки.
+
+    Коммитит вызывающий: в цикле отправки частичный коммит сломал бы пометки
+    остальных доставок порции.
+    """
     db.execute(
         update(NotificationDelivery)
         .where(NotificationDelivery.id == delivery_id)
         .values(status=DELIVERY_FAILED, error=error[:MAX_ERROR_LENGTH])
     )
-    db.commit()
 
 
 def send_pending_pushes(
