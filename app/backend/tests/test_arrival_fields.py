@@ -12,6 +12,7 @@ from app.audit import mask
 from app.models.arrival_plan import ArrivalPlan
 from tests.conftest import add_colleague, login, sign_in
 from tests.test_personnel import create as create_employee
+from tests.test_personnel import legacy_merge
 from tests.test_reports import create_dormitory
 
 API = "/api/personnel/arrivals"
@@ -321,6 +322,206 @@ def test_duplicate_people_incorrect_count_unknown_settings_and_used_options_reje
     settings = config(client)
     next(field for field in settings["fields"] if field["id"] == "transport")["options"] = ["Поезд"]
     assert save_config(client, settings).status_code == 409
+
+
+def test_selected_employee_uses_card_full_name_link_and_rejects_errors(
+    client: TestClient, db_session: Session
+) -> None:
+    owner = sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    employee = create_employee(
+        client,
+        dorm,
+        fields={
+            "full_name": "  Соколов   Алексей Петрович ",
+            "personnel_number": "Т-403",
+            "phone": None,
+        },
+    )["employee_id"]
+    payload = body(dorm)
+    payload["people"][1]["employee_id"] = employee
+    payload["people"][1]["full_name"] = "Подмена из тела"
+    created = client.post(API, json=payload)
+    assert created.status_code == 201, created.text
+    plan = created.json()
+    person = plan["people"][1]
+    assert person["full_name"] == "Соколов Алексей Петрович"
+    assert "employee_id" not in person
+    assert plan["employee_ids"] == {person["id"]: employee}
+    assert plan["names"] == ["Соколов Алексей Петрович"]
+
+    # Правка с employee_id пересохраняет связь и ФИО из карточки.
+    update = {
+        **payload,
+        "count": plan["count"],
+        "people": [
+            {
+                **item,
+                **(
+                    {"employee_id": plan["employee_ids"][item["id"]]}
+                    if item["id"] in plan["employee_ids"]
+                    else {}
+                ),
+            }
+            for item in plan["people"]
+        ],
+        "revision": plan["revision"],
+    }
+    update["people"][1]["custom_values"]["shifts"] = "18"
+    edited = client.put(f"{API}/{plan['id']}", json=update)
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["employee_ids"] == {person["id"]: employee}
+    assert edited.json()["people"][1]["full_name"] == "Соколов Алексей Петрович"
+
+    duplicate = body(dorm)
+    duplicate["date"] = "2026-10-28"
+    duplicate["people"][0]["employee_id"] = employee
+    duplicate["people"][1]["employee_id"] = employee
+    conflict = client.post(API, json=duplicate)
+    assert conflict.status_code == 409
+    assert conflict.json() == {"detail": "Этот сотрудник уже есть в заезде"}
+
+    missing = body(dorm)
+    missing["date"] = "2026-10-29"
+    missing["people"][0]["employee_id"] = str(uuid4())
+    not_found = client.post(API, json=missing)
+    assert not_found.status_code == 404
+    assert not_found.json() == {"detail": "Карточка сотрудника не найдена"}
+
+    nameless = client.post(
+        "/api/personnel/employees",
+        json={"full_name": None, "personnel_number": "Т-403-БЕЗ-ФИО", "phone": None},
+    ).json()["employee_id"]
+    without_name = body(dorm)
+    without_name["date"] = "2026-10-30"
+    without_name["people"][0]["employee_id"] = nameless
+    blank = client.post(API, json=without_name)
+    assert blank.status_code == 422
+    assert blank.json() == {"detail": "Заполните ФИО в карточке сотрудника"}
+
+    # Чужая организация карточку не видит.
+    sign_in(client, db_session, email="foreign-arrival-employee@example.com")
+    foreign_dorm = create_dormitory(client, "Другой владелец")
+    foreign = body(foreign_dorm)
+    foreign["people"][0]["employee_id"] = employee
+    assert client.post(API, json=foreign).status_code == 404
+
+    # Группа слияния даёт ФИО из другой карточки и корневой id связи.
+    owner = sign_in(client, db_session, email="merge-arrivals@example.com")
+    merge_dorm = create_dormitory(client, "Слияние")
+    source = create_employee(
+        client,
+        merge_dorm,
+        fields={"full_name": "Семёнов Иван", "personnel_number": "Т-403-1", "phone": None},
+    )["employee_id"]
+    target = create_employee(
+        client,
+        merge_dorm,
+        fields={"full_name": None, "personnel_number": "Т-403-2", "phone": None},
+    )["employee_id"]
+    legacy_merge(db_session, source, target, owner.id)
+    merged = body(merge_dorm)
+    merged["people"][0]["employee_id"] = source
+    merged["people"][0]["full_name"] = ""
+    merged_plan = client.post(API, json=merged)
+    assert merged_plan.status_code == 201, merged_plan.text
+    merged_json = merged_plan.json()
+    assert merged_json["people"][0]["full_name"] == "Семёнов Иван"
+    assert merged_json["employee_ids"] == {merged_json["people"][0]["id"]: target}
+
+
+def test_renamed_card_keeps_marked_person_editable(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    employee = create_employee(
+        client,
+        dorm,
+        fields={"full_name": "Иванов Иван", "personnel_number": "Т-403-Р", "phone": None},
+    )["employee_id"]
+    payload = body(dorm)
+    payload["count"] = 1
+    payload["people"] = [
+        {
+            "id": str(uuid4()),
+            "full_name": "",
+            "employee_id": employee,
+            "custom_values": {"shifts": "15"},
+        }
+    ]
+    created = client.post(API, json=payload)
+    assert created.status_code == 201, created.text
+    plan = created.json()
+    person = plan["people"][0]
+    assert person["full_name"] == "Иванов Иван"
+    marked = client.post(
+        f"{API}/{plan['id']}/people/{person['id']}/status",
+        json={"revision": plan["revision"], "status": "arrived"},
+    )
+    assert marked.status_code == 200, marked.text
+    marked_plan = marked.json()["plans"][0]
+    renamed = client.patch(
+        f"/api/personnel/employees/{employee}", json={"full_name": "Иванов Иван Петрович"}
+    )
+    assert renamed.status_code == 200, renamed.text
+
+    update = {
+        **payload,
+        "count": 1,
+        "people": [{**person, "employee_id": employee, "custom_values": {"shifts": "18"}}],
+        "revision": marked_plan["revision"],
+    }
+    edited = client.put(f"{API}/{plan['id']}", json=update)
+    assert edited.status_code == 200, edited.text
+    saved = edited.json()
+    assert saved["people"][0]["full_name"] == "Иванов Иван Петрович"
+    assert saved["employee_ids"] == {person["id"]: employee}
+    assert saved["people"][0]["custom_values"] == {"shifts": "18"}
+
+
+def test_replacing_marked_employee_with_same_name_is_rejected(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    first = create_employee(
+        client,
+        dorm,
+        fields={"full_name": "Иванов Иван", "personnel_number": "Т-403-А", "phone": None},
+    )["employee_id"]
+    second = create_employee(
+        client,
+        dorm,
+        fields={"full_name": "Иванов Иван", "personnel_number": "Т-403-Б", "phone": None},
+    )["employee_id"]
+    payload = body(dorm)
+    payload["count"] = 1
+    payload["people"] = [
+        {
+            "id": str(uuid4()),
+            "full_name": "",
+            "employee_id": first,
+            "custom_values": {},
+        }
+    ]
+    plan = client.post(API, json=payload).json()
+    person = plan["people"][0]
+    marked = client.post(
+        f"{API}/{plan['id']}/people/{person['id']}/status",
+        json={"revision": plan["revision"], "status": "arrived"},
+    )
+    assert marked.status_code == 200, marked.text
+    marked_plan = marked.json()["plans"][0]
+
+    update = {
+        **payload,
+        "count": 1,
+        "people": [{**person, "employee_id": second}],
+        "revision": marked_plan["revision"],
+    }
+    replaced = client.put(f"{API}/{plan['id']}", json=update)
+    assert replaced.status_code == 409
+    detail = "Нельзя удалить или заменить человека с отметками. Его история должна сохраниться."
+    assert replaced.json() == {"detail": detail}
 
 
 def test_audit_masks_arrival_names_and_arbitrary_custom_values() -> None:

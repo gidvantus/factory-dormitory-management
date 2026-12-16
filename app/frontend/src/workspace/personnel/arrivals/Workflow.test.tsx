@@ -278,18 +278,54 @@ it('показывает прежнюю отметку заселения как
   expect(within(alex).getByRole('button', { name: 'Изменить статус' })).toBeEnabled();
 });
 
+it('Escape в пикере закрывает только пикер, форму заезда не трогает', async () => {
+  const user = userEvent.setup();
+  show({ ...plan, count: 0, people: [], names: [], workflow: {} });
+  await user.click(screen.getByRole('button', { name: 'Добавить заезд: Северное, 2026-10-27' }));
+  const dialog = screen.getByRole('dialog');
+  await user.click(within(dialog).getByTestId('arrival-person-pick-0'));
+  expect(screen.getByTestId('employee-picker')).toBeInTheDocument();
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByTestId('employee-picker')).not.toBeInTheDocument());
+  expect(screen.getByTestId('arrival-dialog')).toBeInTheDocument();
+});
+
+it('Escape в пикере при фокусе на body закрывает только пикер', async () => {
+  const user = userEvent.setup();
+  show({ ...plan, count: 0, people: [], names: [], workflow: {} });
+  await user.click(screen.getByRole('button', { name: 'Добавить заезд: Северное, 2026-10-27' }));
+  const dialog = screen.getByRole('dialog');
+  await user.click(within(dialog).getByTestId('arrival-person-pick-0'));
+  expect(screen.getByTestId('employee-picker')).toBeInTheDocument();
+  // Клик по неинтерактивному тексту пикера в браузере уводит фокус на body.
+  const active = document.activeElement;
+  expect(active).toBeInstanceOf(HTMLElement);
+  (active as HTMLElement).blur();
+  expect(document.activeElement).toBe(document.body);
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByTestId('employee-picker')).not.toBeInTheDocument());
+  expect(screen.getByTestId('arrival-dialog')).toBeInTheDocument();
+});
+
 it('позволяет добавить человека в освободившийся день без перенесённых строк в форме', async () => {
   const user = userEvent.setup();
   const update = vi
     .spyOn(personnelApi, 'updateArrival')
     .mockResolvedValue({ ...plan, revision: 6 });
+  vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
+    items: [{ id: 'new', full_name: 'Новый человек', personnel_number: 'Т-9', phone: null }],
+  });
   show({ ...plan, count: 0, people: [], names: [], workflow: {} });
   expect(screen.queryByTestId('arrival-person-alex')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Добавить заезд: Северное, 2026-10-27' }));
   const dialog = screen.getByRole('dialog');
-  const input = within(dialog).getByRole('textbox', { name: 'ФИО, человек 1' });
-  expect(input).toHaveValue('');
-  await user.type(input, 'Новый человек');
+  expect(within(dialog).queryByRole('textbox', { name: 'ФИО, человек 1' })).not.toBeInTheDocument();
+  await user.click(within(dialog).getByTestId('arrival-person-pick-0'));
+  const picker = screen.getByTestId('employee-picker');
+  await user.type(within(picker).getByTestId('employee-picker-search'), 'Новый');
+  expect(await within(picker).findByTestId('employee-picker-option-new')).toBeInTheDocument();
+  await user.click(within(picker).getByTestId('employee-picker-submit'));
+  await waitFor(() => expect(screen.queryByTestId('employee-picker')).not.toBeInTheDocument());
   await user.click(within(dialog).getByRole('button', { name: 'Сохранить заезд' }));
   await waitFor(() => expect(update).toHaveBeenCalled());
   expect(update).toHaveBeenCalledWith(
@@ -297,7 +333,7 @@ it('позволяет добавить человека в освободивш
     expect.objectContaining({
       count: 1,
       revision: 4,
-      people: [expect.objectContaining({ full_name: 'Новый человек' })],
+      people: [expect.objectContaining({ full_name: 'Новый человек', employee_id: 'new' })],
     }),
   );
 });

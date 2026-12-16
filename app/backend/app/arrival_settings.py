@@ -313,7 +313,12 @@ def plan_values(
             for index in range(payload.count)
         ]
     else:
-        people = [person.model_dump(mode="json") for person in payload.people]
+        people = []
+        for item in payload.people:
+            dumped = item.model_dump(mode="json", exclude={"employee_id"})
+            if item.employee_id is not None:
+                dumped["employee_id"] = str(item.employee_id)
+            people.append(dumped)
     validate_values(payload.custom_values, fields, "arrival")
     linked_people = any(person.get("employee_id") for person in (plan.people or ()))
     previous = effective_people(plan) if linked_people else []
@@ -327,8 +332,11 @@ def plan_values(
         if payload.people is None and index < len(previous) and previous[index].get("employee_id"):
             old = previous[index]
         if old and old["full_name"] == person["full_name"]:
-            person["id"] = old["id"]
-            person["employee_id"] = old["employee_id"]
+            if not person.get("employee_id"):
+                person["id"] = old["id"]
+                person["employee_id"] = old["employee_id"]
+            elif person.get("employee_id") == old.get("employee_id"):
+                person["id"] = old["id"]
     validate_plan_volume(people, payload.custom_values)
     return {
         "dormitory_id": payload.dormitory_id,

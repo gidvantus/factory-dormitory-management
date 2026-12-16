@@ -17,6 +17,7 @@ from tests.conftest import sign_in
 from tests.test_arrival_fields import API, body
 from tests.test_arrival_workflow import marked, url
 from tests.test_custom_tab_options import configure, create
+from tests.test_personnel import create as create_employee
 from tests.test_reports import create_dormitory
 
 
@@ -105,6 +106,43 @@ def test_live_tab_follows_status_date_and_extra_fields_without_copying(
         client.get(f"/api/dormitories/{other}/tabs/{tab['id']}/arrival-rows" + query).status_code
         == 404
     )
+
+
+def test_arrival_plan_tab_shows_employee_full_name_from_card(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    tab = create(client, dorm, data_source="arrival_plan", period_mode="month")
+    mapping = tab["options"]["arrival_columns"]
+    names = next(key for key, value in mapping.items() if value == "full_name")
+    employee = create_employee(
+        client,
+        dorm,
+        fields={
+            "full_name": "Соколов Алексей Петрович",
+            "personnel_number": "Т-403",
+            "phone": None,
+        },
+    )["employee_id"]
+    person = body(dorm)["people"][1]
+    person.update(
+        {
+            "full_name": "Имя не из карточки",
+            "employee_id": employee,
+            "custom_values": {},
+        }
+    )
+    payload = {**body(dorm), "date": "2026-11-15", "count": 1, "people": [person]}
+    created = client.post(API, json=payload)
+    assert created.status_code == 201, created.text
+    plan = created.json()
+    assert plan["people"][0]["full_name"] == "Соколов Алексей Петрович"
+    assert plan["employee_ids"] == {plan["people"][0]["id"]: employee}
+    base = f"/api/dormitories/{dorm}/tabs/{tab['id']}"
+    rows = client.get(base + "/arrival-rows?from=2026-11-01&to=2026-11-30").json()
+    assert len(rows) == 1
+    assert rows[0]["custom_values"][names] == "Соколов Алексей Петрович"
 
 
 def test_manual_data_cannot_be_hidden_by_connecting_arrivals(

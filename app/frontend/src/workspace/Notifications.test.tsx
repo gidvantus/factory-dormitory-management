@@ -4,8 +4,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { mockFetch } from '../test/mockFetch';
 import type { MockHandler, MockResponse } from '../test/mockFetch';
+import { SessionProvider } from '../auth/SessionProvider';
 import { Notifications } from './Notifications';
 import { SolutionsProvider } from './SolutionsProvider';
+
+const OWNER_PROFILE = {
+  email: 'owner@example.com',
+  full_name: 'Иванов Иван Иванович',
+  created_at: '2026-01-01T00:00:0Z',
+  is_active: true,
+  role: 'owner' as const,
+};
 
 /**
  * Строка каталога: с #195 период в ответе всегда `once`, а `expires_at` — конец
@@ -35,9 +44,10 @@ const TELEGRAM_STATUS: MockResponse = {
 
 const NOT_FOUND: MockResponse = { status: 404, body: { detail: 'Не найдено' } };
 
-/** Каталог решений и состояние Telegram: остальное — 404. */
+/** Каталог решений, профиль владельца и состояние Telegram: остальное — 404. */
 function pageRoutes(catalog: MockResponse, telegram: MockResponse = TELEGRAM_STATUS): MockHandler {
   return (url) => {
+    if (url.endsWith('/api/me')) return { status: 200, body: OWNER_PROFILE };
     if (url.endsWith('/api/solutions')) return catalog;
     if (url.endsWith('/api/telegram/status')) return telegram;
     return NOT_FOUND;
@@ -48,12 +58,14 @@ function renderNotifications(handler: MockHandler): void {
   mockFetch(handler);
   render(
     <MemoryRouter initialEntries={['/cabinet/notifications']}>
-      <SolutionsProvider>
-        <Routes>
-          <Route path="/cabinet/notifications" element={<Notifications />} />
-          <Route path="/cabinet/shop" element={<p>Страница магазина</p>} />
-        </Routes>
-      </SolutionsProvider>
+      <SessionProvider>
+        <SolutionsProvider>
+          <Routes>
+            <Route path="/cabinet/notifications" element={<Notifications />} />
+            <Route path="/cabinet/shop" element={<p>Страница магазина</p>} />
+          </Routes>
+        </SolutionsProvider>
+      </SessionProvider>
     </MemoryRouter>,
   );
 }

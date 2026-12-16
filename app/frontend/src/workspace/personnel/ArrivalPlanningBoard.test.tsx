@@ -46,17 +46,40 @@ it('показывает действующие общежития и счита
   expect(screen.queryByText('Ожидают подтверждения')).not.toBeInTheDocument();
 });
 
-it('сохраняет вручную количество и необязательные ФИО без карточек сотрудников', async () => {
+it('выбирает сотрудника в пикере и отправляет employee_id и ФИО из карточки', async () => {
   const user = userEvent.setup();
+  const employee = {
+    id: 'emp-1',
+    full_name: 'Соколов Алексей Петрович',
+    personnel_number: 'Т-1',
+    phone: null,
+  };
   const create = vi.spyOn(personnelApi, 'createArrival').mockResolvedValue(plan);
+  vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
+    items: [
+      { id: 'emp-2', full_name: 'Соколова Анна', personnel_number: 'Т-2', phone: null },
+      employee,
+    ],
+  });
   render(<ArrivalPlanningBoard data={data} dormitory={null} mutate={mutate} />);
   await user.click(screen.getByRole('button', { name: 'Выбрать дату: 2026-10-21' }));
   await user.click(screen.getByRole('button', { name: 'Добавить заезд: Южное, 2026-10-21' }));
   const dialog = screen.getByRole('dialog', { name: 'Добавить заезд' });
+  expect(within(dialog).getByText('Сотрудник не выбран')).toBeInTheDocument();
+  expect(within(dialog).queryByRole('textbox', { name: 'ФИО, человек 1' })).not.toBeInTheDocument();
+  await user.click(within(dialog).getByTestId('arrival-person-pick-0'));
+  const picker = screen.getByTestId('employee-picker');
+  expect(screen.getByRole('dialog', { name: 'Выбрать сотрудника' })).toBe(picker);
+  expect(picker).toHaveTextContent('Человек № 1.');
+  await user.type(within(picker).getByTestId('employee-picker-search'), 'сокол');
+  expect(await within(picker).findByTestId('employee-picker-option-emp-1')).toBeInTheDocument();
+  await user.click(within(picker).getByTestId('employee-picker-option-emp-1'));
+  await user.click(within(picker).getByTestId('employee-picker-submit'));
+  await waitFor(() => expect(screen.queryByTestId('employee-picker')).not.toBeInTheDocument());
+  expect(within(dialog).getByText('Соколов Алексей Петрович')).toBeInTheDocument();
+  expect(within(dialog).getByTestId('arrival-person-pick-0')).toHaveTextContent('Заменить');
   await user.clear(within(dialog).getByLabelText('Количество человек'));
   await user.type(within(dialog).getByLabelText('Количество человек'), '10');
-  await user.type(within(dialog).getByLabelText('ФИО, человек 1'), 'Иванов Иван');
-  await user.type(within(dialog).getByLabelText('ФИО, человек 2'), 'Петров Пётр');
   await user.click(within(dialog).getByRole('button', { name: 'Сохранить заезд' }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith(
@@ -64,7 +87,13 @@ it('сохраняет вручную количество и необязате
         dormitory_id: 2,
         date: '2026-10-21',
         count: 10,
-        names: ['Иванов Иван', 'Петров Пётр'],
+        names: ['Соколов Алексей Петрович'],
+        people: expect.arrayContaining([
+          expect.objectContaining({
+            full_name: 'Соколов Алексей Петрович',
+            employee_id: 'emp-1',
+          }),
+        ]),
       }),
     ),
   );
@@ -100,14 +129,22 @@ it('редактирует запись с ревизией и подтверж�
   await waitFor(() => expect(remove).toHaveBeenCalledWith('plan', 0));
 });
 
-it('разрешает количество без ФИО и не теряет строки при временном уменьшении количества', async () => {
+it('разрешает количество без сотрудника и не теряет строки при уменьшении количества', async () => {
   const user = userEvent.setup();
   const create = vi.spyOn(personnelApi, 'createArrival').mockResolvedValue(plan);
+  vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
+    items: [{ id: 'emp-2', full_name: 'Петров Пётр', personnel_number: 'Т-2', phone: null }],
+  });
   render(<ArrivalPlanningBoard data={data} dormitory={null} mutate={mutate} />);
   await user.click(screen.getByRole('button', { name: 'Добавить заезд: Южное, 2026-10-20' }));
   await user.clear(screen.getByLabelText('Количество человек'));
   await user.type(screen.getByLabelText('Количество человек'), '2');
-  await user.type(screen.getByLabelText('ФИО, человек 2'), 'Петров');
+  await user.click(screen.getByTestId('arrival-person-pick-1'));
+  const picker = screen.getByTestId('employee-picker');
+  await user.type(within(picker).getByTestId('employee-picker-search'), 'Петров');
+  expect(await within(picker).findByTestId('employee-picker-option-emp-2')).toBeInTheDocument();
+  await user.click(within(picker).getByTestId('employee-picker-submit'));
+  await waitFor(() => expect(screen.queryByTestId('employee-picker')).not.toBeInTheDocument());
   await user.clear(screen.getByLabelText('Количество человек'));
   await user.type(screen.getByLabelText('Количество человек'), '1');
   await user.click(screen.getByRole('button', { name: 'Сохранить заезд' }));
@@ -115,10 +152,10 @@ it('разрешает количество без ФИО и не теряет �
   expect(create).not.toHaveBeenCalled();
   await user.clear(screen.getByLabelText('Количество человек'));
   await user.type(screen.getByLabelText('Количество человек'), '2');
-  expect(screen.getByLabelText('ФИО, человек 2')).toHaveValue('Петров');
-  await user.clear(screen.getByLabelText('ФИО, человек 2'));
+  expect(screen.getByText('Петров Пётр')).toBeInTheDocument();
   await user.clear(screen.getByLabelText('Количество человек'));
   await user.type(screen.getByLabelText('Количество человек'), '1');
+  await user.click(screen.getByLabelText('Убрать эти строки при сохранении заезда'));
   await user.click(screen.getByRole('button', { name: 'Сохранить заезд' }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith(
@@ -234,11 +271,23 @@ it('сохраняет настройку нового личного чекбо
   const create = vi
     .spyOn(personnelApi, 'createArrival')
     .mockImplementation(async (values) => ({ ...values, id: 'created', revision: 0 }));
+  vi.spyOn(personnelApi, 'searchEmployees').mockImplementation(async (query) => ({
+    items: [
+      query.includes('Перв')
+        ? { id: 'first', full_name: 'Первый', personnel_number: 'Т-1', phone: null }
+        : { id: 'second', full_name: 'Второй', personnel_number: 'Т-2', phone: null },
+    ],
+  }));
   render(<ArrivalPlanningBoard data={data} dormitory={null} mutate={mutate} />);
   await user.click(screen.getByRole('button', { name: 'Добавить заезд: Южное, 2026-10-20' }));
   await user.clear(screen.getByLabelText('Количество человек'));
   await user.type(screen.getByLabelText('Количество человек'), '2');
-  await user.type(screen.getByLabelText('ФИО, человек 1'), 'Первый');
+  await user.click(screen.getByTestId('arrival-person-pick-0'));
+  let picker = screen.getByTestId('employee-picker');
+  await user.type(within(picker).getByTestId('employee-picker-search'), 'Первый');
+  expect(await within(picker).findByTestId('employee-picker-option-first')).toBeInTheDocument();
+  await user.click(within(picker).getByTestId('employee-picker-submit'));
+  await waitFor(() => expect(screen.queryByTestId('employee-picker')).not.toBeInTheDocument());
   await user.click(screen.getByRole('button', { name: 'Настроить поля' }));
   await user.click(screen.getByRole('button', { name: 'Добавить поле' }));
   const editor = screen.getByRole('dialog', { name: 'Настройки плана заездов' });
@@ -250,15 +299,21 @@ it('сохраняет настройку нового личного чекбо
   );
   await user.selectOptions(within(editor).getByLabelText('Тип поля'), 'checkbox');
   await user.click(within(editor).getByRole('button', { name: 'Сохранить настройки' }));
-  expect(await screen.findByLabelText('ФИО, человек 1')).toHaveValue('Первый');
+  expect(await screen.findByText('Первый')).toBeInTheDocument();
   await user.click(screen.getByLabelText('Допуск, человек 1'));
-  await user.type(screen.getByLabelText('ФИО, человек 2'), 'Второй');
+  await user.click(screen.getByTestId('arrival-person-pick-1'));
+  picker = screen.getByTestId('employee-picker');
+  await user.type(within(picker).getByTestId('employee-picker-search'), 'Второй');
+  expect(await within(picker).findByTestId('employee-picker-option-second')).toBeInTheDocument();
+  await user.click(within(picker).getByTestId('employee-picker-submit'));
+  await waitFor(() => expect(screen.queryByTestId('employee-picker')).not.toBeInTheDocument());
   await user.click(screen.getByRole('button', { name: 'Сохранить заезд' }));
   await waitFor(() => expect(create).toHaveBeenCalledOnce());
   const field = settingsSave.mock.calls[0][0].fields.find((item) => item.label === 'Допуск')!;
   const saved = create.mock.calls[0][0];
   expect(saved.settings_revision).toBe(1);
   expect(saved.people?.map((person) => person.full_name)).toEqual(['Первый', 'Второй']);
+  expect(saved.people?.map((person) => person.employee_id)).toEqual(['first', 'second']);
   expect(saved.people?.map((person) => person.custom_values[field.id])).toEqual([true, false]);
 });
 
@@ -291,6 +346,56 @@ it('проверяет обязательные личные поля также
   await user.click(screen.getByRole('button', { name: 'Сохранить заезд' }));
   await waitFor(() => expect(update).toHaveBeenCalledOnce());
   expect(update.mock.calls[0][1].people).toHaveLength(26);
+});
+
+it('заменяет выбранного сотрудника и показывает отказ сервера дословно', async () => {
+  const user = userEvent.setup();
+  const withEmployee: ArrivalPlan = {
+    ...plan,
+    count: 1,
+    names: ['Соколов Алексей Петрович'],
+    people: [{ id: 'alex', full_name: 'Соколов Алексей Петрович', custom_values: {} }],
+    employee_ids: { alex: 'emp-old' },
+  };
+  const update = vi
+    .spyOn(personnelApi, 'updateArrival')
+    .mockRejectedValue(new ApiError(409, 'Этот сотрудник уже есть в заезде'));
+  vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
+    items: [{ id: 'emp-new', full_name: 'Новиков Иван', personnel_number: 'Т-3', phone: null }],
+  });
+  render(
+    <ArrivalPlanningBoard
+      data={{ ...data, arrival_plans: [withEmployee], arrival_settings: defaultConfiguration() }}
+      dormitory={1}
+      mutate={mutate}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Изменить заезд: Северное, 2026-10-20' }));
+  const dialog = screen.getByRole('dialog', { name: 'Изменить заезд' });
+  expect(within(dialog).getByTestId('arrival-person-pick-0')).toHaveTextContent('Заменить');
+  await user.click(within(dialog).getByTestId('arrival-person-pick-0'));
+  const picker = screen.getByTestId('employee-picker');
+  await user.type(within(picker).getByTestId('employee-picker-search'), 'Новиков');
+  expect(await within(picker).findByTestId('employee-picker-option-emp-new')).toBeInTheDocument();
+  await user.click(within(picker).getByTestId('employee-picker-submit'));
+  await waitFor(() => expect(screen.queryByTestId('employee-picker')).not.toBeInTheDocument());
+  expect(within(dialog).getByText('Новиков Иван')).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Сохранить заезд' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'Этот сотрудник уже есть в заезде',
+  );
+  expect(update).toHaveBeenCalledWith(
+    'plan',
+    expect.objectContaining({
+      people: [
+        expect.objectContaining({
+          id: 'alex',
+          full_name: 'Новиков Иван',
+          employee_id: 'emp-new',
+        }),
+      ],
+    }),
+  );
 });
 
 it('сохраняет окно и настройки при ошибке сервера и защищает тип заполненного поля', async () => {

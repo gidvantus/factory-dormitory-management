@@ -11,7 +11,7 @@ import type { DashboardData, DashboardLoader, DailyMetrics, Metric } from './dat
 import { currentMonth, formatDate, rangeError, todayDate } from './dates';
 import type { DateRange } from './dates';
 import styles from './Dashboard.module.css';
-import { usePageRefresh } from '../usePageRefresh';
+import { DASHBOARD_REFRESH_MS, usePageRefresh } from '../usePageRefresh';
 import { DashboardBlocks } from './DashboardBlocks';
 import { DashboardSummary, ReportProgress } from './DashboardSummary';
 import { reportReady } from './summary';
@@ -34,7 +34,7 @@ export function Dashboard({
   const [selected, setSelected] = useState<Metric[]>(METRICS.map((metric) => metric.key));
   const [chartDormitoryId, setChartDormitoryId] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const revision = usePageRefresh();
+  const revision = usePageRefresh({ intervalMs: DASHBOARD_REFRESH_MS });
   const [result, setResult] = useState<{
     range: DateRange;
     data: DashboardData;

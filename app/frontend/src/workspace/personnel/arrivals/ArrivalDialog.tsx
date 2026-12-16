@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Modal, ModalCancelButton } from '../../../components/Modal';
+import { EmployeePicker } from '../EmployeePicker';
 import { PersonnelBlockIcon as Icon } from '../PersonnelBlockIcon';
 import { FieldControl } from './ArrivalFields';
 import { PeopleEditor } from './PeopleEditor';
@@ -36,6 +37,7 @@ export function ArrivalDialog({
   const [allowTrim, setAllowTrim] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [validation, setValidation] = useState('');
+  const [pickerRow, setPickerRow] = useState<number | null>(null);
   const count = personCount(draft.count);
   const personal = settings.fields.filter((field) => field.inForm && field.scope === 'person');
   const shared = settings.fields.filter((field) => field.inForm && field.scope === 'arrival');
@@ -145,6 +147,7 @@ export function ArrivalDialog({
               onChange={(index, person) =>
                 change({ people: draft.people.map((old, i) => (i === index ? person : old)) })
               }
+              onPick={setPickerRow}
             />
             {extra > 0 && (
               <div className={s.trimNotice}>
@@ -229,6 +232,28 @@ export function ArrivalDialog({
           )}
         </fieldset>
       </form>
+      {pickerRow !== null && (
+        <EmployeePicker
+          title="Выбрать сотрудника"
+          intro={
+            <>
+              Человек № {pickerRow + 1}. Найдите сотрудника по ФИО, табельному номеру или телефону.
+              Карточки создаются в разделе «Персонал».
+            </>
+          }
+          onClose={() => setPickerRow(null)}
+          onSaved={() => setPickerRow(null)}
+          onSelect={(employee) => {
+            change({
+              people: draft.people.map((old, index) =>
+                index === pickerRow
+                  ? { ...old, name: employee.full_name ?? '', employeeId: employee.id }
+                  : old,
+              ),
+            });
+          }}
+        />
+      )}
     </Modal>
   );
 }
