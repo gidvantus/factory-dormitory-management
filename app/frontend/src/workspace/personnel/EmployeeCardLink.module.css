@@ -1,0 +1,10 @@
+.link {
+  color: var(--mint-700, #286348);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.link:hover,
+.link:focus-visible {
+  text-decoration: underline;
+}

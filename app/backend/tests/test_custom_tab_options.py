@@ -44,6 +44,64 @@ def configure(client: TestClient, dorm: int, tab: dict[str, Any], **patch: Any) 
     return next(item for item in response.json()["tabs"] if item["id"] == tab["id"])
 
 
+def save_options(client: TestClient, dorm: int, tab: dict[str, Any], **patch: Any) -> Any:
+    base = f"/api/dormitories/{dorm}"
+    snapshot = client.get(base + "/settings").json()
+    current = next(item for item in snapshot["tabs"] if item["id"] == tab["id"])
+    return client.put(
+        base + "/settings",
+        json={
+            "revision": snapshot["revision"],
+            "tabs": [
+                {
+                    "key": current["table_key"],
+                    "name": current["name"],
+                    "parent_key": None,
+                    "options": {**current["options"], **patch},
+                }
+            ],
+        },
+    )
+
+
+def test_arrival_plan_requires_single_text_full_name_column(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    tab = create(client, dorm, data_source="arrival_plan", period_mode="month")
+    mapping = tab["options"]["arrival_columns"]
+    full_name_key = next(key for key, value in mapping.items() if value == "full_name")
+    without_name = {key: value for key, value in mapping.items() if key != full_name_key}
+    missing = save_options(client, dorm, tab, arrival_columns=without_name)
+    assert missing.status_code == 422, missing.text
+    assert "ФИО" in missing.json()["detail"]
+
+    other = client.post(
+        f"/api/dormitories/{dorm}/tables/{tab['table_key']}/columns",
+        json={"name": "Второе ФИО", "kind": "text"},
+    )
+    assert other.status_code == 201, other.text
+    duplicate = save_options(
+        client,
+        dorm,
+        tab,
+        arrival_columns={**mapping, str(other.json()["id"]): "full_name"},
+    )
+    assert duplicate.status_code == 422, duplicate.text
+    assert "ФИО" in duplicate.json()["detail"] and "одному" in duplicate.json()["detail"]
+
+    date_key = next(key for key, value in mapping.items() if value == "date")
+    non_text = {key: value for key, value in mapping.items() if key != full_name_key}
+    non_text[date_key] = "full_name"
+    wrong_kind = save_options(client, dorm, tab, arrival_columns=non_text)
+    assert wrong_kind.status_code == 422, wrong_kind.text
+    assert "текстовому" in wrong_kind.json()["detail"]
+
+    saved = save_options(client, dorm, tab, arrival_columns=mapping)
+    assert saved.status_code == 200, saved.text
+
+
 def test_filter_by_chosen_date_inclusive_and_missing_dates(
     client: TestClient,
     db_session: Session,

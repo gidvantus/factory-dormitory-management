@@ -52,6 +52,7 @@ def validate_options(db: Session, tab: CustomTab, options: TabOptions) -> None:
         sources = {field["id"] for field in source_fields(db, dorm.organization_id)}
         columns = columns_for(db, tab.dormitory_id, tab.table_key)
         mapping = {}
+        full_name_columns = []
         for column in columns:
             if column.archived or column.kind == "action":
                 continue
@@ -70,8 +71,16 @@ def validate_options(db: Session, tab: CustomTab, options: TabOptions) -> None:
                         422, "Для полей плана заездов отключите формулы и другие связи столбца"
                     )
                 mapping[str(column.id)] = field
-        if not mapping and tab.table_created:
-            raise HTTPException(422, "Выберите поля плана заездов для столбцов вкладки")
+                if field == "full_name":
+                    full_name_columns.append(column)
+        if len(full_name_columns) > 1:
+            raise HTTPException(422, "Поле «ФИО» можно назначить только одному столбцу.")
+        if not full_name_columns:
+            raise HTTPException(
+                422, "Поле «ФИО» обязательно для плана заездов. Назначьте его текстовому столбцу."
+            )
+        if full_name_columns[0].kind != "text":
+            raise HTTPException(422, "Поле «ФИО» можно назначить только текстовому столбцу.")
         options.arrival_columns = mapping
         return
     if options.date_column_id is not None:
