@@ -798,7 +798,7 @@ def test_without_the_solution_the_handlers_answer_403_with_the_store_text(
     assert create_rule(client, dorm, name="Нельзя", table_key="residents").status_code == 403
 
 
-def test_rule_of_another_person_and_another_dormitory_is_404(
+def test_rule_of_another_person_and_another_dormitory_is_403(
     client: TestClient, db_session: Session
 ) -> None:
     owner = cabinet_user(client, db_session)
@@ -808,17 +808,19 @@ def test_rule_of_another_person_and_another_dormitory_is_404(
     dorm = create_dormitory(client)
     rule = create_rule(client, dorm, name="Личное", table_key="residents").json()
 
-    # Коллега по организации чужих правил не видит и править их не может.
+    # Коллега по организации — не владелец, поэтому доступ к правилам закрыт 403.
     assert login(client, colleague.email).status_code == 200
-    assert client.get(rules_url(dorm)).json() == []
+    listed = client.get(rules_url(dorm))
+    assert listed.status_code == 403
+    assert listed.json()["detail"] == SOLUTION_REQUIRED_DETAIL
     assert (
         client.put(
             f"{rules_url(dorm)}/{rule['id']}",
             json={"name": "Чужое", "table_key": "residents", "conditions": []},
         ).status_code
-        == 404
+        == 403
     )
-    assert client.delete(f"{rules_url(dorm)}/{rule['id']}").status_code == 404
+    assert client.delete(f"{rules_url(dorm)}/{rule['id']}").status_code == 403
 
     # Чужое общежитие — 404 «Общежитие не найдено», как у несуществующего.
     outsider = sign_in(client, db_session, email="outsider@example.com")
