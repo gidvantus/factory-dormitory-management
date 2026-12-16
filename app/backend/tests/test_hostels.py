@@ -110,6 +110,74 @@ def test_hostel_dates_values_and_isolation(client: TestClient, db_session: Sessi
         client.delete(f"/api/dormitories/{other}/hostels/{hostel_id}?month=2025-11-01").status_code
         == 404
     )
+    assert (
+        client.post(f"/api/dormitories/{other}/hostels/{hostel_id}/restore?version=0").status_code
+        == 404
+    )
+    assert (
+        client.patch(
+            f"/api/dormitories/{other}/hostels/{hostel_id}/name",
+            json={"name": "Новое", "version": 0},
+        ).status_code
+        == 404
+    )
+
+
+def test_restore_preserves_hostel_values_and_allows_rename_to_resolve_name_conflict(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dormitory = f"/api/dormitories/{create_dormitory(client)}"
+    base = dormitory + "/hostels"
+    october, november, december = "2025-10-01", "2025-11-01", "2025-12-01"
+    created = client.post(base, json={"name": "Квартира", "month": october})
+    assert created.is_success, created.text
+    hostel_id = created.json()["id"]
+    path = f"{base}/{hostel_id}"
+    assert client.put(f"{path}/cells/{november}/paid_m", json={"value": 7}).is_success
+    report = client.post(
+        dormitory + "/report/rows",
+        json={
+            "name": "Места в квартире",
+            "link": {"table_key": "places", "hostel_id": hostel_id, "metric": "paid_total"},
+        },
+    )
+    assert report.is_success, report.text
+    assert client.delete(f"{path}?month={november}").is_success
+    settings_url = f"{base}/settings?month={november}"
+    settings = client.get(settings_url).json()
+    assert settings["hostels"] == []
+    removed = settings["removed_hostels"][0]
+    assert (removed["id"], removed["removed_from_month"]) == (hostel_id, november)
+
+    replacement = client.post(base, json={"name": "квартира", "month": december})
+    assert replacement.is_success, replacement.text
+    assert client.post(f"{path}/restore?version={removed['version']}").status_code == 409
+    renamed = client.patch(
+        f"{path}/name",
+        json={
+            "name": "  Старая квартира  ",
+            "version": removed["version"],
+        },
+    )
+    assert renamed.is_success, renamed.text
+    assert client.post(f"{path}/restore?version={removed['version']}").status_code == 409
+    version = client.get(settings_url).json()["removed_hostels"][0]["version"]
+    assert client.post(f"{path}/restore?version={version}").status_code == 204
+    assert client.post(f"{path}/restore?version={version}").status_code == 204
+    settings = client.get(settings_url).json()
+    assert settings["removed_hostels"] == []
+    assert [(item["id"], item["name"]) for item in settings["hostels"]] == [
+        (hostel_id, "Старая квартира"),
+    ]
+    periods = client.get(f"{base}?from={october}&to={december}").json()["months"]
+    restored = periods[1]["hostels"][0]
+    assert restored["id"] == hostel_id and restored["values"]["paid_m"] == {november: 7}
+    assert periods[0]["hostels"][0]["name"] == "Старая квартира"
+    rows = client.get(f"{dormitory}/report?from={november}&to={november}").json()["rows"]
+    assert next(item["values"] for item in rows if item["id"] == report.json()["id"]) == {
+        november: "7"
+    }
 
 
 def test_free_places_follow_sources_and_ignore_old_manual_values(

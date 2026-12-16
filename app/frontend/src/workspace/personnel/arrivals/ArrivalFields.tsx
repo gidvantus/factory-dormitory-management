@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { ResizableTable } from '../../../components/ResizableTable';
 import type { Arrival, Field, Settings, Value } from './data';
 import { isEmpty, namesOf, personCount, printable } from './data';
 import s from './Arrivals.module.css';
@@ -85,6 +86,7 @@ export function ArrivalCard({
   workflow,
   onPersonAction,
   busy,
+  resizeKey,
 }: {
   arrival: Arrival;
   settings: Settings;
@@ -94,6 +96,7 @@ export function ArrivalCard({
   workflow?: Record<string, ArrivalVisit>;
   onPersonAction?: WorkflowActionHandler;
   busy?: boolean;
+  resizeKey?: string;
 }): JSX.Element {
   const { fields, display } = settings;
   const names = namesOf(arrival);
@@ -170,7 +173,11 @@ export function ArrivalCard({
                       role="region"
                       aria-label={`Личные сведения: ${arrival.dorm}`}
                     >
-                      <table className={s.peopleReadTable}>
+                      <ResizableTable
+                        className={s.peopleReadTable}
+                        resizeKey={resizeKey}
+                        columnKeys={['names', ...personalFields.map((field) => field.id)]}
+                      >
                         <thead>
                           <tr>
                             <th scope="col">{showNames ? 'ФИО' : 'Человек'}</th>
@@ -199,7 +206,7 @@ export function ArrivalCard({
                             </tr>
                           ))}
                         </tbody>
-                      </table>
+                      </ResizableTable>
                     </div>
                   )}
                   {people.length > display.namesLimit && (

@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
 from app.models.payment import PaymentEntry
 from app.models.resident import Resident
@@ -46,13 +47,23 @@ def test_saved_mapping_copies_renamed_name(
         ).status_code
         == 200
     )
-    row = client.post(f"{url}/{source}").json()["id"]
     name = "Иванов Иван Иванович"
-    edit_url = f"{url}/{source}/{row}"
-    if source == "residents":
-        edit_url += "?month=2026-11-01"
-    saved = client.patch(edit_url, json={"full_name": name})
-    assert saved.status_code == 200, saved.text
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": name, "personnel_number": f"TR-{source}-{target}-{action}"[:40]},
+    )
+    assert employee.status_code == 201, employee.text
+    created = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": source,
+            "employee_id": employee.json()["employee_id"],
+            "values": {"full_name": name},
+        },
+    )
+    assert created.status_code == 201, created.text
+    row = created.json()["row_id"]
 
     movement = f"{url}/{source}/{row}/{action}"
     mapping_url = f"{url}/settings/transfer-columns?source={source}&target={target}"
@@ -105,11 +116,20 @@ def test_saved_mapping_copies_renamed_name(
         confirmation = {**body, "preview_token": latest.json()["preview_token"]}
         if source == "residents":
             confirmation["confirm_loss"] = True
-        elif action == "outflow":
+        if action == "transfer":
+            confirmation.update(reason="Перевод", departure_date="2026-11-24")
+        elif action == "outflow" and source == "inflow":
             confirmation.update(reason="Не заехал", departure_date="2026-11-24")
         written = client.post(movement, json=confirmation)
         assert written.status_code == (200 if action == "transfer" else 201), written.text
-        if source == "inflow":
+        if action == "transfer":
+            draft = db_session.get(PersonnelInflow, written.json()["inflow_id"])
+            assert draft is not None and draft.full_name == name
+            assert draft.resident_values["columns"][str(target_id)] == {
+                "kind": "text",
+                "value": name,
+            }
+        elif source == "inflow":
             db_session.expire_all()
             model = Resident if target == "residents" else PersonnelOutflow
             result = db_session.get(model, written.json()["row_id"])

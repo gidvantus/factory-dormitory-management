@@ -17,18 +17,35 @@
 		# Кабинет оператора, мониторинг и логи — тоже наши хосты: без них
 		# http://operator.<домен>/…, http://monitor.<домен>/… и
 		# http://logs.<домен>/… улетали бы на канонический домен, то есть в
-		# чужой кабинет.
-		@ourhost host {$SITE_DOMAIN} www.{$SITE_DOMAIN} operator.{$SITE_DOMAIN} monitor.{$SITE_DOMAIN} logs.{$SITE_DOMAIN}
+		# чужой кабинет. www здесь намеренно НЕТ: http://www уходит на
+		# https://<apex> одним хопом через catch-all ниже, а не на https://www.
+		# Иначе получаются две цепочки редиректов (http://www → https://www →
+		# https://apex), которые поисковик проходит лишним шагом. С https://www
+		# на apex по-прежнему 301-ит отдельный блок `www.` ниже.
+		@ourhost host {$SITE_DOMAIN} operator.{$SITE_DOMAIN} monitor.{$SITE_DOMAIN} logs.{$SITE_DOMAIN}
 		redir @ourhost https://{host}{uri} permanent
 		# Запросы по IP и чужому Host — на канонический домен: сертификата на IP не бывает.
 		redir https://{$SITE_DOMAIN}{uri} permanent
 	}
 }
 
-# ---- Домен: SPA и /api (nginx фронта проксирует /api на api:8000) ----
-{$SITE_DOMAIN}, www.{$SITE_DOMAIN} {
+# ---- Канонический домен (apex): SPA и /api (nginx фронта проксирует /api на api:8000) ----
+# Контент отдаётся только по apex. www обслуживается отдельным блоком ниже:
+# один и тот же сайт под двумя хостами — дубль в индексе (SEO, issue #312/#313).
+{$SITE_DOMAIN} {
 	encode zstd gzip
 	reverse_proxy web:80
+}
+
+# ---- www: постоянный 301 на apex, чтобы у страницы был один адрес ----
+# `redir https://{$SITE_DOMAIN}{uri} permanent` — это 301, а не 302: поисковик
+# переносит вес на apex. `{uri}` сохраняет путь И query-string
+# (`/pricing?x=1` → `https://<домен>/pricing?x=1`), так что параметры не теряются.
+# Имя `www.{$SITE_DOMAIN}` есть в конфиге, поэтому Caddy выпускает на него
+# сертификат сам: TLS-хендшейк на www проходит без ошибки, и только потом
+# отдаётся редирект.
+www.{$SITE_DOMAIN} {
+	redir https://{$SITE_DOMAIN}{uri} permanent
 }
 
 # ---- Кабинет оператора: отдельный поддомен ----

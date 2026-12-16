@@ -1,0 +1,15 @@
+table.withStickyHeader:has(> thead) {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.withStickyHeader > thead > tr > :is(th, td) {
+  position: sticky;
+  top: var(--table-header-offset, 0px);
+  z-index: 3;
+  background-color: var(--cream-100);
+}
+
+.withStickyHeader > tbody :is(button, input, select, textarea, [data-table-edit-trigger]) {
+  scroll-margin-block-start: var(--table-header-height, 0px);
+}

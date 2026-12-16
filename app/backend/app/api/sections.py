@@ -8,15 +8,16 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
+from app import read_cache
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
 from app.cell_fill import table_fill_dependencies
 from app.db import get_db
-from app.models.custom_tab import CustomTabEntry
+from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
 from app.models.payment import PaymentEntry
-from app.models.report import ReportCell, ReportRow
+from app.models.report import ReportCell
 from app.models.resident import Resident
 from app.models.table_column import ArchiveEntry, TableColumn
 from app.personnel import clear_source_rows
@@ -64,18 +65,14 @@ def section_keys(key: str, parents: dict[str, str | None]) -> list[str]:
     return result
 
 
-def metadata(db: Session, dormitory_id: int) -> list[SectionResponse]:
-    dormitory = locked_dormitory(db, dormitory_id)
+def metadata(
+    db: Session, dormitory_id: int, *, lock: bool = True, dormitory: Dormitory | None = None
+) -> list[SectionResponse]:
+    dormitory = dormitory or locked_dormitory(db, dormitory_id)
     parents = section_parents(dormitory)
-    tree = all_tabs(db, dormitory_id)
-    populated_custom = set(
-        db.scalars(
-            select(CustomTabEntry.tab_id)
-            .where(CustomTabEntry.dormitory_id == dormitory_id)
-            .distinct()
-        )
-    )
-    rows = list(db.scalars(select(ReportRow).where(ReportRow.dormitory_id == dormitory_id)))
+    tree = read_cache.tabs(db, dormitory_id)
+    populated_custom = set(read_cache.populated_tabs(db, dormitory_id))
+    rows = read_cache.report_rows_natural(db, dormitory_id)
     populated: set[str] = set()
     for key, model in (
         ("residents", Resident),
@@ -134,6 +131,7 @@ def metadata(db: Session, dormitory_id: int) -> list[SectionResponse]:
             {f"dorm:{dormitory_id}:{key}" for key in keys}
             | ({f"report:{dormitory_id}"} if "report" in keys else set())
             | ({f"places:{dormitory_id}"} if "places" in keys else set()),
+            lock=lock,
         ):
             reason = "Используется в персонале: " + ", ".join(used)
         result.append(
@@ -156,7 +154,7 @@ def list_sections(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> list[SectionResponse]:
-    return metadata(db, dormitory_id)
+    return metadata(db, dormitory_id, lock=False)
 
 
 @router.patch("/{key}", response_model=list[SectionResponse])

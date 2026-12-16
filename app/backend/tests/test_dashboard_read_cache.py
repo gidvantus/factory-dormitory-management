@@ -17,11 +17,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import hostel_occupancy, personnel, read_cache, report_readiness, sql_diagnostics
+from app import (
+    hostel_occupancy,
+    hostel_stays,
+    personnel,
+    read_cache,
+    report_readiness,
+    sql_diagnostics,
+    table_data,
+)
 from app.api import reports as reports_api
 from app.api.dashboard import read_dashboard
 from app.hostel_rows import DEFAULT_ROWS
@@ -30,6 +39,7 @@ from app.models.dashboard_block import DashboardBlock
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel, HostelCell
 from app.models.organization import OrganizationMember
+from app.models.personnel import Employee
 from app.models.report import ReportCell, ReportRow
 from app.models.table_column import TableColumn
 from app.schemas.hostel import HostelRow
@@ -44,13 +54,14 @@ DASHBOARD_URL = "/api/dashboard?from=2026-10-01&to=2026-10-03"
 # Потолок числа SQL на фикстуре `build_fixture`. Числа — из прогона этой же
 # фикстуры на SQLite: до кэша чтения было 45 SQL, после #242 стало 25, после
 # #281 (один отчёт на общежитие и список столбцов на пару «общежитие, таблица»)
-# — 23. Остаток — чтения, которые в фикстуре не повторяются между блоками, плюс
-# служебные запросы обработчика. Потолок оставлен с запасом в три запроса, чтобы
-# тест не падал от безобидного нового чтения в соседнем шаге дашборда, но и не
+# — 23, после #283 (строки отчёта всех общежитий одним `SELECT`) — 22. Остаток —
+# чтения, которые в фикстуре не повторяются между блоками, плюс служебные
+# запросы обработчика. Потолок оставлен с запасом в три запроса, чтобы тест не
+# падал от безобидного нового чтения в соседнем шаге дашборда, но и не
 # пропускал возврат к прежнему числу.
 SQL_BEFORE = 45
-SQL_AFTER = 23
-SQL_CEILING = 26
+SQL_AFTER = 22
+SQL_CEILING = 25
 
 # Ответ `GET /api/dashboard` на фикстуре `build_fixture`, снятый с прогона после
 # перевода чтений на кэш. Эталон заморожен целиком: смена любого поля, значения
@@ -254,12 +265,13 @@ def prepare(client: TestClient, db_session: Session) -> list[dict[str, Any]]:
 
 
 def add_stay_row(db: Session, fixture: list[dict[str, Any]]) -> None:
-    """Строка хостела со связью «проживание», чтобы дашборд читал `StayData`.
+    """Сделать «Проживает М» связанной со сроком строкой, чтобы читался `StayData`.
 
-    Ручные значения и формулы хостела остаются прежними (`DEFAULT_ROWS`), поэтому
-    замороженный ответ дашборда не меняется. Новая строка нужна только чтобы
-    путь `read_place_days -> read_cache.stay_data -> root_map` действительно
-    исполнился внутри запроса.
+    Ключ и название строки остаются прежними, поэтому формулы и ответ не меняются.
+    Метрика размещения `residents_m` теперь зависит от связи «срок»: только так
+    замыкание запрошенных метрик включает `StayData`, а путь
+    `read_place_days -> read_cache.stay_data -> root_map` действительно
+    исполняется внутри запроса (#376). Замороженный эталон эту строку не заводит.
     """
     for item in fixture:
         dormitory_id = item["dormitory_id"]
@@ -275,8 +287,8 @@ def add_stay_row(db: Session, fixture: list[dict[str, Any]]) -> None:
         hostel = db.scalar(select(Hostel).where(Hostel.dormitory_id == dormitory_id))
         assert hostel is not None
         stay = HostelRow(
-            key="stay_total",
-            name="Проживает по датам",
+            key="residents_m",
+            name="Проживает М",
             link={
                 "table_key": "residents",
                 "column_id": residents["gender"].id,
@@ -294,7 +306,8 @@ def add_stay_row(db: Session, fixture: list[dict[str, Any]]) -> None:
             },
         )
         hostel.layouts = {
-            "2026-10-01": [row.model_dump() for row in DEFAULT_ROWS] + [stay.model_dump()]
+            "2026-10-01": [row.model_dump() for row in DEFAULT_ROWS if row.key != "residents_m"]
+            + [stay.model_dump()]
         }
         hostel.layout_version = (hostel.layout_version or 0) + 1
     db.commit()
@@ -399,6 +412,10 @@ def test_dashboard_route_marks_read_stages(client: TestClient, db_session: Sessi
     assert {"readiness", "reports", "layout", "widgets"} <= set(request_sql.stages_ms)
     # Подэтапы отчёта и расчёта блока: по ним видно, где именно ушло время.
     assert {"report_load", "report_links", "report_days"} <= set(request_sql.stages_ms)
+    # Внутри `link_places` размещение разложено на свои подэтапы (#376).
+    assert {"places_data", "places_layout", "places_values", "places_formula"} <= set(
+        request_sql.stages_ms
+    )
     assert {"widget_report", "widget_table", "widget_place", "widget_series"} <= set(
         request_sql.stages_ms
     )
@@ -464,29 +481,167 @@ def test_one_report_calculation_per_dormitory_even_with_a_summary_block(
     assert sorted(calls) == sorted(item["dormitory_id"] for item in fixture)
 
 
-def test_root_map_is_read_once_per_request(
+def test_report_rows_are_read_in_one_query_for_all_dormitories(
     client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`root_map` читает `employees` один раз на запрос дашборда.
+    """Строки отчёта читаются одним `SELECT` на все общежития, а не по одному.
+
+    Иначе каждая итерация дашборда даёт отдельный `get_rows`, и задержка
+    планировщика на любом из них попадает в `slow_sql` отдельной строкой (#283).
+    """
+    fixture = prepare(client, db_session)
+    calls: list[list[int]] = []
+    original = read_cache.prefetch_report_rows
+
+    def counting(db: Session, dormitory_ids: Any) -> None:
+        ids = list(dormitory_ids)
+        calls.append(ids)
+        original(db, ids)
+
+    monkeypatch.setattr(read_cache, "prefetch_report_rows", counting)
+    response = client.get(DASHBOARD_URL)
+    assert response.status_code == 200, response.text
+    assert len(calls) == 1, f"ожидалось одно чтение, было {len(calls)}"
+    assert sorted(calls[0]) == sorted(item["dormitory_id"] for item in fixture)
+
+
+def test_report_rows_are_cached_for_the_request(client: TestClient, db_session: Session) -> None:
+    """Повторное чтение строк отчёта за запрос не возвращается в базу."""
+    fixture = prepare(client, db_session)
+    dormitory_id = fixture[0]["dormitory_id"]
+    first = read_cache.report_rows(db_session, dormitory_id)
+    second = read_cache.report_rows(db_session, dormitory_id)
+    assert first is second
+    assert first
+    positions = [(row.position, row.id) for row in first]
+    assert positions == sorted(positions)
+
+
+def test_dashboard_uses_light_roots_without_root_map(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Дашборд читает лёгкие корни и не вызывает `personnel.root_map`.
 
     В фикстуру добавлена строка хостела со связью «проживание»: только она
-    доводит запрос до `read_cache.stay_data`, а значит и до `root_map`. Счётчик
-    стоит на `personnel.root_map`, который кэш вызывает лениво внутри запроса.
+    доводит запрос до `read_cache.stay_data`, а значит и до корней. Полный
+    `root_map` читал бы все объекты `employees`; здесь он обязан остаться
+    нетронутым, а проекция `root_links` — прочитаться один раз (#291).
     """
     fixture = prepare(client, db_session)
     add_stay_row(db_session, fixture)
     monkeypatch.setattr(hostel_occupancy, "occupancy_today", lambda: TODAY)
-    calls: list[int] = []
-    original = personnel.root_map
+    root_map_calls: list[int] = []
+    root_links_calls: list[int] = []
 
-    def counting(db: Session) -> Any:
-        calls.append(1)
-        return original(db)
+    def unexpected_root_map(db: Session) -> Any:
+        root_map_calls.append(1)
+        raise AssertionError("дашборд не должен читать полный root_map")
 
-    monkeypatch.setattr(personnel, "root_map", counting)
+    original_links = personnel.root_links
+
+    def counting_links(db: Session) -> dict[str, str]:
+        root_links_calls.append(1)
+        return original_links(db)
+
+    # `read_cache.roots` импортирует `root_links` из модуля при вызове.
+    monkeypatch.setattr(personnel, "root_map", unexpected_root_map)
+    monkeypatch.setattr(personnel, "root_links", counting_links)
     response = client.get(DASHBOARD_URL)
     assert response.status_code == 200, response.text
-    assert len(calls) == 1
+    assert root_map_calls == []
+    assert len(root_links_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("broken_kind", "detail"),
+    [
+        ("cycle", "Обнаружена некорректная связь карточек"),
+        ("missing", "Связанная карточка не найдена"),
+    ],
+)
+def test_light_roots_reject_broken_merge_links(
+    client: TestClient,
+    db_session: Session,
+    broken_kind: str,
+    detail: str,
+) -> None:
+    """Лёгкие корни дают тот же 409 на цикл и битую ссылку, что и полный `root_map`.
+
+    `StayData` читает корни слияния через `read_cache.roots` → `root_links`, а не
+    полный `root_map`. Задача #291 требовала сохранить отказы лёгкого пути: при
+    цикле `merged_into_id` или ссылке на отсутствующую карточку запрос обязан
+    вернуть 409, а не зациклиться или упасть 500.
+
+    Дашборд ловит отказ строки размещения и отдаёт его как ошибку строки, поэтому
+    проверяется сам источник корней, который строит `StayData`.
+    """
+    prepare(client, db_session)
+    if broken_kind == "cycle":
+        left = Employee(full_name="Цикл левый")
+        right = Employee(full_name="Цикл правый")
+        db_session.add_all([left, right])
+        db_session.flush()
+        left.merged_into_id = right.id
+        right.merged_into_id = left.id
+    else:
+        db_session.add(Employee(full_name="Битая ссылка", merged_into_id="no-such-employee"))
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as refused:
+        read_cache.roots(db_session)
+    assert refused.value.status_code == 409
+    assert refused.value.detail == detail
+
+
+def test_residence_events_are_read_once_for_all_dormitories(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """События проживания читаются одним `SELECT` на все общежития дашборда.
+
+    Строка «stay» есть в каждом хостеле фикстуры, поэтому `StayData` строится
+    для всех общежитий. До батча это был отдельный `employee_events` на каждое
+    общежитие (#291).
+    """
+    fixture = prepare(client, db_session)
+    add_stay_row(db_session, fixture)
+    monkeypatch.setattr(hostel_occupancy, "occupancy_today", lambda: TODAY)
+    calls: list[list[int]] = []
+    original = hostel_stays.read_residence_events
+
+    def counting(db: Session, dormitory_ids: Any) -> Any:
+        ids = list(dormitory_ids)
+        calls.append(ids)
+        return original(db, ids)
+
+    monkeypatch.setattr(hostel_stays, "read_residence_events", counting)
+    response = client.get(DASHBOARD_URL)
+    assert response.status_code == 200, response.text
+    assert len(calls) == 1, f"ожидалось одно чтение событий, было {len(calls)}"
+    assert sorted(calls[0]) == sorted(item["dormitory_id"] for item in fixture)
+
+
+def test_columns_are_read_once_for_all_dormitories(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Столбцы всех общежитий читаются одним `SELECT` на дашборд.
+
+    Раньше `columns_for` давал отдельный запрос на пару (общежитие, таблица):
+    12 общежитий × 3 таблицы = 36 запросов `table_columns` (#291).
+    """
+    fixture = prepare(client, db_session)
+    calls: list[list[int]] = []
+    original = table_data.columns_for_dormitories
+
+    def counting(db: Session, dormitory_ids: Any) -> Any:
+        ids = list(dormitory_ids)
+        calls.append(ids)
+        return original(db, ids)
+
+    monkeypatch.setattr(table_data, "columns_for_dormitories", counting)
+    response = client.get(DASHBOARD_URL)
+    assert response.status_code == 200, response.text
+    assert len(calls) == 1, f"ожидалось одно чтение столбцов, было {len(calls)}"
+    assert sorted(calls[0]) == sorted(item["dormitory_id"] for item in fixture)
 
 
 def test_future_to_date_does_not_change_snapshot_blocks(

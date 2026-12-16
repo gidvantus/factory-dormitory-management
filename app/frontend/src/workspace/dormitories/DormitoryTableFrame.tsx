@@ -9,6 +9,7 @@ type Props = ComponentPropsWithoutRef<'section'> & {
   heading: ReactNode;
   secondary?: ReactNode;
   primary?: ReactNode;
+  addRow?: ReactNode;
   filters?: ReactNode;
   paging?: DormitoryPagingProps | false;
 };
@@ -17,12 +18,13 @@ export function DormitoryTableFrame({
   heading,
   secondary,
   primary,
+  addRow,
   filters,
   paging,
   children,
   ...sectionProps
 }: Props): JSX.Element {
-  const { exchange, period, readOnly } = useContext(TableLayoutContext);
+  const { exchange, period, readOnly, addRowEnabled = true } = useContext(TableLayoutContext);
   return (
     <section {...sectionProps}>
       <div className="toolbar">{heading}</div>
@@ -36,6 +38,7 @@ export function DormitoryTableFrame({
           </div>
           <fieldset className={styles.primary} disabled={readOnly}>
             {primary}
+            {addRowEnabled && addRow}
           </fieldset>
         </div>
         {(filters || period) && (

@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 import jwt
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -138,3 +139,56 @@ def test_register_response_has_no_role_field(client: TestClient) -> None:
     created = register_user(client)
 
     assert "role" not in created
+
+
+# --- PATCH /api/me: своё ФИО (#346) -------------------------------------------
+
+
+def test_patch_me_updates_full_name_and_keeps_email(
+    client: TestClient, db_session: Session
+) -> None:
+    user = create_user(db_session, email="edit@example.com", full_name="Старое Имя")
+    organizations_for(db_session, user, role="commandant")
+    assert login(client, user.email).status_code == 200
+
+    response = client.patch("/api/me", json={"full_name": "Новое   Имя"})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["full_name"] == "Новое Имя"
+    assert body["email"] == "edit@example.com"
+    assert body["role"] == "commandant"
+    assert client.get("/api/me").json()["full_name"] == "Новое Имя"
+    db_session.refresh(user)
+    assert user.full_name == "Новое Имя"
+
+
+@pytest.mark.parametrize("payload", [{}, {"full_name": ""}, {"full_name": "   "}])
+def test_patch_me_rejects_empty_full_name(
+    client: TestClient, db_session: Session, payload: dict[str, object]
+) -> None:
+    user = create_user(db_session)
+    assert login(client, user.email).status_code == 200
+
+    assert client.patch("/api/me", json=payload).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"full_name": "Имя", "email": "other@example.com"},
+        {"full_name": "Имя", "role": "owner"},
+    ],
+)
+def test_patch_me_rejects_other_fields(
+    client: TestClient, db_session: Session, payload: dict[str, object]
+) -> None:
+    user = create_user(db_session)
+    assert login(client, user.email).status_code == 200
+
+    assert client.patch("/api/me", json=payload).status_code == 422
+    assert client.get("/api/me").json()["email"] == user.email
+
+
+def test_patch_me_requires_a_session(client: TestClient) -> None:
+    assert client.patch("/api/me", json={"full_name": "Имя"}).status_code == 401

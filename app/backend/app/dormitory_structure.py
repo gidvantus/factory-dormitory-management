@@ -77,6 +77,11 @@ def initialize_structure(
                         **(dorm.standard_clear_list or {}),
                         key: source_dorm.standard_clear_list[key],
                     }
+                if key in (source_dorm.standard_add_row or {}):
+                    dorm.standard_add_row = {
+                        **(dorm.standard_add_row or {}),
+                        key: source_dorm.standard_add_row[key],
+                    }
         parent = by_name.get(normalized_name(item.parent_name)) if item.parent_name else None
         dorm.section_parents[key] = (
             parent.section_key if parent and parent.kind == "standard" else None

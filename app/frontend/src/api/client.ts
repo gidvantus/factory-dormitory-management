@@ -7,6 +7,10 @@ import type {
   CatalogDormitory,
   DashboardBreakdown,
   DashboardLayout,
+  DashboardSummaryMetric,
+  DashboardSummaryReportMetrics,
+  DashboardSummaryReportSource,
+  DashboardSummarySeries,
   WidgetConfig,
   WidgetResult,
 } from './dashboardBlocks';
@@ -92,15 +96,29 @@ export interface ActivationInfo {
   terms_required: boolean;
 }
 
+export interface Curator {
+  id: number;
+  full_name: string;
+  email: string;
+}
+
+/** Кандидат в кураторы: активный комендант организации. */
+export interface CuratorCandidate extends Curator {
+  is_active: boolean;
+}
+
 export interface Dormitory {
   id: number;
   name: string;
   client_name: string;
   is_archived: boolean;
+  /** Курирующий комендант; `null` или отсутствует — не назначен. */
+  curator?: Curator | null;
   section_states?: Record<string, 'active' | 'hidden' | 'deleted'>;
   section_parents?: Record<string, string | null>;
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
+  standard_add_row?: Record<string, boolean>;
   period_filters?: Record<string, StandardPeriodFilterView>;
   created_at: string;
 }
@@ -585,6 +603,7 @@ export interface ReportRow {
   position: number;
   formula: string | null;
   display_percent?: boolean;
+  percent_dates?: string[];
   values: Record<string, string>;
   errors: Record<string, string>;
 }
@@ -627,6 +646,7 @@ export interface HostelRow {
 export interface HostelSettings {
   defaults: HostelRow[];
   hostels: { id: number; name: string; version: number; rows: HostelRow[]; until: string | null }[];
+  removed_hostels?: { id: number; name: string; version: number; removed_from_month: string }[];
   templates: { id: number; name: string }[];
 }
 
@@ -640,6 +660,7 @@ export interface HostelPlaces {
       values: Record<string, Record<string, number | string>>;
       rows?: HostelRow[];
       errors?: Record<string, Record<string, string>>;
+      percent_rows?: string[];
     }[];
   }[];
 }
@@ -719,6 +740,16 @@ export interface ResidentsResponse {
   hostels: { id: number; name: string }[];
 }
 
+export type ResidentHistoryRow = Pick<
+  Resident,
+  'id' | 'full_name' | 'personnel_number' | 'hostel_name'
+>;
+
+export interface ResidentHistoryPage extends TablePage<ResidentHistoryRow> {
+  since: string;
+  availability: 'available' | 'before_history' | 'future';
+}
+
 export type ResidentField = keyof Omit<
   Resident,
   'id' | 'hostel_name' | 'custom_values' | 'employee_id' | 'arrival_source'
@@ -731,6 +762,7 @@ export interface ResidentTransferPreview {
   empty_columns: string[];
   preview_token: string;
   column_choices?: TransferColumnChoice[];
+  outflow: ResidentOutflowPreview;
 }
 
 export interface ResidentOutflowPreview {
@@ -763,11 +795,18 @@ export interface InflowRow {
   processed_as?: 'residents' | 'outflow' | null;
   processed_row_id?: number | null;
   processed_at?: string | null;
+  moved_to_outflow?: boolean;
 }
 
 export type InflowField = keyof Omit<
   InflowRow,
-  'id' | 'custom_values' | 'employee_id' | 'processed_as' | 'processed_row_id' | 'processed_at'
+  | 'id'
+  | 'custom_values'
+  | 'employee_id'
+  | 'processed_as'
+  | 'processed_row_id'
+  | 'processed_at'
+  | 'moved_to_outflow'
 >;
 
 export type InflowAction = 'settle' | 'outflow';
@@ -787,6 +826,14 @@ export interface InflowActionPreview {
   fields: OutflowFields | null;
   departure_date: string | null;
   settlement_date?: string | null;
+  transfer_departure_date?: string | null;
+  transfer_hostel_id?: number | null;
+  transfer_hostels?: {
+    id: number;
+    name: string;
+    active_from_month: string;
+    active_until_month: string | null;
+  }[];
   column_choices?: TransferColumnChoice[];
 }
 export interface InflowActionResponse {
@@ -799,7 +846,7 @@ export interface SettlementCancellationPreview {
   preview_token: string;
   deletes: {
     dormitory_name: string;
-    table: 'residents' | 'advance' | 'settlement';
+    table: 'residents' | 'outflow' | 'advance' | 'settlement';
     count: number;
   }[];
 }
@@ -807,6 +854,7 @@ export interface SettlementCancellationPreview {
 export interface OutflowRow {
   employee_id?: string | null;
   evicted_at?: string | null;
+  is_transfer_departure?: boolean;
   custom_values?: Record<string, CellValue>;
   id: number;
   departure_date: string | null;
@@ -820,7 +868,7 @@ export interface OutflowRow {
 
 export type OutflowField = keyof Omit<
   OutflowRow,
-  'id' | 'custom_values' | 'employee_id' | 'evicted_at'
+  'id' | 'custom_values' | 'employee_id' | 'evicted_at' | 'is_transfer_departure'
 >;
 
 export type PaymentKind = 'advance' | 'settlement';
@@ -885,6 +933,10 @@ export interface DashboardResponse {
   widgets?: WidgetResult[];
   report_date?: string;
   snapshot_date: string | null;
+  percent_metrics?: BuiltinMetric[];
+  chart_percent_metrics?: BuiltinMetric[];
+  summary_metrics?: Partial<Record<DashboardSummaryMetric, DashboardSummarySeries>>;
+  summary_report_metrics?: DashboardSummaryReportMetrics;
   totals: { attendance: number | null; residents: number | null };
   dormitories: {
     id: string;
@@ -894,9 +946,10 @@ export interface DashboardResponse {
     attendance: number | null;
     turnover: number | null;
     vacancies: number | null;
+    percent_metrics?: BuiltinMetric[];
     report_readiness?: DailyReportReadiness;
   }[];
-  clients: { name: string; attendance: number | null }[];
+  clients: { name: string; attendance: number | null; display_percent?: boolean }[];
   daily: {
     date: string;
     attendance: number | null;
@@ -909,12 +962,18 @@ export class ApiError extends Error {
   readonly status: number;
   /** 409 по пределу мест: сервер помечает его заголовком `X-Member-Limit`. */
   readonly memberLimit: boolean;
+  /**
+   * Разобранный `detail` ответа, если сервер прислал объект (#339): так создание
+   * карточки отдаёт найденного сотрудника рядом с текстом ошибки.
+   */
+  readonly detail: unknown;
 
-  constructor(status: number, message: string, memberLimit = false) {
+  constructor(status: number, message: string, memberLimit = false, detail: unknown = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.memberLimit = memberLimit;
+    this.detail = detail;
   }
 }
 
@@ -964,7 +1023,8 @@ async function sendRequest<T>(path: string, init: RequestInit = {}, blob = false
   });
 
   if (!response.ok) {
-    const message = await readErrorMessage(response);
+    const failure = await readFailure(response);
+    const message = failure.message;
     // 403 на рабочей ручке означает «кабинет не активирован»: экран активации
     // важнее, чем «не удалось загрузить» на конкретной странице.
     if (response.status === 403 && message === ACTIVATION_REQUIRED_DETAIL) {
@@ -979,6 +1039,7 @@ async function sendRequest<T>(path: string, init: RequestInit = {}, blob = false
       response.status,
       message,
       response.headers.get(MEMBER_LIMIT_HEADER) === MEMBER_LIMIT_HEADER_VALUE,
+      failure.detail,
     );
   }
   if (response.status === 204) {
@@ -998,26 +1059,38 @@ async function sendRequest<T>(path: string, init: RequestInit = {}, blob = false
  * требование задачи — показывать текст сервера. Поэтому список разбираем:
  * берём `msg` каждого элемента и убираем служебную приставку pydantic.
  */
-async function readErrorMessage(response: Response): Promise<string> {
+async function readFailure(response: Response): Promise<{ message: string; detail: unknown }> {
   try {
-    return errorText(response.status, await response.json());
+    const body: unknown = await response.json();
+    return { message: errorText(response.status, body), detail: detailOf(body) };
   } catch {
     // Тело не JSON — показываем общий текст ниже.
-    return `Запрос не удался (${response.status})`;
+    return {
+      message: `Запрос не удался (${response.status})`,
+      detail: null,
+    };
   }
+}
+
+function detailOf(body: unknown): unknown {
+  return body && typeof body === 'object' && 'detail' in body
+    ? (body as { detail: unknown }).detail
+    : null;
 }
 
 /** Текст ошибки по уже разобранному телу ответа. */
 function errorText(status: number, body: unknown): string {
-  if (body && typeof body === 'object' && 'detail' in body) {
-    const detail = (body as { detail: unknown }).detail;
-    if (typeof detail === 'string') {
-      return detail;
-    }
-    const validation = validationErrorsText(detail);
-    if (validation) {
-      return validation;
-    }
+  const detail = detailOf(body);
+  if (typeof detail === 'string') {
+    return detail;
+  }
+  if (detail && typeof detail === 'object' && 'message' in detail) {
+    const message = (detail as { message: unknown }).message;
+    if (typeof message === 'string') return message;
+  }
+  const validation = validationErrorsText(detail);
+  if (validation) {
+    return validation;
   }
   return `Запрос не удался (${status})`;
 }
@@ -1051,6 +1124,26 @@ function validationErrorsText(detail: unknown): string {
 export type BuiltinTableKey =
   'residents' | 'inflow' | 'outflow' | 'advance' | 'settlement' | 'archive';
 export type TableKey = BuiltinTableKey | `custom_${number}`;
+export type RowDeletionMode = 'delete' | 'delete_inflow_only' | 'cancel_departure' | 'delete_stay';
+export interface RowDeletionEffect {
+  table: string;
+  dormitory_name: string;
+  count: number;
+  operation: 'delete' | 'restore' | 'update';
+  from_date?: string | null;
+  to_date?: string | null;
+}
+export interface RowDeletionOption {
+  mode: RowDeletionMode;
+  preview_token: string | null;
+  effects: RowDeletionEffect[];
+  blocked_reason?: string | null;
+  warnings?: string[];
+}
+export interface RowDeletionPreview {
+  row_label: string | null;
+  options: RowDeletionOption[];
+}
 export type CellValue = string | number | boolean | null;
 export type ColumnKind = 'text' | 'number' | 'date' | 'checkbox' | 'select' | 'action' | 'hostel';
 export interface ColumnOption {
@@ -1069,6 +1162,7 @@ export interface TableColumn {
   archived: boolean;
   fill?: CellFillConfig | null;
   type_change_reason?: string | null;
+  system_named?: boolean;
 }
 export type ColumnInput = Pick<TableColumn, 'name' | 'kind' | 'options' | 'fill'> & {
   client_id?: number;
@@ -1204,6 +1298,7 @@ export interface StandardPeriodFilterView extends StandardPeriodFilter {
 export interface DormitorySettings {
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
+  standard_add_row?: Record<string, boolean>;
   standard_period_filters?: Record<string, StandardPeriodFilterView>;
   revision: string;
   tables: Record<string, SettingsColumn[]>;
@@ -1214,6 +1309,7 @@ export interface DormitorySettings {
 export interface SettingsInput {
   exchange_options?: Record<string, ExchangeOptions>;
   standard_clear_list?: Record<string, boolean>;
+  standard_add_row?: Record<string, boolean>;
   standard_period_filters?: Record<string, StandardPeriodFilter>;
   revision: string;
   tables: { key: string; columns: (ColumnInput & { id?: number; archived: boolean })[] }[];
@@ -1395,6 +1491,29 @@ export const api = {
       method: 'POST',
     });
   },
+  previewRowDeletion(
+    dormitoryId: string,
+    tableKey: TableKey,
+    rowId: number,
+    signal?: AbortSignal,
+  ): Promise<RowDeletionPreview> {
+    return request(
+      `/dormitories/${encodeURIComponent(dormitoryId)}/tables/${tableKey}/rows/${rowId}/deletion/preview`,
+      { signal },
+    );
+  },
+  deleteTableRow(
+    dormitoryId: string,
+    tableKey: TableKey,
+    rowId: number,
+    mode: RowDeletionMode,
+    previewToken: string,
+  ): Promise<void> {
+    return request(
+      `/dormitories/${encodeURIComponent(dormitoryId)}/tables/${tableKey}/rows/${rowId}/deletion`,
+      { method: 'POST', body: JSON.stringify({ mode, preview_token: previewToken }) },
+    );
+  },
   structureTemplates(signal?: AbortSignal): Promise<StructureTemplate[]> {
     return request('/dormitory-templates', { signal });
   },
@@ -1520,11 +1639,6 @@ export const api = {
       { method: 'PUT', body: JSON.stringify({ value }) },
     );
   },
-  deleteCustomTabRow(id: string, tabId: number, rowId: number): Promise<void> {
-    return request(`/dormitories/${encodeURIComponent(id)}/tabs/${tabId}/rows/${rowId}`, {
-      method: 'DELETE',
-    });
-  },
   tableColumns(id: string, table: TableKey, signal?: AbortSignal): Promise<TableColumn[]> {
     return request(`/dormitories/${encodeURIComponent(id)}/tables/${table}/columns`, { signal });
   },
@@ -1626,11 +1740,6 @@ export const api = {
       method: 'POST',
     });
   },
-  deleteArchiveRow(id: string, rowId: number): Promise<void> {
-    return request(`/dormitories/${encodeURIComponent(id)}/tables/archive/rows/${rowId}`, {
-      method: 'DELETE',
-    });
-  },
   register(
     email: string,
     fullName: string,
@@ -1708,6 +1817,14 @@ export const api = {
     return request<UserProfile>('/me');
   },
 
+  /** Своё ФИО: единственное, что человек меняет в профиле сам (email — логин). */
+  updateMe(input: { full_name: string }): Promise<UserProfile> {
+    return request<UserProfile>('/me', {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  },
+
   /**
    * Пробный период кабинета.
    *
@@ -1749,11 +1866,32 @@ export const api = {
     return request<OrganizationMember[]>('/organization/members', { signal });
   },
 
+  organizationPresence(signal?: AbortSignal): Promise<{ online_member_ids: number[] }> {
+    return request('/organization/members/presence', { signal, cache: 'no-store' });
+  },
+
+  sendOrganizationPresence(signal?: AbortSignal): Promise<void> {
+    return request('/organization/presence', { method: 'POST', signal });
+  },
+
   /** Пригласить сотрудника. 409 — email занят, 422 — роль или поля не подходят. */
   inviteMember(input: InviteMemberInput): Promise<OrganizationMember> {
     return request<OrganizationMember>('/organization/invitations', {
       method: 'POST',
       body: JSON.stringify(input),
+    });
+  },
+
+  /**
+   * Сменить роль участника. Доступно `owner`/`admin`.
+   *
+   * 403 — «Недостаточно прав», «Роль владельца изменить нельзя» или «Свою роль
+   * изменить нельзя»; 404 — «Участник не найден». Тексты показываются дословно.
+   */
+  updateMemberRole(memberId: number, role: InviteRole): Promise<OrganizationMember> {
+    return request<OrganizationMember>(`/organization/members/${memberId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
     });
   },
 
@@ -2000,8 +2138,27 @@ export const api = {
   dashboardSources(signal?: AbortSignal): Promise<CatalogDormitory[]> {
     return request<CatalogDormitory[]>('/dashboard/sources', { signal });
   },
+  dashboardSummaryRows(signal?: AbortSignal): Promise<DashboardSummaryReportSource[]> {
+    return request<DashboardSummaryReportSource[]>('/dashboard/summary/report-rows', { signal });
+  },
+  previewDashboardSummary(
+    sources: DashboardSummaryReportSource[],
+    from: string,
+    to: string,
+    signal?: AbortSignal,
+  ): Promise<DashboardSummaryReportMetrics> {
+    const query = new URLSearchParams({ from, to });
+    return request<DashboardSummaryReportMetrics>(`/dashboard/summary/preview?${query}`, {
+      method: 'POST',
+      body: JSON.stringify({ sources }),
+      signal,
+    });
+  },
   saveDashboardLayout(
-    input: Pick<DashboardLayout, 'revision' | 'order' | 'hidden' | 'builtin_settings'>,
+    input: Pick<
+      DashboardLayout,
+      'revision' | 'order' | 'hidden' | 'builtin_settings' | 'summary_settings'
+    >,
   ): Promise<DashboardLayout> {
     return request<DashboardLayout>('/dashboard/layout', {
       method: 'PUT',
@@ -2052,6 +2209,22 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(input),
     });
+  },
+
+  /** Назначить (`curatorId`) или снять (`null`) курирующего коменданта. */
+  putDormitoryCurator(id: string, curatorId: number | null): Promise<Dormitory> {
+    return request<Dormitory>(`/dormitories/${encodeURIComponent(id)}/curator`, {
+      method: 'PUT',
+      body: JSON.stringify({ curator_id: curatorId }),
+    });
+  },
+
+  /** Активные коменданты организации — кандидаты в кураторы общежития. */
+  curatorCandidates(id: string, signal?: AbortSignal): Promise<CuratorCandidate[]> {
+    return request<CuratorCandidate[]>(
+      `/dormitories/${encodeURIComponent(id)}/curator-candidates`,
+      { signal },
+    );
   },
 
   reportTemplates(signal?: AbortSignal): Promise<ReportTemplate[]> {
@@ -2116,6 +2289,16 @@ export const api = {
     });
   },
 
+  residentsOnDay(
+    id: string,
+    day: string,
+    paging: TablePageOptions,
+    signal?: AbortSignal,
+  ): Promise<ResidentHistoryPage> {
+    const query = tableQuery({ day }, paging);
+    return request(`/dormitories/${encodeURIComponent(id)}/residents/history${query}`, { signal });
+  },
+
   createResident(id: string): Promise<Resident> {
     return request<Resident>(`/dormitories/${encodeURIComponent(id)}/residents`, {
       method: 'POST',
@@ -2134,12 +2317,6 @@ export const api = {
       `/dormitories/${encodeURIComponent(id)}/residents/${residentId}?${query}`,
       { method: 'PATCH', body: JSON.stringify({ [field]: value }) },
     );
-  },
-
-  deleteResident(id: string, residentId: number): Promise<void> {
-    return request<void>(`/dormitories/${encodeURIComponent(id)}/residents/${residentId}`, {
-      method: 'DELETE',
-    });
   },
 
   registerResidentPayment(
@@ -2204,7 +2381,8 @@ export const api = {
     month: string,
     previewToken: string,
     confirmLoss: boolean,
-  ): Promise<Resident> {
+    fields: { reason: string; departure_date: string },
+  ): Promise<{ outflow_id: number; inflow_id: number }> {
     return request(`/dormitories/${encodeURIComponent(id)}/residents/${residentId}/transfer`, {
       method: 'POST',
       body: JSON.stringify({
@@ -2212,6 +2390,7 @@ export const api = {
         month: `${month}-01`,
         preview_token: previewToken,
         confirm_loss: confirmLoss,
+        ...fields,
       }),
     });
   },
@@ -2288,7 +2467,7 @@ export const api = {
   createInflowEntry(
     id: string,
     payload: {
-      identity: import('./personnel').IdentityChoice;
+      employee_id: string;
       month: string;
       schema_token: string;
       values: Record<string, CellValue>;
@@ -2305,7 +2484,12 @@ export const api = {
     rowId: number,
     action: InflowAction,
     previewToken: string,
-    fields: { reason?: string; departure_date?: string } = {},
+    fields: {
+      reason?: string;
+      departure_date?: string;
+      settlement_date?: string;
+      hostel_id?: number | null;
+    } = {},
   ): Promise<InflowActionResponse> {
     return request(`/dormitories/${encodeURIComponent(id)}/inflow/${rowId}/${action}`, {
       method: 'POST',
@@ -2325,11 +2509,6 @@ export const api = {
     });
   },
 
-  deleteInflowRow(id: string, rowId: number): Promise<void> {
-    return request<void>(`/dormitories/${encodeURIComponent(id)}/inflow/${rowId}`, {
-      method: 'DELETE',
-    });
-  },
   previewSettlementCancellation(
     id: string,
     rowId: number,
@@ -2381,12 +2560,6 @@ export const api = {
     });
   },
 
-  deleteOutflowRow(id: string, rowId: number): Promise<void> {
-    return request<void>(`/dormitories/${encodeURIComponent(id)}/outflow/${rowId}`, {
-      method: 'DELETE',
-    });
-  },
-
   previewOutflowEviction(
     id: string,
     rowId: number,
@@ -2435,12 +2608,6 @@ export const api = {
     return request<PaymentRow>(`/dormitories/${encodeURIComponent(id)}/payments/${kind}/${rowId}`, {
       method: 'PATCH',
       body: JSON.stringify({ [field]: value }),
-    });
-  },
-
-  deletePaymentRow(id: string, kind: PaymentKind, rowId: number): Promise<void> {
-    return request<void>(`/dormitories/${encodeURIComponent(id)}/payments/${kind}/${rowId}`, {
-      method: 'DELETE',
     });
   },
 
@@ -2508,6 +2675,20 @@ export const api = {
     const query = new URLSearchParams({ month });
     return request<void>(`/dormitories/${encodeURIComponent(id)}/hostels/${hostelId}?${query}`, {
       method: 'DELETE',
+    });
+  },
+
+  renameHostel(id: string, hostelId: number, name: string, version: number): Promise<void> {
+    return request(`/dormitories/${encodeURIComponent(id)}/hostels/${hostelId}/name`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name, version }),
+    });
+  },
+
+  restoreHostel(id: string, hostelId: number, version: number): Promise<void> {
+    const query = new URLSearchParams({ version: String(version) });
+    return request(`/dormitories/${encodeURIComponent(id)}/hostels/${hostelId}/restore?${query}`, {
+      method: 'POST',
     });
   },
 

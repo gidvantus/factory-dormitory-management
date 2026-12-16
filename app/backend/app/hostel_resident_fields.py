@@ -15,6 +15,7 @@ from app import hostel_occupancy
 from app.models.hostel import Hostel, HostelOccupancyChange
 from app.models.resident import Resident
 from app.models.table_column import TableColumn
+from app.resident_history import set_history_day
 
 BUILTIN_FIELDS = (
     "gender",
@@ -49,9 +50,10 @@ def resident_fields(builtin: Iterable[Any], custom: dict[str, Any] | None) -> Re
     return {**(custom or {}), **dict(zip(BUILTIN_FIELDS, builtin, strict=True))}
 
 
-def set_occupancy_day(resident: Resident, day: date | None) -> None:
+def set_occupancy_day(resident: Resident, day: date | None, *, allow_future: bool = False) -> None:
     if day is not None:
-        inspect(resident).info[_EFFECTIVE_DAY] = day
+        inspect(resident).info[_EFFECTIVE_DAY] = (day, allow_future)
+        set_history_day(resident, day, allow_future=allow_future)
 
 
 @event.listens_for(Session, "before_flush")
@@ -122,7 +124,8 @@ def record_occupancy_changes(session: Session, _context: object) -> None:
             if new_hostel is not None
             else {}
         )
-        day = min(inspect(resident).info.pop(_EFFECTIVE_DAY, today), today)
+        effective_day, allow_future = inspect(resident).info.pop(_EFFECTIVE_DAY, (today, False))
+        day = effective_day if allow_future else min(effective_day, today)
         if deleted:
             departures[day].append(resident.id)
         for hostel_id in {old_hostel, new_hostel} - {None}:
@@ -136,7 +139,7 @@ def record_occupancy_changes(session: Session, _context: object) -> None:
                 entries.append(
                     {
                         "hostel_id": hostel_id,
-                        "resident_id": None if deleted else resident.id,
+                        "resident_id": resident.id,
                         "day": day,
                         "men": men,
                         "women": women,
@@ -146,13 +149,12 @@ def record_occupancy_changes(session: Session, _context: object) -> None:
                 )
     for day, ids in departures.items():
         # Переводы и правки после фактического выезда схлопываются в день выезда.
-        # Обнуление ссылки отделяет завершённое проживание от новых записей.
+        # Идентификатор нужен для отмены именно этого проживания после выезда.
         session.execute(
             update(HostelOccupancyChange)
             .where(HostelOccupancyChange.resident_id.in_(ids))
             .values(
-                resident_id=None,
-                day=case((HostelOccupancyChange.day > day, day), else_=HostelOccupancyChange.day),
+                day=case((HostelOccupancyChange.day > day, day), else_=HostelOccupancyChange.day)
             )
             .execution_options(synchronize_session=False)
         )

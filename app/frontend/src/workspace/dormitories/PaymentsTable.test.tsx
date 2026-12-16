@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { PaymentRow } from '../../api/client';
-import { mockTableFetch as mockFetch } from '../../test/tableColumns';
+import { mockTableFetch as mockFetch, simpleRowDeletion } from '../../test/tableColumns';
 import { PaymentsTable } from './PaymentsTable';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -105,7 +105,9 @@ describe('Выплаты', () => {
         row = { ...row!, ...(JSON.parse(String(init.body)) as Partial<PaymentRow>) };
         return { status: 200, body: row };
       }
-      if (url.endsWith('/api/dormitories/7/payments/advance/6') && init?.method === 'DELETE') {
+      if (url.endsWith('/tables/advance/rows/6/deletion/preview'))
+        return { status: 200, body: simpleRowDeletion('advance') };
+      if (url.endsWith('/tables/advance/rows/6/deletion') && init?.method === 'POST') {
         row = null;
         return { status: 204, body: undefined };
       }
@@ -118,23 +120,31 @@ describe('Выплаты', () => {
     expect(within(screen.getByRole('table')).getAllByRole('columnheader')).toHaveLength(4);
     await user.type(within(tableRow).getByLabelText('Т/н, строка 6'), '123');
     await user.tab();
-    await user.type(within(tableRow).getByLabelText('Сумма аванса, строка 6'), '1250,50x');
-    expect(within(tableRow).getByLabelText('Сумма аванса, строка 6')).toHaveValue('1250,50');
+    const amount = within(tableRow).getByLabelText('Сумма аванса, строка 6');
+    await user.type(amount, '1250,50x');
+    expect(amount).toHaveValue('1250,50');
     await user.tab();
     await waitFor(() => expect((row as PaymentRow | null)?.advance_amount).toBe('1250.50'));
+    expect(amount).toHaveValue('1251');
+    await waitFor(() => expect(amount).toBeEnabled());
+    await user.click(amount);
+    expect(amount).toHaveValue('1250.50');
+    await user.tab();
+    expect(amount).toHaveValue('1251');
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(2);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/advance?page=1'))).toBe(
       true,
     );
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/advance?from='))).toBe(
       false,
     );
-    await user.click(within(tableRow).getByRole('button', { name: 'Удалить' }));
+    await user.click(within(tableRow).getByRole('button', { name: 'Удалить строку' }));
     const dialog = screen.getByRole('dialog', { name: 'Удалить строку выплаты?' });
     await user.click(within(dialog).getByRole('button', { name: 'Отмена' }));
     expect(screen.getByTestId('advance-row-6')).toBeInTheDocument();
-    await user.click(within(tableRow).getByRole('button', { name: 'Удалить' }));
+    await user.click(within(tableRow).getByRole('button', { name: 'Удалить строку' }));
     await user.click(
-      within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить строку' }),
+      await within(screen.getByRole('dialog')).findByRole('button', { name: 'Удалить строку' }),
     );
     await waitFor(() => expect(screen.queryByTestId('advance-row-6')).not.toBeInTheDocument());
   });

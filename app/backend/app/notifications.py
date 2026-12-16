@@ -140,8 +140,11 @@ def queue_test_message(db: Session, user: User) -> bool:
     но и повтор тестового сообщения не должен упираться в `UNIQUE (user_id,
     event_key)`. Коммитит вызывающий.
 
-    `False` — чат не подключён: доставлять некуда.
+    `False` — чат не подключён: доставлять некуда, либо уведомления выключены
+    флагом `TELEGRAM_NOTIFICATIONS_ENABLED`.
     """
+    if not get_settings().telegram_notifications_enabled:
+        return False
     link = db.scalar(
         select(TelegramLink).where(
             TelegramLink.user_id == user.id,

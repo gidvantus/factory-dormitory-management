@@ -1,7 +1,8 @@
 """Записи о притоке персонала."""
 
+from collections.abc import Iterable
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import ValidationError
@@ -17,38 +18,51 @@ from app.access import (
 )
 from app.api.organization import Membership
 from app.db import get_db
+from app.dormitory_operation_conflict import log_preview_conflict
+from app.employee_card_columns import CARD_COLUMN_KINDS, configured_fields
+from app.hostel_occupancy import occupancy_today
 from app.hostel_resident_fields import set_occupancy_day
-from app.inflow_actions import InflowAction, prepare_inflow_action
+from app.inflow_actions import InflowAction, InflowPlan, prepare_inflow_action
 from app.inflow_entry import copy_entry_to_inflow, entry_form, resident_data
 from app.inflow_settlement_cancellation import cancel_settlement, prepare_cancellation
+from app.inflow_status import residence_ids_in_outflow
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
 from app.models.resident import Resident
 from app.outflow_fields import apply_outflow_fields
 from app.personnel import (
     IDENTITY_FIELDS,
-    choose_identity,
+    employee_in_scope,
     event,
     fulfill_arrival,
     group_ids,
-    identity_lock,
+    normalized,
     record_changed,
 )
+from app.resident_identity import write_entry_identity
 from app.schemas.inflow import (
     InflowActionPreview,
     InflowActionRequest,
     InflowActionResponse,
     InflowEntryForm,
     InflowEntryRequest,
+    InflowListRow,
     InflowResponse,
     SettlementCancellationPreview,
     SettlementCancellationRequest,
     UpdateInflowRequest,
 )
 from app.schemas.resident import UpdateResidentRequest
-from app.section_state import require_section_writable
+from app.section_state import require_section_writable, require_standard_add_row
 from app.standard_period_filters import filter_period
-from app.table_data import ensure_columns, lock_dormitory
+from app.table_data import (
+    columns_for,
+    ensure_columns,
+    lock_dormitory,
+    named_phone_column,
+    normalize_value,
+    record_value,
+)
 from app.table_pagination import Paging, TablePage, record_page
 
 router = APIRouter(
@@ -59,6 +73,17 @@ router = APIRouter(
 DbSession = Annotated[Session, Depends(get_db)]
 DormitoryId = Annotated[int, Path(ge=1, le=2147483647)]
 InflowId = Annotated[int, Path(ge=1, le=2147483647)]
+SEARCH_FIELD_KINDS = {role: CARD_COLUMN_KINDS[role] for role in ("full_name", "personnel_number")}
+SEARCH_FIELD_NAMES = {
+    "фио": "full_name",
+    "ф и о": "full_name",
+    "фамилия имя отчество": "full_name",
+    "фио сотрудника": "full_name",
+    "т н": "personnel_number",
+    "тн": "personnel_number",
+    "табельный номер": "personnel_number",
+    "таб номер": "personnel_number",
+}
 
 
 def get_inflow(db: Session, dormitory_id: int, row_id: int) -> PersonnelInflow:
@@ -72,7 +97,8 @@ def get_inflow(db: Session, dormitory_id: int, row_id: int) -> PersonnelInflow:
 def preview_settlement_cancellation(
     row_id: InflowId, _user: SubscribedUser, db: DbSession, dormitory: OwnDormitory
 ) -> SettlementCancellationPreview:
-    plan = prepare_cancellation(db, dormitory, row_id)
+    with log_preview_conflict("settlement_cancellation", dormitory.id, "inflow", row_id):
+        plan = prepare_cancellation(db, dormitory, row_id)
     db.commit()
     return plan.preview
 
@@ -92,7 +118,7 @@ def cancel_inflow_settlement(
 
 
 @router.get(
-    "", response_model=list[InflowResponse] | TablePage[InflowResponse], summary="Приток за период"
+    "", response_model=list[InflowListRow] | TablePage[InflowListRow], summary="Приток за период"
 )
 def list_inflow(
     dormitory_id: DormitoryId,
@@ -102,23 +128,62 @@ def list_inflow(
     to_date: Annotated[date, Query(alias="to")],
     dormitory: OwnDormitory,
     paging: Paging,
-) -> list[PersonnelInflow] | TablePage[InflowResponse]:
+) -> list[InflowListRow] | TablePage[InflowListRow]:
     query = (
         select(PersonnelInflow)
         .where(PersonnelInflow.dormitory_id == dormitory_id)
         .order_by(PersonnelInflow.id.desc())
     )
     query = filter_period(db, dormitory, "inflow", query, PersonnelInflow, from_date, to_date)
-    if paging.page is None:
-        return list(db.scalars(query))
-    return record_page(
-        db,
-        dormitory,
-        "inflow",
-        query,
-        paging,
-        search=lambda row: (row.full_name, row.personnel_number),
-    ).response(InflowResponse.model_validate)
+    columns = (
+        columns_for(db, dormitory_id, "inflow")
+        if paging.page is not None and paging.q.strip()
+        else []
+    )
+    mapped_roles = {
+        column_id: role for role, column_id in configured_fields(dormitory, "inflow").items()
+    }
+    search_columns = [
+        column
+        for column in columns
+        if not column.archived
+        and not column.fill
+        and column.kind
+        in SEARCH_FIELD_KINDS.get(
+            column.builtin_key
+            or mapped_roles.get(column.id)
+            or SEARCH_FIELD_NAMES.get(normalized("label", column.name), ""),
+            (),
+        )
+    ]
+
+    def searchable(row: PersonnelInflow) -> Iterable[Any]:
+        if not columns:
+            # В ещё не настроенной вкладке действуют стандартные столбцы.
+            return row.full_name, row.personnel_number
+        return (record_value(row, column) for column in search_columns)
+
+    page = (
+        record_page(db, dormitory, "inflow", query, paging, search=searchable)
+        if paging.page is not None
+        else None
+    )
+    rows = page.rows if page is not None else list(db.scalars(query))
+    moved: set[int] = set()
+    if any(row.processed_as == "residents" for row in rows):
+        visible = (
+            query if page is None else query.where(PersonnelInflow.id.in_([r.id for r in rows]))
+        )
+        moved = residence_ids_in_outflow(db, dormitory.organization_id, visible)
+
+    def render(row: PersonnelInflow) -> InflowListRow:
+        response = InflowListRow.model_validate(row)
+        response.moved_to_outflow = (
+            row.processed_as == "residents" and row.processed_row_id in moved
+        )
+        return response
+
+    return [render(row) for row in rows] if page is None else page.response(render)
 
 
 @router.post(
@@ -133,11 +198,12 @@ def create_inflow(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> PersonnelInflow:
-    require_section_writable(db, dormitory_id, "inflow")
+    require_standard_add_row(db, dormitory_id, "inflow")
     row = PersonnelInflow(dormitory_id=dormitory_id)
     db.add(row)
     db.commit()
     db.refresh(row)
+    # Legacy-маршрут для внутренних сценариев; карточку не создаёт (#350).
     notification_rules.notify_row_written(
         db, dormitory_id=dormitory_id, table_key="inflow", row_id=row.id, actor_id=_user.id
     )
@@ -181,25 +247,28 @@ def create_entry(
     _dormitory: OwnDormitory,
 ) -> PersonnelInflow:
     lock_dormitory(db, dormitory_id)
-    require_section_writable(db, dormitory_id, "inflow")
+    require_standard_add_row(db, dormitory_id, "inflow")
     form = entry_form(db, dormitory_id, payload.month)
     if form.schema_token != payload.schema_token:
         raise HTTPException(409, "Столбцы или места проживания изменились. Проверьте форму ещё раз")
     columns = ensure_columns(db, dormitory_id, "residents")
     fields, custom, saved = resident_data(columns, payload.values, {h.id for h in form.hostels})
-    for field in IDENTITY_FIELDS:
-        if field in fields and fields[field] != getattr(payload.identity, field):
-            raise HTTPException(422, "Данные сотрудника изменились. Повторите проверку совпадений")
-    identity_lock(db)
-    employee = choose_identity(
-        db,
-        payload.identity,
-        [item.id for item in scoped_dormitories(db, membership.organization_id)],
-    )
-    identity_values = {
-        field: getattr(payload.identity, field) or getattr(employee, field)
-        for field in IDENTITY_FIELDS
-    }
+    if payload.employee_id is not None:
+        employee = employee_in_scope(
+            db,
+            str(payload.employee_id),
+            [item.id for item in scoped_dormitories(db, membership.organization_id)],
+            organization_id=membership.organization_id,
+        )
+    else:
+        assert payload.identity is not None and payload.identity.employee_id is not None
+        employee = employee_in_scope(
+            db,
+            str(payload.identity.employee_id),
+            [item.id for item in scoped_dormitories(db, membership.organization_id)],
+            organization_id=membership.organization_id,
+        )
+    identity_values = {field: getattr(employee, field) for field in IDENTITY_FIELDS}
     for field, column_id in form.identity_columns.items():
         key = str(column_id)
         if key in custom and custom[key] is None and identity_values[field] is not None:
@@ -227,6 +296,11 @@ def create_entry(
     resident = Resident(custom_values=custom, **resident_fields.model_dump(exclude_unset=True))
     inflow_columns = ensure_columns(db, dormitory_id, "inflow")
     inflow_fields, inflow_custom = copy_entry_to_inflow(resident, columns, inflow_columns)
+    phone_column = named_phone_column(inflow_columns, include_archived=True)
+    if phone_column is not None and employee.phone:
+        # Телефон притока — системный named-столбец; пишется только непустой
+        # телефон карточки, пустой табличный не затирает (#350, #366).
+        inflow_custom[str(phone_column.id)] = normalize_value(phone_column, employee.phone)
     for field in ("full_name", "personnel_number"):
         if not inflow_fields.get(field) and any(
             not col.archived and col.builtin_key == field for col in inflow_columns
@@ -246,14 +320,12 @@ def create_entry(
         db,
         employee.id,
         "identity",
-        "Выбрана существующая карточка"
-        if payload.identity.mode == "existing"
-        else "Создана карточка сотрудника",
+        "Создана строка по карточке сотрудника",
         user.id,
         dormitory_id=dormitory_id,
         source_table="inflow",
         source_id=row.id,
-        snapshot={"choice": payload.identity.mode},
+        snapshot={"employee_id": employee.id},
     )
     db.commit()
     db.refresh(row)
@@ -262,6 +334,36 @@ def create_entry(
         db, dormitory_id=dormitory_id, table_key="inflow", row_id=row.id, actor_id=user.id
     )
     return row
+
+
+def set_transfer_arrival(plan: InflowPlan, payload: InflowActionRequest) -> None:
+    departure = plan.preview.transfer_departure_date
+    has_hostel_choice = "hostel_id" in payload.model_fields_set
+    if departure is None:
+        if {"settlement_date", "hostel_id"} & payload.model_fields_set:
+            raise HTTPException(422, "Эти поля доступны при заселении после перевода")
+        return
+    actual = payload.settlement_date or plan.source.settlement_date
+    if actual is None:
+        raise HTTPException(422, "Укажите дату заселения")
+    if actual < departure:
+        raise HTTPException(422, "Дата заселения раньше даты выезда из прежнего общежития")
+    if actual > occupancy_today():
+        raise HTTPException(422, "Дата заселения не может быть позже сегодняшнего дня")
+    month = actual.replace(day=1)
+    available = [
+        hostel.id
+        for hostel in plan.preview.transfer_hostels
+        if hostel.active_from_month <= month
+        and (hostel.active_until_month is None or month < hostel.active_until_month)
+    ]
+    if has_hostel_choice:
+        if payload.hostel_id is not None and payload.hostel_id not in available:
+            raise HTTPException(422, "Место проживания недоступно в месяце заселения")
+        plan.fields["hostel_id"] = payload.hostel_id
+    elif plan.fields.get("hostel_id") not in available:
+        plan.fields["hostel_id"] = available[0] if len(available) == 1 else None
+    plan.source.settlement_date = actual
 
 
 @router.post("/{row_id}/{action}", response_model=InflowActionResponse, status_code=201)
@@ -282,11 +384,16 @@ def process_inflow(
         available = plan.preview.fields
         if available and available.reason_column and not values.get("reason"):
             raise HTTPException(422, "Укажите причину оттока")
-        if available and available.departure_column and not values.get("departure_date"):
+        if (
+            available
+            and available.departure_column
+            and not (values.get("departure_date") or plan.fields.get("departure_date"))
+        ):
             raise HTTPException(422, "Укажите дату оттока")
         apply_outflow_fields(db, dormitory_id, plan.fields, plan.custom, values)
     elif values:
         raise HTTPException(422, "Причина и дата оттока не используются при заселении")
+    set_transfer_arrival(plan, payload)
     record_changed(db, plan.source, user.id)
     if not plan.source.employee_id:
         raise HTTPException(422, "Заполните данные сотрудника в притоке")
@@ -309,7 +416,20 @@ def process_inflow(
         set_occupancy_day(target, settlement_date)
     db.add(target)
     db.flush()
-    record_changed(db, target, user.id, happened_on=settlement_date)
+    if isinstance(target, Resident):
+        # Связанные столбцы личности у нового проживающего получают данные карточки
+        # даже если в снимке притока остались старые значения (#350).
+        write_entry_identity(db, target, {"full_name", "phone"})
+        db.flush()
+    record_changed(
+        db,
+        target,
+        user.id,
+        happened_on=settlement_date,
+        snapshot_extra={"transfer_settlement": True}
+        if plan.preview.transfer_departure_date
+        else None,
+    )
     if isinstance(target, Resident):
         fulfill_arrival(db, target, user.id)
     plan.source.processed_as = plan.preview.destination
@@ -352,8 +472,17 @@ def update_inflow(
     _dormitory: OwnDormitory,
 ) -> PersonnelInflow:
     require_section_writable(db, dormitory_id, "inflow")
+    lock_dormitory(db, dormitory_id)
     row = get_inflow(db, dormitory_id, row_id)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    if (
+        row.processed_as == "residents"
+        and (row.resident_values or {}).get("transfer")
+        and "settlement_date" in changes
+        and changes["settlement_date"] != row.settlement_date
+    ):
+        raise HTTPException(409, "Чтобы изменить дату, отмените заселение и оформите его заново")
+    for field, value in changes.items():
         setattr(row, field, value)
     record_changed(db, row, _user.id)
     db.commit()

@@ -1,4 +1,4 @@
-import type { TableColumn, BuiltinTableKey as TableKey } from '../api/client';
+import type { RowDeletionPreview, TableColumn, BuiltinTableKey as TableKey } from '../api/client';
 import { mockFetch } from './mockFetch';
 import type { MockHandler } from './mockFetch';
 import { standardTabs } from '../workspace/dormitories/tabStructure';
@@ -70,6 +70,19 @@ const fields: Record<TableKey, string[]> = {
   settlement: ['personnel_number', 'full_name', 'settlement_date', 'action_delete'],
   archive: ['action_delete'],
 };
+
+export function simpleRowDeletion(table: string): RowDeletionPreview {
+  return {
+    row_label: null,
+    options: [
+      {
+        mode: 'delete',
+        preview_token: 'a'.repeat(64),
+        effects: [{ table, dormitory_name: 'Северное', count: 1, operation: 'delete' }],
+      },
+    ],
+  };
+}
 
 export function defaultColumns(table: TableKey): TableColumn[] {
   return fields[table].map((field, index) => ({

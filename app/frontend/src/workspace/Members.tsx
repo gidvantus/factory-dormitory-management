@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { ResizableTable } from '../components/ResizableTable';
 import { useUnsavedChanges } from '../components/useUnsavedChanges';
 import type { FormEvent } from 'react';
 
 import { api, ApiError } from '../api/client';
 import type { InviteRole, OrganizationMember } from '../api/client';
+import { useSession } from '../auth/SessionProvider';
 import { useSubscription } from '../auth/SubscriptionProvider';
 import { useTrial } from '../auth/TrialProvider';
 import styles from './Workspace.module.css';
@@ -35,6 +37,12 @@ const OWNER_ROLE = 'owner';
 
 const STATUS_ACTIVE = 'Активирован';
 const STATUS_INVITED = 'Приглашение отправлено';
+const PRESENCE_REFRESH_MS = 30_000;
+const PRESENCE_LABELS = {
+  online: 'Онлайн',
+  offline: 'Офлайн',
+  unknown: 'Статус присутствия неизвестен',
+};
 
 function roleLabel(role: string): string {
   return ROLE_LABELS[role] ?? role;
@@ -44,24 +52,53 @@ function statusLabel(member: OrganizationMember): string {
   return member.is_active ? STATUS_ACTIVE : STATUS_INVITED;
 }
 
-/**
- * Сотрудники организации: список участников и форма приглашения.
- *
- * Роль здесь — только данные для отображения: прав по ней не проверяет ни
- * сервер, ни этот экран. Формат email и ФИО проверяет сервер, а его текст (409
- * на занятый адрес, 422 на поля и роль) показывается пользователю как есть —
- * по той же причине, что и на странице организации.
- */
+function PresenceDot({ online }: { online: boolean | null }): JSX.Element {
+  const presence = online === null ? 'unknown' : online ? 'online' : 'offline';
+  return (
+    <span
+      className={styles['member-presence']}
+      data-presence={presence}
+      role="img"
+      aria-label={PRESENCE_LABELS[presence]}
+      title={PRESENCE_LABELS[presence]}
+    />
+  );
+}
+
 export function Members(): JSX.Element {
+  const { user } = useSession();
+  return <OrganizationMembers key={user?.email} />;
+}
+
+/**
+ * Сотрудники организации: список участников, смена роли и форма приглашения.
+ *
+ * Роль — это право: сервер пускает к смене роли и приглашению только `owner`/
+ * `admin` (`EDIT_ROLES`), а экран прячет управление у остальных. Владельца и
+ * собственную роль менять нельзя — сервер отвечает `403`, и эти строки
+ * показываются текстом без кнопки. Текст ошибки с сервера печатается дословно,
+ * как и на форме приглашения.
+ */
+function OrganizationMembers(): JSX.Element {
+  const { user } = useSession();
   const { state: trial } = useTrial();
   const { state: subscription } = useSubscription();
   const [members, setMembers] = useState<OrganizationMember[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'not-linked' | 'error'>('loading');
+  const [onlineMembers, setOnlineMembers] = useState<ReadonlySet<number> | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState<InviteRole>(DEFAULT_INVITE_ROLE);
-  useUnsavedChanges(!!email || !!fullName || role !== DEFAULT_INVITE_ROLE);
+  // Смена роли в строке: одно редактирование за раз, как и один запрос.
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [draftRole, setDraftRole] = useState<InviteRole>(DEFAULT_INVITE_ROLE);
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [roleError, setRoleError] = useState('');
+  const [roleSavedId, setRoleSavedId] = useState<number | null>(null);
+  const editButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const canManage = user?.role === 'owner' || user?.role === 'admin';
+  useUnsavedChanges(!!email || !!fullName || role !== DEFAULT_INVITE_ROLE || editingId !== null);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState('');
   const [sendError, setSendError] = useState('');
@@ -121,6 +158,48 @@ export function Members(): JSX.Element {
     return () => controller.abort();
   }, [attempt]);
 
+  useEffect(() => {
+    if (status !== 'ready') return;
+    let request: AbortController | null = null;
+
+    function refresh(): void {
+      if (request || document.visibilityState === 'hidden') return;
+      const controller = new AbortController();
+      request = controller;
+      void api
+        .organizationPresence(controller.signal)
+        .then(({ online_member_ids }) => {
+          if (!controller.signal.aborted) setOnlineMembers(new Set(online_member_ids));
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setOnlineMembers(null);
+        })
+        .finally(() => {
+          if (request === controller) request = null;
+        });
+    }
+
+    function onVisibilityChange(): void {
+      if (document.visibilityState === 'hidden') {
+        request?.abort();
+        request = null;
+        return;
+      }
+      refresh();
+    }
+
+    refresh();
+    const timer = window.setInterval(refresh, PRESENCE_REFRESH_MS);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      request?.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [status]);
+
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (inFlight.current) return;
@@ -155,6 +234,55 @@ export function Members(): JSX.Element {
     }
   }
 
+  function startEdit(member: OrganizationMember): void {
+    // Пока идёт сохранение, соседнюю строку не открываем: иначе успех или отказ
+    // первого сохранения закроет или испортит редактор второй строки.
+    if (savingId !== null) return;
+    // Устаревшая роль `member` в `select` отсутствует: открываем редактор на
+    // роли по умолчанию, и сохранение переводит строку в актуальную роль.
+    const current = INVITE_ROLES.some((option) => option.value === member.role)
+      ? (member.role as InviteRole)
+      : DEFAULT_INVITE_ROLE;
+    setEditingId(member.id);
+    setDraftRole(current);
+    setRoleError('');
+    setRoleSavedId(null);
+  }
+
+  function cancelEdit(memberId: number): void {
+    if (savingId !== null) return;
+    setEditingId(null);
+    setRoleError('');
+    // Фокус возвращается на «Изменить роль» той же строки: кнопка пропадала из
+    // DOM на время правки, и без этого фокус уехал бы на `<body>`.
+    window.requestAnimationFrame(() => {
+      editButtonRefs.current.get(memberId)?.focus({ preventScroll: true });
+    });
+  }
+
+  async function saveRole(member: OrganizationMember): Promise<void> {
+    if (savingId !== null) return;
+    setSavingId(member.id);
+    setRoleError('');
+    setRoleSavedId(null);
+    try {
+      const updated = await api.updateMemberRole(member.id, draftRole);
+      setMembers((current) => current.map((row) => (row.id === updated.id ? updated : row)));
+      setEditingId(null);
+      setRoleSavedId(updated.id);
+    } catch (error) {
+      // Режим остаётся открытым: пользователь видит текст сервера под контролами
+      // и может повторить или отменить, не выбирая роль заново.
+      setRoleError(roleErrorMessage(error));
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  // Плашка успеха стоит над таблицей и берёт ФИО и роль из уже обновлённой строки.
+  const savedMember =
+    roleSavedId === null ? undefined : members.find((member) => member.id === roleSavedId);
+
   return (
     <section aria-labelledby="members-title" data-testid="members-page">
       <div className="page-head">
@@ -163,7 +291,7 @@ export function Members(): JSX.Element {
           <h1 id="members-title" tabIndex={-1}>
             Сотрудники
           </h1>
-          <p className={styles.subtitle}>Пригласите сотрудника и выберите его роль</p>
+          <p className={styles.subtitle}>Участники организации и их роли</p>
         </div>
       </div>
 
@@ -201,6 +329,15 @@ export function Members(): JSX.Element {
 
       {status === 'ready' && (
         <>
+          {savedMember && (
+            <p
+              className={`alert alert--ok ${styles['role-success']}`}
+              role="status"
+              data-testid="member-role-success"
+            >
+              Роль сохранена: {savedMember.full_name} — {roleLabel(savedMember.role)}.
+            </p>
+          )}
           <section
             className="panel"
             aria-labelledby="members-table-title"
@@ -213,7 +350,11 @@ export function Members(): JSX.Element {
               </p>
             </div>
             <div className={styles['table-scroll']}>
-              <table className={`${styles['members-table']} data-table`}>
+              <ResizableTable
+                className={`${styles['members-table']} data-table`}
+                resizeKey="organization/members"
+                columnKeys={['name', 'email', 'role', 'status']}
+              >
                 <caption className="visually-hidden">Участники организации</caption>
                 <thead>
                   <tr>
@@ -225,14 +366,90 @@ export function Members(): JSX.Element {
                 </thead>
                 <tbody>
                   {members.map((member) => (
-                    <tr key={member.id} data-testid="member-row">
+                    <tr
+                      key={member.id}
+                      data-testid="member-row"
+                      className={editingId === member.id ? styles['row-editing'] : undefined}
+                    >
                       <td data-testid="member-name">
-                        <span className={styles.person}>{member.full_name}</span>
+                        <span className={styles.person}>
+                          <PresenceDot online={onlineMembers?.has(member.id) ?? null} />
+                          <span>{member.full_name}</span>
+                        </span>
                       </td>
                       <td className={styles['muted-cell']} data-testid="member-email">
                         {member.email}
                       </td>
-                      <td data-testid="member-role">{roleLabel(member.role)}</td>
+                      <td className={styles['role-cell']}>
+                        {editingId === member.id ? (
+                          <div className={styles['role-editor']}>
+                            <select
+                              className={styles['role-select']}
+                              data-testid="member-role-select"
+                              aria-label={`Роль: ${member.full_name}`}
+                              value={draftRole}
+                              disabled={savingId === member.id}
+                              onChange={(event) => setDraftRole(event.target.value as InviteRole)}
+                            >
+                              {INVITE_ROLES.map((option) => (
+                                <option key={option.value} value={option.value}>
+                                  {option.label}
+                                </option>
+                              ))}
+                            </select>
+                            <div className={styles['role-actions']}>
+                              <button
+                                type="button"
+                                className="btn btn--primary btn--compact"
+                                data-testid="member-role-save"
+                                disabled={savingId === member.id || draftRole === member.role}
+                                aria-busy={savingId === member.id}
+                                onClick={() => void saveRole(member)}
+                              >
+                                Сохранить
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn--ghost btn--compact"
+                                data-testid="member-role-cancel"
+                                disabled={savingId === member.id}
+                                onClick={() => cancelEdit(member.id)}
+                              >
+                                Отмена
+                              </button>
+                            </div>
+                            {roleError && (
+                              <p
+                                className={styles['role-error']}
+                                role="alert"
+                                data-testid="member-role-error"
+                              >
+                                {roleError}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <div className={styles['role-view']}>
+                            <span data-testid="member-role">{roleLabel(member.role)}</span>
+                            {canManage &&
+                              member.role !== OWNER_ROLE &&
+                              member.email !== user?.email && (
+                                <button
+                                  type="button"
+                                  className={`link-button ${styles['role-edit']}`}
+                                  data-testid="member-role-edit"
+                                  ref={(element) => {
+                                    if (element) editButtonRefs.current.set(member.id, element);
+                                    else editButtonRefs.current.delete(member.id);
+                                  }}
+                                  onClick={() => startEdit(member)}
+                                >
+                                  Изменить роль
+                                </button>
+                              )}
+                          </div>
+                        )}
+                      </td>
                       <td>
                         <span
                           className={`tag ${member.is_active ? 'tag--ok' : 'tag--wait'}`}
@@ -245,168 +462,188 @@ export function Members(): JSX.Element {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </ResizableTable>
             </div>
           </section>
 
-          <section
-            className={`${styles['profile-card']} ${styles['invite-card']}`}
-            aria-labelledby="invite-title"
-            data-testid="invite-card"
-          >
-            <div className={styles['profile-intro']}>
-              <div>
-                <h2 id="invite-title">Пригласить сотрудника</h2>
-                <p>
-                  Мы отправим письмо со ссылкой: по ней сотрудник задаст пароль и войдёт в вашу
-                  организацию.
-                </p>
-                {trial?.is_active && !tariff && memberLimit !== null && (
-                  // Предел пробного периода задаётся настройкой сервера и может
-                  // отсутствовать (`null`): тогда подсказки нет и форма работает
-                  // как обычно — своего числа мест фронт не подставляет.
-                  <p className={styles['organization-hint']} data-testid="members-seat-limit">
-                    На пробном периоде — не больше {memberLimit} сотрудников.
-                  </p>
-                )}
-                {tariff && memberLimit !== null && (
-                  // Предел тарифа: понижение лимита никого не выгоняет, поэтому
-                  // подсказка говорит об этом прямо — иначе счётчик читается как
-                  // «лишних уберут». При докупленных местах рядом с пределом
-                  // печатается разбивка: числа берутся из ответа сервера, экран
-                  // их не складывает.
-                  <p
-                    className={styles['organization-hint']}
-                    data-testid="members-seat-limit"
-                    data-limit={memberLimit}
-                    data-extra-seats={extraSeats > 0 ? extraSeats : undefined}
-                  >
-                    {extraSeats > 0 ? (
-                      <>
-                        Тариф допускает до {memberLimit} сотрудников ({tariff.max_members} по тарифу
-                        + {extraSeats} докуплено). Занято {seatsUsed} из {memberLimit}
-                      </>
-                    ) : (
-                      <>
-                        Тариф допускает до {memberLimit} сотрудников. Занято {seatsUsed} из{' '}
-                        {memberLimit}
-                      </>
-                    )}
-                    {seatsFull
-                      ? '. Сотрудники, приглашённые раньше, продолжают работать — предел касается только новых приглашений.'
-                      : '.'}
-                  </p>
-                )}
-              </div>
-            </div>
-            <form
-              className={`${styles['organization-form']} ${styles['invite-form']}`}
-              noValidate
-              aria-busy={sending}
-              onSubmit={(event) => void submit(event)}
+          {canManage ? (
+            <section
+              className={`${styles['profile-card']} ${styles['invite-card']}`}
+              aria-labelledby="invite-title"
+              data-testid="invite-card"
             >
-              <div className="field">
-                <label className="field__label" htmlFor="invite-email">
-                  Email
-                </label>
-                <input
-                  className="field__input"
-                  id="invite-email"
-                  data-testid="invite-email"
-                  ref={emailRef}
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  maxLength={320}
-                  disabled={sending}
-                  placeholder="novyi@example.com"
-                  aria-describedby="invite-email-hint"
-                />
-                <p className={styles['organization-hint']} id="invite-email-hint">
-                  На этот адрес уйдёт письмо-приглашение.
-                </p>
+              <div className={styles['profile-intro']}>
+                <div>
+                  <h2 id="invite-title">Пригласить сотрудника</h2>
+                  <p>
+                    Мы отправим письмо со ссылкой: по ней сотрудник задаст пароль и войдёт в вашу
+                    организацию.
+                  </p>
+                  {trial?.is_active && !tariff && memberLimit !== null && (
+                    // Предел пробного периода задаётся настройкой сервера и может
+                    // отсутствовать (`null`): тогда подсказки нет и форма работает
+                    // как обычно — своего числа мест фронт не подставляет.
+                    <p className={styles['organization-hint']} data-testid="members-seat-limit">
+                      На пробном периоде — не больше {memberLimit} сотрудников.
+                    </p>
+                  )}
+                  {tariff && memberLimit !== null && (
+                    // Предел тарифа: понижение лимита никого не выгоняет, поэтому
+                    // подсказка говорит об этом прямо — иначе счётчик читается как
+                    // «лишних уберут». При докупленных местах рядом с пределом
+                    // печатается разбивка: числа берутся из ответа сервера, экран
+                    // их не складывает.
+                    <p
+                      className={styles['organization-hint']}
+                      data-testid="members-seat-limit"
+                      data-limit={memberLimit}
+                      data-extra-seats={extraSeats > 0 ? extraSeats : undefined}
+                    >
+                      {extraSeats > 0 ? (
+                        <>
+                          Тариф допускает до {memberLimit} сотрудников ({tariff.max_members} по
+                          тарифу + {extraSeats} докуплено). Занято {seatsUsed} из {memberLimit}
+                        </>
+                      ) : (
+                        <>
+                          Тариф допускает до {memberLimit} сотрудников. Занято {seatsUsed} из{' '}
+                          {memberLimit}
+                        </>
+                      )}
+                      {seatsFull
+                        ? '. Сотрудники, приглашённые раньше, продолжают работать — предел касается только новых приглашений.'
+                        : '.'}
+                    </p>
+                  )}
+                </div>
               </div>
-
-              <div className="field">
-                <label className="field__label" htmlFor="invite-full-name">
-                  ФИО
-                </label>
-                <input
-                  className="field__input"
-                  id="invite-full-name"
-                  data-testid="invite-full-name"
-                  ref={fullNameRef}
-                  value={fullName}
-                  onChange={(event) => setFullName(event.target.value)}
-                  maxLength={255}
-                  disabled={sending}
-                  placeholder="Например, Петров Пётр"
-                />
-              </div>
-
-              <div className="field">
-                <label className="field__label" htmlFor="invite-role">
-                  Роль
-                </label>
-                <select
-                  className="field__input"
-                  id="invite-role"
-                  data-testid="invite-role"
-                  value={role}
-                  onChange={(event) => setRole(event.target.value as InviteRole)}
-                  disabled={sending}
-                >
-                  {INVITE_ROLES.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <p className={styles['organization-hint']} id="invite-role-hint">
-                  Роль показывается в списке сотрудников.
-                </p>
-              </div>
-
-              {sent && (
-                <p className="alert alert--ok" role="status" data-testid="invite-success">
-                  {sent}
-                </p>
-              )}
-              {sendError && (
-                <p
-                  className="alert alert--error"
-                  role="alert"
-                  data-testid="invite-error"
-                  data-member-limit={
-                    limitError ? (memberLimit === null ? 'true' : String(memberLimit)) : undefined
-                  }
-                >
-                  {sendError}
-                </p>
-              )}
-
-              <button
-                className="btn btn--primary"
-                type="submit"
-                disabled={sending}
-                data-testid="invite-submit"
+              <form
+                className={`${styles['organization-form']} ${styles['invite-form']}`}
+                noValidate
+                aria-busy={sending}
+                onSubmit={(event) => void submit(event)}
               >
-                {sending ? 'Отправляем…' : 'Пригласить'}
-              </button>
-            </form>
-          </section>
+                <div className="field">
+                  <label className="field__label" htmlFor="invite-email">
+                    Email
+                  </label>
+                  <input
+                    className="field__input"
+                    id="invite-email"
+                    data-testid="invite-email"
+                    ref={emailRef}
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    maxLength={320}
+                    disabled={sending}
+                    placeholder="novyi@example.com"
+                    aria-describedby="invite-email-hint"
+                  />
+                  <p className={styles['organization-hint']} id="invite-email-hint">
+                    На этот адрес уйдёт письмо-приглашение.
+                  </p>
+                </div>
+
+                <div className="field">
+                  <label className="field__label" htmlFor="invite-full-name">
+                    ФИО
+                  </label>
+                  <input
+                    className="field__input"
+                    id="invite-full-name"
+                    data-testid="invite-full-name"
+                    ref={fullNameRef}
+                    value={fullName}
+                    onChange={(event) => setFullName(event.target.value)}
+                    maxLength={255}
+                    disabled={sending}
+                    placeholder="Например, Петров Пётр"
+                  />
+                </div>
+
+                <div className="field">
+                  <label className="field__label" htmlFor="invite-role">
+                    Роль
+                  </label>
+                  <select
+                    className="field__input"
+                    id="invite-role"
+                    data-testid="invite-role"
+                    value={role}
+                    onChange={(event) => setRole(event.target.value as InviteRole)}
+                    disabled={sending}
+                  >
+                    {INVITE_ROLES.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className={styles['organization-hint']} id="invite-role-hint">
+                    Роль можно будет изменить в списке сотрудников.
+                  </p>
+                </div>
+
+                {sent && (
+                  <p className="alert alert--ok" role="status" data-testid="invite-success">
+                    {sent}
+                  </p>
+                )}
+                {sendError && (
+                  <p
+                    className="alert alert--error"
+                    role="alert"
+                    data-testid="invite-error"
+                    data-member-limit={
+                      limitError ? (memberLimit === null ? 'true' : String(memberLimit)) : undefined
+                    }
+                  >
+                    {sendError}
+                  </p>
+                )}
+
+                <button
+                  className="btn btn--primary"
+                  type="submit"
+                  disabled={sending}
+                  data-testid="invite-submit"
+                >
+                  {sending ? 'Отправляем…' : 'Пригласить'}
+                </button>
+              </form>
+            </section>
+          ) : (
+            <p className={styles['invite-forbidden']} data-testid="invite-forbidden">
+              Приглашать сотрудников может владелец или администратор.
+            </p>
+          )}
         </>
       )}
     </section>
   );
 }
 
-/** 401 — это конец сессии, а не отказ валидации: текст должен отличаться. */
-function inviteErrorMessage(error: unknown): string {
+/**
+ * Текст ошибки для экрана: 401 — конец сессии (текст отличается от отказа
+ * валидации), остальное — ответ сервера дословно, а `fallback` — для не-`ApiError`.
+ */
+function messageFor(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {
     return error.status === 401 ? 'Сессия завершилась. Войдите в аккаунт снова.' : error.message;
   }
-  return 'Не удалось отправить приглашение. Проверьте соединение и попробуйте ещё раз.';
+  return fallback;
+}
+
+function inviteErrorMessage(error: unknown): string {
+  return messageFor(
+    error,
+    'Не удалось отправить приглашение. Проверьте соединение и попробуйте ещё раз.',
+  );
+}
+
+function roleErrorMessage(error: unknown): string {
+  return messageFor(error, 'Не удалось изменить роль. Проверьте соединение и попробуйте ещё раз.');
 }
 
 /**

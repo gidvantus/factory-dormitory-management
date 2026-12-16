@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 
 import { api, ApiError, invoiceActFileUrl, invoiceFileUrl } from '../api/client';
 import type { Invoice, InvoiceStatus, UpdatableInvoiceStatus } from '../api/client';
+import { ResizableTable } from '../components/ResizableTable';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import styles from './Workspace.module.css';
 
@@ -231,7 +232,10 @@ export function Documents(): JSX.Element {
             <span className={styles['table-meta']}>Файлы скачиваются отдельными документами</span>
           </div>
           <div className={styles['table-scroll']}>
-            <table>
+            <ResizableTable
+              resizeKey="documents/invoices"
+              columnKeys={['number', 'date', 'subject', 'amount', 'status', 'documents']}
+            >
               <thead>
                 <tr>
                   <th scope="col">Номер</th>
@@ -307,7 +311,7 @@ export function Documents(): JSX.Element {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResizableTable>
           </div>
         </section>
       )}

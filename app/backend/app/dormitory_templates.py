@@ -15,6 +15,7 @@ from app.models.custom_tab import CustomTab
 from app.models.dormitory import Dormitory
 from app.models.dormitory_template import DormitoryTemplate
 from app.models.hostel import Hostel
+from app.models.personnel import PersonnelBinding
 from app.models.report import ReportRow
 from app.models.table_column import TableColumn
 from app.report_defaults import DEFAULT_REPORT_FORMULA, legacy_report_metric, missing_report_metrics
@@ -72,6 +73,7 @@ def take_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
         "parents": section_parents(dorm),
         "exchange_options": deepcopy(dorm.exchange_options or {}),
         "standard_clear_list": dict(dorm.standard_clear_list or {}),
+        "standard_add_row": dict(dorm.standard_add_row or {}),
         "standard_period_filters": deepcopy(dorm.standard_period_filters or {}),
         "table_colors": views,
         "tabs": [
@@ -102,6 +104,13 @@ def take_snapshot(db: Session, dormitory_id: int) -> dict[str, Any]:
                 for col in columns_for(db, dormitory_id, key)
             ]
             for key in keys
+        },
+        "bindings": {
+            binding.table_key: deepcopy(binding.fields)
+            for binding in db.scalars(
+                select(PersonnelBinding).where(PersonnelBinding.dormitory_id == dormitory_id)
+            )
+            if binding.table_key in keys and binding.fields
         },
         "hostels": [
             {
@@ -156,6 +165,9 @@ def apply_snapshot(
     data["columns"] = {
         key: definitions for key, definitions in data["columns"].items() if key in chosen
     }
+    data["bindings"] = {
+        key: fields for key, fields in data.get("bindings", {}).items() if key in chosen
+    }
     if "places" not in chosen:
         data["hostels"] = []
     if "report" not in chosen:
@@ -196,6 +208,9 @@ def apply_snapshot(
     }
     dorm.standard_clear_list = {
         key: value for key, value in data.get("standard_clear_list", {}).items() if key in chosen
+    }
+    dorm.standard_add_row = {
+        key: value for key, value in data.get("standard_add_row", {}).items() if key in chosen
     }
     tables: dict[str, str] = {}
     created: list[tuple[CustomTab, bool]] = []
@@ -244,6 +259,28 @@ def apply_snapshot(
     }
     for tab, _ in created:
         tab.options = mapped_options(tab, columns)
+    for key, fields in data["bindings"].items():
+        target_key = tables.get(key, key)
+        mapped_fields: dict[str, int] = {}
+        for field, column_id in fields.items():
+            try:
+                original = int(column_id)
+            except (TypeError, ValueError):
+                continue
+            if original in columns:
+                mapped_fields[field] = columns[original]
+        if not mapped_fields:
+            continue
+        existing_binding = db.scalar(
+            select(PersonnelBinding).where(
+                PersonnelBinding.dormitory_id == dorm.id,
+                PersonnelBinding.table_key == target_key,
+            )
+        )
+        if existing_binding is None:
+            existing_binding = PersonnelBinding(dormitory_id=dorm.id, table_key=target_key)
+        existing_binding.fields = {**(existing_binding.fields or {}), **mapped_fields}
+        db.add(existing_binding)
     remap_copied_fills(db, dorm.id, columns, tables)
     hostels: dict[int, int] = {}
     for item in data["hostels"]:

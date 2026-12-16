@@ -167,7 +167,10 @@ export function CustomTabOptionsEditor({
             [
               ['add_row', 'Добавить строку'],
               ['clear_list', 'Очистить список'],
-              ['row_actions', 'Действия со строкой — удаление'],
+              [
+                'row_actions',
+                dormitoryId ? 'Удалить строку через «Действия»' : 'Действия со строкой — удаление',
+              ],
               ...(value.table_format === 'list' ? [['show_dates', 'Показывать столбцы дат']] : []),
             ] as [keyof CustomTabOptions, string][]
           ).map(([key, label]) => (

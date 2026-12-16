@@ -97,9 +97,12 @@ REPORTED_TEMPLATES: Final = 5
 # коснулся обработчик, называет код (`stage(...)`), поэтому их число задаёт код, а
 # не клиент; потолок нужен, чтобы событие не превращалось в профиль на сотню
 # ключей. В событие идут самые долгие этапы — отбор по убыванию времени.
-# Дашборд размечает двенадцать этапов (общие и подэтапы отчёта/блоков, #281),
-# поэтому потолок поднят: иначе быстрые подэтапы вытеснялись бы из события.
-STAGES_LIMIT: Final = 16
+# Дашборд размечает двадцать один этап: три `auth_*`, четыре верхних, двенадцать
+# отчётных (три `report_*`, пять `link_*` #320 и четыре `places_*` #376) и два
+# блочных. Потолок выше их числа, иначе самые быстрые подэтапы (`link_convert`,
+# `places_formula`) вытеснялись бы из события и разбивка `link_places` на проде
+# была бы неполной.
+STAGES_LIMIT: Final = 24
 # Потолок числа шаблонов в одном запросе. Достижим только на сгенерированном
 # SQL: суммарные счётчик и время при этом считаются по-прежнему точно.
 TEMPLATES_LIMIT: Final = 200
@@ -283,6 +286,11 @@ class RequestSql:
     request_id: str
     # `time.perf_counter()` начала запроса: смещения считаются от него.
     started: float
+    # `time.process_time()` начала запроса: сколько процессора (все потоки)
+    # израсходовано к моменту события. Вместе с `duration_ms` отвечает, был ли
+    # запрос CPU-bound: при конкуренции за процессор время SQL по стенным часам
+    # растёт, хотя сама база отвечает быстро (#283).
+    cpu_started: float = field(default_factory=time.process_time)
     count: int = 0
     total_ms: float = 0.0
     templates: dict[str, TemplateStats] = field(default_factory=dict)
@@ -290,6 +298,13 @@ class RequestSql:
     # Имена этапов — идентификаторы из кода, а не значения из базы, поэтому они
     # безопасны для события.
     stages_ms: dict[str, float] = field(default_factory=dict)
+    # Смещение начала первого SQL от старта запроса, мс (#309). Запоминается один
+    # раз в `before_cursor_execute`: повторные выполнения его не меняют. `None` —
+    # запрос не сделал ни одного SQL (например, упал на проверке доступа).
+    # Большое значение значит, что время ушло до базы: middleware, зависимости,
+    # проверки доступа и checkout соединения из пула; около нуля — виноват Python
+    # после первого запроса.
+    first_sql_ms: float | None = None
 
     def add(self, statement: str, duration_ms: float, offset_ms: float) -> None:
         """Учесть одно выполнение. Счётчик и время суммируются всегда."""
@@ -379,9 +394,15 @@ def _remember_start(
     executemany: bool,
 ) -> None:
     """Запомнить момент начала выполнения — только внутри учитываемого запроса."""
-    if _current.get() is None:
+    request_sql = _current.get()
+    if request_sql is None:
         return
-    conn.info[_START_KEY] = time.perf_counter()
+    now = time.perf_counter()
+    # Только первое выполнение: смещение до базы отвечает, сколько времени ушло
+    # до неё, а повторные SQL его не сдвигают (#309).
+    if request_sql.first_sql_ms is None:
+        request_sql.first_sql_ms = (now - request_sql.started) * 1000
+    conn.info[_START_KEY] = now
 
 
 @event.listens_for(Engine, "after_cursor_execute")
@@ -464,6 +485,7 @@ def build_event(
     sql_threshold = slow_sql_threshold_ms()
     slow = [stats for stats in request_sql.templates.values() if stats.max_ms >= sql_threshold]
     slow.sort(key=lambda stats: stats.total_ms, reverse=True)
+    cpu_ms = (time.process_time() - request_sql.cpu_started) * 1000
     return {
         "event": EVENT_NAME,
         "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
@@ -478,6 +500,18 @@ def build_event(
         # Доля SQL во времени запроса: если она мала, причина медленности не в
         # базе, и это видно прямо в событии, без сверки двух графиков.
         "sql_share": round(request_sql.total_ms / duration_ms, 3) if duration_ms > 0 else 0.0,
+        # Сколько процессорного времени (все потоки процесса) ушло на запрос.
+        # `cpu_share` около единицы и выше — запрос упирается в CPU: время SQL по
+        # стенным часам тогда включает ожидание потока планировщиком, а не работу
+        # базы (#283). Заметно меньше единицы — время ушло в ожидание (база, IO).
+        "cpu_ms": round(cpu_ms, 1),
+        "cpu_share": round(cpu_ms / duration_ms, 3) if duration_ms > 0 else 0.0,
+        # Смещение первого SQL от старта запроса (#309): большое — время ушло до
+        # базы (middleware, проверки доступа, пул); около нуля — виноват Python
+        # после первого запроса. `null` — SQL не было вовсе.
+        "first_sql_ms": (
+            round(request_sql.first_sql_ms, 1) if request_sql.first_sql_ms is not None else None
+        ),
         # Время этапов обработчика: остаток «duration_ms минус sql_ms минус этапы»
         # — это то, чего не видит ни SQL-слой, ни разметка (пул соединений,
         # flush/commit, сериализация ответа). Этапы, которые обработчик не

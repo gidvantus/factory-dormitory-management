@@ -30,11 +30,12 @@ from app.models.dormitory_history import DormitoryDataEvent
 from app.models.hostel import Hostel, HostelCell
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
+from app.models.personnel import PersonnelBinding
 from app.models.report import ReportCell, ReportRow
 from app.models.resident import Resident
 from app.models.table_column import ArchiveEntry, TableColumn
 from app.outflow_fields import sync_outflow_cell
-from app.personnel import record_changed
+from app.personnel import IDENTITY_FIELDS, record_changed
 from app.place_values import active_in_month
 from app.places_import import FIELD_LABELS
 from app.resident_identity import ENTRY_ROLES, compatible, entry_fields
@@ -198,10 +199,24 @@ def prepare_table(
                 for key, rows in layouts.items()
             }
     else:
+        excluded_ids: set[int] = set()
+        if importing:
+            binding = db.scalar(
+                select(PersonnelBinding).where(
+                    PersonnelBinding.dormitory_id == dorm.id,
+                    PersonnelBinding.table_key == key,
+                )
+            )
+            if binding:
+                excluded_ids = {
+                    int(column_id)
+                    for field, column_id in binding.fields.items()
+                    if field in IDENTITY_FIELDS
+                }
         columns = [
             col
             for col in ensure_columns(db, dorm.id, key)
-            if not col.archived and col.kind != "action"
+            if not col.archived and col.kind != "action" and col.id not in excluded_ids
         ]
         table.columns = [ExchangeColumn(col.name, col.kind, col) for col in columns]
         table.resolver = FillResolver(db, dorm.id)
@@ -332,7 +347,7 @@ def export_rows(
                 value = report_row.values.get(date_key)
                 if date_key in report_row.errors:
                     cells.append(report_row.errors[date_key])
-                elif report_row.formula and report_row.display_percent and value is not None:
+                elif report_row.shows_percent(date_key) and value is not None:
                     cells.append(PercentCell(Decimal(value)))
                 else:
                     cells.append(value)
@@ -349,12 +364,10 @@ def export_rows(
         ]
         calculated = read_place_days(db, hostels, start, end)
 
-        def cell(
-            hostel_id: int, day: date, key: str, percent: bool
-        ) -> int | float | str | PercentCell | None:
+        def cell(hostel_id: int, day: date, key: str) -> int | float | str | PercentCell | None:
             entry = calculated[hostel_id, day]
             if key in entry.values:
-                if percent:
+                if key in entry.percent_rows:
                     return PercentCell(entry.values[key])
                 value = display_number(entry.values[key])
                 return float(value) if isinstance(value, str) else value
@@ -364,10 +377,7 @@ def export_rows(
             [
                 hostel.name,
                 row.name,
-                *[
-                    cell(hostel.id, day, row.key, bool(row.formula) and row.display_percent)
-                    for day in days
-                ],
+                *[cell(hostel.id, day, row.key) for day in days],
             ]
             for hostel in hostels
             for row in rows_for(hostel, start)

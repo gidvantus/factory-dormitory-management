@@ -230,6 +230,26 @@ def run_next_import() -> bool:
         return True
 
 
+def cancel_unfinished_imports() -> int:
+    """Отменяет незавершённые задания импорта при старте приложения (#350).
+
+    Импорт таблиц общежитий больше не принимается, а `table_import_jobs`
+    остаётся историей: pending-задания получают статус `cancelled`, файл и
+    прогресс очищаются, строки таблиц не меняются.
+    """
+    with database.SessionLocal() as db:
+        jobs = list(db.scalars(select(TableImportJob).where(TableImportJob.status == "pending")))
+        for job in jobs:
+            job.status = "cancelled"
+            job.content = None
+            progress = db.get(TableImportProgress, job.id)
+            if progress is not None:
+                progress.rows_processed = progress.rows_total = 0
+        if jobs:
+            db.commit()
+        return len(jobs)
+
+
 async def process_import_queue(stop: asyncio.Event) -> None:
     while not stop.is_set():
         try:

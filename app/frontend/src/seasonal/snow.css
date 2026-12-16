@@ -1,0 +1,202 @@
+/*
+ * Новогодние снежные шапки кабинета (#330).
+ *
+ * Файл глобальный: шапки висят на блоках из разных CSS-модулей (`.tile`,
+ * `.panel`) и на элементах с атрибутом `data-snow-cap`. Класс `.shell` объявлен
+ * в CSS-модуле `Workspace.module.css` и здесь не совпадает, поэтому выключатель —
+ * атрибут `data-new-year`: его ставит `CabinetShell` только при включённом
+ * оформлении. Без атрибута не срабатывает ни одно правило ниже, поэтому лендинг
+ * и публичные страницы не задеты.
+ *
+ * Цвета шапок — токены из `index.css`. Геометрия объявлена здесь же на самом
+ * переключателе: это локальные размеры декорации, а не токены дизайн-системы.
+ * Псевдоэлементы никем не заняты: у `.tile`, `.panel`, карточки общежития и
+ * карточки тарифа своих `::before/::after` нет.
+ */
+
+[data-new-year='true'] {
+  --snow-cap-height: 16px;
+  --snow-cap-lift: 5px;
+  --snow-cap-left: 6%;
+  --snow-cap-right: 8%;
+  --snow-cap-panel-height: 12px;
+  --snow-cap-panel-inset: 2%;
+  --snow-cap-card-height: 14px;
+  --snow-cap-card-left: 9%;
+  --snow-cap-card-right: 11%;
+  --snow-mound-height: 13px;
+  --snow-mound-lift: 9px;
+  --snow-mound-left: 7%;
+  --snow-mound-right: 9%;
+  --snow-mound-blob-a: 22px 10px;
+  --snow-mound-blob-b: 30px 12px;
+  --snow-mound-blob-c: 24px 9px;
+  --snow-mound-blob-d: 18px 8px;
+  --snow-cap-duration: 9s;
+  --snow-cap-delay: 1.2s;
+  --snow-mound-duration: 7s;
+  --snow-mound-delay: 2.4s;
+  --snow-shadow-y: 2px;
+  --snow-shadow-blur: 3px;
+}
+
+/* Слой снега: на весь экран, под меню и модальными окнами, без перехвата кликов. */
+.new-year-snow {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+}
+
+[data-new-year='true'] .tile,
+[data-new-year='true'] .panel,
+[data-new-year='true'] [data-snow-cap] {
+  position: relative;
+}
+
+/* Шапка нарастает сверху вниз: от нулевой высоты до полной. */
+[data-new-year='true'] .tile::after,
+[data-new-year='true'] .panel::after,
+[data-new-year='true'] [data-snow-cap]::after {
+  content: '';
+  position: absolute;
+  /* Высота шапки у конкретного блока: её же досчитывает конец `snow-cap`. */
+  --snow-cap-current: var(--snow-cap-height);
+  top: calc(-1 * var(--snow-cap-lift));
+  left: var(--snow-cap-left);
+  right: var(--snow-cap-right);
+  height: var(--snow-cap-current);
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transform-origin: top center;
+  animation: snow-cap var(--snow-cap-duration) cubic-bezier(0.2, 0.7, 0.3, 1) var(--snow-cap-delay)
+    forwards;
+  background: linear-gradient(180deg, var(--snow-cap-highlight) 0%, var(--snow-cap-base) 100%);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% 52%,
+    94% 72%,
+    88% 55%,
+    82% 80%,
+    76% 57%,
+    70% 83%,
+    63% 60%,
+    56% 76%,
+    49% 54%,
+    42% 81%,
+    35% 58%,
+    28% 74%,
+    21% 53%,
+    14% 78%,
+    7% 55%,
+    0 68%
+  );
+  filter: drop-shadow(0 var(--snow-shadow-y) var(--snow-shadow-blur) var(--snow-shadow));
+}
+
+/* Панель обрезает содержимое (`overflow: hidden`) — шапка держится верхнего края. */
+[data-new-year='true'] .panel::after {
+  --snow-cap-current: var(--snow-cap-panel-height);
+  top: 0;
+  left: var(--snow-cap-panel-inset);
+  right: var(--snow-cap-panel-inset);
+}
+
+/* Карточки общежития и тарифа — свои пропорции. */
+[data-new-year='true'] [data-snow-cap]::after {
+  --snow-cap-current: var(--snow-cap-card-height);
+  left: var(--snow-cap-card-left);
+  right: var(--snow-cap-card-right);
+}
+
+/* Блоки с обрезанным содержимым (`overflow: hidden`) — шапка у верхнего края. */
+[data-new-year='true'] [data-snow-cap='inset']::after {
+  --snow-cap-current: var(--snow-cap-panel-height);
+  top: 0;
+  left: var(--snow-cap-panel-inset);
+  right: var(--snow-cap-panel-inset);
+}
+
+/* Отдельные надувы поверх шапки: появляются позже и мягче. */
+[data-new-year='true'] .tile::before,
+[data-new-year='true'] [data-snow-cap='true']::before {
+  content: '';
+  position: absolute;
+  top: calc(-1 * var(--snow-mound-lift));
+  left: var(--snow-mound-left);
+  right: var(--snow-mound-right);
+  height: var(--snow-mound-height);
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  animation: snow-mound var(--snow-mound-duration) ease-out var(--snow-mound-delay) forwards;
+  background:
+    radial-gradient(
+      ellipse var(--snow-mound-blob-a) at 12% 100%,
+      var(--snow-cap-highlight) 0 62%,
+      transparent 64%
+    ),
+    radial-gradient(
+      ellipse var(--snow-mound-blob-b) at 34% 100%,
+      var(--snow-cap-base) 0 60%,
+      transparent 62%
+    ),
+    radial-gradient(
+      ellipse var(--snow-mound-blob-c) at 62% 100%,
+      var(--snow-cap-highlight) 0 61%,
+      transparent 63%
+    ),
+    radial-gradient(
+      ellipse var(--snow-mound-blob-d) at 86% 100%,
+      var(--snow-cap-base) 0 60%,
+      transparent 62%
+    );
+  filter: drop-shadow(0 var(--snow-shadow-y) var(--snow-shadow-blur) var(--snow-shadow));
+}
+
+@keyframes snow-cap {
+  0% {
+    height: 0;
+    opacity: 0;
+  }
+
+  30% {
+    opacity: 0.5;
+  }
+
+  100% {
+    height: var(--snow-cap-current);
+    opacity: 1;
+  }
+}
+
+@keyframes snow-mound {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--snow-cap-lift))) scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* При уменьшении движения снег не монтируется, а шапки видны сразу. */
+@media (prefers-reduced-motion: reduce) {
+  [data-new-year='true'] .tile::after,
+  [data-new-year='true'] .panel::after,
+  [data-new-year='true'] [data-snow-cap]::after {
+    animation: none;
+    opacity: 1;
+  }
+
+  [data-new-year='true'] .tile::before,
+  [data-new-year='true'] [data-snow-cap]::before {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}

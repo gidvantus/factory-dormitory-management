@@ -1,7 +1,7 @@
 """Входные данные раздела персонала."""
 
 from datetime import date as CalendarDate
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -52,6 +52,15 @@ class RecordCreate(StrictModel):
     entry_columns: dict[Literal["full_name", "phone"], int] | None = None
 
 
+class RecordByEmployee(StrictModel):
+    """Строка таблицы общежития создаётся только по существующей карточке."""
+
+    dormitory_id: int = Field(ge=1)
+    table_key: str = Field(pattern=r"^(residents|inflow|outflow|archive|custom_[1-9][0-9]*)$")
+    employee_id: UUID
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
 class RecordLink(StrictModel):
     dormitory_id: int = Field(ge=1)
     table_key: str = Field(pattern=r"^(residents|inflow|outflow|archive|custom_[1-9][0-9]*)$")
@@ -60,7 +69,66 @@ class RecordLink(StrictModel):
 
 
 class EmployeeUpdate(IdentityFields):
+    """Правка карточки в обычной форме.
+
+    Все четыре бизнес-поля карточки меняются одной формой (#368). Табельный
+    номер уникален в пределах организации: занятый номер даёт `409`, а очистка
+    номера у карточки, где он был, — `422` «Укажите табельный номер».
+    """
+
     identity_status: Literal["pending", "confirmed"] = "confirmed"
+
+
+class LegacyBackfillInput(StrictModel):
+    """Подтверждение backfill: по умолчанию только сухой прогон (#348)."""
+
+    dry_run: bool = True
+
+
+class EmployeeCreate(StrictModel):
+    """Новая карточка напрямую из раздела «Персонал» (#339).
+
+    Табельный номер обязателен: он ключ в пределах организации. ФИО и телефон
+    необязательны.
+    """
+
+    full_name: str | None = Field(default=None, max_length=255)
+    personnel_number: str = Field(min_length=1, max_length=40)
+    phone: str | None = Field(default=None, max_length=30)
+
+    @field_validator("full_name", "phone")
+    @classmethod
+    def nonempty(cls, value: str | None) -> str | None:
+        return value or None
+
+    @field_validator("personnel_number")
+    @classmethod
+    def number_required(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Укажите табельный номер")
+        return value
+
+
+class PersonnelNumberInput(StrictModel):
+    """Исправление табельного номера владельцем организации (#339)."""
+
+    personnel_number: str = Field(min_length=1, max_length=40)
+
+    @field_validator("personnel_number")
+    @classmethod
+    def number_required(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Укажите табельный номер")
+        return value
+
+
+CardIdentityField = Literal["full_name", "personnel_number", "phone"]
+
+
+class CardFieldChoice(StrictModel):
+    field: CardIdentityField
+    value: str | None = Field(max_length=255)
+    token: str = Field(min_length=64, max_length=64)
 
 
 class NoteInput(StrictModel):
@@ -70,6 +138,7 @@ class NoteInput(StrictModel):
 class ArrivalPerson(StrictModel):
     id: UUID
     full_name: str = Field(default="", max_length=255)
+    employee_id: UUID | None = None
     custom_values: dict[str, StrictStr | StrictBool] = Field(default_factory=dict, max_length=240)
 
     @field_validator("full_name")
@@ -257,6 +326,9 @@ class EmployeePage(StrictModel):
 
     items: list[PersonnelEmployeeModel]
     total: int
+    # Сводка по всем фильтрам срока (#375): страница считает их из того же
+    # отбора, поэтому клиенту не нужны отдельные запросы `per_page=1`.
+    totals: dict[str, int]
     page: int
     per_page: int
     pages: int
@@ -296,12 +368,18 @@ class PreferencesInput(StrictModel):
     revision: int = Field(ge=0)
     blocks: list[Block] = Field(max_length=20)
     lists: list[SavedList] = Field(default_factory=list, max_length=50)
+    employee_list_columns: list[Annotated[str, Field(min_length=1, max_length=255)]] | None = Field(
+        default=None, max_length=1000
+    )
 
     @model_validator(mode="after")
     def unique_ids(self) -> "PreferencesInput":
         for values in (self.blocks, self.lists):
             if len({item.id for item in values}) != len(values):
                 raise ValueError("Идентификаторы элементов должны быть уникальны")
+        columns = self.employee_list_columns
+        if columns is not None and len(set(columns)) != len(columns):
+            raise ValueError("Столбцы списка сотрудников не должны повторяться")
         if any(id < 1 for block in self.blocks for id in block.scope) or any(
             id < 1 for item in self.lists for id in item.scope
         ):

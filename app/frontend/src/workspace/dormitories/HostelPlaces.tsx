@@ -2,18 +2,19 @@ import { WorkingTable } from '../../components/WorkingTable';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUnsavedChanges } from '../../components/useUnsavedChanges';
 import { formatPercent } from '../../components/formatPercent';
+import { formatWholeNumber } from '../../components/formatWholeNumber';
 import type { FormEvent } from 'react';
 
 import { api, ApiError } from '../../api/client';
 import { useExchangePermissions } from '../../auth/exchangePermissions';
 import type { HostelPlaces } from '../../api/client';
 import { Modal, ModalCancelButton } from '../../components/Modal';
-import { formatDate } from '../dashboard/dates';
+import { formatDate, isCalendarDate } from '../dashboard/dates';
 import { ImportPlacesDialog } from './ImportPlacesDialog';
 import { DormitoryTableFrame } from './DormitoryTableFrame';
 import { useDormitoryPages } from './useDormitoryPages';
 import styles from './HostelPlaces.module.css';
-import { HostelRuleMark } from './HostelSettings';
+import { HostelRuleMark, HostelStartMonthField } from './HostelSettings';
 import { useSettingsNavigation } from './settingsContext';
 
 interface Props {
@@ -179,9 +180,10 @@ function AddHostelDialog({
   dormitoryId: string;
   month: string;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (startsOn: string) => void;
 }): JSX.Element {
   const [name, setName] = useState('');
+  const [startMonth, setStartMonth] = useState(month.slice(0, 7));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -192,11 +194,16 @@ function AddHostelDialog({
       setError('Укажите название хостела.');
       return;
     }
+    const startsOn = `${startMonth}-01`;
+    if (!isCalendarDate(startsOn)) {
+      setError('Укажите месяц и год начала.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
-      await api.createHostel(dormitoryId, normalized, month);
-      onCreated();
+      await api.createHostel(dormitoryId, normalized, startsOn);
+      onCreated(startsOn);
       onClose();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Не удалось добавить хостел.');
@@ -213,7 +220,6 @@ function AddHostelDialog({
       closeDisabled={saving}
     >
       <form className={styles.dialogForm} onSubmit={(event) => void submit(event)} noValidate>
-        <p>Хостел появится за весь {monthTitle(month)} и сохранится в следующих месяцах.</p>
         <label>
           Название хостела
           <input
@@ -223,6 +229,7 @@ function AddHostelDialog({
             disabled={saving}
           />
         </label>
+        <HostelStartMonthField value={startMonth} onChange={setStartMonth} disabled={saving} />
         {error && (
           <p role="alert" className={styles.error}>
             {error}
@@ -329,12 +336,14 @@ export function HostelPlaces({
   legacyImport = true,
 }: Props): JSX.Element {
   const permissions = useExchangePermissions();
+  const canManageHostels = permissions.hostel_manage_enabled !== false;
   const settings = useSettingsNavigation();
   const revision = settings?.revision ?? 0;
   const [data, setData] = useState<HostelPlaces>({ months: [] });
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
   const [saveError, setSaveError] = useState('');
+  const [createNotice, setCreateNotice] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [addingMonth, setAddingMonth] = useState<string | null>(null);
   const [importingMonth, setImportingMonth] = useState<string | null>(null);
@@ -409,17 +418,21 @@ export function HostelPlaces({
         </div>
       }
       primary={
-        <button
-          type="button"
-          className="btn btn--primary btn--compact"
-          disabled={status !== 'ready' || loadedRange.current !== rangeKey || settings?.readOnly}
-          onClick={() => {
-            if (settings) settings.open('places', 'structure', true);
-            else setAddingMonth(range.from);
-          }}
-        >
-          + Добавить хостел
-        </button>
+        canManageHostels ? (
+          <button
+            type="button"
+            className="btn btn--primary btn--compact"
+            data-testid="add-hostel-button"
+            disabled={status !== 'ready' || loadedRange.current !== rangeKey || settings?.readOnly}
+            onClick={() => {
+              setCreateNotice('');
+              if (settings) settings.open('places', 'structure', true);
+              else setAddingMonth(range.from);
+            }}
+          >
+            + Добавить хостел
+          </button>
+        ) : undefined
       }
       filters={
         <div className={styles.monthFilter} role="group" aria-label="Выбор месяца и года">
@@ -454,6 +467,7 @@ export function HostelPlaces({
       }
     >
       {status === 'loading' && <p role="status">Загружаем размещение персонала…</p>}
+      {createNotice && <p role="status">{createNotice}</p>}
       {status === 'error' && (
         <p role="alert">
           {error}{' '}
@@ -505,21 +519,25 @@ export function HostelPlaces({
                         Импорт из Excel
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--compact"
-                      disabled={settings?.readOnly}
-                      onClick={() => setRemoving({ hostel, month: month.month })}
-                      aria-label={`Убрать хостел ${hostel.name} с ${monthTitle(month.month)}`}
-                    >
-                      Убрать
-                    </button>
+                    {canManageHostels && (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--compact"
+                        data-testid={`hostel-remove-${hostel.id}`}
+                        disabled={settings?.readOnly}
+                        onClick={() => setRemoving({ hostel, month: month.month })}
+                        aria-label={`Убрать хостел ${hostel.name} с ${monthTitle(month.month)}`}
+                      >
+                        Убрать
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className={styles.tableScroll}>
                   <WorkingTable
                     className={styles.table}
                     pasteCells
+                    stickyHeader
                     viewKey={
                       location.pathname.startsWith('/preview/')
                         ? undefined
@@ -529,6 +547,11 @@ export function HostelPlaces({
                       location.pathname.startsWith('/preview/')
                         ? undefined
                         : `dormitories/${dormitoryId}/table-views/places-${hostel.id}-${month.month}`
+                    }
+                    resizeKey={
+                      location.pathname.startsWith('/preview/')
+                        ? undefined
+                        : `dormitories/${dormitoryId}/places/${hostel.id}`
                     }
                     columns={[
                       { id: 'name', label: 'Наименование' },
@@ -558,7 +581,8 @@ export function HostelPlaces({
                               label: row.name,
                               editable: !row.formula && !row.link,
                               formula: row.formula,
-                              displayPercent: row.display_percent,
+                              displayPercent:
+                                hostel.percent_rows?.includes(row.key) ?? row.display_percent,
                               link: row.link,
                             }))
                         : rows.map((row) => ({
@@ -576,9 +600,13 @@ export function HostelPlaces({
                           {month.days.map((day) => {
                             const value = hostel.values[row.field]?.[day];
                             const error = hostel.errors?.[row.field]?.[day];
+                            const editable = row.editable && !settings?.readOnly;
                             return (
-                              <td key={day}>
-                                {row.editable && !settings?.readOnly ? (
+                              <td
+                                key={day}
+                                data-sort-value={editable ? undefined : error ? '' : value}
+                              >
+                                {editable ? (
                                   <PlaceCell
                                     key={`${hostel.id}-${row.field}-${day}`}
                                     label={`${hostel.name}, ${row.label}`}
@@ -605,11 +633,11 @@ export function HostelPlaces({
                                       (row.link ? 'Значение из другой таблицы' : undefined)
                                     }
                                   >
-                                    {error
+                                    {error || value == null
                                       ? '—'
-                                      : row.formula && row.displayPercent && value != null
+                                      : row.displayPercent
                                         ? formatPercent(value)
-                                        : (value ?? '—')}
+                                        : formatWholeNumber(value, false)}
                                   </output>
                                 )}
                               </td>
@@ -629,7 +657,10 @@ export function HostelPlaces({
           dormitoryId={dormitoryId}
           month={addingMonth}
           onClose={() => setAddingMonth(null)}
-          onCreated={refresh}
+          onCreated={(startsOn) => {
+            setCreateNotice(`Хостел добавлен с ${formatDate(startsOn)}.`);
+            refresh();
+          }}
         />
       )}
       {removing && (

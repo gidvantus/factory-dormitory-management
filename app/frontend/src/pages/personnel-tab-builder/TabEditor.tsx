@@ -525,7 +525,7 @@ export function TabEditor({
                                 className="btn btn--ghost btn--compact"
                                 onClick={() => columnPatch(column.id, { archived: false })}
                               >
-                                Восстановить столбец
+                                Показать столбец
                               </button>
                             </div>
                           ))}

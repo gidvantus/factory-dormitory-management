@@ -4,7 +4,8 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.transfer_columns import TransferColumnChoice
+from app.schemas.resident_outflow import ResidentOutflowPreview
+from app.schemas.transfer_columns import TransferColumnChoice, TransferWarning
 
 
 class TransferPreviewRequest(BaseModel):
@@ -23,11 +24,23 @@ class TransferPreviewRequest(BaseModel):
 class TransferResidentRequest(TransferPreviewRequest):
     preview_token: str = Field(pattern=r"^[0-9a-f]{64}$")
     confirm_loss: bool = Field(default=False, strict=True)
+    reason: str = Field(min_length=1, max_length=255)
+    departure_date: date
 
+    @field_validator("reason")
+    @classmethod
+    def nonempty_reason(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Укажите причину оттока")
+        return value
 
-class TransferWarning(BaseModel):
-    column: str
-    reason: str
+    @field_validator("departure_date")
+    @classmethod
+    def representable_end(cls, value: date) -> date:
+        if value == date.max:
+            raise ValueError("Укажите корректную дату оттока")
+        return value
 
 
 class TransferPreviewResponse(BaseModel):
@@ -37,3 +50,9 @@ class TransferPreviewResponse(BaseModel):
     empty_columns: list[str]
     preview_token: str
     column_choices: list[TransferColumnChoice] = Field(default_factory=list)
+    outflow: ResidentOutflowPreview
+
+
+class TransferResidentResponse(BaseModel):
+    outflow_id: int
+    inflow_id: int

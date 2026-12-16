@@ -567,6 +567,44 @@
 .personNameInput {
   width: 100%;
 }
+.personSlot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-10);
+  min-width: 224px;
+  min-height: var(--control-h-md);
+}
+.personSlotName,
+.personSlotEmpty {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.personSlotName {
+  font-weight: 700;
+}
+.personSlotEmpty {
+  color: var(--color-text-muted);
+}
+.personSlotAction {
+  flex: none;
+  margin-left: auto;
+}
+@media (max-width: 760px) {
+  .personSlot {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--gap-6);
+    min-width: 150px;
+  }
+  .personSlotAction {
+    margin-left: 0;
+  }
+  .btn.personSlotAction {
+    width: 100%;
+    white-space: normal;
+  }
+}
 .peopleReadTable {
   font-size: var(--text-xs);
 }

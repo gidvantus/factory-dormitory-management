@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Modal } from '../../components/Modal';
 import { WorkspaceIcon } from '../../workspace/WorkspaceIcon';
@@ -32,6 +33,24 @@ import { loadProjectState, PROJECT_STORAGE_KEY } from './projectModel';
 import { ColumnRuleDialog } from './ColumnRuleDialog';
 import type { BuilderRuntime } from './BuilderRuntime';
 import { useBuilderDraft } from './useBuilderDraft';
+
+function SettingsTabManager({
+  ready,
+  children,
+}: {
+  ready: boolean;
+  children: (isOpen: () => boolean) => ReactNode;
+}): JSX.Element {
+  const open = useRef(false);
+  useBuilderDraft(ready);
+  useLayoutEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  return <>{children(() => open.current)}</>;
+}
 
 export function PersonnelTabBuilder({
   project: previewProject = false,
@@ -155,16 +174,19 @@ export function PersonnelTabBuilder({
     if (criteria) update({ ...state.tabs.find((tab) => tab.id === 'employees')!, criteria });
     select('employees');
   }
-  function beginEditor(tab: PersonnelTab, isNew: boolean): void {
+  function beginEditor(tab: PersonnelTab, isNew: boolean, beforeOpen?: () => boolean | void): void {
+    function openEditor(): void {
+      if (beforeOpen?.() !== false) setEditor({ tab, isNew });
+    }
     if (!runtime) {
-      setEditor({ tab, isNew });
+      openEditor();
       return;
     }
     setLoadingData(true);
     setDataError('');
     void runtime
       .loadData()
-      .then(() => setEditor({ tab, isNew }))
+      .then(openEditor)
       .catch((error) =>
         setDataError(
           error instanceof Error ? error.message : 'Не удалось загрузить данные конструктора',
@@ -336,24 +358,13 @@ export function PersonnelTabBuilder({
         extension={{
           onData: runtime?.onNativeData,
           active: !active.builtin,
-          actions: (
-            <>
-              <button
-                className="btn btn--outline btn--compact"
-                disabled={runtime && !runtime.ready}
-                onClick={() => setManaging(true)}
-              >
-                Управление подвкладками
-              </button>
-              <button
-                className="btn btn--primary btn--compact"
-                disabled={loadingData || (runtime && !runtime.ready)}
-                onClick={() => beginEditor(newTab(), true)}
-              >
-                + Добавить подвкладку
-              </button>
-            </>
-          ),
+          settings: {
+            tabs: (closeSettings) => (
+              <SettingsTabManager ready={runtime?.ready ?? true}>
+                {(isOpen) => renderTabManager(closeSettings, isOpen)}
+              </SettingsTabManager>
+            ),
+          },
           tabs: roots
             .filter((tab) => !tab.builtin)
             .map((tab) => (
@@ -403,6 +414,174 @@ export function PersonnelTabBuilder({
       />
     </>
   );
+  function renderTabManager(onClose: () => void, isOpen?: () => boolean): JSX.Element {
+    const inSettings = !!isOpen;
+    const editorDisabled = loadingData || (runtime && !runtime.ready);
+    function openFromManager(tab: PersonnelTab, isNew: boolean): void {
+      beginEditor(tab, isNew, () => {
+        if (isOpen?.() === false) return false;
+        onClose();
+      });
+    }
+    return (
+      <div className={s.managerBody}>
+        {inSettings && (
+          <div className={s.buttons}>
+            <button
+              type="button"
+              className="btn btn--primary btn--compact"
+              disabled={editorDisabled}
+              onClick={() => openFromManager(newTab(), true)}
+            >
+              + Добавить подвкладку
+            </button>
+          </div>
+        )}
+        {inSettings && dataError && (
+          <p role="alert" className={s.error}>
+            {dataError}
+          </p>
+        )}
+        {managerError && (
+          <p role="alert" className={s.error}>
+            {managerError}
+          </p>
+        )}
+        <p className={s.muted}>
+          Основные разделы остаются на месте. Свои можно переименовать, расположить в нужном
+          порядке, скрыть или отправить в архив.
+        </p>
+        {state.tabs
+          .filter((tab) => tab.builtin)
+          .map((tab) => (
+            <div className={s.managerRow} key={tab.id}>
+              <strong>{tab.name}</strong>
+              <span className={s.muted}>Основная</span>
+            </div>
+          ))}
+        <h3>Свои подвкладки</h3>
+        {custom.map((tab) => (
+          <div key={tab.id} className={s.managerRow} data-child={!!tab.parentId}>
+            <div>
+              <strong>{tab.name}</strong>
+              <small>
+                {kindNames[tab.kind]}
+                {tab.isGroup ? ' · с подвкладками' : ''}
+                {tab.parentId
+                  ? ` · внутри «${state.tabs.find((parent) => parent.id === tab.parentId)?.name}»`
+                  : ''}
+                {tab.hidden ? ' · скрыта' : ''}
+                {state.defaultTab === tab.id ? ' · открывается первой' : ''}
+              </small>
+            </div>
+            <div className={s.buttons}>
+              <button
+                className="btn btn--quiet btn--compact"
+                aria-label={`Поднять подвкладку ${tab.name}`}
+                disabled={
+                  custom
+                    .filter((item) => item.parentId === tab.parentId)
+                    .findIndex((item) => item.id === tab.id) === 0
+                }
+                onClick={() => {
+                  setState((current) => ({
+                    ...current,
+                    tabs: reorderTabs(current.tabs, tab.id, -1),
+                  }));
+                }}
+              >
+                ↑
+              </button>
+              <button
+                className="btn btn--quiet btn--compact"
+                aria-label={`Опустить подвкладку ${tab.name}`}
+                disabled={
+                  custom.filter((item) => item.parentId === tab.parentId).at(-1)?.id === tab.id
+                }
+                onClick={() => {
+                  setState((current) => ({
+                    ...current,
+                    tabs: reorderTabs(current.tabs, tab.id, 1),
+                  }));
+                }}
+              >
+                ↓
+              </button>
+              <button
+                className="btn btn--ghost btn--compact"
+                aria-label={`Настроить подвкладку ${tab.name}`}
+                disabled={editorDisabled}
+                onClick={() => openFromManager(tab, false)}
+              >
+                Настроить
+              </button>
+              <button
+                className="btn btn--ghost btn--compact"
+                aria-label={`${tab.hidden ? 'Показать' : 'Скрыть'} подвкладку ${tab.name}`}
+                onClick={() => update({ ...tab, hidden: !tab.hidden })}
+              >
+                {tab.hidden ? 'Показать' : 'Скрыть'}
+              </button>
+              <button
+                className="btn btn--quiet btn--compact"
+                aria-label={`В архив подвкладку ${tab.name}`}
+                onClick={() => {
+                  const ids = [
+                    tab.id,
+                    ...state.tabs.filter((item) => item.parentId === tab.id).map((item) => item.id),
+                  ];
+                  const users = sourceUsers(state.tabs, ids);
+                  if (users.length) {
+                    setManagerError(
+                      `Эта вкладка используется в связях: ${users.join(', ')}. Сначала измените источники.`,
+                    );
+                    return;
+                  }
+                  setManagerError('');
+                  update({ ...tab, archived: true });
+                  setNotice(
+                    `Подвкладка «${tab.name}» в архиве. Её можно восстановить вместе с записями.`,
+                  );
+                }}
+              >
+                В архив
+              </button>
+            </div>
+          </div>
+        ))}
+        {!custom.length && <p className={s.muted}>Свои подвкладки пока не добавлены.</p>}
+        {state.tabs.some((tab) => tab.archived) && (
+          <details className={s.archived}>
+            <summary>Архив подвкладок ({state.tabs.filter((tab) => tab.archived).length})</summary>
+            {state.tabs
+              .filter((tab) => tab.archived)
+              .map((tab) => (
+                <div key={tab.id} className={s.managerRow}>
+                  <div>
+                    <strong>{tab.name}</strong>
+                    <small>{kindNames[tab.kind]} · все записи сохранены</small>
+                  </div>
+                  <button
+                    className="btn btn--outline btn--compact"
+                    aria-label={`Восстановить подвкладку ${tab.name}`}
+                    onClick={() => update({ ...tab, hidden: false, archived: false })}
+                  >
+                    Восстановить
+                  </button>
+                </div>
+              ))}
+          </details>
+        )}
+        {!inSettings && (
+          <div className="dialog-actions">
+            <button className="btn btn--primary btn--compact" onClick={onClose}>
+              Готово
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
   const dialogs = (
     <>
       {ruleColumn && active.columns.some((column) => column.id === ruleColumn) && (
@@ -459,149 +638,7 @@ export function PersonnelTabBuilder({
           panelClassName={s.manager}
           onClose={() => setManaging(false)}
         >
-          <div className={s.managerBody}>
-            {managerError && (
-              <p role="alert" className={s.error}>
-                {managerError}
-              </p>
-            )}
-            <p className={s.muted}>
-              Основные разделы остаются на месте. Свои можно переименовать, расположить в нужном
-              порядке, скрыть или отправить в архив.
-            </p>
-            {state.tabs
-              .filter((tab) => tab.builtin)
-              .map((tab) => (
-                <div className={s.managerRow} key={tab.id}>
-                  <strong>{tab.name}</strong>
-                  <span className={s.muted}>Основная</span>
-                </div>
-              ))}
-            <h3>Свои подвкладки</h3>
-            {custom.map((tab) => (
-              <div key={tab.id} className={s.managerRow} data-child={!!tab.parentId}>
-                <div>
-                  <strong>{tab.name}</strong>
-                  <small>
-                    {kindNames[tab.kind]}
-                    {tab.isGroup ? ' · с подвкладками' : ''}
-                    {tab.parentId
-                      ? ` · внутри «${state.tabs.find((parent) => parent.id === tab.parentId)?.name}»`
-                      : ''}
-                    {tab.hidden ? ' · скрыта' : ''}
-                    {state.defaultTab === tab.id ? ' · открывается первой' : ''}
-                  </small>
-                </div>
-                <div className={s.buttons}>
-                  <button
-                    className="btn btn--quiet btn--compact"
-                    aria-label={`Поднять подвкладку ${tab.name}`}
-                    disabled={
-                      custom
-                        .filter((item) => item.parentId === tab.parentId)
-                        .findIndex((item) => item.id === tab.id) === 0
-                    }
-                    onClick={() => {
-                      setState((current) => ({
-                        ...current,
-                        tabs: reorderTabs(current.tabs, tab.id, -1),
-                      }));
-                    }}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    className="btn btn--quiet btn--compact"
-                    aria-label={`Опустить подвкладку ${tab.name}`}
-                    disabled={
-                      custom.filter((item) => item.parentId === tab.parentId).at(-1)?.id === tab.id
-                    }
-                    onClick={() => {
-                      setState((current) => ({
-                        ...current,
-                        tabs: reorderTabs(current.tabs, tab.id, 1),
-                      }));
-                    }}
-                  >
-                    ↓
-                  </button>
-                  <button
-                    className="btn btn--ghost btn--compact"
-                    aria-label={`Настроить подвкладку ${tab.name}`}
-                    onClick={() => {
-                      setManaging(false);
-                      beginEditor(tab, false);
-                    }}
-                  >
-                    Настроить
-                  </button>
-                  <button
-                    className="btn btn--ghost btn--compact"
-                    aria-label={`${tab.hidden ? 'Показать' : 'Скрыть'} подвкладку ${tab.name}`}
-                    onClick={() => update({ ...tab, hidden: !tab.hidden })}
-                  >
-                    {tab.hidden ? 'Показать' : 'Скрыть'}
-                  </button>
-                  <button
-                    className="btn btn--quiet btn--compact"
-                    aria-label={`В архив подвкладку ${tab.name}`}
-                    onClick={() => {
-                      const ids = [
-                        tab.id,
-                        ...state.tabs
-                          .filter((item) => item.parentId === tab.id)
-                          .map((item) => item.id),
-                      ];
-                      const users = sourceUsers(state.tabs, ids);
-                      if (users.length) {
-                        setManagerError(
-                          `Эта вкладка используется в связях: ${users.join(', ')}. Сначала измените источники.`,
-                        );
-                        return;
-                      }
-                      setManagerError('');
-                      update({ ...tab, archived: true });
-                      setNotice(
-                        `Подвкладка «${tab.name}» в архиве. Её можно восстановить вместе с записями.`,
-                      );
-                    }}
-                  >
-                    В архив
-                  </button>
-                </div>
-              </div>
-            ))}
-            {!custom.length && <p className={s.muted}>Свои подвкладки пока не добавлены.</p>}
-            {state.tabs.some((tab) => tab.archived) && (
-              <details className={s.archived}>
-                <summary>
-                  Архив подвкладок ({state.tabs.filter((tab) => tab.archived).length})
-                </summary>
-                {state.tabs
-                  .filter((tab) => tab.archived)
-                  .map((tab) => (
-                    <div key={tab.id} className={s.managerRow}>
-                      <div>
-                        <strong>{tab.name}</strong>
-                        <small>{kindNames[tab.kind]} · все записи сохранены</small>
-                      </div>
-                      <button
-                        className="btn btn--outline btn--compact"
-                        aria-label={`Восстановить подвкладку ${tab.name}`}
-                        onClick={() => update({ ...tab, hidden: false, archived: false })}
-                      >
-                        Восстановить
-                      </button>
-                    </div>
-                  ))}
-              </details>
-            )}
-            <div className="dialog-actions">
-              <button className="btn btn--primary btn--compact" onClick={() => setManaging(false)}>
-                Готово
-              </button>
-            </div>
-          </div>
+          {renderTabManager(() => setManaging(false))}
         </Modal>
       )}
       {person && (

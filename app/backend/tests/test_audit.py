@@ -14,20 +14,24 @@
 записи быть не должно и что сбой журнала отменяет само действие.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from fastapi import Request
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
+from starlette.requests import ClientDisconnect
 
 from app import audit
 from app import db as db_module
+from app import main as main_module
 from app.config import get_settings
-from app.main import IP_LIMIT, client_ip
+from app.main import CLIENT_CLOSED_REQUEST_STATUS, IP_LIMIT, client_ip, read_request_body
 from app.models.audit import AuditEvent
 from app.models.dormitory import Dormitory
 from tests.conftest import TEST_PASSWORD, create_user, sign_in
@@ -288,6 +292,42 @@ def test_multipart_body_is_not_stored(client: TestClient, db_session: Session) -
     assert row.path == "/api/dormitories/{dormitory_id}/hostels/import"
     assert row.status == response.status_code
     assert row.request_body is None
+
+
+def test_client_disconnect_while_reading_the_body_is_not_an_error() -> None:
+    """Оборванный клиент — не тело и не ошибка: журналировать нечего."""
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/dormitories",
+        "headers": [(b"content-type", b"application/json"), (b"content-length", b"10")],
+    }
+
+    async def disconnected() -> dict[str, Any]:
+        raise ClientDisconnect()
+
+    request = Request(scope, disconnected)
+    assert asyncio.run(read_request_body(request)) is None
+
+
+def test_client_disconnect_is_answered_with_499_without_a_journal_row(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    """Обрыв клиента не становится `500` в логе и строкой журнала."""
+
+    async def disconnected() -> None:
+        raise ClientDisconnect()
+
+    route = APIRoute("/api/disconnecting", disconnected, methods=["POST"])
+    main_module.app.router.routes.append(route)
+    try:
+        response = client.post("/api/disconnecting", json={"a": 1})
+    finally:
+        main_module.app.router.routes.remove(route)
+
+    assert response.status_code == CLIENT_CLOSED_REQUEST_STATUS
+    assert events(db_session) == []
 
 
 def test_broken_journal_storage_keeps_the_response_of_the_handle(

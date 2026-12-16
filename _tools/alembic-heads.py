@@ -36,6 +36,7 @@ from pathlib import Path
 # уже первый в sys.path, поэтому пакет и `__init__.py` не нужны.
 from alembic_tree import (
     DEFAULT_VERSIONS,
+    MAX_REVISION_LENGTH,
     SLUG,
     collect,
     dangling_of,
@@ -141,6 +142,15 @@ def main(argv: list[str]) -> int:
         return 1
 
     revision, text = render_merge(files, heads, args.name)
+    if len(revision) > MAX_REVISION_LENGTH:
+        print(
+            f"::error::--name {args.name!r}: идентификатор ревизии {revision!r} "
+            f"длиннее {MAX_REVISION_LENGTH} символов — alembic_version.version_num "
+            "это varchar(32), и `alembic upgrade head` упадёт на записи версии. "
+            "Выберите более короткий --name.",
+            file=sys.stderr,
+        )
+        return 2
     path = versions / f"{revision}.py"
     if path.exists():
         print(

@@ -407,3 +407,33 @@ def test_template_clones_link_columns_without_source_data(
         == 1
     )
     assert next(col for col in copied_columns if col["builtin_key"] == "reason")["archived"]
+
+
+def test_system_named_phone_cell_is_not_writable(client: TestClient, db_session: Session) -> None:
+    dorm, base = setup_table(client, db_session, "inflow")
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Телефонов Телефон", "personnel_number": "CELL-PH"},
+    )
+    assert employee.status_code == 201, employee.text
+    created = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": "inflow",
+            "employee_id": employee.json()["employee_id"],
+            "values": {},
+        },
+    )
+    assert created.status_code == 201, created.text
+    phone = next(
+        column
+        for column in client.get(f"{base}/columns").json()
+        if column["name"] == "Телефон" and column["builtin_key"] is None
+    )
+    assert phone["system_named"] is True
+    response = client.put(
+        f"{base}/rows/{created.json()['row_id']}/cells/{phone['id']}",
+        json={"value": "+7 900 000-00-00"},
+    )
+    assert response.status_code == 409, response.text

@@ -12,6 +12,7 @@ export function InlineBuilderCell({
   label,
   data,
   onCommit,
+  onEditingChange,
   children,
 }: {
   column: Column;
@@ -19,6 +20,7 @@ export function InlineBuilderCell({
   label: string;
   data: PersonnelData;
   onCommit: (value: string | boolean) => void;
+  onEditingChange?: (editing: boolean) => void;
   children: ReactNode;
 }): JSX.Element {
   const [editing, setEditing] = useState(false);
@@ -37,6 +39,10 @@ export function InlineBuilderCell({
     if (control.current instanceof HTMLInputElement && control.current.type === 'text')
       control.current.select();
   }, [editing]);
+  function changeEditing(active: boolean): void {
+    setEditing(active);
+    onEditingChange?.(active);
+  }
   function commit(): void {
     if (column.required && (column.kind === 'checkbox' ? draft !== true : !String(draft).trim())) {
       setError(`Заполните поле «${column.name}».`);
@@ -52,7 +58,7 @@ export function InlineBuilderCell({
     }
     if (dirty) onCommit(column.kind === 'number' ? String(draft).replace(',', '.') : draft);
     setError('');
-    setEditing(false);
+    changeEditing(false);
   }
   const editButton = (
     <button
@@ -60,7 +66,7 @@ export function InlineBuilderCell({
       className="btn btn--quiet working-table-edit-button"
       data-table-edit-trigger
       aria-label={`Редактировать ${label}`}
-      onClick={() => setEditing(true)}
+      onClick={() => changeEditing(true)}
     >
       <svg
         width="16"
@@ -87,11 +93,11 @@ export function InlineBuilderCell({
         className="working-table-editable"
         data-table-edit-trigger
         aria-label={`Редактировать ${label}`}
-        onClick={() => setEditing(true)}
+        onClick={() => changeEditing(true)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === 'F2') {
             event.preventDefault();
-            setEditing(true);
+            changeEditing(true);
           }
         }}
       >
@@ -108,7 +114,7 @@ export function InlineBuilderCell({
         event.preventDefault();
         setDraft(value ?? '');
         setError('');
-        setEditing(false);
+        changeEditing(false);
       }
     },
   };

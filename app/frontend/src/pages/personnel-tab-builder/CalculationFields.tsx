@@ -2,6 +2,7 @@ import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { AutoGrowTextarea } from '../../components/AutoGrowTextarea';
 import { FormulaResultFormat } from '../../components/FormulaResultFormat';
 import { formatPercent } from '../../components/formatPercent';
+import { formatWholeNumber } from '../../components/formatWholeNumber';
 import type { PersonnelData } from '../../api/personnel';
 import type { PersonnelTab } from './model';
 import type { CalculationRule, CellResult, LinkRule, ReferenceTarget } from './calculationTypes';
@@ -43,6 +44,8 @@ export function CalculationFields({
     (source) => source.id !== `tab:${tab.id}`,
   );
   const source = sources.find((source) => source.id === rule.link?.sourceId);
+  const numericSource =
+    source?.fields.find((field) => field.id === rule.link?.valueField)?.kind === 'number';
   const expression = displayFormula(rule, targets);
   useLayoutEffect(() => {
     if (pendingCursor.current === null) return;
@@ -500,7 +503,10 @@ export function CalculationFields({
                   showsPercent(rule) &&
                   (typeof preview.value === 'number' || typeof preview.value === 'string')
                     ? formatPercent(preview.value)
-                    : String(preview.value ?? 'пусто')
+                    : typeof preview.value === 'number' ||
+                        (numericSource && typeof preview.value === 'string')
+                      ? formatWholeNumber(preview.value, false)
+                      : String(preview.value ?? 'пусто')
                 }`}
             </output>
           )}

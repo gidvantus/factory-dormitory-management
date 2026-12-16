@@ -26,6 +26,21 @@ ROW.update(
         )
     }
 )
+ROW.update(
+    dict.fromkeys(
+        (
+            "dormitory_manage_enabled",
+            "hostel_manage_enabled",
+            "table_settings_enabled",
+            "overview_edit_enabled",
+            "personnel_edit_enabled",
+            "statistics_edit_enabled",
+            "personnel_card_edit_enabled",
+            "report_structure_enabled",
+        ),
+        True,
+    )
+)
 
 
 def test_session_is_required(client: TestClient, main_api: MainApi) -> None:
@@ -65,6 +80,28 @@ def test_forwards_sidebar_checkbox_without_resetting_other_permissions(
     assert response.json()["personnel_enabled"] is False
     assert response.json()["dormitories_enabled"] is True
     assert json.loads(main_api.requests[-1].content) == {"personnel_enabled": False}
+
+
+def test_keeps_edit_permissions_in_response(client: TestClient, main_api: MainApi) -> None:
+    row = {
+        **ROW,
+        "overview_edit_enabled": False,
+        "personnel_card_edit_enabled": False,
+    }
+    main_api.handler = lambda request: httpx.Response(200, json=[row])
+    login(client)
+    rights = client.get(PATH).json()[0]
+    assert rights["overview_edit_enabled"] is False
+    assert rights["personnel_card_edit_enabled"] is False
+    assert rights["report_structure_enabled"] is True
+
+    main_api.handler = lambda request: httpx.Response(
+        200, json={**ROW, "report_structure_enabled": False}
+    )
+    response = client.patch(PATH + "/manager", json={"report_structure_enabled": False})
+    assert response.status_code == 200
+    assert response.json()["report_structure_enabled"] is False
+    assert json.loads(main_api.requests[-1].content) == {"report_structure_enabled": False}
 
 
 @pytest.mark.parametrize("code", [422, 503])

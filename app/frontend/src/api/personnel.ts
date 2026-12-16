@@ -38,6 +38,7 @@ export type IdentityChoice = IdentityFields & {
   employee_id: string | null;
   check_token: string;
 };
+export type EmployeeLookup = Pick<Employee, 'id' | 'full_name' | 'personnel_number' | 'phone'>;
 export type Filter = 'all' | 'current' | 'ending';
 export type EmployeeColumnFilter = {
   field: string;
@@ -80,6 +81,7 @@ export type Preferences = {
   revision: number;
   blocks: Block[] | null;
   lists: SavedList[];
+  employee_list_columns?: string[] | null;
 };
 export type Plan = {
   id: string;
@@ -99,7 +101,12 @@ export type ArrivalPlan = {
   date: string;
   count: number;
   names: string[];
-  people?: { id: string; full_name: string; custom_values: Record<string, Value> }[];
+  people?: {
+    id: string;
+    full_name: string;
+    employee_id?: string;
+    custom_values: Record<string, Value>;
+  }[];
   employee_ids?: Record<string, string>;
   custom_values?: Record<string, Value>;
   revision: number;
@@ -150,6 +157,8 @@ export type ArrivalConfiguration = Settings & {
 export type EmployeePage = {
   items: Employee[];
   total: number;
+  /** Число людей по каждому фильтру срока из того же отбора (#375). */
+  totals?: Partial<Record<Filter, number>>;
   page: number;
   per_page: number;
   pages: number;
@@ -174,6 +183,43 @@ export type EmployeeListQuery = {
   column_filters?: EmployeeColumnFilter[];
   page: number;
   per_page: number;
+};
+/** Краткая карточка в ответе `409` при создании сотрудника (#339). */
+export type EmployeeBrief = Pick<Employee, 'id' | 'full_name' | 'personnel_number' | 'phone'> & {
+  dormitories: string[];
+};
+export type EmployeeCreateInput = {
+  full_name: string | null;
+  personnel_number: string;
+  phone: string | null;
+};
+export type EmployeeCreateResult = { employee_id: string; employee: Employee | null };
+/** Строка отчёта импорта персонала: созданные не попадают, проблемы — да (#339). */
+export type PersonnelImportKind = 'existing' | 'duplicate' | 'error' | 'conflict';
+export type PersonnelImportReportRow = {
+  row: number;
+  full_name: string;
+  personnel_number: string;
+  phone: string;
+  kind: PersonnelImportKind;
+  reason: string;
+  employee_id: string | null;
+};
+export type PersonnelImportStatus = 'pending' | 'completed' | 'failed' | 'cancelled';
+export type PersonnelImportJob = {
+  id: string;
+  status: PersonnelImportStatus;
+  detail: string | null;
+  filename: string | null;
+  total_rows: number;
+  created: number;
+  skipped_existing: number;
+  skipped_duplicate: number;
+  errors: number;
+  conflicts: number;
+  report: PersonnelImportReportRow[];
+  progress: { rows_processed: number; rows_total: number } | null;
+  cancel_requested: boolean;
 };
 /** Данные блока рабочей поверхности без полной выборки карточек (#247). */
 export type BlockPreview = {
@@ -209,13 +255,21 @@ export type PersonnelData = {
    * всему массиву карточек. Срок вахты задаётся `days` того же запроса.
    */
   counts?: Partial<Record<Filter, number>>;
+  directory_counts?: Partial<Record<Filter, number>>;
 };
 export type ArrivalPlanningData = Pick<
   PersonnelData,
   'today' | 'dormitories' | 'arrival_plans' | 'arrival_settings'
 > & { from: string; to: string };
+export type CardFieldConflict = {
+  field: keyof IdentityFields;
+  current: string | null;
+  options: { value: string; sources: string[] }[];
+  token: string;
+};
 export type EmployeeDetail = {
   employee_id: string;
+  card_field_conflicts?: CardFieldConflict[];
   events: {
     id: number;
     kind: string;
@@ -243,6 +297,7 @@ export type EmployeeProfileTarget =
   { employeeId: string; fullName?: never } | { employeeId?: never; fullName: string };
 export type EmployeeProfileContext = Pick<PersonnelData, 'dormitories'> & {
   arrival_settings?: Pick<ArrivalConfiguration, 'fields'>;
+  card_field_conflicts?: CardFieldConflict[];
 };
 export type EmployeeProfileData = EmployeeProfileContext & {
   employee: Employee;
@@ -366,6 +421,27 @@ export const personnelApi = {
     if (filters.query.trim()) params.set('query', filters.query.trim());
     return request(`/personnel/finished-shifts?${params}`, { signal });
   },
+  /** Создание карточки напрямую по табельному номеру (#339). */
+  createEmployee: (values: EmployeeCreateInput): Promise<EmployeeCreateResult> =>
+    send('/employees', 'POST', values),
+  /** Шаблон XLSX импорта персонала (#339). */
+  importTemplate: (): Promise<Blob> => requestBlob('/personnel/import/template'),
+  /** Постановка файла в очередь: сервер отвечает `202` и заданием. */
+  startImport: (file: File, idempotencyKey: string): Promise<PersonnelImportJob> => {
+    const form = new FormData();
+    form.append('file', file);
+    return request('/personnel/import/jobs', {
+      method: 'POST',
+      body: form,
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  },
+  importJob: (id: string, signal?: AbortSignal): Promise<PersonnelImportJob> =>
+    request(`/personnel/import/jobs/${encodeURIComponent(id)}`, { signal }),
+  cancelImport: (id: string): Promise<PersonnelImportJob> =>
+    request(`/personnel/import/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  importSkipped: (id: string): Promise<Blob> =>
+    requestBlob(`/personnel/import/jobs/${encodeURIComponent(id)}/skipped`),
   detail: (id: string, signal?: AbortSignal): Promise<EmployeeDetail> =>
     request(`/personnel/employees/${encodeURIComponent(id)}`, { signal }),
   profile: (target: EmployeeProfileTarget, signal?: AbortSignal): Promise<EmployeeProfileData> =>
@@ -392,6 +468,19 @@ export const personnelApi = {
       values,
       ...(entry_columns === undefined ? {} : { entry_columns }),
     }),
+  /** Строка общежития по существующей карточке (#350). */
+  createRow: (
+    dormitory_id: number,
+    table_key: SourceTable,
+    employee_id: string,
+    values: Record<string, unknown> = {},
+  ): Promise<{ row_id: number; employee_id: string }> =>
+    send('/rows', 'POST', { dormitory_id, table_key, employee_id, values }),
+  /** Поиск сотрудника для пикера: ФИО, табельный номер или телефон (#350). */
+  searchEmployees: (query: string, signal?: AbortSignal): Promise<{ items: EmployeeLookup[] }> => {
+    const params = new URLSearchParams({ query: query.trim(), limit: '20' });
+    return request(`/personnel/lookup?${params}`, { signal });
+  },
   link: (
     dormitory_id: number,
     table_key: SourceTable,
@@ -403,6 +492,10 @@ export const personnelApi = {
     id: string,
     values: IdentityFields & { identity_status: 'pending' | 'confirmed' },
   ) => send(`/employees/${id}`, 'PATCH', values),
+  chooseCardField: (
+    id: string,
+    choice: { field: CardFieldConflict['field']; value: string | null; token: string },
+  ) => send(`/employees/${encodeURIComponent(id)}/card-field-choice`, 'POST', choice),
   addNote: (id: string, text: string) => send(`/employees/${id}/notes`, 'POST', { text }),
   createArrival: (values: ArrivalInput) => send<ArrivalPlan>('/arrivals', 'POST', values),
   addEmployeeToArrival: (

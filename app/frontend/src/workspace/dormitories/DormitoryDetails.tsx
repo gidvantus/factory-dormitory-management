@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
-import { api, ApiError } from '../../api/client';
+import { api, ApiError, waitForDormitoryWrites } from '../../api/client';
 import type { CustomTab, Dormitory } from '../../api/client';
+import { useExchangePermissions } from '../../auth/exchangePermissions';
 import { WorkspaceIcon } from '../WorkspaceIcon';
-import { currentMonth, formatDate, rangeError } from '../dashboard/dates';
+import { currentMonth, formatDate, rangeError, todayDate } from '../dashboard/dates';
 import type { DateRange } from '../dashboard/dates';
 import styles from './Dormitories.module.css';
 import { HostelPlaces } from './HostelPlaces';
@@ -13,6 +14,7 @@ import { OutflowTable } from './OutflowTable';
 import { PaymentsTable } from './PaymentsTable';
 import { ReportTable } from './ReportTable';
 import { ResidentsTable } from './ResidentsTable';
+import { ResidentsHistoryTable } from './ResidentsHistoryTable';
 import { ArchiveTable } from './ArchiveTable';
 import { CustomTabTable } from './CustomTabTable';
 import { DormitoryPeriod } from './DormitoryPeriod';
@@ -39,6 +41,8 @@ const defaultPeriodColumns: Record<string, string> = {
 };
 
 export function DormitoryDetails(): JSX.Element {
+  const permissions = useExchangePermissions();
+  const canEditTableSettings = permissions.table_settings_enabled !== false;
   const navigate = useNavigate();
   const [sourceParams] = useSearchParams();
   const { dormitoryId = '', '*': sectionPath = '' } = useParams();
@@ -112,6 +116,7 @@ export function DormitoryDetails(): JSX.Element {
     primaryPath !== 'custom' && standardKey
       ? (dormitory?.standard_clear_list?.[standardKey] ?? standardClearListDefaults[standardKey])
       : undefined;
+  const addRowEnabled = standardKey ? dormitory?.standard_add_row?.[standardKey] : undefined;
   const customReadOnly =
     standardReadOnly || standardDeleted || customAncestors.some((tab) => !tab.is_active);
   const rootSections = sections.filter(({ path }) => !parents[path]);
@@ -188,10 +193,14 @@ export function DormitoryDetails(): JSX.Element {
       : standardPeriod.column_name
     : defaultPeriodColumns[standardKey ?? ''];
   const standardPeriodEnabled = standardPeriod ? standardPeriod.source !== 'none' : !!periodColumn;
+  const residentsSection = primaryPath !== 'custom' && section?.path === 'residents';
+  const residentsDay = residentsSection && range.from === range.to ? range.from : undefined;
+  const residentsHistoryDay =
+    residentsDay && residentsDay !== todayDate() ? residentsDay : undefined;
   const periodMode =
     primaryPath === 'custom'
       ? customPeriodMode
-      : section?.path === 'report' || standardPeriodEnabled
+      : section?.path === 'report' || residentsSection || standardPeriodEnabled
         ? 'range'
         : 'none';
   const periodFilterKey = standardPeriod
@@ -209,6 +218,7 @@ export function DormitoryDetails(): JSX.Element {
 
   async function changePeriod(next: DateRange): Promise<void> {
     if (primaryPath === 'custom') await waitForTabSaves.current?.();
+    if (residentsSection) await waitForDormitoryWrites(dormitoryId);
     setRange(next);
   }
 
@@ -221,13 +231,16 @@ export function DormitoryDetails(): JSX.Element {
         range={periodRange}
         onChange={changePeriod}
         caption={
-          primaryPath !== 'custom' && periodColumn ? `Период по полю «${periodColumn}»` : undefined
+          primaryPath !== 'custom' && periodColumn && !residentsDay
+            ? `Период по полю «${periodColumn}»`
+            : undefined
         }
       />
     ) : null;
   const exchange =
     dormitory &&
     !standardDeleted &&
+    !residentsHistoryDay &&
     exchangeKey &&
     !['movement', 'payments'].includes(exchangeKey) &&
     (!selectedCustomTab || selectedCustomTab.table_created) ? (
@@ -293,15 +306,18 @@ export function DormitoryDetails(): JSX.Element {
               <h1 tabIndex={-1}>Общежитие «{dormitory.name}»</h1>
               {dormitory.is_archived && <span className={styles.archiveBadge}>Архив</span>}
             </div>
-            <button
-              type="button"
-              className="btn btn--primary btn--compact"
-              onClick={() =>
-                setSettings({ key: selectedCustomTab?.table_key ?? standardKey ?? 'residents' })
-              }
-            >
-              Настроить
-            </button>
+            {canEditTableSettings && (
+              <button
+                type="button"
+                className="btn btn--primary btn--compact"
+                data-testid="dormitory-settings-button"
+                onClick={() =>
+                  setSettings({ key: selectedCustomTab?.table_key ?? standardKey ?? 'residents' })
+                }
+              >
+                Настроить
+              </button>
+            )}
           </div>
           <ReportReadiness key={dormitoryId} dormitoryId={dormitoryId} />
           <nav ref={tabScroller} className={styles.tabScroller} aria-label="Разделы общежития">
@@ -449,7 +465,13 @@ export function DormitoryDetails(): JSX.Element {
               </div>
             ) : (
               <TableLayoutContext.Provider
-                value={{ exchange, period, readOnly: standardReadOnly, clearList }}
+                value={{
+                  exchange,
+                  period,
+                  readOnly: standardReadOnly,
+                  clearList,
+                  addRowEnabled,
+                }}
               >
                 <div
                   key={`${dataRevision}:${primaryPath === 'custom' ? '' : periodFilterKey}`}
@@ -500,10 +522,18 @@ export function DormitoryDetails(): JSX.Element {
                       onMonthChange={setPlacesMonth}
                     />
                   ) : sectionFound && section.path === 'residents' ? (
-                    <ResidentsTable
-                      dormitoryId={dormitoryId}
-                      range={standardPeriodEnabled ? range : undefined}
-                    />
+                    residentsHistoryDay ? (
+                      <ResidentsHistoryTable
+                        key={`${dormitoryId}:${residentsHistoryDay}`}
+                        dormitoryId={dormitoryId}
+                        day={residentsHistoryDay}
+                      />
+                    ) : (
+                      <ResidentsTable
+                        dormitoryId={dormitoryId}
+                        range={standardPeriodEnabled && !residentsDay ? range : undefined}
+                      />
+                    )
                   ) : sectionFound && standardKey === 'inflow' ? (
                     <InflowTable dormitoryId={dormitoryId} range={range} />
                   ) : sectionFound && standardKey === 'outflow' ? (
@@ -542,7 +572,7 @@ export function DormitoryDetails(): JSX.Element {
               </TableLayoutContext.Provider>
             )}
           </SettingsContext.Provider>
-          {settings && (
+          {settings && canEditTableSettings && (
             <DormitorySettingsDialog
               dormitoryId={dormitoryId}
               initialKey={settings.key}
@@ -559,6 +589,7 @@ export function DormitoryDetails(): JSX.Element {
                         ...current,
                         exchange_options: data.exchange_options,
                         standard_clear_list: data.standard_clear_list,
+                        standard_add_row: data.standard_add_row,
                         period_filters: data.standard_period_filters,
                         section_states: Object.fromEntries(
                           data.sections.map((item) => [item.key, item.status]),

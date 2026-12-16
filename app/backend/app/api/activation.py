@@ -25,14 +25,14 @@ from app.db import get_db
 from app.mail import send_activation_email_task
 from app.models.activation import ActivationToken
 from app.models.organization import OrganizationMember
-from app.models.user import User
+from app.models.user import User, email_condition
 from app.schemas.activation import (
     ActivateRequest,
     ActivationInfoResponse,
     ResendActivationRequest,
     ResendActivationResponse,
 )
-from app.schemas.user import ErrorResponse, UserResponse, normalize_email
+from app.schemas.user import ErrorResponse, UserResponse
 from app.security import (
     create_access_token,
     hash_activation_token,
@@ -198,7 +198,7 @@ def resend_activation(
     db: DbSession,
 ) -> ResendActivationResponse:
     """Ответ всегда 200: по коду нельзя узнать, зарегистрирована ли почта."""
-    user = db.scalar(select(User).where(User.email == normalize_email(payload.email)))
+    user = db.scalar(select(User).where(email_condition(payload.email)))
 
     if user is not None and not user.is_active:
         # Общий с лимитом восстановления счётчик: чередованием двух ручек его не обойти.

@@ -108,6 +108,7 @@ export function DormitoryHistoryTable({
           className={`data-table ${s.table}`}
           zoomKey={`dormitories/${dormitoryId}/table-views/${tab.table_key}`}
           readOnly
+          stickyHeader
           sortable={false}
           columns={[
             { id: 'date', label: 'Дата', kind: 'date' },

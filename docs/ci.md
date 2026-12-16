@@ -262,7 +262,7 @@ input `branch` заработает из UI без других правок.
 
 ```powershell
 cd D:\Development\VideCoding\CRMDormitory
-docker compose stop api bot
+docker compose stop api
 docker compose exec -T db sh -c 'pg_restore -U $POSTGRES_USER -d $POSTGRES_DB --clean --if-exists' < dump-файла
 ```
 

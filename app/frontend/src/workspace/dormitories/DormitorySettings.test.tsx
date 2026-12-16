@@ -4,7 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../../api/client';
 import { personnelApi } from '../../api/personnel';
-import type { DormitorySettings, StructureTemplateDetail, TableColumn } from '../../api/client';
+import type {
+  DormitorySettings,
+  SettingsColumn,
+  StructureTemplateDetail,
+  TableColumn,
+} from '../../api/client';
 import { mockFetch } from '../../test/mockFetch';
 import { defaultTabCatalog } from '../../test/tableColumns';
 import { DormitorySettingsDialog } from './DormitorySettingsDialog';
@@ -53,6 +58,61 @@ function snapshot(): DormitorySettings {
     },
   };
 }
+
+it('помечает системные поля только в таблицах с карточкой, а выплаты — нет', async () => {
+  const data = snapshot();
+  data.sections.push(
+    {
+      key: 'advance',
+      name: 'На аванс',
+      parent_key: null,
+      status: 'active',
+      has_data: true,
+      delete_block_reason: null,
+    },
+    {
+      key: 'settlement',
+      name: 'На расчёт',
+      parent_key: null,
+      status: 'active',
+      has_data: true,
+      delete_block_reason: null,
+    },
+  );
+  const nameColumn: SettingsColumn = {
+    ...data.tables.residents[0],
+    id: 20,
+    table_key: 'advance',
+    used_by: [],
+  };
+  data.tables.advance = [
+    nameColumn,
+    {
+      ...nameColumn,
+      id: 21,
+      builtin_key: 'personnel_number',
+      name: 'Табельный номер',
+      used_by: [],
+    },
+  ];
+  data.tables.settlement = [{ ...nameColumn, id: 30, table_key: 'settlement' }];
+  vi.spyOn(api, 'dormitorySettings').mockResolvedValue(data);
+  render(
+    <DormitorySettingsDialog
+      dormitoryId="7"
+      onClose={vi.fn()}
+      onChanged={vi.fn()}
+      onOpen={vi.fn()}
+    />,
+  );
+  const user = userEvent.setup();
+  // «Проживающие» открыты по умолчанию: ФИО — системное поле с подписью.
+  expect(await screen.findByTestId(/^system-column-/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /На аванс/ }));
+  expect(screen.queryByTestId(/^system-column-/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /На расчёт/ }));
+  expect(screen.queryByTestId(/^system-column-/)).not.toBeInTheDocument();
+});
 
 it('показывает сохранённое соответствие и позволяет вернуть автоматический перенос', async () => {
   vi.spyOn(api, 'dormitorySettings').mockResolvedValue(snapshot());
@@ -146,7 +206,10 @@ it('сохраняет новый столбец даты вместе с нас
   await user.selectOptions(screen.getByLabelText('Формат столбца 4'), 'date');
   await user.click(screen.getByRole('button', { name: 'Выше: Дата' }));
   await user.selectOptions(period, within(period).getByRole('option', { name: 'Дата' }));
-  await user.click(screen.getByLabelText('Показывать записи без даты'));
+  const matrix = within(screen.getByRole('table', { name: 'Настройки таблицы' }));
+  expect(matrix.getByRole('columnheader', { name: 'Что меняется' })).toBeInTheDocument();
+  await user.click(matrix.getByRole('checkbox', { name: 'Показывать записи без даты' }));
+  await user.click(matrix.getByRole('checkbox', { name: 'Импорт данных по шаблону' }));
   expect(save).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
   await waitFor(() => expect(changed).toHaveBeenCalled());
@@ -164,7 +227,50 @@ it('сохраняет новый столбец даты вместе с нас
   expect(input.standard_period_filters).toEqual({
     residents: { source: 'column', column_id: active[2].client_id, include_undated: true },
   });
+  expect(input.exchange_options?.residents).toEqual({ import_enabled: false });
 });
+
+it.each([false, true])(
+  'переключает действие удаления строки в конструкторе (%s)',
+  async (archived) => {
+    const data = snapshot();
+    const action = {
+      ...data.tables.residents[0],
+      id: 11,
+      builtin_key: 'action_delete',
+      name: 'Удалить',
+      kind: 'action' as const,
+      archived,
+      used_by: [],
+    };
+    data.tables.residents.push(action);
+    vi.spyOn(api, 'dormitorySettings').mockResolvedValue(data);
+    const save = vi.spyOn(api, 'saveDormitorySettings').mockResolvedValue({
+      ...data,
+      tables: { residents: [data.tables.residents[0], { ...action, archived: !archived }] },
+    });
+    const changed = vi.fn();
+    render(
+      <DormitorySettingsDialog
+        dormitoryId="7"
+        onClose={vi.fn()}
+        onOpen={vi.fn()}
+        onChanged={changed}
+      />,
+    );
+    const user = userEvent.setup();
+    const setting = await screen.findByRole('checkbox', { name: 'Удалить строку' });
+    expect(setting).toHaveProperty('checked', !archived);
+    await user.click(setting);
+    await user.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(changed).toHaveBeenCalled());
+    expect(save.mock.calls[0][1].tables[0].columns).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 11, name: 'Удалить строку', archived: !archived }),
+      ]),
+    );
+  },
+);
 
 it('настраивает связь пользовательской таблицы в её параметрах, сохраняя правильный ID вкладки', async () => {
   const data = snapshot();

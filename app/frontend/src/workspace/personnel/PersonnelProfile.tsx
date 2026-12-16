@@ -1,12 +1,20 @@
 import { useEffect, useState } from 'react';
 import { personnelApi } from '../../api/personnel';
-import type { Employee, EmployeeDetail, EmployeeProfileContext, Source } from '../../api/personnel';
+import type {
+  CardFieldConflict,
+  Employee,
+  EmployeeDetail,
+  EmployeeProfileContext,
+  Source,
+} from '../../api/personnel';
 import { Modal, ModalCancelButton } from '../../components/Modal';
+import { canEdit, canEditCard, useExchangePermissions } from '../../auth/exchangePermissions';
 import { EmployeeEditForm, NoteForm } from './Forms';
 import { EmployeeArrivalAction } from './EmployeeArrivalAction';
 import type { Mutate } from './Forms';
 import { dateLabel, dormName, message, personName, value } from './helpers';
 import s from './Personnel.module.css';
+import exchange from './PersonnelExchange.module.css';
 
 export type ProfileTab = 'overview' | 'history' | 'shifts' | 'notes' | 'actions';
 function ResidenceCard({
@@ -56,6 +64,7 @@ export function PersonnelProfile({
   onClose,
   mutate,
   onReload,
+  onCardFieldChoice,
   refreshError,
 }: {
   employee: Employee;
@@ -65,15 +74,21 @@ export function PersonnelProfile({
   onClose: () => void;
   mutate: Mutate;
   onReload: () => void;
+  onCardFieldChoice?: (field: CardFieldConflict['field'], value: string | null) => void;
   refreshError?: string;
 }): JSX.Element {
   const [tab, setTab] = useState<ProfileTab>(initialTab);
+  const permissions = useExchangePermissions();
+  const canManage = canEdit(permissions, 'personnel');
+  const canCard = canEditCard(permissions);
   const [requestedDetail, setDetail] = useState<EmployeeDetail | null>(null);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
   const [requestPending, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [actionBusy, setActionBusy] = useState(false);
+  const [fieldChoiceNotice, setFieldChoiceNotice] = useState('');
+  const [fieldChoiceError, setFieldChoiceError] = useState('');
   useEffect(() => {
     if (loadedDetail) return;
     const controller = new AbortController();
@@ -97,6 +112,30 @@ export function PersonnelProfile({
   }, [employee.id, data, attempt, loadedDetail]);
   const loading = !loadedDetail && requestPending;
   const detail = loadedDetail ?? requestedDetail;
+  const cardFieldConflicts = detail?.card_field_conflicts ?? data.card_field_conflicts ?? [];
+
+  async function chooseField(conflict: CardFieldConflict, value: string | null): Promise<void> {
+    if (actionBusy) return;
+    setActionBusy(true);
+    setFieldChoiceNotice('');
+    setFieldChoiceError('');
+    try {
+      await mutate(async () => {
+        await personnelApi.chooseCardField(employee.id, {
+          field: conflict.field,
+          value,
+          token: conflict.token,
+        });
+        onCardFieldChoice?.(conflict.field, value);
+      });
+      setFieldChoiceNotice('Выбор сохранён.');
+    } catch (caught) {
+      setFieldChoiceError(message(caught));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   const shifts = new Map<string, EmployeeDetail['events'][number]>();
   for (const event of [...(detail?.events ?? [])].sort((a, b) => a.id - b.id)) {
     if (event.snapshot.shift_start && (event.snapshot.shift_end || event.snapshot.departure_date))
@@ -141,19 +180,21 @@ export function PersonnelProfile({
             ['notes', 'Заметки'],
             ['actions', 'Действия'],
           ] as const
-        ).map(([id, label]) => (
-          <ModalCancelButton
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            disabled={actionBusy}
-            when={tab !== id}
-            onClick={() => setTab(id)}
-          >
-            {label}
-            {id === 'history' && detail && <b>{detail.events.length}</b>}
-          </ModalCancelButton>
-        ))}
+        )
+          .filter(([id]) => canManage || id !== 'actions')
+          .map(([id, label]) => (
+            <ModalCancelButton
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              disabled={actionBusy}
+              when={tab !== id}
+              onClick={() => setTab(id)}
+            >
+              {label}
+              {id === 'history' && detail && <b>{detail.events.length}</b>}
+            </ModalCancelButton>
+          ))}
       </div>
       {refreshError && (
         <p role="alert" className={s.error}>
@@ -177,9 +218,15 @@ export function PersonnelProfile({
             <section className={s.softCard}>
               <div className={s.cardHead}>
                 <h4>Основные данные</h4>
-                <ModalCancelButton when={editing} onClick={() => setEditing((value) => !value)}>
-                  {editing ? 'Закрыть редактирование' : 'Уточнить данные'}
-                </ModalCancelButton>
+                {canCard && (
+                  <ModalCancelButton
+                    when={editing}
+                    disabled={actionBusy}
+                    onClick={() => setEditing((value) => !value)}
+                  >
+                    {editing ? 'Закрыть редактирование' : 'Уточнить данные'}
+                  </ModalCancelButton>
+                )}
               </div>
               {editing ? (
                 <EmployeeEditForm
@@ -196,7 +243,17 @@ export function PersonnelProfile({
                     </div>
                     <div>
                       <dt>Табельный номер</dt>
-                      <dd>{employee.personnel_number ?? '—'}</dd>
+                      <dd>
+                        {employee.personnel_number ?? '—'}
+                        {!employee.personnel_number && (
+                          <span
+                            className={exchange.missingNumber}
+                            data-testid="personnel-missing-number"
+                          >
+                            номер не указан
+                          </span>
+                        )}
+                      </dd>
                     </div>
                     <div>
                       <dt>Телефон</dt>
@@ -224,6 +281,49 @@ export function PersonnelProfile({
                 </>
               )}
             </section>
+            {canCard && !!cardFieldConflicts.length && (
+              <section className={s.softCard} aria-label="Расхождения в данных карточки">
+                <h4>Расхождения в данных карточки</h4>
+                {cardFieldConflicts.map((conflict) => (
+                  <div
+                    className={s.source}
+                    key={conflict.field}
+                    role="group"
+                    aria-label={labels[conflict.field]}
+                  >
+                    <strong>{labels[conflict.field]}</strong>
+                    <p>Текущее значение — {conflict.current ?? 'не указано'}</p>
+                    <button
+                      type="button"
+                      disabled={actionBusy || editing}
+                      onClick={() => void chooseField(conflict, conflict.current)}
+                    >
+                      Оставить текущее значение
+                    </button>
+                    {conflict.options
+                      .filter((option) => option.value !== conflict.current)
+                      .map((option) => (
+                        <div className={s.candidate} key={option.value}>
+                          <button
+                            type="button"
+                            disabled={actionBusy || editing}
+                            onClick={() => void chooseField(conflict, option.value)}
+                          >
+                            Использовать «{option.value}»
+                          </button>
+                          <small>{option.sources.join(', ')}</small>
+                        </div>
+                      ))}
+                  </div>
+                ))}
+              </section>
+            )}
+            {fieldChoiceNotice && <p role="status">{fieldChoiceNotice}</p>}
+            {fieldChoiceError && (
+              <p role="alert" className={s.error}>
+                {fieldChoiceError}
+              </p>
+            )}
             {employee.current.length ? (
               <section>
                 <h4>Текущее проживание</h4>
@@ -288,7 +388,7 @@ export function PersonnelProfile({
                     <p>{merge.reason}</p>
                     {merge.undone_at ? (
                       <small>Объединение отменено {dateLabel(merge.undone_at, true)}</small>
-                    ) : (
+                    ) : canManage ? (
                       <button
                         onClick={() =>
                           void mutate(() => personnelApi.undoMerge(merge.id)).catch(() => {})
@@ -296,7 +396,7 @@ export function PersonnelProfile({
                       >
                         Отменить объединение
                       </button>
-                    )}
+                    ) : null}
                   </article>
                 ))}
                 <p className={s.hint}>
@@ -341,7 +441,7 @@ export function PersonnelProfile({
           <>
             <section className={s.softCard}>
               <h4>Заметки и договорённости</h4>
-              <NoteForm employeeId={employee.id} mutate={mutate} />
+              {canManage && <NoteForm employeeId={employee.id} mutate={mutate} />}
               <div className={s.notes}>
                 {detail?.notes.map((note) => (
                   <article key={note.id}>
@@ -354,7 +454,7 @@ export function PersonnelProfile({
             </section>
           </>
         )}
-        {tab === 'actions' && (
+        {tab === 'actions' && canManage && (
           <EmployeeArrivalAction
             employeeId={employee.id}
             dormitories={data.dormitories}

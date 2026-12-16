@@ -7,10 +7,12 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import notifications
+from app.config import get_settings
 from app.models.activation import ActivationToken
 from app.models.telegram import TELEGRAM_TEST_KIND, NotificationDelivery, TelegramLink
 from app.models.user import User
@@ -151,3 +153,20 @@ def test_pending_feed_transitions_between_states(db_session: Session) -> None:
     assert failed.status == "failed"
     assert failed.error is not None and len(failed.error) == 255
     assert notifications.pending_for_chat(db_session, "77") == []
+
+
+def test_test_message_is_not_queued_when_notifications_are_disabled(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Флаг выключен: тестовое сообщение не ставится, хотя чат подключён."""
+    user = create_user(db_session)
+    connect(db_session, user)
+
+    monkeypatch.setenv("TELEGRAM_NOTIFICATIONS_ENABLED", "false")
+    get_settings.cache_clear()
+    try:
+        assert notifications.queue_test_message(db_session, user) is False
+    finally:
+        get_settings.cache_clear()
+
+    assert list(db_session.scalars(select(NotificationDelivery))) == []

@@ -14,15 +14,17 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import Date, DateTime, func, select, text
+from sqlalchemy import Date, DateTime, func, select, text, union_all
 from sqlalchemy.orm import Session
 
 from app.arrival_plans import active_arrivals
+from app.employee_card_columns import explicitly_empty_fields, row_card_fields
 from app.models.custom_tab import CustomTab, CustomTabEntry
 from app.models.dormitory import Dormitory
 from app.models.hostel import Hostel
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
+from app.models.payment import PaymentEntry
 from app.models.personnel import (
     Employee,
     EmployeeAlias,
@@ -32,6 +34,7 @@ from app.models.personnel import (
     EmployeePlan,
     PersonnelBinding,
     PersonnelPreferences,
+    normalized_personnel_number,
 )
 from app.models.resident import Resident
 from app.models.table_column import ArchiveEntry, TableColumn
@@ -57,6 +60,7 @@ SOURCE_MODELS: tuple[type[Row], ...] = (
 )
 IDENTITY_FIELDS = ("full_name", "personnel_number", "phone")
 CANCELLED_SETTLEMENT_EVENT = "settlement_cancelled"
+RESIDENT_OUTFLOW_TITLE = "Проживание завершено · перенос в отток"
 SOURCE_NAMES = {
     "residents": "Проживающие",
     "inflow": "Приток",
@@ -73,6 +77,20 @@ def identity_lock(db: Session) -> None:
     # Общий замок сериализует окончательную проверку и создание, включая разные общежития.
     if db.get_bind().dialect.name == "postgresql":
         db.execute(text("SELECT pg_advisory_xact_lock(723190031)"))
+
+
+def organization_identity_lock(db: Session, organization_id: int | None) -> None:
+    """Замок проверки и создания карточки в пределах организации (#339).
+
+    Дедуп табельного номера нужен только внутри организации, поэтому длинный
+    импорт не должен блокировать правку карточек других организаций. Ключ
+    двухкомпонентный: он не пересекается с общим `identity_lock`.
+    """
+    if organization_id is not None and db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(:namespace, :organization)"),
+            {"namespace": 723190031, "organization": int(organization_id)},
+        )
 
 
 def normalized(field: str, value: str | None) -> str:
@@ -107,18 +125,165 @@ def root_map(db: Session) -> tuple[dict[str, Employee], dict[str, str]]:
     return employees, roots
 
 
-def get_employee(db: Session, employee_id: str) -> Employee:
-    employees, roots = root_map(db)
-    if employee_id not in employees:
+def root_links(db: Session) -> dict[str, str]:
+    """Корень слияния каждого сотрудника — без загрузки ORM-объектов.
+
+    Проекция `id, merged_into_id` нужна там, где объекты карточек не читаются
+    (`StayData`). Отказы те же, что у `root_map`: цикл и битая ссылка — `409`.
+    """
+    links: dict[str, str | None] = {
+        row.id: row.merged_into_id
+        for row in db.execute(select(Employee.id, Employee.merged_into_id))
+    }
+    roots: dict[str, str] = {}
+    for employee_id in links:
+        current = employee_id
+        seen: set[str] = set()
+        while (target := links[current]) is not None:
+            if current in seen:
+                raise HTTPException(409, "Обнаружена некорректная связь карточек")
+            seen.add(current)
+            if target not in links:
+                raise HTTPException(409, "Связанная карточка не найдена")
+            current = target
+        roots[employee_id] = current
+    return roots
+
+
+def resolve_root(db: Session, employee_id: str) -> Employee:
+    """Корень слияния карточки — по ссылкам `merged_into_id`, без чтения реестра.
+
+    Прежний путь строил карту всех сотрудников (`root_map`), поэтому одна правка
+    ячейки стоила полного `SELECT` по `employees` (#280). Здесь читаются только
+    карточки самой цепочки. Отказы прежние: нет карточки — `404`, цикл — `409`,
+    битая ссылка — `409`.
+    """
+    employee = db.get(Employee, employee_id)
+    if employee is None:
         raise HTTPException(404, "Карточка сотрудника не найдена")
-    return employees[roots[employee_id]]
+    current = employee
+    seen: set[str] = set()
+    while current.merged_into_id:
+        if current.id in seen:
+            raise HTTPException(409, "Обнаружена некорректная связь карточек")
+        seen.add(current.id)
+        target = db.get(Employee, current.merged_into_id)
+        if target is None:
+            raise HTTPException(409, "Связанная карточка не найдена")
+        current = target
+    return current
+
+
+def group_of(db: Session, root: Employee) -> list[str]:
+    """Состав группы слияния: корень и все, кто в него слит транзитивно.
+
+    Рекурсивный CTE идёт вниз по индексу `merged_into_id`; прежний путь ради
+    этого списка строил карту всей таблицы (#280). `UNION` вместо `UNION ALL`
+    не даёт ошибочной циклической связи зациклить запрос.
+    """
+    tree = select(Employee.id).where(Employee.id == root.id).cte("employee_group", recursive=True)
+    tree = tree.union(select(Employee.id).where(Employee.merged_into_id == tree.c.id))
+    return list(db.scalars(select(tree.c.id).order_by(tree.c.id)))
+
+
+def employee_group(db: Session, employee_id: str) -> tuple[Employee, list[str]]:
+    """Корень и состав его группы — один резолв на вызывающего (#280)."""
+    root = resolve_root(db, employee_id)
+    return root, group_of(db, root)
+
+
+def get_employee(db: Session, employee_id: str) -> Employee:
+    return resolve_root(db, employee_id)
+
+
+def employee_by_number(db: Session, organization_id: int, number: str | None) -> Employee | None:
+    """Единственная карточка организации с этим табельным номером (#348).
+
+    Пустой номер и номер, который встречается у нескольких корней, карточку не
+    определяют: это legacy-разбор, и автоматический выбор здесь недопустим.
+    """
+    norm = normalized_personnel_number(number)
+    if not norm:
+        return None
+    matches = list(
+        db.scalars(
+            select(Employee)
+            .where(
+                Employee.organization_id == organization_id,
+                Employee.personnel_number_norm == norm,
+                Employee.merged_into_id.is_(None),
+            )
+            .limit(2)
+        )
+    )
+    return matches[0] if len(matches) == 1 else None
+
+
+def resident_number_is_ambiguous(
+    db: Session, dormitory_id: int, number: str | None, *, exclude_id: int | None = None
+) -> bool:
+    """Номер встречается у другого проживающего того же общежития (#348).
+
+    Единое правило для выплат, выселения и перевода: форма сравнения —
+    `normalized_personnel_number`, поэтому регистр и пробелы (ведущие, хвостовые
+    и повторные внутренние) не создают ложных дублей. При неоднозначном номере
+    человек по нему не определяется.
+    """
+    norm = normalized_personnel_number(number)
+    if not norm:
+        return False
+    statement = select(Resident.id, Resident.personnel_number).where(
+        Resident.dormitory_id == dormitory_id
+    )
+    if exclude_id is not None:
+        statement = statement.where(Resident.id != exclude_id)
+    matches = sum(
+        1 for _id, value in db.execute(statement) if normalized_personnel_number(value) == norm
+    )
+    # С текущим проживающим сравниваем «есть ли ещё хоть один» (порог 0 после
+    # исключения), без него — «больше одного во всём общежитии» (порог 1).
+    return matches > (0 if exclude_id is not None else 1)
+
+
+def legacy_payments_with_number(
+    db: Session,
+    dormitory_id: int,
+    number: str | None,
+    kinds: tuple[str, ...],
+    *,
+    for_update: bool = False,
+) -> list[PaymentEntry]:
+    """Ручные выплаты без карточки с этим номером — единая точка для денег (#348).
+
+    Сравнение номера идёт `normalized_personnel_number`, поэтому регистр и любые
+    пробелы (ведущие, хвостовые, повторные внутренние) не разделяют один номер.
+    Возвращаются только строки без `source_resident_id` и `employee_id`: это
+    запасной ключ для совсем старых ручных выплат, привязка идёт по карточке.
+    """
+    norm = normalized_personnel_number(number)
+    if not norm:
+        return []
+    statement = (
+        select(PaymentEntry)
+        .where(
+            PaymentEntry.dormitory_id == dormitory_id,
+            PaymentEntry.kind.in_(kinds),
+            PaymentEntry.source_resident_id.is_(None),
+            PaymentEntry.employee_id.is_(None),
+        )
+        .order_by(PaymentEntry.id)
+    )
+    if for_update:
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    return [
+        payment
+        for payment in db.scalars(statement)
+        if normalized_personnel_number(payment.personnel_number) == norm
+    ]
 
 
 def group_ids(db: Session, employee_id: str) -> list[str]:
-    employees, roots = root_map(db)
-    if employee_id not in employees:
-        raise HTTPException(404, "Карточка сотрудника не найдена")
-    return [id for id, root in roots.items() if root == roots[employee_id]]
+    return group_of(db, resolve_root(db, employee_id))
 
 
 def group_identities(
@@ -354,6 +519,97 @@ def event(
     )
 
 
+def sync_card_identity(db: Session, employee_id: str, fields: dict[str, Any]) -> None:
+    """Переносит непустые поля карточки во все её строки (#350, #366).
+
+    Read-only ФИО/Т·н/телефон в строках не должны расходиться с карточкой после
+    правки в «Персонале». Пустое значение не затирает непустое: очистка
+    карточки не чистит таблицу. Телефон идёт в системное поле строки
+    («Номер телефона» проживающих или named-«Телефон» притока/оттока), даже
+    если этот столбец скрыт; связанные пользовательские столбцы получают только
+    ФИО и табельный номер.
+    """
+    changes = {
+        field: value
+        for field, value in fields.items()
+        if field in IDENTITY_FIELDS and str(value if value is not None else "").strip()
+    }
+    if not changes:
+        return
+    from app.table_data import named_phone_column, normalize_value
+
+    bindings = {
+        (item.dormitory_id, item.table_key): item for item in db.scalars(select(PersonnelBinding))
+    }
+    columns_cache: dict[tuple[int, str], list[TableColumn]] = {}
+
+    def columns_for_row(dormitory_id: int, table_key: str) -> list[TableColumn]:
+        key = (dormitory_id, table_key)
+        if key not in columns_cache:
+            columns_cache[key] = list(
+                db.scalars(
+                    select(TableColumn).where(
+                        TableColumn.dormitory_id == dormitory_id,
+                        TableColumn.table_key == table_key,
+                    )
+                )
+            )
+        return columns_cache[key]
+
+    def apply_binding(row: Any, key: str) -> None:
+        binding = bindings.get((row.dormitory_id, key))
+        if binding is None:
+            return
+        custom: dict[str, Any] = dict(row.custom_values)
+        # У пользовательских таблиц системные ФИО/Т·н/телефон живут в binding и
+        # пишутся даже скрытыми. У стандартных таблиц телефон остаётся в системном
+        # поле строки, а связанный пользовательский столбец не трогаем (#366).
+        custom_table = key.startswith("custom_")
+        for field, column_id in binding.fields.items():
+            if field not in changes:
+                continue
+            if field == "phone" and not custom_table:
+                continue
+            column = db.get(TableColumn, column_id)
+            if column is None or (not custom_table and column.archived):
+                continue
+            value = normalize_value(column, changes[field])
+            if value is not None:
+                custom[str(column_id)] = value
+        row.custom_values = custom
+
+    def apply_named_phone(row: Any, key: str) -> None:
+        if "phone" not in changes:
+            return
+        column = named_phone_column(columns_for_row(row.dormitory_id, key), include_archived=True)
+        if column is None:
+            return
+        custom: dict[str, Any] = dict(row.custom_values or {})
+        custom[str(column.id)] = normalize_value(column, changes["phone"])
+        row.custom_values = custom
+
+    ids = group_ids(db, employee_id)
+    standard_models: tuple[tuple[str, type[Any]], ...] = (
+        ("residents", Resident),
+        ("inflow", PersonnelInflow),
+        ("outflow", PersonnelOutflow),
+    )
+    for key, model in standard_models:
+        rows: list[Any] = list(db.scalars(select(model).where(model.employee_id.in_(ids))))
+        for row in rows:
+            for field, value in changes.items():
+                if hasattr(row, field):
+                    setattr(row, field, value)
+            apply_binding(row, key)
+            apply_named_phone(row, key)
+    linked_models: tuple[type[Any], ...] = (CustomTabEntry, ArchiveEntry)
+    for model in linked_models:
+        linked_rows: list[Any] = list(db.scalars(select(model).where(model.employee_id.in_(ids))))
+        for row in linked_rows:
+            key = f"custom_{row.tab_id}" if isinstance(row, CustomTabEntry) else "archive"
+            apply_binding(row, key)
+
+
 def record_changed(
     db: Session,
     row: Row,
@@ -362,19 +618,31 @@ def record_changed(
     kind: str | None = None,
     title: str | None = None,
     happened_on: date | None = None,
+    new_employee: bool = False,
+    snapshot_extra: dict[str, Any] | None = None,
+    write_identity: bool = True,
 ) -> None:
-    """Вызывается в той же транзакции, что исходное изменение, до удаления строки."""
+    """Вызывается в той же транзакции, что исходное изменение, до удаления строки.
+
+    `write_identity=False` — событие и снимок пишутся, но карточка не
+    заполняется из строки. Основные таблицы (`residents`, `inflow`, `outflow`)
+    не пишут в `Employee` никогда: источник истины — карточка (#366), поэтому
+    правка строки не меняет ФИО, Т·н и телефон сотрудника. Телефон не
+    переносится в карточку ни из одной таблицы.
+    """
     identity_lock(db)
     db.flush()
     values = row_values(db, row)
+    key = source_key(row)
+    mapped_fields = row_card_fields(db, row, key)
+    identity_values = {**values, **mapped_fields}
     valid_identity = {
-        field: values.get(field)
-        if len(str(values.get(field) or ""))
+        field: identity_values.get(field)
+        if len(str(identity_values.get(field) or ""))
         <= {"full_name": 255, "personnel_number": 40, "phone": 30}[field]
         else None
         for field in IDENTITY_FIELDS
     }
-    key = source_key(row)
     tab = db.get(CustomTab, row.tab_id) if isinstance(row, CustomTabEntry) else None
     label = tab.name if tab else SOURCE_NAMES.get(key, key)
     values["source_name"] = label
@@ -391,56 +659,67 @@ def record_changed(
         None,
     )
     if not row.employee_id:
-        if isinstance(row, (CustomTabEntry, ArchiveEntry)) and not any(
-            values.get(field) for field in IDENTITY_FIELDS
+        # Карточку создаёт только раздел «Персонал» (#350). Строка без
+        # `employee_id` — legacy до релиза 5: события у неё не пишутся.
+        return
+    employee, ids = employee_group(db, row.employee_id)
+    if write_identity and key not in ("residents", "inflow", "outflow"):
+        kept_empty: set[tuple[str, str]] = set()
+        if not new_employee and any(
+            value and not getattr(employee, field) for field, value in mapped_fields.items()
         ):
-            return
-        business = {
-            key: value
-            for key, value in values.items()
-            if key
-            not in (
-                "id",
-                "dormitory_id",
-                "created_at",
-                "dormitory_name",
-                "client_name",
-                "tab_id",
-                "source_name",
-            )
-        }
-        if not any(business.values()):
-            return
-        employee = Employee(**valid_identity, identity_status="pending")
-        db.add(employee)
-        db.flush()
-        row.employee_id = employee.id
-    employee = get_employee(db, row.employee_id)
-    sole_source = (
-        employee.id == row.employee_id
-        and len(group_ids(db, employee.id)) == 1
-        and sum(
-            db.scalar(
-                select(func.count()).select_from(model).where(model.employee_id == employee.id)
-            )
-            or 0
-            for model in (Resident, PersonnelInflow, PersonnelOutflow, CustomTabEntry, ArchiveEntry)
-        )
-        == 1
-    )
-    for field in IDENTITY_FIELDS:
-        if (
+            dormitory = db.get(Dormitory, row.dormitory_id)
+            if dormitory is not None:
+                kept_empty = explicitly_empty_fields(db, [employee.id], dormitory.organization_id)
+        sole_source = (
             employee.id == row.employee_id
-            and not getattr(employee, field)
-            and valid_identity.get(field)
-        ) or (
-            sole_source
-            and previous
-            and field in values
-            and getattr(employee, field) == previous.snapshot.get(field)
-        ):
-            setattr(employee, field, valid_identity[field])
-    add_aliases(db, row.employee_id, values)
+            and len(ids) == 1
+            and sum(
+                db.scalar(
+                    select(func.count()).select_from(model).where(model.employee_id == employee.id)
+                )
+                or 0
+                for model in (
+                    Resident,
+                    PersonnelInflow,
+                    PersonnelOutflow,
+                    CustomTabEntry,
+                    ArchiveEntry,
+                )
+            )
+            == 1
+        )
+        for field in IDENTITY_FIELDS:
+            if field == "phone":
+                # Телефон таблицы в карточку не пишется (#366).
+                continue
+            if field in mapped_fields:
+                value = mapped_fields[field]
+                if (
+                    value
+                    and (employee.id, field) not in kept_empty
+                    and (new_employee or not getattr(employee, field))
+                ):
+                    # Пустое поле основной карточки может заполняться из присоединённой.
+                    column = getattr(Employee, field)
+                    has_merged_value = len(ids) > 1 and db.scalar(
+                        select(column).where(Employee.id.in_(ids), column != "").limit(1)
+                    )
+                    if not has_merged_value:
+                        setattr(employee, field, value)
+                continue
+            if (
+                employee.id == row.employee_id
+                and not getattr(employee, field)
+                and valid_identity.get(field)
+            ) or (
+                sole_source
+                and previous
+                and field in values
+                and getattr(employee, field) == previous.snapshot.get(field)
+            ):
+                setattr(employee, field, valid_identity[field])
+    add_aliases(db, row.employee_id, identity_values)
     if not kind and previous and previous.snapshot == values:
         return
     first = previous is None
@@ -471,7 +750,7 @@ def record_changed(
         dormitory_id=row.dormitory_id,
         source_table=key,
         source_id=row.id,
-        snapshot=values,
+        snapshot={**values, **snapshot_extra} if snapshot_extra else values,
         happened_on=happened_on,
     )
     db.flush()
@@ -724,16 +1003,31 @@ def employee_group_in_scope(db: Session, ids: list[str], dormitory_ids: list[int
     return db.scalar(history) is not None
 
 
-def employee_in_scope(db: Session, employee_id: str, dormitory_ids: list[int]) -> Employee:
+def employee_in_scope(
+    db: Session,
+    employee_id: str,
+    dormitory_ids: list[int],
+    *,
+    organization_id: int | None = None,
+) -> Employee:
     """Карточка сотрудника в пределах области. Иначе — `404`, как за несуществующую.
 
-    Карточка сотрудника общая для нескольких общежитий, поэтому своей
-    организации у неё нет: видимой она считается, пока у неё есть строка или
-    событие в общежитиях области.
+    Видимость — организация карточки (#339) или, для старых карточек без
+    организации, строка либо событие в общежитиях области. Карточка известной
+    чужой организации не видна, даже если у неё есть строка здесь.
     """
     employee = get_employee(db, employee_id)
     ids = group_ids(db, employee_id)
-    if employee_group_in_scope(db, ids, dormitory_ids):
+    known = {
+        item
+        for item in db.scalars(select(Employee.organization_id).where(Employee.id.in_(ids)))
+        if item is not None
+    }
+    if organization_id is not None and known and organization_id not in known:
+        raise HTTPException(404, "Карточка сотрудника не найдена")
+    if (organization_id is not None and organization_id in known) or employee_group_in_scope(
+        db, ids, dormitory_ids
+    ):
         return employee
     raise HTTPException(404, "Карточка сотрудника не найдена")
 
@@ -750,10 +1044,13 @@ def identity_index(
             .where(EmployeeEvent.dormitory_id.in_(dormitory_ids))
             .distinct()
         )
+        # Событие может ссылаться на отсутствующую карточку (исторические данные,
+        # SQLite без внешних ключей): такая запись не должна ронять подбор.
+        if id in roots
     }
     for model in SOURCE_MODELS:
         active.update(
-            roots[id or ""]
+            roots[id]
             for id in db.scalars(
                 select(model.employee_id)
                 .where(
@@ -762,11 +1059,13 @@ def identity_index(
                 )
                 .distinct()
             )
+            if id in roots
         )
     aliases: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for alias in db.scalars(select(EmployeeAlias)):
-        if roots[alias.employee_id] in active:
-            aliases[roots[alias.employee_id]][alias.field].add(alias.value)
+        root = roots.get(alias.employee_id)
+        if root is not None and root in active:
+            aliases[root][alias.field].add(alias.value)
     for item in employees.values():
         if roots[item.id] not in active:
             continue
@@ -849,7 +1148,13 @@ def check_identity(db: Session, fields: IdentityFields, dormitory_ids: list[int]
     return {"candidates": candidates, "check_token": token}
 
 
-def choose_identity(db: Session, choice: IdentityChoice, dormitory_ids: list[int]) -> Employee:
+def choose_identity(
+    db: Session,
+    choice: IdentityChoice,
+    dormitory_ids: list[int],
+    *,
+    organization_id: int | None = None,
+) -> Employee:
     identity_lock(db)
     fields = IdentityFields(**{field: getattr(choice, field) for field in IDENTITY_FIELDS})
     checked = check_identity(db, fields, dormitory_ids)
@@ -860,7 +1165,9 @@ def choose_identity(db: Session, choice: IdentityChoice, dormitory_ids: list[int
     if choice.mode == "existing":
         return get_employee(db, str(choice.employee_id))
     employee = Employee(
-        **fields.model_dump(), identity_status="confirmed" if choice.mode == "new" else "pending"
+        **fields.model_dump(),
+        identity_status="confirmed" if choice.mode == "new" else "pending",
+        organization_id=organization_id,
     )
     db.add(employee)
     db.flush()
@@ -886,15 +1193,81 @@ class WorkspaceContext:
     сигнатура `employee_cards(db, context)` остаётся прежней.
     """
 
+    organization_roots: frozenset[str] = frozenset()
+    """Корни карточек организации, включая карточки без проживания (#339)."""
 
-def workspace_context(db: Session, dormitory_ids: list[int]) -> WorkspaceContext:
+    foreign_roots: frozenset[str] = frozenset()
+    """Корни карточек другой организации — они не попадают в список (#339)."""
+
+
+def workspace_context(
+    db: Session,
+    dormitory_ids: list[int],
+    organization_id: int | None = None,
+) -> WorkspaceContext:
     """Люди, корни слияний, общежития области и вкладки — один раз на запрос."""
-    employees, roots = root_map(db)
+    # Подэтапы контекста размечены отдельно (#375): по ним видно, какая часть
+    # `context` стоит секунду на проде. Разметка ничего не меняет в расчётах.
+    with stage("context_root_map"):
+        employees, roots = root_map(db)
+    organization_roots: frozenset[str] = frozenset()
+    foreign_roots: frozenset[str] = frozenset()
+    if organization_id is not None:
+        members = {
+            item.id: item
+            for item in employees.values()
+            if item.organization_id == organization_id and item.identity_status == "confirmed"
+        }
+        foreign_roots = frozenset(
+            roots[item.id]
+            for item in employees.values()
+            if item.organization_id is not None and item.organization_id != organization_id
+        )
+        # Карточки организации без единой строки и события — созданные формой или
+        # импортом (#339). Карточка со строками приходит обычным отбором, а
+        # осиротевшая после перепривязки (черновая, без источников) не видна.
+        #
+        # Источники читаются одним `UNION` вместо пяти запросов с `IN`-списком
+        # всех подтверждённых сотрудников (#375): список передавался в базу
+        # целиком, и на проде это были пять запросов по 5 491 идентификатору.
+        # Теперь границу организации задаёт подзапрос, а не Python-множество.
+        with stage("context_with_sources"):
+            confirmed = select(Employee.id).where(
+                Employee.organization_id == organization_id,
+                Employee.identity_status == "confirmed",
+            )
+            with_sources: set[str] = set(
+                db.scalars(
+                    select(
+                        union_all(
+                            *[
+                                select(model.employee_id.label("employee_id")).where(
+                                    model.employee_id.in_(confirmed)
+                                )
+                                for model in SOURCE_MODELS
+                            ],
+                            select(EmployeeEvent.employee_id.label("employee_id")).where(
+                                EmployeeEvent.employee_id.in_(confirmed),
+                                EmployeeEvent.dormitory_id.is_not(None),
+                            ),
+                        )
+                        .subquery()
+                        .c.employee_id
+                    )
+                )
+            )
+        organization_roots = frozenset(
+            roots[employee_id] for employee_id in members if employee_id not in with_sources
+        )
+    with stage("context_identities"):
+        identities = group_identities(employees, roots)
+    with stage("context_tabs"):
+        tabs = {f"custom_{tab.id}": tab.name for tab in db.scalars(select(CustomTab))}
     return WorkspaceContext(
         dormitory_ids=list(dormitory_ids),
         employees=employees,
         roots=roots,
-        identities=group_identities(employees, roots),
+        identities=identities,
         dormitories=list(
             db.execute(
                 select(Dormitory.id, Dormitory.name, Dormitory.client_name, Dormitory.is_archived)
@@ -902,7 +1275,9 @@ def workspace_context(db: Session, dormitory_ids: list[int]) -> WorkspaceContext
                 .order_by(Dormitory.name, Dormitory.id)
             )
         ),
-        tabs={f"custom_{tab.id}": tab.name for tab in db.scalars(select(CustomTab))},
+        tabs=tabs,
+        organization_roots=organization_roots,
+        foreign_roots=foreign_roots,
     )
 
 
@@ -962,10 +1337,12 @@ def employee_cards(db: Session, context: WorkspaceContext) -> list[dict[str, Any
             # событие, на котором держится карточка группы (#261).
             events = events.where(EmployeeEvent.employee_id.in_(group))
         for employee_id, dormitory_id in db.execute(events.distinct()):
-            root = context.roots[employee_id]
-            history_ids.add(root)
+            event_root = context.roots.get(employee_id)
+            if event_root is None:
+                continue
+            history_ids.add(event_root)
             if dormitory_id:
-                history_dorms[root].add(dormitory_id)
+                history_dorms[event_root].add(dormitory_id)
     variants: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     with stage("aliases"):
         alias_ids = [member for target in targets for member in members[target]]
@@ -973,13 +1350,19 @@ def employee_cards(db: Session, context: WorkspaceContext) -> list[dict[str, Any
         if wanted is not None:
             aliases = aliases.where(EmployeeAlias.employee_id.in_(alias_ids))
         for alias in db.scalars(aliases):
-            variants[context.roots[alias.employee_id]][alias.field].add(alias.raw_value)
+            alias_root = context.roots.get(alias.employee_id)
+            if alias_root is not None:
+                variants[alias_root][alias.field].add(alias.raw_value)
     result = []
     with stage("assemble"):
         for id in sorted(targets):
+            if id in context.foreign_roots:
+                # Карточка чужой организации не показывается, даже если у неё
+                # есть строка-источник в общежитии этой организации (#339).
+                continue
             item = context.employees[id]
             rows = sources[id]
-            if not rows and id not in history_ids:
+            if not rows and id not in history_ids and id not in context.organization_roots:
                 continue
             current = [source for source in rows if source["table_key"] == "residents"]
             result.append(
@@ -1067,6 +1450,43 @@ def sources_loader(
     return load
 
 
+def page_view(
+    db: Session,
+    context: WorkspaceContext,
+    criteria: ListCriteria,
+    *,
+    day: date,
+    number: int,
+    per_page: int,
+    dormitories: list[dict[str, Any]],
+    source_columns: list[dict[str, Any]],
+) -> tuple[list[str], int, dict[str, int]]:
+    """Корни страницы, общее число и сводка по фильтрам — из одного отбора.
+
+    Отбор (`candidates`) уже содержит множества по каждому фильтру срока, поэтому
+    `totals` считаются пересечением с ним, а не новым проходом по базе (#375).
+    Число каждого фильтра совпадает с `total` одноимённой страницы.
+    """
+    found = candidates(
+        db,
+        roots=context.roots,
+        identities=context.identities,
+        tabs=context.tabs,
+        dormitory_ids=context.dormitory_ids,
+        criteria=criteria,
+        day=day,
+        dormitories=dormitories,
+        source_columns=source_columns,
+        load_sources=sources_loader(db, context),
+        organization_roots=context.organization_roots,
+        foreign_roots=context.foreign_roots,
+    )
+    selected, total = person_page(
+        db, candidates=found, employees=context.employees, number=number, per_page=per_page
+    )
+    return selected, total, counts_by_filter(candidates=found)
+
+
 def page_selection(
     db: Session,
     context: WorkspaceContext,
@@ -1079,21 +1499,17 @@ def page_selection(
     source_columns: list[dict[str, Any]],
 ) -> tuple[list[str], int]:
     """Корни запрошенной страницы и общее число людей списка (#251)."""
-    found = candidates(
+    selected, total, _totals = page_view(
         db,
-        roots=context.roots,
-        identities=context.identities,
-        tabs=context.tabs,
-        dormitory_ids=context.dormitory_ids,
-        criteria=criteria,
+        context,
+        criteria,
         day=day,
+        number=number,
+        per_page=per_page,
         dormitories=dormitories,
         source_columns=source_columns,
-        load_sources=sources_loader(db, context),
     )
-    return person_page(
-        db, candidates=found, employees=context.employees, number=number, per_page=per_page
-    )
+    return selected, total
 
 
 def workspace(
@@ -1101,6 +1517,7 @@ def workspace(
     user: User,
     dormitory_ids: list[int],
     *,
+    organization_id: int | None = None,
     include_employees: bool = True,
     include_previews: bool = False,
     preview_dormitory: int | None = None,
@@ -1126,7 +1543,10 @@ def workspace(
     массиву карточек: при `?employees=none` карточки не собираются вообще, а
     счётчик блока равен `total` списка с теми же условиями.
     """
-    context = workspace_context(db, dormitory_ids)
+    # Полный `root_map` и `group_identities` — отдельный этап (#309): по нему
+    # видно, сколько стоит контекст поверхности до карточек и блоков.
+    with stage("context"):
+        context = workspace_context(db, dormitory_ids, organization_id)
     cards = employee_cards(db, context) if include_employees else []
 
     def person(id: str) -> str:
@@ -1184,6 +1604,8 @@ def workspace(
             dormitories=dormitories,
             source_columns=columns,
             load_sources=sources_loader(db, context),
+            organization_roots=context.organization_roots,
+            foreign_roots=context.foreign_roots,
         )
         with stage("block_previews"):
             response["block_previews"] = block_previews(
@@ -1203,11 +1625,20 @@ def workspace(
         # массиву карточек, а при `employees=none` массива нет. С #251 числа
         # считает отбор в SQL: у всех трёх фильтров он общий, меняется только срок.
         with stage("counts"):
-            response["counts"] = counts_by_filter(
-                candidates=selection.get(
-                    ListCriteria(dormitory=preview_dormitory, days=days, period=period)
-                )
-            )
+            criteria = ListCriteria(dormitory=preview_dormitory, days=days, period=period)
+            counts = counts_by_filter(candidates=selection.get(criteria))
+            response["counts"] = counts
+            active_ids = tuple(item.id for item in context.dormitories if not item.is_archived)
+            if len(active_ids) != len(context.dormitories):
+                # Список «Сотрудники» учитывает только действующие общежития.
+                if preview_dormitory in active_ids:
+                    response["directory_counts"] = counts
+                elif preview_dormitory is None and active_ids:
+                    response["directory_counts"] = counts_by_filter(
+                        candidates=selection.get(replace(criteria, scope=active_ids))
+                    )
+                else:
+                    response["directory_counts"] = dict.fromkeys(counts, 0)
     return response
 
 

@@ -174,7 +174,10 @@ def _shifts(
         ):
             if employee_id is None:
                 continue
-            root = roots[employee_id]
+            root = roots.get(employee_id)
+            if root is None:
+                # Строка ссылается на отсутствующую карточку (исторические данные).
+                continue
             current.add(root)
             dorms[root].add(dormitory_id)
             if end is None:
@@ -314,10 +317,19 @@ def candidates(
     dormitories: list[dict[str, Any]],
     source_columns: list[dict[str, Any]],
     load_sources: SourcesLoader,
+    organization_roots: frozenset[str] = frozenset(),
+    foreign_roots: frozenset[str] = frozenset(),
 ) -> Candidates:
     """Отбор по всем условиям списка — один раз на запрос страницы или рамки."""
     allowed = allowed_dormitories(dormitory_ids, criteria)
     base = _base_roots(db, roots, allowed)
+    if criteria.dormitory is None:
+        # «Все сотрудники» — полный реестр организации, включая карточки без
+        # строк и событий (#339). Явный выбор общежития оставляет только людей
+        # с проживанием или историей в нём.
+        base |= organization_roots
+    # Карточка другой организации не видна, даже если у неё есть строка здесь.
+    base -= foreign_roots
     shifts = _shifts(db, roots, allowed, day, criteria.days, criteria.period)
     query = _query_roots(db, criteria, roots) if base else None
     columns: frozenset[str] | None = None
@@ -380,6 +392,8 @@ class SelectionCache:
     dormitories: list[dict[str, Any]]
     source_columns: list[dict[str, Any]]
     load_sources: SourcesLoader
+    organization_roots: frozenset[str] = frozenset()
+    foreign_roots: frozenset[str] = frozenset()
     _found: dict[tuple[Any, ...], Candidates] = field(default_factory=dict)
 
     def get(self, criteria: ListCriteria) -> Candidates:
@@ -397,6 +411,8 @@ class SelectionCache:
                 dormitories=self.dormitories,
                 source_columns=self.source_columns,
                 load_sources=self.load_sources,
+                organization_roots=self.organization_roots,
+                foreign_roots=self.foreign_roots,
             )
             self._found[key] = found
         return found

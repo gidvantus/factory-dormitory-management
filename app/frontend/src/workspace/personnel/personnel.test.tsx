@@ -50,6 +50,111 @@ const data = (employees: Employee[]): PersonnelData => ({
 const criteria = { filter: 'current' as const, dormitory: null, scope: [], days: 5, query: '' };
 afterEach(() => vi.restoreAllMocks());
 
+it('добавляет телефон и сохраняет состав столбцов списка сотрудников в аккаунте', async () => {
+  const employee = { ...person('with-phone', [source(1)]), phone: '+7 900 000-00-01' };
+  const payload = data([employee]);
+  payload.dormitories = [{ id: 1, name: 'Северное', client_name: 'Клиент', is_archived: false }];
+  vi.spyOn(session, 'useSession').mockReturnValue({
+    status: 'authenticated',
+    user: null,
+    setUser: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
+  });
+  mockPersonnelServer(payload);
+  const save = vi.spyOn(personnelApi, 'preferences').mockImplementation(async (preferences) => {
+    payload.preferences = { ...preferences, revision: preferences.revision + 1 };
+    return payload.preferences;
+  });
+  const open = () =>
+    render(
+      <MemoryRouter initialEntries={['/cabinet/personnel?view=list']}>
+        <Personnel />
+      </MemoryRouter>,
+    );
+  const first = open();
+  const user = userEvent.setup();
+  const table = () => within(screen.getByRole('table', { name: 'Список сотрудников' }));
+  await screen.findByRole('columnheader', { name: 'Проживание' });
+  expect(table().queryByRole('columnheader', { name: 'Телефон' })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Настройки' }));
+  const settings = within(screen.getByRole('dialog', { name: 'Настройки персонала' }));
+  expect(settings.getByRole('button', { name: 'Карточки сотрудников' })).toBeVisible();
+  await user.click(settings.getByRole('checkbox', { name: 'Телефон' }));
+  await user.click(settings.getByRole('checkbox', { name: 'Проживание' }));
+  await user.click(settings.getByRole('button', { name: 'Сохранить столбцы' }));
+  expect(await settings.findByText('Столбцы сохранены.')).toBeVisible();
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ employee_list_columns: ['phone'] }));
+  await user.click(settings.getByRole('button', { name: 'Закрыть окно' }));
+  expect(table().getByRole('cell', { name: employee.phone })).toBeVisible();
+  first.unmount();
+
+  open();
+  expect(await screen.findByRole('columnheader', { name: 'Телефон' })).toBeVisible();
+  expect(table().getByRole('columnheader', { name: 'Сотрудник' })).toBeVisible();
+  expect(table().queryByRole('columnheader', { name: 'Проживание' })).not.toBeInTheDocument();
+});
+
+it('обновляет открытую карточку после выбора номера, даже если сотрудник ушёл из результатов поиска', async () => {
+  const employee = { ...person('with-conflict', [source(1)]), personnel_number: '110' };
+  const payload = data([employee]);
+  payload.dormitories = [{ id: 1, name: 'Индилайн', client_name: 'Клиент', is_archived: false }];
+  vi.spyOn(session, 'useSession').mockReturnValue({
+    status: 'authenticated',
+    user: null,
+    setUser: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
+  });
+  mockPersonnelServer(payload);
+  let choiceSaved = false;
+  vi.spyOn(personnelApi, 'detail').mockImplementation(async () => ({
+    employee_id: employee.id,
+    events: [],
+    notes: [],
+    merges: [],
+    card_field_conflicts: choiceSaved
+      ? []
+      : [
+          {
+            field: 'personnel_number',
+            current: '110',
+            options: [{ value: '502', sources: ['Индилайн · Приток'] }],
+            token: 'test-conflict',
+          },
+        ],
+  }));
+  vi.spyOn(personnelApi, 'chooseCardField').mockImplementation(async (_id, { value }) => {
+    choiceSaved = true;
+    payload.employees = [{ ...employee, personnel_number: value }];
+    return { ok: true };
+  });
+  render(
+    <MemoryRouter initialEntries={['/cabinet/personnel?view=list']}>
+      <Personnel />
+    </MemoryRouter>,
+  );
+
+  const user = userEvent.setup();
+  await user.type(await screen.findByRole('textbox', { name: 'Поиск сотрудника' }), '110');
+  await waitFor(() =>
+    expect(personnelApi.employees).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: '110' }),
+      expect.any(AbortSignal),
+    ),
+  );
+  await user.click(await screen.findByRole('button', { name: 'Открыть полную карточку' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Карточка сотрудника' }));
+  await user.click(await dialog.findByRole('button', { name: 'Использовать «502»' }));
+
+  expect(await dialog.findByText(/Т\/н 502/)).toBeInTheDocument();
+  await waitFor(() =>
+    expect(dialog.queryByRole('region', { name: 'Расхождения в данных карточки' })).toBeNull(),
+  );
+  expect(screen.queryByRole('button', { name: /^Иванов Иван/ })).not.toBeInTheDocument();
+});
+
 it('показывает даты и примечания выселений и открывает карточку по ID', async () => {
   const user = userEvent.setup();
   const employee = { ...person('evicted'), full_name: 'Сидоров Сергей' };
@@ -146,7 +251,7 @@ it('оставляет три фильтра, поиск и карточку б�
   await screen.findByRole('tab', { name: /Сотрудники/ });
   expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
     'Рабочая поверхность',
-    'Сотрудники4',
+    'Сотрудники',
     'План заездов',
   ]);
   expect(screen.queryByTestId('personnel-matches')).not.toBeInTheDocument();
@@ -164,7 +269,7 @@ it('оставляет три фильтра, поиск и карточку б�
   await user.click(workspacePeriod.getByRole('button', { name: 'Применить' }));
   await waitFor(() => expect(endingSummary).toHaveTextContent('1'));
   await user.click(await screen.findByRole('tab', { name: /Сотрудники/ }));
-  expect(screen.queryByRole('button', { name: 'Все сотрудники' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^Все сотрудники/ })).toBeInTheDocument();
   const employeePeriod = within(screen.getByRole('form', { name: 'Период персонала' }));
   expect(employeePeriod.getByLabelText('От')).toHaveValue('2026-10-15');
   expect(employeePeriod.getByLabelText('До')).toHaveValue('2026-10-15');
@@ -412,14 +517,17 @@ it('загружает список страницами с сервера и н
     days: 30,
     period: { from: '2026-10-01', to: '2026-10-31' },
   });
-  expect(await screen.findByText('1–20 из 25')).toBeInTheDocument();
+  const pagination = screen.getByRole('navigation', { name: 'Страницы списка сотрудников' });
+  const pager = within(pagination);
+  expect(await pager.findByText('1–20 из 25')).toBeInTheDocument();
+  expect(table.parentElement?.nextElementSibling).toBe(pagination);
   expect(within(table).getAllByRole('row')).toHaveLength(21);
-  await user.click(screen.getByRole('button', { name: 'Далее' }));
-  expect(await screen.findByText('21–25 из 25')).toBeInTheDocument();
+  await user.click(pager.getByRole('button', { name: 'Далее' }));
+  expect(await pager.findByText('21–25 из 25')).toBeInTheDocument();
   expect(within(table).getAllByRole('row')).toHaveLength(6);
   expect(within(table).getByText('Сотрудник 25')).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Назад' }));
-  expect(await screen.findByText('1–20 из 25')).toBeInTheDocument();
+  await user.click(pager.getByRole('button', { name: 'Назад' }));
+  expect(await pager.findByText('1–20 из 25')).toBeInTheDocument();
   await user.type(screen.getByRole('textbox', { name: 'Поиск сотрудника' }), 'Сотрудник 2');
   await waitFor(() => expect(screen.getByText('1–6 из 6')).toBeInTheDocument());
   // Страница списка запрашивается после паузы в наборе; счётчики — отдельные запросы.
@@ -427,6 +535,51 @@ it('загружает список страницами с сервера и н
     expect.objectContaining({ query: 'Сотрудник 2', page: 1, per_page: 20 }),
     expect.any(AbortSignal),
   );
+});
+
+it('показывает действующие общежития и отдельную сводку списка, сохраняя область сохранённого списка', async () => {
+  const user = userEvent.setup();
+  const payload = data([person('active', [source(1)]), person('archived', [source(2)])]);
+  payload.dormitories = [
+    { id: 1, name: 'Северное', client_name: 'Клиент', is_archived: false },
+    { id: 2, name: 'Старое', client_name: 'Клиент', is_archived: true },
+  ];
+  payload.directory_counts = { current: 1, ending: 0 };
+  payload.preferences.lists = [
+    { ...criteria, id: 'saved-archived', name: 'Только старое', dormitory: 2, scope: [2] },
+  ];
+  vi.spyOn(session, 'useSession').mockReturnValue({
+    status: 'authenticated',
+    user: null,
+    setUser: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
+  });
+  mockPersonnelServer(payload);
+  render(
+    <MemoryRouter initialEntries={['/cabinet/personnel?view=list&dormitory=2']}>
+      <Personnel />
+    </MemoryRouter>,
+  );
+
+  const filter = await screen.findByLabelText('Общежитие на странице');
+  expect(filter).toHaveValue('all');
+  expect(within(filter).getByRole('option', { name: 'Северное' })).toBeVisible();
+  expect(within(filter).queryByRole('option', { name: /Старое/ })).not.toBeInTheDocument();
+  const summary = screen.getByRole('heading', { name: 'Сотрудники' }).parentElement!;
+  expect(summary).toHaveTextContent(/1\s+Проживает/);
+  expect(summary).toHaveTextContent(/0\s+Завершают вахту/);
+
+  await user.click(screen.getByRole('button', { name: 'Только старое' }));
+  await waitFor(() =>
+    expect(personnelApi.employees).toHaveBeenCalledWith(
+      expect.objectContaining({ dormitory: null, scope: [2] }),
+      expect.any(AbortSignal),
+    ),
+  );
+  await user.click(screen.getByRole('tab', { name: 'Рабочая поверхность' }));
+  expect(within(filter).getByRole('option', { name: 'Старое · архив' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: '2 Проживают сейчас' })).toBeInTheDocument();
 });
 
 it('на одно открытие раздела запрашивает рамку ровно один раз (#261)', async () => {
@@ -528,7 +681,7 @@ it('проходит сценарий поверхности, ни разу не
   // Поверхность: блоки и сводка без карточек.
   await user.click(await screen.findByRole('tab', { name: /Рабочая поверхность/ }));
   // Сводка пришла полем `counts`, а карточки блоков — `block_previews`.
-  expect(await screen.findByRole('tab', { name: /Сотрудники\s*25/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: '25 Проживают сейчас' })).toBeInTheDocument();
   const ending = await screen.findByRole('article', { name: 'Заканчивается вахта' });
   expect(within(ending).getByText('Сотрудник 01')).toBeInTheDocument();
   expect(within(ending).getByText('Сотрудник 02')).toBeInTheDocument();
@@ -576,7 +729,7 @@ const counterFilters = (): (string | undefined)[] =>
     .filter((query) => query.per_page === 1)
     .map((query) => query.filter);
 
-it('не запрашивает счётчик активного фильтра: его число приходит со страницей (#247)', async () => {
+it('не запрашивает счётчики фильтров: их числа приходят со страницей (#375)', async () => {
   const user = userEvent.setup();
   const payload = data([
     { ...person('a', [source(1)]), full_name: 'Иванов Иван' },
@@ -602,12 +755,40 @@ it('не запрашивает счётчик активного фильтра
   await waitFor(() =>
     expect(screen.getByRole('heading', { name: /^Проживают · 2$/ })).toBeInTheDocument(),
   );
-  const before = counterFilters().length;
+  const before = pageRequests().length;
   await user.type(screen.getByRole('textbox', { name: 'Поиск сотрудника' }), 'Петров');
   await waitFor(() => expect(screen.getByText('1–1 из 1')).toBeInTheDocument());
-  // Второй статус спрашивается счётчиком, активный — нет: его total пришёл страницей.
-  expect(counterFilters().slice(before)).toEqual(['ending']);
+  // Новых запросов на каждый фильтр нет: `totals` пришли с той же страницей.
+  expect(counterFilters()).toHaveLength(0);
+  expect(pageRequests()).toHaveLength(before + 1);
   expect(screen.getByRole('heading', { name: /^Проживают · 1$/ })).toBeInTheDocument();
+});
+
+it('смена фильтра списка не перезапрашивает рамку (#375)', async () => {
+  const user = userEvent.setup();
+  const payload = data(people(3));
+  vi.spyOn(session, 'useSession').mockReturnValue({
+    status: 'authenticated',
+    user: null,
+    setUser: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
+  });
+  mockPersonnelServer(payload);
+  render(
+    <MemoryRouter>
+      <Personnel />
+    </MemoryRouter>,
+  );
+  await user.click(await screen.findByRole('tab', { name: /Сотрудники/ }));
+  await screen.findByRole('table');
+  await waitFor(() => expect(pageRequests()).toHaveLength(1));
+  const frames = vi.mocked(personnelApi.workspace).mock.calls.length;
+  const pages = pageRequests().length;
+  await user.click(screen.getByTestId('personnel-filter-ending'));
+  await waitFor(() => expect(pageRequests()).toHaveLength(pages + 1));
+  // Условия рамки (общежитие, срок, период) не менялись — второй запрос не нужен.
+  expect(vi.mocked(personnelApi.workspace).mock.calls).toHaveLength(frames);
 });
 
 it('ищет одной страницей после паузы в наборе, а не по запросу на букву (#247)', async () => {
@@ -655,15 +836,15 @@ it('берёт сводку поверхности из рамки и не за�
       <Personnel />
     </MemoryRouter>,
   );
-  await user.click(await screen.findByRole('tab', { name: /Сотрудники/ }));
+  const employeesTab = await screen.findByRole('tab', { name: 'Сотрудники' });
+  expect(screen.getByRole('heading', { name: 'Персонал' })).toBeInTheDocument();
+  await user.click(employeesTab);
   await screen.findByRole('table');
   await waitFor(() => expect(pageRequests()).toHaveLength(1));
-  // Ни одного запроса из одной записи: числа в шапке пришли полем `counts`.
+  // Счётчики списка при пустом поиске берутся из `counts`.
   expect(vi.mocked(personnelApi.employees).mock.calls.map(([query]) => query.per_page)).toEqual([
     PAGE_SIZE,
   ]);
-  expect(screen.getByRole('heading', { name: /Персонал/ })).toHaveTextContent('4');
-  expect(screen.getByRole('tab', { name: /Сотрудники\s*4/ })).toBeInTheDocument();
 });
 
 it('после сохранения перезапрашивает рамку один раз и не объявляет успех ошибкой (#247)', async () => {
@@ -697,7 +878,6 @@ it('после сохранения перезапрашивает рамку о
   );
   await waitFor(() => expect(vi.mocked(personnelApi.workspace).mock.calls.length).toBe(frames + 1));
   expect(screen.queryByText(/Не удалось обновить данные/)).not.toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: /Персонал/ })).toHaveTextContent('2');
   expect(
     screen.getByRole('button', { name: 'Убрать сохранённый список «Проживают»' }),
   ).toBeInTheDocument();
@@ -726,17 +906,14 @@ it('по таймеру перезапрашивает только рамку, 
     await user.click(await screen.findByRole('tab', { name: /Сотрудники/ }));
     await screen.findByRole('table');
     await waitFor(() => expect(pageRequests()).toHaveLength(1));
-    // Счётчики при пустом поиске выключены: их числа приходят со сводкой рамки
-    // (`sameAsSummary`). Вводим поиск и ждём паузу в наборе, чтобы под тиком были
-    // живые запросы `per_page: 1`, а не пустой список (Ф1).
+    // Счётчики фильтров больше не ходят отдельными запросами (#375): их числа
+    // приходят со страницей. Под тиком проверяем, что добавятся ни страница,
+    // ни счётчики — только рамка.
     await user.type(screen.getByRole('textbox', { name: 'Поиск сотрудника' }), 'Сотрудник 2');
     await waitFor(() => expect(screen.getByText('1–6 из 6')).toBeInTheDocument());
-    await waitFor(() => expect(counterFilters().length).toBeGreaterThan(0));
     const frames = vi.mocked(personnelApi.workspace).mock.calls.length;
     const pages = pageRequests().length;
-    // Счётчики — те же запросы `employees` из одной записи; тик не должен их добавлять (Ф1).
-    const counters = counterFilters().length;
-    expect(counters).toBeGreaterThan(0);
+    expect(counterFilters()).toHaveLength(0);
     await act(async () => {
       vi.advanceTimersByTime(FRAME_REFRESH_MS);
     });
@@ -751,8 +928,66 @@ it('по таймеру перезапрашивает только рамку, 
       period: { from: '2026-10-01', to: '2026-10-31' },
     });
     expect(pageRequests()).toHaveLength(pages);
-    expect(counterFilters()).toHaveLength(counters);
+    expect(counterFilters()).toHaveLength(0);
     expect(screen.getByText('1–6 из 6')).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('при архивации обновляет страницы и исключает из выбора сотрудника без действующего общежития', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true });
+  try {
+    const user = userEvent.setup();
+    const payload = data([
+      { ...person('active', [source(1)]), full_name: 'Действующий сотрудник' },
+      { ...person('archived', [source(2)]), full_name: 'Сотрудник из архива' },
+    ]);
+    const archived = { id: 2, name: 'Старое', client_name: 'Клиент', is_archived: false };
+    payload.dormitories = [
+      { id: 1, name: 'Северное', client_name: 'Клиент', is_archived: false },
+      archived,
+    ];
+    vi.spyOn(session, 'useSession').mockReturnValue({
+      status: 'authenticated',
+      user: null,
+      setUser: vi.fn(),
+      refresh: vi.fn(),
+      logout: vi.fn(),
+    });
+    mockPersonnelServer(payload);
+    const finished = vi
+      .spyOn(personnelApi, 'finishedShifts')
+      .mockResolvedValue({ rows: [], total: 0, page: 1 });
+    render(
+      <MemoryRouter initialEntries={['/cabinet/personnel?view=list']}>
+        <Personnel />
+      </MemoryRouter>,
+    );
+
+    await user.click(await screen.findByRole('checkbox', { name: 'Выбрать всех на странице: 2' }));
+    await user.click(screen.getByRole('button', { name: 'Список выбранных (2)' }));
+    const selected = within(screen.getByRole('dialog', { name: 'Список выбранных сотрудников' }));
+    expect(selected.getByText('Сотрудник из архива')).toBeInTheDocument();
+    const previousPages = pageRequests().length;
+    archived.is_archived = true;
+    await act(async () => {
+      vi.advanceTimersByTime(FRAME_REFRESH_MS);
+    });
+    await waitFor(() => expect(pageRequests()).toHaveLength(previousPages + 1));
+    expect(selected.queryByText('Сотрудник из архива')).not.toBeInTheDocument();
+    expect(selected.getByText('Действующий сотрудник')).toBeInTheDocument();
+    await user.click(selected.getByRole('button', { name: 'Закрыть окно' }));
+
+    await user.click(screen.getByRole('button', { name: 'Закончили вахту' }));
+    await screen.findByText('За выбранный период выселений по этим условиям нет.');
+    const previousFinished = finished.mock.calls.length;
+    archived.is_archived = false;
+    await act(async () => {
+      vi.advanceTimersByTime(FRAME_REFRESH_MS);
+    });
+    await waitFor(() => expect(finished).toHaveBeenCalledTimes(previousFinished + 1));
+    expect(screen.getByRole('option', { name: 'Старое' })).toBeInTheDocument();
   } finally {
     vi.useRealTimers();
   }
@@ -1033,4 +1268,97 @@ describe('Выбор личности перед добавлением', () => 
       check_token: 'a'.repeat(64),
     });
   });
+});
+
+it('read-only Персонал: плашка, без добавления, карточка правится, заметки скрыты', async () => {
+  const user = userEvent.setup();
+  const payload = data([person('one', [source(1)])]);
+  vi.spyOn(session, 'useSession').mockReturnValue({
+    status: 'authenticated',
+    user: null,
+    setUser: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
+  });
+  mockPersonnelServer(payload);
+  vi.spyOn(personnelApi, 'detail').mockResolvedValue({
+    employee_id: 'one',
+    events: [],
+    notes: [],
+    merges: [],
+  });
+  render(
+    <MemoryRouter>
+      <Personnel />
+    </MemoryRouter>,
+    {
+      import_enabled: true,
+      export_enabled: false,
+      personnel_edit_enabled: false,
+      personnel_card_edit_enabled: true,
+    },
+  );
+  expect(await screen.findByTestId('personnel-readonly')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Добавить сотрудника' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Импорт из Excel' })).toBeInTheDocument();
+  // Блоки рабочей поверхности не открывают настройку и план заездов.
+  expect(screen.queryByRole('button', { name: /^Настроить блок «/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Открыть план заездов' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: 'План заездов' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: /Сотрудники/ }));
+  await user.click(screen.getByRole('button', { name: /^Иванов Иван/ }));
+  await user.click(screen.getByRole('button', { name: 'Открыть полную карточку' }));
+  const card = within(await screen.findByTestId('personnel-profile'));
+  expect(card.getByRole('button', { name: 'Уточнить данные' })).toBeInTheDocument();
+  expect(card.queryByRole('tab', { name: 'Действия' })).not.toBeInTheDocument();
+  await user.click(card.getByRole('tab', { name: 'Заметки' }));
+  expect(screen.queryByLabelText('Текст заметки')).not.toBeInTheDocument();
+});
+
+it('карточка сотрудника закрыта правом карточки: нет уточнения и расхождений', async () => {
+  const user = userEvent.setup();
+  const payload = data([person('one', [source(1)])]);
+  vi.spyOn(session, 'useSession').mockReturnValue({
+    status: 'authenticated',
+    user: null,
+    setUser: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
+  });
+  mockPersonnelServer(payload);
+  vi.spyOn(personnelApi, 'detail').mockResolvedValue({
+    employee_id: 'one',
+    events: [],
+    notes: [],
+    merges: [],
+    card_field_conflicts: [
+      {
+        field: 'full_name',
+        current: 'Иванов Иван',
+        options: [{ value: 'Иванов И.', sources: ['Проживающие'] }],
+        token: 'a'.repeat(64),
+      },
+    ],
+  });
+  render(
+    <MemoryRouter>
+      <Personnel />
+    </MemoryRouter>,
+    {
+      import_enabled: true,
+      export_enabled: false,
+      personnel_edit_enabled: false,
+      personnel_card_edit_enabled: false,
+    },
+  );
+  expect(await screen.findByTestId('personnel-readonly')).toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: /Сотрудники/ }));
+  await user.click(screen.getByRole('button', { name: /^Иванов Иван/ }));
+  await user.click(screen.getByRole('button', { name: 'Открыть полную карточку' }));
+  const card = within(await screen.findByTestId('personnel-profile'));
+  expect(card.queryByRole('button', { name: 'Уточнить данные' })).not.toBeInTheDocument();
+  expect(
+    card.queryByRole('region', { name: 'Расхождения в данных карточки' }),
+  ).not.toBeInTheDocument();
+  expect(card.queryByRole('tab', { name: 'Действия' })).not.toBeInTheDocument();
 });

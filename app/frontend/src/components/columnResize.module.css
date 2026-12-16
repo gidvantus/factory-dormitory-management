@@ -1,0 +1,36 @@
+.table th[data-resize-position='true'] {
+  position: relative;
+}
+
+.table[data-manual-widths='true'] :is(th, td) {
+  overflow-wrap: anywhere;
+}
+
+.host {
+  display: contents;
+}
+
+.handle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 3;
+  inline-size: 8px;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+}
+
+.handle::after {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 2px;
+  background: var(--color-accent, #27776a);
+  content: '';
+  opacity: 0;
+}
+
+.handle:is(:hover, :focus-visible, [data-resizing='true'])::after {
+  opacity: 1;
+}

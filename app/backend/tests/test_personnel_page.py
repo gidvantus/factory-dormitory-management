@@ -171,6 +171,97 @@ def test_dormitory_scope_and_search_narrow_the_page(
     assert page(client, dormitory=south, scope=[north])["total"] == 0
 
 
+def test_employee_directory_excludes_archived_dormitories_until_they_are_restored(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    active = create_dormitory(client)
+    archived = create_dormitory(client, "Южное")
+    shared = person("Жуков Иван", "Т-1")
+    ends_soon = {"shift_end": str(today() + timedelta(days=1))}
+    shared_id = create(client, active, fields=shared, values=ends_soon)["employee_id"]
+    create(client, archived, fields=shared, employee=shared_id, values=ends_soon)
+    archived_fields = person("Иванова Анна", "Т-2")
+    archived_id = create(client, archived, fields=archived_fields, values=ends_soon)["employee_id"]
+    frame_params = {"employees": "none"}
+    all_counts = {"all": 2, "current": 2, "ending": 2}
+    original = client.get(API, params=frame_params).json()
+    assert original["counts"] == all_counts
+    assert "directory_counts" not in original
+
+    change = client.patch(f"/api/dormitories/{archived}", json={"is_archived": True})
+    assert change.status_code == 200, change.text
+    assert page(client, filter="all")["total"] == 1
+    listing = page(client, filter="current")
+    assert listing["total"] == listing["pages"] == 1
+    [visible] = listing["items"]
+    assert visible["id"] == shared_id
+    assert {row["dormitory_id"] for row in visible["current"]} == {active}
+    assert {row["dormitory_id"] for row in visible["sources"]} == {active}
+    assert page(client, filter="ending")["total"] == 1
+    assert page(client, query="Иванова")["total"] == 0
+    assert page(client, dormitory=archived)["total"] == 0
+    assert page(client, scope=[archived])["total"] == 0
+
+    frame = client.get(API, params=frame_params).json()
+    assert frame["counts"] == all_counts
+    assert frame["directory_counts"] == {"all": 1, "current": 1, "ending": 1}
+    full_card = client.get(f"{API}/employees/{shared_id}/profile")
+    assert full_card.status_code == 200, full_card.text
+    assert {row["dormitory_id"] for row in full_card.json()["employee"]["current"]} == {
+        active,
+        archived,
+    }
+    archived_card = client.get(f"{API}/employees/{archived_id}")
+    assert archived_card.status_code == 200, archived_card.text
+    # Создание карточки в «Персонале» пишет событие без общежития (#339/#350).
+    assert {row["dormitory_id"] for row in archived_card.json()["events"]} == {archived, None}
+    registry = client.get(f"{API}/cards")
+    assert registry.status_code == 200, registry.text
+    assert {item["id"] for item in registry.json()["employees"]} == {archived_id, shared_id}
+
+    assert client.patch(f"/api/dormitories/{active}", json={"is_archived": True}).status_code == 200
+    assert page(client, filter="current")["total"] == 0
+    assert client.get(API, params=frame_params).json()["directory_counts"] == dict.fromkeys(
+        all_counts, 0
+    )
+
+    for dormitory_id in (active, archived):
+        restored = client.patch(f"/api/dormitories/{dormitory_id}", json={"is_archived": False})
+        assert restored.status_code == 200, restored.text
+    restored_list = page(client, filter="current")
+    assert restored_list["total"] == 2
+    assert {item["id"] for item in restored_list["items"]} == {archived_id, shared_id}
+    assert "directory_counts" not in client.get(API, params=frame_params).json()
+
+
+def test_organization_cards_without_sources_are_listed_once(
+    client: TestClient, db_session: Session
+) -> None:
+    """Подтверждённая карточка организации без строк видна в «Все», строки не удваивают `total`.
+
+    Переписанный `organization_roots` читает источники одним `UNION` (#375): карточка
+    без строк и событий с общежитием должна остаться в «Все сотрудники», а карточка
+    со строкой — попасть туда ровно один раз, даже если у неё есть и строка, и событие.
+    """
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    source = create(client, dorm, fields=person("Строкин Пётр", "Т-1"))
+    bare = client.post(API + "/employees", json=person("Безстроков Иван", "Т-2"))
+    assert bare.status_code == 201, bare.text
+    bare_id = bare.json()["employee_id"]
+
+    listing = page(client, filter="all")
+    ids = [item["id"] for item in listing["items"]]
+    assert listing["total"] == 2
+    assert sorted(ids) == sorted([source["employee_id"], bare_id])
+    assert len(set(ids)) == len(ids)
+    assert listing["totals"]["all"] == 2
+
+    frame = client.get(API, params={"employees": "none"}).json()
+    assert frame["counts"]["all"] == 2
+
+
 def test_column_conditions_filter_like_the_client(client: TestClient, db_session: Session) -> None:
     """Условия по столбцам: стандартное поле, столбец таблицы и неизвестное поле."""
     sign_in(client, db_session)
@@ -450,6 +541,42 @@ def test_workspace_frame_counts_match_the_page(client: TestClient, db_session: S
     # Общежитие сужает сводку так же, как страницу.
     narrowed = client.get(API, params={"employees": "none", "dormitory": dorm}).json()
     assert narrowed["counts"] == frame["counts"]
+
+
+def test_page_totals_match_every_filter_total(client: TestClient, db_session: Session) -> None:
+    """Сводка в ответе страницы — те же числа, что `total` каждого фильтра (#375).
+
+    Клиент берёт числа других фильтров из этого поля вместо запросов
+    `per_page=1`, поэтому расхождение здесь вернуло бы неверные счётчики в
+    интерфейсе. Сводка считается из того же отбора, что и страница.
+    """
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    create(
+        client,
+        dorm,
+        fields=person("Петров Пётр", "Т-1"),
+        values={"shift_end": str(today() + timedelta(days=3))},
+    )
+    create(
+        client,
+        dorm,
+        fields=person("Сидоров Иван", "Т-2"),
+        values={"shift_end": str(today() + timedelta(days=30))},
+    )
+    create(client, dorm, fields=person("Ушедший Олег", "Т-3"), table="outflow")
+    totals = page(client)["totals"]
+    assert totals == {
+        "all": page(client, filter="all")["total"],
+        "current": page(client, filter="current")["total"],
+        "ending": page(client, filter="ending")["total"],
+    }
+    assert totals == {"all": 3, "current": 2, "ending": 1}
+    # Условия запроса сужают сводку так же, как страницу.
+    narrowed = page(client, query="Петров")["totals"]
+    assert narrowed == {"all": 1, "current": 1, "ending": 1}
+    # Другой срок вахты меняет только «Завершают вахту».
+    assert page(client, days=30)["totals"]["ending"] == 2
 
 
 def test_block_previews_keep_the_page_order(client: TestClient, db_session: Session) -> None:

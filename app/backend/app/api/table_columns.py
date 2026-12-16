@@ -12,7 +12,16 @@ from sqlalchemy.orm import Session
 from app import notification_rules
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
 from app.cell_fill import assign_fill, checked_fill_changes
+from app.custom_system_columns import is_identity_bound_column
+from app.custom_tab_options import options_for
 from app.db import get_db
+from app.dormitory_operation_conflict import log_preview_conflict
+from app.dormitory_row_deletion import (
+    DeletionPreview,
+    DeletionRequest,
+    execute_deletion,
+    prepare_deletion,
+)
 from app.models.custom_tab import CustomTabEntry
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
@@ -21,6 +30,7 @@ from app.models.table_column import ArchiveEntry, TableColumn
 from app.outflow_fields import sync_outflow_cell
 from app.personnel import record_changed
 from app.schemas.table_column import CellRequest, ColumnRequest, ColumnResponse, TableKey
+from app.section_state import require_standard_add_row
 from app.standard_period_filters import filter_period
 from app.table_data import (
     column_dependencies,
@@ -32,7 +42,9 @@ from app.table_data import (
     normalize_value,
     read_columns,
     require_column_type_change,
+    require_system_named_unchanged,
     require_writable_table,
+    system_named_column,
 )
 from app.table_pagination import Paging, TablePage, record_page
 
@@ -97,7 +109,8 @@ def list_columns(
     result = [
         {
             **ColumnResponse.model_validate(column).model_dump(),
-            "type_change_reason": column_type_change_reason(db, column),
+            "type_change_reason": column_type_change_reason(db, column, lock=False),
+            "system_named": system_named_column(column),
         }
         for column in columns
     ]
@@ -156,7 +169,8 @@ def update_column(
     require_writable_table(db, dormitory_id, table_key)
     column = get_column(db, dormitory_id, table_key, column_id)
     if column.archived:
-        raise HTTPException(409, "Сначала восстановите столбец")
+        raise HTTPException(409, "Сначала покажите столбец")
+    require_system_named_unchanged(column, name=payload.name, kind=payload.kind)
     check_name(columns, payload.name, column.id)
     require_column_type_change(db, column, payload.kind)
     update_column_options(payload, column)
@@ -187,7 +201,6 @@ def delete_column(
             "Столбец используется в связях: " + ", ".join(names) + ". Сначала измените их связь.",
         )
     if table_key.startswith("custom_"):
-        from app.custom_tab_options import options_for
         from app.models.custom_tab import CustomTab
 
         tab = db.get(CustomTab, int(table_key.removeprefix("custom_")))
@@ -231,7 +244,13 @@ def save_custom_cell(
     lock_dormitory(db, dormitory_id)
     require_writable_table(db, dormitory_id, table_key, data=True)
     column = get_column(db, dormitory_id, table_key, column_id)
-    if column.archived or column.builtin_key or column.fill:
+    if (
+        column.archived
+        or column.builtin_key
+        or column.fill
+        or system_named_column(column)
+        or is_identity_bound_column(db, dormitory_id, table_key, column.id)
+    ):
         raise HTTPException(409, "Этот столбец недоступен для записи")
     row = get_record(db, dormitory_id, table_key, row_id)
     old = row.custom_values.get(str(column.id))
@@ -252,6 +271,44 @@ def save_custom_cell(
         db, dormitory_id=dormitory_id, table_key=table_key, row_id=row_id, actor_id=_user.id
     )
     return CellRequest(value=value)
+
+
+@router.get("/{table_key}/rows/{row_id}/deletion/preview", response_model=DeletionPreview)
+def preview_row_deletion(
+    dormitory_id: DormitoryId,
+    table_key: TableKey,
+    row_id: ColumnId,
+    _user: SubscribedUser,
+    db: DbSession,
+    dormitory: OwnDormitory,
+) -> DeletionPreview:
+    with log_preview_conflict("row_deletion", dormitory_id, table_key, row_id):
+        row, plans = prepare_deletion(db, dormitory, table_key, row_id)
+    result = DeletionPreview(
+        options=[plan.option for plan in plans], row_label=getattr(row, "full_name", None)
+    )
+    db.commit()
+    return result
+
+
+@router.post("/{table_key}/rows/{row_id}/deletion", status_code=204, summary="Удалить строку")
+def confirm_row_deletion(
+    dormitory_id: DormitoryId,
+    table_key: TableKey,
+    row_id: ColumnId,
+    payload: DeletionRequest,
+    user: SubscribedUser,
+    db: DbSession,
+    dormitory: OwnDormitory,
+) -> None:
+    _, plans = prepare_deletion(db, dormitory, table_key, row_id)
+    plan = next((item for item in plans if item.option.mode == payload.mode), None)
+    if plan is None or plan.option.preview_token != payload.preview_token:
+        raise HTTPException(
+            409, "Связанные записи изменились. Проверьте последствия удаления ещё раз."
+        )
+    execute_deletion(db, plan, user.id)
+    db.commit()
 
 
 class ArchiveResponse(BaseModel):
@@ -290,13 +347,12 @@ def create_archive(
     dormitory_id: DormitoryId, _user: SubscribedUser, db: DbSession, _dormitory: OwnDormitory
 ) -> ArchiveEntry:
     lock_dormitory(db, dormitory_id)
-    require_writable_table(db, dormitory_id, "archive")
+    require_standard_add_row(db, dormitory_id, "archive")
     row = ArchiveEntry(dormitory_id=dormitory_id)
     db.add(row)
     db.commit()
     db.refresh(row)
-    # Строка архива — такая же запись своей таблицы, как и остальные: правило на
-    # «Архив» обязано срабатывать, раз таблица есть в каталоге.
+    # Legacy-маршрут для внутренних сценариев; карточку не создаёт (#350).
     notification_rules.notify_row_written(
         db, dormitory_id=dormitory_id, table_key="archive", row_id=row.id, actor_id=_user.id
     )

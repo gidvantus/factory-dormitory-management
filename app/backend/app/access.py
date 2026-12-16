@@ -26,13 +26,19 @@ from fastapi import Depends, HTTPException, Path, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.organization import Membership
+from app.api.organization import (
+    ORGANIZATION_EDIT_FORBIDDEN_DETAIL,
+    Membership,
+    require_organization_membership,
+)
 from app.db import get_db
+from app.dormitory_curator import CURATOR_ROLE, curator_scope_blocks
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
 from app.models.user import User
 from app.schemas.user import ErrorResponse
 from app.security import ACTIVATION_REQUIRED_DETAIL, ActiveUser
+from app.sql_diagnostics import stage
 from app.trial import TRIAL_EXPIRED_DETAIL, trial_state
 
 DbSession = Annotated[Session, Depends(get_db)]
@@ -47,13 +53,17 @@ def require_subscribed_user(user: ActiveUser, db: DbSession) -> User:
     Порядок проверок важен: неактивированный получает **свой** текст
     «Активируйте личный кабинет» (`require_active_user` идёт первым), и только
     активированный, но закрытый кабинет — текст про выбор тарифа.
+
+    Этап `auth_subscription` (#309) включает `trial_state` целиком — вместе с
+    ожиданием соединения из пула, если оно случается внутри проверки.
     """
-    if trial_state(db, user).locked:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=TRIAL_EXPIRED_DETAIL,
-        )
-    return user
+    with stage("auth_subscription"):
+        if trial_state(db, user).locked:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=TRIAL_EXPIRED_DETAIL,
+            )
+        return user
 
 
 SubscribedUser = Annotated[User, Depends(require_subscribed_user)]
@@ -79,6 +89,9 @@ def own_dormitory(db: Session, dormitory_id: int, membership: OrganizationMember
     dormitory = db.get(Dormitory, dormitory_id)
     if dormitory is None or dormitory.organization_id != membership.organization_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, DORMITORY_NOT_FOUND_DETAIL)
+    # Комендант открывает только свои дома: чужой для него — тот же `404`.
+    if curator_scope_blocks(membership, dormitory):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, DORMITORY_NOT_FOUND_DETAIL)
     return dormitory
 
 
@@ -98,6 +111,23 @@ def require_own_dormitory(
 
 OwnDormitory = Annotated[Dormitory, Depends(require_own_dormitory)]
 
+# Роли, которым открыто назначение куратора: владелец, администратор и менеджер.
+# Остальные читают куратора, но не меняют. Гейт отдельный от `EDIT_ROLES`
+# организации: менеджер получает право только на поле куратора.
+CURATOR_EDIT_ROLES = frozenset({"owner", "admin", "manager"})
+
+
+def require_curator_edit(
+    membership: Annotated[OrganizationMember, Depends(require_organization_membership)],
+) -> OrganizationMember:
+    """Членство с ролью из `CURATOR_EDIT_ROLES`. Иначе — 403 «Недостаточно прав»."""
+    if membership.role not in CURATOR_EDIT_ROLES:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, ORGANIZATION_EDIT_FORBIDDEN_DETAIL)
+    return membership
+
+
+CuratorEditableMembership = Annotated[OrganizationMember, Depends(require_curator_edit)]
+
 
 def scoped_dormitories(db: Session, organization_id: int) -> list[Dormitory]:
     """Общежития организации — единственная выборка «всех общежитий».
@@ -114,3 +144,29 @@ def scoped_dormitories(db: Session, organization_id: int) -> list[Dormitory]:
             .order_by(Dormitory.id)
         )
     )
+
+
+def role_dormitories(db: Session, membership: OrganizationMember) -> list[Dormitory]:
+    """Общежития, доступные роли: коменданту — только свои, остальным — все.
+
+    Проекция `scoped_dormitories` с тем же предикатом `curator_scope_blocks`, что
+    стоит в `own_dormitory`: ручки, которым нужен список домов (выборки кадров,
+    каталог источников ячеек), берут его здесь, а не собирают своё правило.
+    """
+    return [
+        item
+        for item in scoped_dormitories(db, membership.organization_id)
+        if not curator_scope_blocks(membership, item)
+    ]
+
+
+def curator_personnel_scope(db: Session, membership: OrganizationMember) -> list[int] | None:
+    """Область кадровых выборок: дома коменданта, у остальных — вся организация.
+
+    `None` означает прежний масштаб организации. Комендант получает список своих
+    домов, поэтому ФИО, табельные номера и телефоны жителей чужих домов не
+    попадают ни в поиск, ни в каталог источников связанных ячеек.
+    """
+    if membership.role != CURATOR_ROLE:
+        return None
+    return [item.id for item in role_dormitories(db, membership)]

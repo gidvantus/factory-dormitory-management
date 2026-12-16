@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -232,6 +233,23 @@ def test_places_links_match_all_metrics_and_activity_periods(
     assert len(client.get(f"/api/dormitories/{dorm}/hostels/sources").json()) == 3
 
 
+def test_broken_place_data_degrades_linked_row(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Битые данные хостела дают ошибку строки, а не 500 всего отчёта (#320)."""
+    sign_in(client, db_session)
+    dorm = dormitory(client)
+    report_row(client, dorm, "Размещение", {"table_key": "places", "metric": "paid_total"})
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise ValueError("Хостел не проходит схему")
+
+    monkeypatch.setattr("app.api.reports.linked_place_values_bulk", broken)
+    rows = report(client, dorm)
+    assert rows["Размещение"]["values"] == {}
+    assert "Хостел не проходит схему" in rows["Размещение"]["errors"]["2026-10-08"]
+
+
 def test_places_link_validation_and_scope(client: TestClient, db_session: Session) -> None:
     assert client.get("/api/dormitories/1/hostels/sources").status_code == 401
     sign_in(client, db_session)
@@ -323,7 +341,14 @@ def test_report_template_restores_custom_and_places_sources_once_without_values(
     copied_columns = client.get(
         f"/api/dormitories/{target}/tables/{copied_tab['table_key']}/columns"
     ).json()
-    assert [column["name"] for column in copied_columns] == ["Статус", "Дата события", "Удалить"]
+    assert [column["name"] for column in copied_columns] == [
+        "Статус",
+        "Дата события",
+        "ФИО",
+        "Т/н",
+        "Телефон",
+        "Удалить",
+    ]
     assert copied_columns[0]["options"] == status["options"]
     assert client.get(f"/api/dormitories/{target}/tabs/{copied_tab['id']}/rows").json() == []
     copied_hostels = client.get(f"/api/dormitories/{target}/hostels/sources").json()

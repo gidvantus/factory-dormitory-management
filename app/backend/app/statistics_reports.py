@@ -278,9 +278,12 @@ def calculate_block(
     if not block.query.all_dormitories and set(block.selected_dormitory_ids) - existing:
         errors.append("Выбранное общежитие удалено. Измените настройки блока.")
         result.daily = [point.model_copy(update={"value": None}) for point in result.daily]
+    last = result.daily[-1].date if block.aggregation == "last" and result.daily else None
     return StatisticsResult(
         id=block.id,
         value=aggregate([point.value for point in result.daily], block.aggregation),
+        display_percent=result.display_percent or last in result.percent_dates,
+        percent_dates=result.percent_dates,
         daily=result.daily,
         series=result.series,
         errors=errors,
@@ -290,6 +293,7 @@ def calculate_block(
                 label=series.label,
                 is_archived=series.is_archived,
                 value=aggregate([point.value for point in series.daily], block.aggregation),
+                display_percent=series.display_percent or last in series.percent_dates,
             )
             for series in result.series
         ],

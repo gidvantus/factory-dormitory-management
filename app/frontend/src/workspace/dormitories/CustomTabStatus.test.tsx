@@ -190,7 +190,7 @@ it('открывает скрытую таблицу без возможност
   expect(await screen.findByLabelText('Статус, строка 20')).toHaveValue('ready');
   expect(screen.getByLabelText('Статус, строка 20')).toBeDisabled();
   expect(screen.getByRole('button', { name: '+ Добавить строку' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Удалить' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Удалить строку' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: '+ Добавить столбец' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Настроить столбцы' })).not.toBeInTheDocument();
   expect(fetch.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true);

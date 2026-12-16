@@ -6,6 +6,7 @@ import { UnsavedChangesProvider } from './components/UnsavedChanges';
 import { App } from './App';
 import { SessionProvider } from './auth/SessionProvider';
 import './index.css';
+import './seasonal/snow.css';
 
 // Регистрация сервис-воркера для браузерных пушей.
 if ('serviceWorker' in navigator) {

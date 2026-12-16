@@ -22,19 +22,28 @@ from tests.test_reports import create_dormitory
 def setup(client: TestClient, db: Session) -> tuple[int, int]:
     sign_in(client, db)
     dorm = create_dormitory(client)
-    row = client.post(f"/api/dormitories/{dorm}/inflow").json()
-    saved = client.patch(
-        f"/api/dormitories/{dorm}/inflow/{row['id']}",
+    employee = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Иванов Иван", "personnel_number": "ACT-1"},
+    )
+    assert employee.status_code == 201, employee.text
+    response = client.post(
+        "/api/personnel/rows",
         json={
-            "full_name": "Иванов Иван",
-            "settlement_date": "2026-10-14",
-            "shift_count": 30,
-            "citizenship": "РФ",
-            "notes": "Сведения из притока",
+            "dormitory_id": dorm,
+            "table_key": "inflow",
+            "employee_id": employee.json()["employee_id"],
+            "values": {
+                "full_name": "Иванов Иван",
+                "settlement_date": "2026-10-14",
+                "shift_count": 30,
+                "citizenship": "РФ",
+                "notes": "Сведения из притока",
+            },
         },
     )
-    assert saved.status_code == 200, saved.text
-    return dorm, row["id"]
+    assert response.status_code == 201, response.text
+    return dorm, response.json()["row_id"]
 
 
 def column(
@@ -177,6 +186,41 @@ def test_outflow_uses_reason_dictionary_date_and_general_report_without_touching
     }
 
 
+def test_outflow_can_use_a_mapped_custom_departure_date(
+    client: TestClient, db_session: Session
+) -> None:
+    dorm, row = setup(client, db_session)
+    base = f"/api/dormitories/{dorm}"
+    source = next(
+        col
+        for col in client.get(f"{base}/tables/inflow/columns").json()
+        if col["builtin_key"] == "settlement_date"
+    )
+    builtin = next(
+        col
+        for col in client.get(f"{base}/tables/outflow/columns").json()
+        if col["builtin_key"] == "departure_date"
+    )
+    archived = client.delete(f"{base}/tables/outflow/columns/{builtin['id']}")
+    assert archived.status_code == 204, archived.text
+    target = column(client, dorm, "outflow", "Дата выселения", "date")
+    saved = client.put(
+        f"{base}/settings/transfer-columns?source=inflow&target=outflow",
+        json={"mappings": {str(source["id"]): target["id"]}},
+    )
+    assert saved.status_code == 204, saved.text
+
+    plan = preview(client, dorm, row, "outflow")
+    assert plan["fields"]["departure_column"]["id"] == target["id"]
+    assert plan["departure_date"] == "2026-10-14"
+    response = process(client, dorm, row, "outflow", plan, reason="Не заехал")
+    assert response.status_code == 201, response.text
+    outflow = db_session.get(PersonnelOutflow, response.json()["row_id"])
+    assert outflow is not None and outflow.departure_date is not None
+    assert outflow.departure_date.isoformat() == "2026-10-14"
+    assert outflow.custom_values[str(target["id"])] == "2026-10-14"
+
+
 def test_custom_selects_use_target_option_ids_and_outflow_dropdown_is_respected(
     client: TestClient, db_session: Session
 ) -> None:
@@ -303,6 +347,62 @@ def test_new_rows_are_first_and_existing_inflow_columns_get_actions(
     again = client.get(f"/api/dormitories/{dorm}/tables/inflow/columns").json()
     assert len([col for col in again if col["builtin_key"] == "action_check_in"]) == 1
     assert next(col for col in again if col["id"] == action["id"])["archived"]
+
+
+@pytest.mark.parametrize("action", ["settle", "outflow"])
+def test_action_does_not_read_all_employees(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    dorm, row = setup(client, db_session)
+    plan = preview(client, dorm, row, action)
+
+    def fail(_db: Session) -> None:
+        pytest.fail("обработка притока прочитала весь реестр сотрудников через root_map")
+
+    monkeypatch.setattr("app.personnel.root_map", fail)
+    fields = {"reason": "Не заехал", "departure_date": "2026-10-19"} if action == "outflow" else {}
+    response = process(client, dorm, row, action, plan, **fields)
+    assert response.status_code == 201, response.text
+
+
+def test_settle_takes_phone_from_card_not_from_stale_inflow_snapshot(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    employee = client.post(
+        "/api/personnel/employees",
+        json={
+            "full_name": "Телефонов Телефон",
+            "personnel_number": "SETTLE-PH",
+            "phone": "+7 900 111-11-11",
+        },
+    )
+    assert employee.status_code == 201, employee.text
+    employee_id = employee.json()["employee_id"]
+    row = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": "inflow",
+            "employee_id": employee_id,
+            "values": {"settlement_date": "2026-10-14"},
+        },
+    )
+    assert row.status_code == 201, row.text
+    row_id = row.json()["row_id"]
+    patched = client.patch(
+        f"/api/personnel/employees/{employee_id}", json={"phone": "+7 900 222-22-22"}
+    )
+    assert patched.status_code == 200, patched.text
+    result = process(client, dorm, row_id, "settle", preview(client, dorm, row_id))
+    assert result.is_success, result.text
+    resident = db_session.get(Resident, result.json()["row_id"])
+    assert resident is not None
+    assert resident.phone == "+7 900 222-22-22"
 
 
 def test_migration_keeps_existing_inflow_values() -> None:

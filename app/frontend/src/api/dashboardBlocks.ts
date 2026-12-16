@@ -26,7 +26,7 @@ export interface SummaryMetric {
   sources: Extract<WidgetSource, { kind: 'report' }>[];
 }
 export interface SummaryConfig {
-  view: 'totals' | 'daily';
+  view: 'totals' | 'daily' | 'expandable';
   label: 'dormitory' | 'client';
   dormitory_ids: number[];
   metrics: SummaryMetric[];
@@ -56,6 +56,54 @@ export const BUILTIN_BLOCK_NAMES = {
 
 export type BuiltinMetric = keyof typeof BUILTIN_BLOCK_NAMES;
 
+export const DASHBOARD_SUMMARY_METRICS = {
+  residents: 'Всего проживающих',
+  attendance: 'Общий выход на работу',
+  turnover: 'Текучка итого',
+  inflow: 'Приток',
+  outflow: 'Отток',
+  staffing: 'Укомплектованность',
+} as const;
+
+export type DashboardSummaryMetric = keyof typeof DASHBOARD_SUMMARY_METRICS;
+
+export interface DashboardSummaryReportSource {
+  kind: 'report';
+  name: string;
+  sources: Extract<WidgetSource, { kind: 'report' }>[];
+}
+
+export type DashboardSummarySource = DashboardSummaryMetric | DashboardSummaryReportSource;
+
+export interface DashboardSummarySettings {
+  title: string;
+  primary: DashboardSummarySource;
+  chart: DashboardSummarySource;
+  movement_title: string;
+  movement: [DashboardSummarySource, DashboardSummarySource];
+  show_reports: boolean;
+  show_charts: boolean;
+}
+
+export interface DashboardSummarySeries {
+  value: number | null;
+  display_percent: boolean;
+  daily: { date: string; value: number | null }[];
+  percent_dates?: string[];
+}
+
+export type DashboardSummaryReportMetrics = Record<string, DashboardSummarySeries>;
+
+export const DEFAULT_DASHBOARD_SUMMARY: DashboardSummarySettings = {
+  title: 'Общежития в одном ритме',
+  primary: 'residents',
+  chart: 'attendance',
+  movement_title: 'Текучка',
+  movement: ['inflow', 'outflow'],
+  show_reports: true,
+  show_charts: true,
+};
+
 export interface BuiltinBlockConfig {
   name: string;
   date_mode: 'overview' | 'date' | 'range';
@@ -64,7 +112,7 @@ export interface BuiltinBlockConfig {
 
 export interface DashboardBreakdown {
   to_date: string | null;
-  items: { id: string; label: string; value: number | null }[];
+  items: { id: string; label: string; value: number | null; display_percent?: boolean }[];
 }
 
 export interface DashboardLayout {
@@ -73,29 +121,46 @@ export interface DashboardLayout {
   hidden: string[];
   blocks: WidgetDefinition[];
   builtin_settings?: Partial<Record<BuiltinMetric, BuiltinBlockConfig>>;
+  summary_settings?: DashboardSummarySettings;
+}
+export interface SummaryTotal {
+  metric: string;
+  aggregate: SummaryMetric['aggregate'];
+  value: number | null;
+  display_percent: boolean;
+  daily?: { date: string; value: number | null }[];
+  percent_dates?: string[];
+}
+export interface SummaryResult {
+  dates: string[];
+  rows: {
+    dormitory_id: number;
+    label: string;
+    metric: string;
+    row_name?: string | null;
+    aggregate: SummaryMetric['aggregate'];
+    value: number | null;
+    display_percent?: boolean;
+    percent_dates?: string[];
+    daily: { date: string; value: number | null }[];
+  }[];
+  totals?: SummaryTotal[];
 }
 export interface WidgetResult {
   id: number;
   value: number | null;
-  items: { label: string; value: number | null; is_archived: boolean }[];
+  display_percent?: boolean;
+  percent_dates?: string[];
+  items: { label: string; value: number | null; is_archived: boolean; display_percent?: boolean }[];
   errors: string[];
-  summary?: {
-    dates: string[];
-    rows: {
-      dormitory_id: number;
-      label: string;
-      metric: string;
-      row_name?: string | null;
-      aggregate: SummaryMetric['aggregate'];
-      value: number | null;
-      daily: { date: string; value: number | null }[];
-    }[];
-  } | null;
+  summary?: SummaryResult | null;
   daily?: { date: string; value: number | null }[];
   series?: {
     dormitory_id: number;
     label: string;
     is_archived: boolean;
+    display_percent?: boolean;
+    percent_dates?: string[];
     daily: { date: string; value: number | null }[];
   }[];
 }

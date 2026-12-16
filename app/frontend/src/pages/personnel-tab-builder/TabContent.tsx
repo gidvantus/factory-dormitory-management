@@ -6,6 +6,7 @@ import type { Block, PersonnelData } from '../../api/personnel';
 import { Modal } from '../../components/Modal';
 import { EmployeeListFilters } from '../../workspace/personnel/EmployeeListFilterPanel';
 import {
+  employeeFieldCell,
   employeeFieldValues,
   employeeListFields,
   sourceInScope,
@@ -186,11 +187,14 @@ export function PeopleContent({
                           {personName(person)}
                         </button>
                       </td>
-                      {fields.map((field) => (
-                        <td key={field.id}>
-                          {employeeFieldValues(person, field, data, criteria).join(' · ') || '—'}
-                        </td>
-                      ))}
+                      {fields.map((field) => {
+                        const cell = employeeFieldCell(person, field, data, criteria);
+                        return (
+                          <td key={field.id} data-sort-value={cell.sortValue}>
+                            {cell.text}
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))}
               </tbody>

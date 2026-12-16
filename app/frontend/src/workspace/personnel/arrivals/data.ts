@@ -1,3 +1,5 @@
+import { formatWholeNumber } from '../../../components/formatWholeNumber';
+
 export const FIELD_TYPES = {
   number: { label: 'Число', icon: '123' },
   text: { label: 'Текст', icon: 'Тт' },
@@ -27,7 +29,12 @@ export type Display = {
   namesLimit: number;
 };
 export type Settings = { fields: Field[]; display: Display };
-export type Person = { id: string; name: string; values: Record<string, Value> };
+export type Person = {
+  id: string;
+  name: string;
+  employeeId?: string;
+  values: Record<string, Value>;
+};
 export type Arrival = {
   id: string;
   dorm: string;
@@ -121,6 +128,7 @@ export function peopleAtCount(people: Person[], count: number): Person[] {
 export function hasPersonData(person: Person): boolean {
   return (
     !!person.name.trim() ||
+    !!person.employeeId ||
     Object.values(person.values).some(
       (value) => value === true || (typeof value === 'string' && !!value.trim()),
     )
@@ -187,6 +195,7 @@ export function sampleValue(field: Field, sampleDate = '2026-10-28'): Value {
 export function printable(field: Field, value: Value | undefined): string {
   if (isEmpty(value)) return 'Не указано';
   if (field.type === 'checkbox') return value === true ? 'Да' : 'Нет';
+  if (field.type === 'number' && typeof value === 'string') return formatWholeNumber(value, false);
   if (field.type === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(String(value))) {
     return new Intl.DateTimeFormat('ru-RU', {
       day: 'numeric',

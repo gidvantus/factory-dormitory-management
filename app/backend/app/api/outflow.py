@@ -10,18 +10,32 @@ from sqlalchemy.orm import Session
 from app import notification_rules
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
 from app.db import get_db
+from app.hostel_resident_fields import set_occupancy_day
 from app.models.outflow import PersonnelOutflow
+from app.models.personnel import EmployeeEvent
+from app.outflow_departure_cancellation import (
+    OUTFLOW_EVICTION_TITLE,
+    RESIDENT_EVICTION_TITLE,
+    resident_restore_snapshot,
+)
 from app.outflow_eviction import prepare_eviction
-from app.outflow_fields import field_columns, outflow_fields, remember_reason
+from app.outflow_fields import (
+    check_departure_date_edit,
+    field_columns,
+    outflow_fields,
+    remember_reason,
+    transfer_departure_source_ids,
+)
 from app.personnel import record_changed
 from app.schemas.outflow import (
     OutflowEvictionPreview,
     OutflowEvictionRequest,
     OutflowFields,
+    OutflowListRow,
     OutflowResponse,
     UpdateOutflowRequest,
 )
-from app.section_state import require_section_writable
+from app.section_state import require_section_writable, require_standard_add_row
 from app.standard_period_filters import filter_period
 from app.table_data import ensure_columns, lock_dormitory
 from app.table_pagination import Paging, TablePage, record_page
@@ -45,7 +59,7 @@ def get_outflow(db: Session, dormitory_id: int, row_id: int) -> PersonnelOutflow
 
 @router.get(
     "",
-    response_model=list[OutflowResponse] | TablePage[OutflowResponse],
+    response_model=list[OutflowListRow] | TablePage[OutflowListRow],
     summary="Отток персонала за период",
 )
 def list_outflow(
@@ -56,18 +70,33 @@ def list_outflow(
     to_date: Annotated[date, Query(alias="to")],
     dormitory: OwnDormitory,
     paging: Paging,
-) -> list[PersonnelOutflow] | TablePage[OutflowResponse]:
+) -> list[OutflowListRow] | TablePage[OutflowListRow]:
     query = (
         select(PersonnelOutflow)
         .where(PersonnelOutflow.dormitory_id == dormitory_id)
         .order_by(PersonnelOutflow.id.desc())
     )
     query = filter_period(db, dormitory, "outflow", query, PersonnelOutflow, from_date, to_date)
-    if paging.page is None:
-        return list(db.scalars(query))
-    return record_page(db, dormitory, "outflow", query, paging).response(
-        OutflowResponse.model_validate
-    )
+    page = record_page(db, dormitory, "outflow", query, paging) if paging.page is not None else None
+    rows = page.rows if page is not None else list(db.scalars(query))
+    transfer_ids: set[int | None] = set()
+    if rows:
+        visible_ids = (
+            query.with_only_columns(PersonnelOutflow.id).order_by(None)
+            if page is None
+            else [row.id for row in rows]
+        )
+        transfer_query = transfer_departure_source_ids(dormitory_id).where(
+            EmployeeEvent.source_id.in_(visible_ids)
+        )
+        transfer_ids = set(db.scalars(transfer_query))
+
+    def render(row: PersonnelOutflow) -> OutflowListRow:
+        result = OutflowListRow.model_validate(row)
+        result.is_transfer_departure = row.id in transfer_ids
+        return result
+
+    return [render(row) for row in rows] if page is None else page.response(render)
 
 
 @router.post(
@@ -82,7 +111,7 @@ def create_outflow(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> PersonnelOutflow:
-    require_section_writable(db, dormitory_id, "outflow")
+    require_standard_add_row(db, dormitory_id, "outflow")
     row = PersonnelOutflow(dormitory_id=dormitory_id)
     db.add(row)
     db.commit()
@@ -115,6 +144,8 @@ def update_outflow(
     lock_dormitory(db, dormitory_id)
     row = get_outflow(db, dormitory_id, row_id)
     for field, value in payload.model_dump(exclude_unset=True).items():
+        if field == "departure_date":
+            check_departure_date_edit(db, row, value)
         if field == "reason" and value:
             reason, _ = field_columns(ensure_columns(db, dormitory_id, "outflow"))
             if reason and reason.kind == "text" and reason.builtin_key == "reason":
@@ -174,16 +205,35 @@ def evict_employee(
         raise HTTPException(409, "Проживание или выплаты изменились. Повторно проверьте выселение")
     for resident in plan.residents:
         record_changed(
-            db, resident, _user.id, kind="outflow", title="Проживание завершено · выселение"
+            db,
+            resident,
+            _user.id,
+            kind="outflow",
+            title=RESIDENT_EVICTION_TITLE,
+            snapshot_extra={
+                "resident_record": resident_restore_snapshot(resident),
+                "deleted_payment_count": len(plan.payments),
+            },
         )
     for payment in plan.payments:
         db.delete(payment)
     # Удаляем выплаты до проживающих, чтобы сохранить порядок внешних ключей.
     db.flush()
     for resident in plan.residents:
+        set_occupancy_day(resident, plan.row.departure_date)
         db.delete(resident)
     plan.row.evicted_at = datetime.now(UTC)
-    record_changed(db, plan.row, _user.id, kind="outflow", title="Сотрудник выселен")
+    record_changed(
+        db,
+        plan.row,
+        _user.id,
+        kind="outflow",
+        title=OUTFLOW_EVICTION_TITLE,
+        snapshot_extra={
+            "evicted_resident_ids": [resident.id for resident in plan.residents],
+            "occupancy_backdated": True,
+        },
+    )
     db.commit()
     db.refresh(plan.row)
     return plan.row

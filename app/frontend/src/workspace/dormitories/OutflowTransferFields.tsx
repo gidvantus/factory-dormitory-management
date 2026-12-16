@@ -51,7 +51,7 @@ export function OutflowTransferFields({
             disabled={disabled}
             onChange={(event) => onDeparture(event.target.value)}
           />
-          <small>Будет записана в «Отток» как дата выезда.</small>
+          <small>Будет записана в столбец «{fields.departure_column.name}» в «Оттоке».</small>
         </label>
       ) : (
         <p className={styles.warning} role="note">

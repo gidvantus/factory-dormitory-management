@@ -283,7 +283,7 @@ jobs:
         # -p не передаётся: имя проекта берётся из .env клона (его сверяет шаг
         # выше), поэтому контейнеры пересоздаются, а не плодится второй стек.
         # --wait ждёт healthcheck'и db, api, operator-api и operator-web; у web
-        # и bot healthcheck'ов нет, поэтому их живость доказывает следующий шаг.
+        # healthcheck'а нет, поэтому его живость доказывает следующий шаг.
         if: steps.clone.outputs.updated == 'true'
         run: |
           $dir = $env:LOCAL_CLONE

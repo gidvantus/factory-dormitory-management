@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { ArchiveRow } from '../../api/client';
-import { Modal } from '../../components/Modal';
+import { RowDeletionDialog } from './RowDeletionDialog';
 import { formatDate } from '../dashboard/dates';
 import type { DateRange } from '../dashboard/dates';
 import { DormitoryTableFrame } from './DormitoryTableFrame';
@@ -14,6 +14,7 @@ import {
 } from './ConfigurableColumns';
 import styles from './OutflowTable.module.css';
 import { PersonnelTableCells } from './PersonnelTableCells';
+import { EmployeePicker } from '../personnel/EmployeePicker';
 import { useColumns } from './tableColumnsContext';
 
 function ArchiveContent({
@@ -26,10 +27,10 @@ function ArchiveContent({
   const { personnelFields } = useColumns();
   const [rows, setRows] = useState<ArchiveRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [deleting, setDeleting] = useState<ArchiveRow | null>(null);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const [hasLoaded, setHasLoaded] = useState(false);
   const pager = useDormitoryPages(
     dormitoryId,
@@ -62,39 +63,13 @@ function ArchiveContent({
     return () => controller.abort();
   }, [dormitoryId, range.from, range.to, attempt, personnelFields, pagingOptions, setInfo]);
   async function add(): Promise<void> {
-    setBusy(true);
-    setError('');
-    try {
-      const row = await api.createArchiveRow(dormitoryId);
-      if (pager.info.total >= 100 || pager.search || pager.options.sort) {
-        if (!pager.search && !pager.options.sort)
-          pager.changePage(Math.ceil((pager.info.total + 1) / 100));
-        setAttempt((n) => n + 1);
-      } else {
-        setRows((current) => [...current, row]);
-        setInfo({ page: 1, total: pager.info.total + 1 });
-      }
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Не удалось добавить запись.');
-    } finally {
-      setBusy(false);
-    }
+    setPicking(true);
   }
-  async function remove(): Promise<void> {
-    if (!deleting) return;
-    setBusy(true);
-    setError('');
-    try {
-      await api.deleteArchiveRow(dormitoryId, deleting.id);
-      setRows(rows.filter((row) => row.id !== deleting.id));
-      if (pager.info.total > 100) setAttempt((n) => n + 1);
-      else setInfo({ page: 1, total: Math.max(0, pager.info.total - 1) });
-      setDeleting(null);
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Не удалось удалить запись.');
-    } finally {
-      setBusy(false);
-    }
+  function remove(id: number): void {
+    setRows((current) => current.filter((row) => row.id !== id));
+    if (pager.info.total > 100) setAttempt((value) => value + 1);
+    else setInfo({ page: 1, total: Math.max(0, pager.info.total - 1) });
+    setDeleting(null);
   }
   return (
     <DormitoryTableFrame
@@ -103,12 +78,11 @@ function ArchiveContent({
       heading={<h2>Архив</h2>}
       paging={hasLoaded && { pager, loading }}
       secondary={<ColumnsControls />}
-      primary={
+      addRow={
         <button
           type="button"
           className="btn btn--primary btn--compact"
-          aria-busy={busy}
-          disabled={loading || busy}
+          disabled={loading}
           onClick={() => void add()}
         >
           + Добавить строку
@@ -118,6 +92,24 @@ function ArchiveContent({
       <p data-testid="dormitory-period-applied">
         Записи по дате создания: {formatDate(range.from)} — {formatDate(range.to)}
       </p>
+      {picking && (
+        <EmployeePicker
+          dormitoryId={dormitoryId}
+          tableKey="archive"
+          title="Добавить строку архива"
+          onClose={() => setPicking(false)}
+          onSaved={() => {
+            setPicking(false);
+            if (pager.info.total >= 100 || pager.search || pager.options.sort) {
+              if (!pager.search && !pager.options.sort)
+                pager.changePage(Math.ceil((pager.info.total + 1) / 100));
+              setAttempt((n) => n + 1);
+            } else {
+              setAttempt((n) => n + 1);
+            }
+          }}
+        />
+      )}
       {loading && <p role="status">Загружаем архив…</p>}
       {error && (
         <p role="alert" className={styles.error}>
@@ -152,11 +144,9 @@ function ArchiveContent({
                       <button
                         type="button"
                         className="btn btn--ghost btn--compact"
-                        aria-busy={busy}
-                        disabled={busy}
-                        onClick={() => setDeleting(row)}
+                        onClick={() => setDeleting(row.id)}
                       >
-                        Удалить
+                        Удалить строку
                       </button>
                     </td>
                   </PersonnelTableCells>
@@ -169,35 +159,16 @@ function ArchiveContent({
           )}
         </div>
       )}
-      {deleting && (
-        <Modal
+      {deleting !== null && (
+        <RowDeletionDialog
+          dormitoryId={dormitoryId}
+          table="archive"
+          rowId={deleting}
           title="Удалить запись архива?"
           testId="delete-archive-modal"
           onClose={() => setDeleting(null)}
-          closeDisabled={busy}
-        >
-          <p>Запись будет удалена вместе со значениями всех её столбцов.</p>
-          {error && <p role="alert">{error}</p>}
-          <div className="dialog-actions">
-            <button
-              type="button"
-              className="btn btn--ghost btn--compact"
-              disabled={busy}
-              onClick={() => setDeleting(null)}
-            >
-              Отмена
-            </button>
-            <button
-              type="button"
-              className="btn btn--danger btn--compact"
-              aria-busy={busy}
-              disabled={busy}
-              onClick={() => void remove()}
-            >
-              Удалить строку
-            </button>
-          </div>
-        </Modal>
+          onDeleted={remove}
+        />
       )}
     </DormitoryTableFrame>
   );

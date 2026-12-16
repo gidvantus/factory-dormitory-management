@@ -25,6 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import audit, notification_rules, notifications, solutions
+from app.config import get_settings
 from app.models.organization import Organization
 from app.models.solution import Solution
 from app.models.telegram import NOTIFICATION_RULE_KIND, NotificationDelivery
@@ -154,7 +155,7 @@ def test_catalog_lists_working_columns_and_their_operators(
     cabinet_user(client, db_session)
     dorm = create_dormitory(client)
     _base, table_key, columns = custom_table(client, dorm)
-    assert set(columns) >= {"ФИО", "Дата", "Количество", "Отметка", "Статус"}
+    assert set(columns) >= {"Текст", "Дата", "Количество", "Отметка", "Статус"}
 
     tables = catalog(client, dorm)
     assert "residents" in tables
@@ -218,7 +219,7 @@ def test_rule_fires_once_and_the_message_is_exactly_its_name(
         dorm,
         name="Документы готовы",
         table_key=table_key,
-        conditions=[{"column_id": columns["ФИО"]["id"], "operator": "not_empty"}],
+        conditions=[{"column_id": columns["Текст"]["id"], "operator": "not_empty"}],
     )
     assert response.status_code == 201, response.text
     rule = response.json()
@@ -229,7 +230,7 @@ def test_rule_fires_once_and_the_message_is_exactly_its_name(
     row = client.post(base + "/rows").json()
     assert deliveries(db_session) == []
 
-    edit_cell(client, dorm, table_key, row["id"], columns, "ФИО", "Иванов Иван")
+    edit_cell(client, dorm, table_key, row["id"], columns, "Текст", "Иванов Иван")
     queued = deliveries(db_session)
     assert len(queued) == 1
     delivery = queued[0]
@@ -248,8 +249,46 @@ def test_rule_fires_once_and_the_message_is_exactly_its_name(
     assert len(deliveries(db_session)) == 1
 
     # Повторная правка столбца условия с тем же значением — тоже тишина.
-    edit_cell(client, dorm, table_key, row["id"], columns, "ФИО", "Иванов Иван")
+    edit_cell(client, dorm, table_key, row["id"], columns, "Текст", "Иванов Иван")
     assert len(deliveries(db_session)) == 1
+
+
+def test_disabled_notifications_leave_the_queue_empty(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Флаг выключен: запись строки не пополняет очередь, даже при живом правиле."""
+    user = cabinet_user(client, db_session)
+    connect(db_session, user)
+    dorm = create_dormitory(client)
+    base, table_key, columns = custom_table(client, dorm)
+
+    response = create_rule(
+        client,
+        dorm,
+        name="Документы готовы",
+        table_key=table_key,
+        conditions=[{"column_id": columns["Текст"]["id"], "operator": "not_empty"}],
+    )
+    assert response.status_code == 201, response.text
+    row = client.post(base + "/rows").json()
+
+    monkeypatch.setenv("TELEGRAM_NOTIFICATIONS_ENABLED", "false")
+    get_settings.cache_clear()
+    try:
+        edit_cell(client, dorm, table_key, row["id"], columns, "Текст", "Иванов Иван")
+        assert deliveries(db_session) == []
+        queued = notification_rules.queue_rule_events(
+            db_session,
+            dormitory_id=dorm,
+            table_key=table_key,
+            row_id=row["id"],
+            actor_id=user.id,
+        )
+        assert queued == 0
+    finally:
+        get_settings.cache_clear()
+
+    assert deliveries(db_session) == []
 
 
 def test_date_already_filled_does_not_resend_when_full_name_changes(
@@ -464,7 +503,7 @@ def test_checkbox_empty_and_filled_follow_the_tick(client: TestClient, db_sessio
     assert filled_preview.json() == {"text": None, "matched": 0}
 
     # Событие: снятая галка — «не заполнено», поставленная — «заполнено».
-    edit_cell(client, dorm, table_key, row["id"], columns, "ФИО", "Иванов Иван")
+    edit_cell(client, dorm, table_key, row["id"], columns, "Текст", "Иванов Иван")
     assert [(item.rule_id, item.title) for item in deliveries(db_session)] == [
         (unfilled["id"], "Отметка не заполнено")
     ]
@@ -493,19 +532,19 @@ def test_preview_returns_the_very_message_and_the_matching_rows_count(
         json={
             "name": "Пусто",
             "table_key": table_key,
-            "conditions": [{"column_id": columns["ФИО"]["id"], "operator": "not_empty"}],
+            "conditions": [{"column_id": columns["Текст"]["id"], "operator": "not_empty"}],
         },
     )
     assert empty.status_code == 200, empty.text
     assert empty.json() == {"text": None, "matched": 0}
 
-    edit_cell(client, dorm, table_key, row["id"], columns, "ФИО", "Иванов Иван")
+    edit_cell(client, dorm, table_key, row["id"], columns, "Текст", "Иванов Иван")
     preview = client.post(
         f"{rules_url(dorm)}/preview",
         json={
             "name": "Иванов Иван",
             "table_key": table_key,
-            "conditions": [{"column_id": columns["ФИО"]["id"], "operator": "not_empty"}],
+            "conditions": [{"column_id": columns["Текст"]["id"], "operator": "not_empty"}],
         },
     )
     assert preview.status_code == 200, preview.text
@@ -518,11 +557,11 @@ def test_preview_returns_the_very_message_and_the_matching_rows_count(
             dorm,
             name="Иванов Иван",
             table_key=table_key,
-            conditions=[{"column_id": columns["ФИО"]["id"], "operator": "not_empty"}],
+            conditions=[{"column_id": columns["Текст"]["id"], "operator": "not_empty"}],
         ).status_code
         == 201
     )
-    edit_cell(client, dorm, table_key, row["id"], columns, "ФИО", "Петров Пётр")
+    edit_cell(client, dorm, table_key, row["id"], columns, "Текст", "Петров Пётр")
     assert render_message(deliveries(db_session)[0]) == preview.json()["text"]
 
 
@@ -541,11 +580,11 @@ def test_archived_column_breaks_the_rule_and_cannot_join_a_new_one(
         dorm,
         name="Есть примечание",
         table_key=table_key,
-        conditions=[{"column_id": columns["ФИО"]["id"], "operator": "equals", "value": "Иванов"}],
+        conditions=[{"column_id": columns["Текст"]["id"], "operator": "equals", "value": "Иванов"}],
     ).json()
     assert rule["broken"] is False
 
-    column_id = columns["ФИО"]["id"]
+    column_id = columns["Текст"]["id"]
     assert (
         client.delete(f"/api/dormitories/{dorm}/tables/{table_key}/columns/{column_id}").status_code
         == 204
@@ -555,7 +594,7 @@ def test_archived_column_breaks_the_rule_and_cannot_join_a_new_one(
     assert listed[0]["broken"] is True
     # Каталог архивный столбец не предлагает.
     by_name = {column["name"]: column for column in catalog(client, dorm)[table_key]["columns"]}
-    assert "ФИО" not in by_name
+    assert "Текст" not in by_name
 
     rejected = create_rule(
         client,
@@ -589,20 +628,20 @@ def test_archived_column_makes_the_saved_rule_silent_on_later_writes(
     base, table_key, columns = custom_table(client, dorm)
 
     row = client.post(base + "/rows").json()
-    edit_cell(client, dorm, table_key, row["id"], columns, "ФИО", "Иванов Иван")
+    edit_cell(client, dorm, table_key, row["id"], columns, "Текст", "Иванов Иван")
 
     rule = create_rule(
         client,
         dorm,
         name="Есть ФИО",
         table_key=table_key,
-        conditions=[{"column_id": columns["ФИО"]["id"], "operator": "not_empty"}],
+        conditions=[{"column_id": columns["Текст"]["id"], "operator": "not_empty"}],
     ).json()
     assert rule["broken"] is False
     # Правило заведено на уже заполненную строку и без доставки по ней.
     assert deliveries(db_session) == []
 
-    column_id = columns["ФИО"]["id"]
+    column_id = columns["Текст"]["id"]
     assert (
         client.delete(f"/api/dormitories/{dorm}/tables/{table_key}/columns/{column_id}").status_code
         == 204
@@ -636,7 +675,7 @@ def test_queue_failure_keeps_the_saved_cell_and_hides_the_error(
             dorm,
             name="Есть ФИО",
             table_key=table_key,
-            conditions=[{"column_id": columns["ФИО"]["id"], "operator": "not_empty"}],
+            conditions=[{"column_id": columns["Текст"]["id"], "operator": "not_empty"}],
         ).status_code
         == 201
     )
@@ -648,7 +687,7 @@ def test_queue_failure_keeps_the_saved_cell_and_hides_the_error(
     monkeypatch.setattr(notification_rules, "queue_rule_events", boom)
 
     response = client.put(
-        f"/api/dormitories/{dorm}/tables/{table_key}/rows/{row['id']}/cells/{columns['ФИО']['id']}",
+        f"/api/dormitories/{dorm}/tables/{table_key}/rows/{row['id']}/cells/{columns['Текст']['id']}",
         json={"value": "Иванов Иван"},
     )
 
@@ -656,7 +695,7 @@ def test_queue_failure_keeps_the_saved_cell_and_hides_the_error(
     assert response.json() == {"value": "Иванов Иван"}
     # Падение рассылки не откатывает подтверждённую запись.
     rows = client.get(base + "/rows").json()
-    assert rows[0]["custom_values"][str(columns["ФИО"]["id"])] == "Иванов Иван"
+    assert rows[0]["custom_values"][str(columns["Текст"]["id"])] == "Иванов Иван"
     assert deliveries(db_session) == []
 
 
@@ -759,7 +798,7 @@ def test_without_the_solution_the_handlers_answer_403_with_the_store_text(
     assert create_rule(client, dorm, name="Нельзя", table_key="residents").status_code == 403
 
 
-def test_rule_of_another_person_and_another_dormitory_is_404(
+def test_rule_of_another_person_and_another_dormitory_is_403(
     client: TestClient, db_session: Session
 ) -> None:
     owner = cabinet_user(client, db_session)
@@ -769,17 +808,19 @@ def test_rule_of_another_person_and_another_dormitory_is_404(
     dorm = create_dormitory(client)
     rule = create_rule(client, dorm, name="Личное", table_key="residents").json()
 
-    # Коллега по организации чужих правил не видит и править их не может.
+    # Коллега по организации — не владелец, поэтому доступ к правилам закрыт 403.
     assert login(client, colleague.email).status_code == 200
-    assert client.get(rules_url(dorm)).json() == []
+    listed = client.get(rules_url(dorm))
+    assert listed.status_code == 403
+    assert listed.json()["detail"] == SOLUTION_REQUIRED_DETAIL
     assert (
         client.put(
             f"{rules_url(dorm)}/{rule['id']}",
             json={"name": "Чужое", "table_key": "residents", "conditions": []},
         ).status_code
-        == 404
+        == 403
     )
-    assert client.delete(f"{rules_url(dorm)}/{rule['id']}").status_code == 404
+    assert client.delete(f"{rules_url(dorm)}/{rule['id']}").status_code == 403
 
     # Чужое общежитие — 404 «Общежитие не найдено», как у несуществующего.
     outsider = sign_in(client, db_session, email="outsider@example.com")
@@ -1104,22 +1145,15 @@ def test_rule_on_archive_fires_when_the_row_comes_from_personnel(
     assert [row.title for row in deliveries(db_session)] == ["Кадры в архив"]
 
 
-def test_rule_on_residents_fires_when_the_resident_moves_into_the_dormitory(
+def test_transfer_triggers_rules_only_for_source_outflow_and_target_inflow(
     client: TestClient, db_session: Session
 ) -> None:
-    """Перевод — штатный способ попасть в общежитие: правило целевого срабатывает."""
+    """При переводе уведомления получают обе таблицы с новыми записями."""
     user = cabinet_user(client, db_session)
     connect(db_session, user)
     source = create_dormitory(client, "Северное")
     target = create_dormitory(client, "Южное")
-    resident = client.post(f"/api/dormitories/{source}/residents").json()["id"]
-    assert (
-        client.patch(
-            f"/api/dormitories/{source}/residents/{resident}?month=2026-10-01",
-            json={"full_name": "Иванов Иван"},
-        ).status_code
-        == 200
-    )
+    resident = personnel_create(client, source)["row_id"]
     columns = table_columns(client, target, "residents")
     assert (
         create_rule(
@@ -1131,6 +1165,11 @@ def test_rule_on_residents_fires_when_the_resident_moves_into_the_dormitory(
         ).status_code
         == 201
     )
+    for dorm, table, title in (
+        (source, "outflow", "Выезд из Северного"),
+        (target, "inflow", "Приток в Южное"),
+    ):
+        assert create_rule(client, dorm, name=title, table_key=table).status_code == 201
 
     plan = transfer_preview(client, source, resident, target)
     response = client.post(
@@ -1139,7 +1178,7 @@ def test_rule_on_residents_fires_when_the_resident_moves_into_the_dormitory(
     )
 
     assert response.status_code == 200, response.text
-    assert [row.title for row in deliveries(db_session)] == ["Заселение в Южное"]
+    assert {row.title for row in deliveries(db_session)} == {"Выезд из Северного", "Приток в Южное"}
 
 
 # --- Заголовок удалённой таблицы ----------------------------------------------

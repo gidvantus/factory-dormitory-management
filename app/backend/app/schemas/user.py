@@ -6,12 +6,8 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from app.consent import CONSENT_REQUIRED_DETAIL, TERMS_REQUIRED_DETAIL
+from app.models.user import normalize_email as normalize_email
 from app.schemas.role_permission import ExchangePermissions
-
-
-def normalize_email(email: str) -> str:
-    """Email хранится и сравнивается без учёта регистра."""
-    return email.strip().lower()
 
 
 def normalize_full_name(value: str) -> str:
@@ -165,6 +161,24 @@ class MeResponse(UserResponse):
 
     role: str | None
     permissions: ExchangePermissions
+
+
+class UpdateMeRequest(BaseModel):
+    """Своё ФИО: единственное, что человек меняет в профиле сам.
+
+    Email не входит в тело: это логин, и его смена требует отдельного потока с
+    подтверждением. `extra="forbid"` превращает лишнее поле в `422`, а не в
+    молча проигнорированное.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: str = Field(min_length=1, max_length=255)
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_full_name(cls, value: str) -> str:
+        return normalize_full_name(value)
 
 
 class ErrorResponse(BaseModel):

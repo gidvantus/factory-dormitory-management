@@ -7,12 +7,25 @@ from sqlalchemy.orm import Session
 
 from app.api.organization import membership_role
 from app.db import get_db
+from app.models.user import User
 from app.role_permissions import permissions_for
-from app.schemas.user import ErrorResponse, MeResponse
+from app.schemas.user import ErrorResponse, MeResponse, UpdateMeRequest
 from app.security import CurrentUser
 
 router = APIRouter(tags=["users"])
 DbSession = Annotated[Session, Depends(get_db)]
+
+
+def _me_response(user: User, db: Session) -> MeResponse:
+    role = membership_role(user, db)
+    return MeResponse(
+        email=user.email,
+        full_name=user.full_name,
+        created_at=user.created_at,
+        is_active=user.is_active,
+        role=role,
+        permissions=permissions_for(db, role),
+    )
 
 
 @router.get(
@@ -38,12 +51,27 @@ def read_me(user: CurrentUser, db: DbSession) -> MeResponse:
     (`admin` приглашённого кабинета), а `is_active` говорит, что кабинет ещё не
     активирован.
     """
-    role = membership_role(user, db)
-    return MeResponse(
-        email=user.email,
-        full_name=user.full_name,
-        created_at=user.created_at,
-        is_active=user.is_active,
-        role=role,
-        permissions=permissions_for(db, role),
-    )
+    return _me_response(user, db)
+
+
+@router.patch(
+    "/me",
+    response_model=MeResponse,
+    summary="Изменить своё ФИО",
+    responses={
+        status.HTTP_401_UNAUTHORIZED: {
+            "model": ErrorResponse,
+            "description": "Нет валидной cookie сессии",
+        },
+    },
+)
+def update_me(payload: UpdateMeRequest, user: CurrentUser, db: DbSession) -> MeResponse:
+    """Своё ФИО правит любой вошедший пользователь, независимо от роли.
+
+    Email здесь не меняется: это логин, и его смена — отдельный поток с
+    подтверждением. Лишнее поле в теле отсекает `extra="forbid"` в схеме.
+    """
+    user.full_name = payload.full_name
+    db.commit()
+    db.refresh(user)
+    return _me_response(user, db)

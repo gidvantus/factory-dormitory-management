@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>__SITE_ORIGIN__/</loc>
+  </url>
+  <url>
+    <loc>__SITE_ORIGIN__/pricing</loc>
+  </url>
+  <url>
+    <loc>__SITE_ORIGIN__/documents/privacy-policy</loc>
+  </url>
+  <url>
+    <loc>__SITE_ORIGIN__/documents/personal-data-consent</loc>
+  </url>
+  <url>
+    <loc>__SITE_ORIGIN__/documents/terms-of-use</loc>
+  </url>
+  <url>
+    <loc>__SITE_ORIGIN__/documents/offer</loc>
+  </url>
+</urlset>

@@ -21,6 +21,16 @@ export const standardClearListDefaults: Partial<Record<string, boolean>> = {
   settlement: true,
 };
 
+export const standardAddRowTables = new Set([
+  'report',
+  'residents',
+  'inflow',
+  'outflow',
+  'advance',
+  'settlement',
+  'archive',
+]);
+
 export function standardParents(dorm: Dormitory | null): Record<string, string | null> {
   return {
     inflow: 'movement',

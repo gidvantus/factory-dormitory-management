@@ -53,6 +53,9 @@ class ColumnResponse(BaseModel):
     archived: bool
     fill: "CellFill | None" = None
     type_change_reason: str | None = None
+    # Системный named-столбец (`SYSTEM_NAMED`): у притока/оттока так опознаётся
+    # «Телефон». Его значение подтягивается из карточки и в ячейке не редактируется.
+    system_named: bool = False
 
 
 class CellFill(BaseModel):

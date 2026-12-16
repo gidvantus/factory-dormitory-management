@@ -217,7 +217,9 @@ describe('Расширенная своя таблица в персонале',
     await user.click(screen.getByRole('button', { name: 'Создать подвкладку' }));
     await screen.findByRole('table', { name: 'Новый расчёт' });
     await user.click(screen.getByRole('button', { name: '+ Добавить запись' }));
-    fireEvent.change(screen.getByLabelText('Сумма'), { target: { value: '5' } });
+    fireEvent.change(screen.getByLabelText('Сумма', { selector: 'input' }), {
+      target: { value: '5' },
+    });
     await user.click(screen.getByRole('button', { name: 'Сохранить запись' }));
     expect(within(tableRows('Новый расчёт')[0]).getAllByText('5')).toHaveLength(2);
     expect(loadState().tabs.find((tab) => tab.id === 'documents')!.rows[0].values.amount).toBe('7');

@@ -2,15 +2,15 @@
 
 from datetime import date, datetime
 from typing import Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.outflow import OutflowFields
 from app.schemas.personnel import IdentityChoice
 from app.schemas.resident import HostelOption
-from app.schemas.resident_transfer import TransferWarning
 from app.schemas.table_column import ColumnResponse
-from app.schemas.transfer_columns import TransferColumnChoice
+from app.schemas.transfer_columns import TransferColumnChoice, TransferWarning
 
 
 class UpdateInflowRequest(BaseModel):
@@ -49,6 +49,15 @@ class InflowResponse(BaseModel):
     processed_at: datetime | None = None
 
 
+class InflowListRow(InflowResponse):
+    moved_to_outflow: bool = False
+
+
+class TransferHostelOption(HostelOption):
+    active_from_month: date
+    active_until_month: date | None
+
+
 class InflowActionPreview(BaseModel):
     destination: Literal["residents", "outflow"]
     preview_token: str
@@ -58,6 +67,9 @@ class InflowActionPreview(BaseModel):
     fields: OutflowFields | None
     departure_date: date | None
     settlement_date: date | None = None
+    transfer_departure_date: date | None = None
+    transfer_hostel_id: int | None = None
+    transfer_hostels: list[TransferHostelOption] = Field(default_factory=list)
     column_choices: list[TransferColumnChoice] = Field(default_factory=list)
 
 
@@ -66,6 +78,8 @@ class InflowActionRequest(BaseModel):
     preview_token: str = Field(pattern=r"^[0-9a-f]{64}$")
     reason: str | None = Field(default=None, max_length=255)
     departure_date: date | None = None
+    settlement_date: date | None = None
+    hostel_id: int | None = Field(default=None, gt=0)
 
 
 class InflowActionResponse(BaseModel):
@@ -76,7 +90,7 @@ class InflowActionResponse(BaseModel):
 
 class SettlementCancellationImpact(BaseModel):
     dormitory_name: str
-    table: Literal["residents", "advance", "settlement"]
+    table: Literal["residents", "advance", "settlement", "outflow"]
     count: int
 
 
@@ -101,7 +115,19 @@ class InflowEntryForm(BaseModel):
 class InflowEntryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    identity: IdentityChoice
+    # Строка притока создаётся по существующей карточке (#350).
+    employee_id: UUID | None = None
+    identity: IdentityChoice | None = None
     month: date
     schema_token: str = Field(pattern=r"^[0-9a-f]{64}$")
     values: dict[str, str | bool | int | float | None] = Field(default_factory=dict, max_length=200)
+
+    @model_validator(mode="after")
+    def requires_employee(self) -> "InflowEntryRequest":
+        if self.employee_id is None and (
+            self.identity is None
+            or self.identity.mode != "existing"
+            or self.identity.employee_id is None
+        ):
+            raise ValueError("Создайте карточку в разделе «Персонал»")
+        return self

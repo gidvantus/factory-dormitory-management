@@ -1,24 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WidgetResult } from '../../api/dashboardBlocks';
+import { ResizableTable } from '../../components/ResizableTable';
 import { CHART, chartX } from './chart';
-import { formatCount } from './data';
+import { formatCount, showsPercentOnDate } from './data';
 import { dateNumber, formatDate, isCalendarDate, rangeTicks } from './dates';
 import type { DateRange } from './dates';
 import styles from './WidgetChart.module.css';
 
 const compactNumber = new Intl.NumberFormat('ru-RU', {
   notation: 'compact',
-  maximumFractionDigits: 1,
+  maximumFractionDigits: 0,
 });
 
 export function WidgetChart({
   result,
   range,
   name,
+  widgetId,
 }: {
   result: WidgetResult;
   range: DateRange;
   name: string;
+  widgetId?: number;
 }): JSX.Element {
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(480);
@@ -40,9 +43,20 @@ export function WidgetChart({
             key: String(series.dormitory_id),
             label: series.label + (series.is_archived ? ' (Архив)' : ''),
             color: `hsl(${(series.dormitory_id * 137.508) % 360} 65% 36%)`,
+            display_percent: series.display_percent,
+            percent_dates: series.percent_dates,
             daily: series.daily,
           }))
-      : [{ key: 'total', label: name, color: '#1f7766', daily: result.daily ?? [] }]
+      : [
+          {
+            key: 'total',
+            label: name,
+            color: '#1f7766',
+            display_percent: result.display_percent,
+            percent_dates: result.percent_dates,
+            daily: result.daily ?? [],
+          },
+        ]
   ).map((line) => ({
     ...line,
     daily: line.daily
@@ -54,6 +68,9 @@ export function WidgetChart({
   const visible = lines.filter((line) => !hidden.has(line.key));
   const values = visible.flatMap((line) =>
     line.daily.flatMap((point) => (point.value === null ? [] : [point.value])),
+  );
+  const percentAxis = visible.every((line) =>
+    line.daily.every((point) => point.value === null || showsPercentOnDate(line, point.date)),
   );
   const min = values.reduce((value, next) => Math.min(value, next), 0),
     max = values.reduce((value, next) => Math.max(value, next), 0);
@@ -141,9 +158,9 @@ export function WidgetChart({
                   className={styles.axisText}
                 >
                   {values.length
-                    ? Math.abs(value) >= 10000
+                    ? !percentAxis && Math.abs(value) >= 10000
                       ? compactNumber.format(value)
-                      : formatCount(value)
+                      : formatCount(value, percentAxis)
                     : '—'}
                 </text>
               </g>
@@ -177,7 +194,8 @@ export function WidgetChart({
                   >
                     <title>
                       {comparing ? line.label + ' · ' : ''}
-                      {formatDate(point.date)}: {formatCount(point.value)}
+                      {formatDate(point.date)}:{' '}
+                      {formatCount(point.value, showsPercentOnDate(line, point.date))}
                     </title>
                   </circle>
                 ))}
@@ -195,7 +213,10 @@ export function WidgetChart({
       <details className={styles.dailyDetails}>
         <summary>Данные по дням</summary>
         <div className={styles.tableScroll}>
-          <table>
+          <ResizableTable
+            resizeKey={widgetId === undefined ? undefined : `dashboard/widget/${widgetId}/daily`}
+            columnKeys={['date', ...visible.map((line) => line.key)]}
+          >
             <caption className={styles.srOnly}>{name} по датам</caption>
             <thead>
               <tr>
@@ -212,12 +233,17 @@ export function WidgetChart({
                 <tr key={day}>
                   <th scope="row">{formatDate(day)}</th>
                   {visible.map((line, index) => (
-                    <td key={line.key}>{formatCount(dailyValues[index].get(day) ?? null)}</td>
+                    <td key={line.key}>
+                      {formatCount(
+                        dailyValues[index].get(day) ?? null,
+                        showsPercentOnDate(line, day),
+                      )}
+                    </td>
                   ))}
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ResizableTable>
         </div>
       </details>
     </>

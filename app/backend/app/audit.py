@@ -173,8 +173,16 @@ EXCLUDED_TABLES = frozenset(
         "personnel_builders",
         "table_import_jobs",
         "table_import_progress",
+        "personnel_import_jobs",
+        "personnel_import_progress",
     }
 )
+
+# Производные колонки не являются пользовательским изменением и в журнале не
+# нужны: значение считается из другого поля. Иначе одна запись номера даёт два
+# изменения (`personnel_number` и `personnel_number_norm`) и засоряет лимит
+# снимка по всему продукту (#339).
+EXCLUDED_COLUMNS = frozenset({("employees", "personnel_number_norm")})
 
 # Состояние атрибута строки (`AttributeState`) описывается как `Any`: публичного
 # экспортируемого имени у него в 2.1 нет, а параметризовать его больше нечем.
@@ -233,6 +241,7 @@ ACTION_TITLES: dict[str, str] = {
     "delete_dormitories_hostels": "Убрать хостел с месяца",
     "post_dormitories_inflow": "Добавить строку притока",
     "post_dormitories_outflow": "Добавить строку оттока",
+    "post_dormitories_tables_rows_deletion": "Удалить строку таблицы общежития",
     "post_dormitories_payments": "Добавить строку выплаты",
     "delete_dormitories_payments": "Очистить весь список аванса или расчёта",
     "post_dormitories_sections_clear": "Очистить список вкладки общежития",
@@ -242,6 +251,7 @@ ACTION_TITLES: dict[str, str] = {
     "post_dormitories_residents_payments": "Записать проживающего на аванс или расчёт",
     "patch_organization": "Изменить название, ИНН и реквизиты организации",
     "post_organization_invitations": "Пригласить сотрудника в организацию",
+    "patch_organization_members": "Изменить роль сотрудника",
     "patch_platform_invoices": "Оплатить или отменить счёт из кабинета оператора",
     "post_platform_users_impersonation_link": "Выдать ссылку входа под пользователем",
     # Тариф и расширения организации в кабинете оператора (#189): сроки, а не
@@ -747,6 +757,7 @@ def _state_attributes(state: Any) -> list[Any]:
         state.attrs[prop.key]
         for prop in state.mapper.column_attrs
         if prop.key not in state.unloaded
+        and (state.mapper.local_table.name, prop.key) not in EXCLUDED_COLUMNS
     ]
 
 

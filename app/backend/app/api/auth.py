@@ -22,7 +22,7 @@ from app.api.platform_users import USER_NOT_FOUND_DETAIL
 from app.consent import record_consent, record_terms_acceptance
 from app.db import get_db
 from app.mail import activation_email_ready, send_activation_email_task
-from app.models.user import User
+from app.models.user import User, email_condition
 from app.schemas.user import (
     ErrorResponse,
     ImpersonateRequest,
@@ -82,7 +82,7 @@ def register(
 ) -> RegisterResponse:
     email = normalize_email(payload.email)
 
-    if db.scalar(select(User.id).where(User.email == email)) is not None:
+    if db.scalar(select(User.id).where(email_condition(email))) is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Пользователь с таким email уже зарегистрирован",
@@ -147,7 +147,7 @@ def register(
 )
 def login(payload: LoginRequest, response: Response, db: DbSession) -> UserResponse:
     email = normalize_email(payload.email)
-    user = db.scalar(select(User).where(User.email == email))
+    user = db.scalar(select(User).where(email_condition(email)))
 
     # Ответ одинаковый и для несуществующего email, и для неверного пароля.
     password_matches = user is not None and verify_password(payload.password, user.password_hash)

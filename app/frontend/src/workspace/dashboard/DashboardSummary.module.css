@@ -1,22 +1,59 @@
+.summary {
+  min-width: 0;
+}
+
 .hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
-  gap: 32px;
+  grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.56fr);
+  gap: 16px clamp(24px, 3.6vw, 52px);
   padding: 32px;
   background: #233f44;
   border-radius: 18px;
   color: #fffdf5;
   min-width: 0;
 }
+.heroHeader {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.configure {
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid #ffffff3d;
+  border-radius: 8px;
+  color: #fffdf5;
+  background: #ffffff0c;
+  font: 800 12px var(--font-body);
+  cursor: pointer;
+}
+.configure:hover,
+.configure[aria-expanded='true'] {
+  background: #ffffff1a;
+}
+.configure:focus-visible {
+  outline-color: #a7d8ee;
+}
+.configure:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
 .hero .date {
+  margin: 0;
   font-size: 12px;
   color: #c1d8d1;
 }
 .hero .intro h2 {
-  margin: 12px 0 23px;
+  max-inline-size: 17ch;
+  margin: 0 0 23px;
   font: 850 clamp(26px, 2.8vw, 36px)/1.2 var(--font-display);
   color: #fffdf5;
   letter-spacing: -0.6px;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 .hero .residentsLabel {
   font-size: 12px;
@@ -63,7 +100,7 @@
 }
 .cells {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.25fr);
   gap: 13px;
   min-width: 0;
 }
@@ -74,39 +111,90 @@
   padding: 19px;
   min-width: 0;
 }
-.hero .cell > svg:not(.sparkline),
+.cardHeading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 23px;
+}
+.hero .cardHeading > svg,
 .hero .reportHeading > svg {
-  width: 21px;
-  height: 21px;
+  flex: none;
+  width: 18px;
+  height: 18px;
   color: #c1d8d1;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .hero .cell h3 {
-  margin-top: 10px;
-  font: 600 12px/1.5 var(--font-body);
+  margin: 0;
+  font: 800 13px/1.4 var(--font-body);
   color: #d5e5e0;
+  overflow-wrap: anywhere;
 }
 .hero .value {
-  font: 850 clamp(28px, 3vw, 38px)/1.4 var(--font-display);
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  font: 850 clamp(28px, 3vw, 38px)/1.1 var(--font-display);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.5px;
   overflow-wrap: anywhere;
 }
+.mainCard {
+  display: flex;
+  flex-direction: column;
+}
+.mainCard .value {
+  margin-block: 20px 12px;
+}
+.mainCard > .sparkline,
+.mainCard > .noTrend {
+  margin-top: auto;
+}
+.metricPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 12px;
+}
+.pairItem {
+  min-width: 0;
+  padding-inline-end: 11px;
+}
+.pairItem + .pairItem {
+  padding-inline: 12px 0;
+  border-inline-start: 1px solid #ffffff26;
+}
+.metricLabel {
+  min-height: 2.5em;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.hero .pairItem .value {
+  font-size: clamp(24px, 2.85vw, 33px);
+}
 .value span {
-  margin-left: 6px;
   font: 400 11px var(--font-body);
   color: #c1d8d1;
   letter-spacing: 0;
 }
 .sparkline {
   width: 100%;
-  height: 50px;
+  height: 42px;
   display: block;
   margin-top: 10px;
   overflow: visible;
 }
 .noTrend {
   display: block;
-  min-height: 50px;
+  min-height: 42px;
   margin-top: 10px;
   color: #c1d8d1;
   font-size: 10px;
@@ -114,6 +202,7 @@
 }
 .reportCell {
   grid-column: 1 / -1;
+  padding-block: 14px;
 }
 .reportHeading {
   display: flex;
@@ -190,7 +279,7 @@
 }
 @media (max-width: 1100px) {
   .hero {
-    gap: 24px;
+    column-gap: 24px;
     padding: 26px;
   }
   .cell {
@@ -255,5 +344,14 @@
   .reportHeading > span {
     width: 100%;
     margin-left: 30px;
+  }
+}
+
+@media (max-width: 580px) {
+  .cells {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mainCard .value {
+    margin-block: 12px 8px;
   }
 }

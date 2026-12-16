@@ -8,8 +8,14 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import notification_rules
-from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser, own_dormitory
+from app import notification_rules, read_cache
+from app.access import (
+    SUBSCRIBED_USER_RESPONSES,
+    OwnDormitory,
+    SubscribedUser,
+    curator_personnel_scope,
+    own_dormitory,
+)
 from app.api.organization import Membership
 from app.api.table_columns import prepare_options
 from app.cell_fill import (
@@ -19,12 +25,12 @@ from app.cell_fill import (
     remap_copied_fills,
     table_fill_dependencies,
 )
+from app.custom_system_columns import ensure_custom_system_columns
 from app.custom_tab_options import initialize_options, mapped_options, options_for
 from app.db import get_db
 from app.dormitory_arrivals import arrival_rows, source_fields
 from app.models.custom_tab import CustomTab, CustomTabEntry
 from app.models.dormitory import Dormitory
-from app.models.report import ReportRow
 from app.models.table_column import TableColumn
 from app.personnel import record_changed
 from app.personnel_builder_dependencies import builder_dependencies
@@ -65,20 +71,16 @@ RESERVED_NAMES = {
 }
 
 
-def tab_responses(db: Session, dormitory_id: int, tabs: list[CustomTab]) -> list[TabResponse]:
+def tab_responses(
+    db: Session, dormitory_id: int, tabs: list[CustomTab], *, lock: bool = True
+) -> list[TabResponse]:
     # Look across the whole table, without filtering by date or visible columns.
-    populated = set(
-        db.scalars(
-            select(CustomTabEntry.tab_id)
-            .where(CustomTabEntry.dormitory_id == dormitory_id)
-            .distinct()
-        )
-    )
+    populated = set(read_cache.populated_tabs(db, dormitory_id))
     dependencies: dict[str, list[str]] = {}
-    for row in db.scalars(select(ReportRow).where(ReportRow.dormitory_id == dormitory_id)):
+    for row in read_cache.report_rows_natural(db, dormitory_id):
         if row.link:
             dependencies.setdefault(row.link["table_key"], []).append(row.name)
-    tree = all_tabs(db, dormitory_id)
+    tree = read_cache.tabs(db, dormitory_id)
     result = []
     for tab in tabs:
         children = descendants(tree, {tab.id})
@@ -98,7 +100,7 @@ def tab_responses(db: Session, dormitory_id: int, tabs: list[CustomTab]) -> list
         elif used := table_fill_dependencies(db, dormitory_id, keys):
             reason = "Вкладка используется для заполнения ячеек: " + ", ".join(used)
         elif used := builder_dependencies(
-            db, dormitory_id, {f"dorm:{dormitory_id}:{key}" for key in keys}
+            db, dormitory_id, {f"dorm:{dormitory_id}:{key}" for key in keys}, lock=lock
         ):
             reason = "Вкладка используется в персонале: " + ", ".join(used)
         result.append(
@@ -134,7 +136,10 @@ def list_templates(
             {
                 tab.id: tab
                 for tab in tab_responses(
-                    db, dormitory_id, [tab for tab, _ in pairs if tab.dormitory_id == dormitory_id]
+                    db,
+                    dormitory_id,
+                    [tab for tab, _ in pairs if tab.dormitory_id == dormitory_id],
+                    lock=False,
                 )
             }
         )
@@ -158,7 +163,7 @@ def list_tabs(
             select(CustomTab).where(CustomTab.dormitory_id == dormitory_id).order_by(CustomTab.id)
         )
     )
-    return tab_responses(db, dormitory_id, tabs)
+    return tab_responses(db, dormitory_id, tabs, lock=False)
 
 
 @router.patch(TAB_PATH + "/{tab_id}", response_model=TabResponse)
@@ -369,6 +374,14 @@ def create_table(
         )
     )
     db.add_all(columns)
+    db.flush()
+    options = options_for(tab)
+    if (
+        tab.kind != "archive"
+        and options.table_format == "list"
+        and options.data_source != "arrival_plan"
+    ):
+        ensure_custom_system_columns(db, dormitory_id, tab.table_key)
     tab.table_created = True
     db.flush()
     client_ids = [item.client_id for item in payload.columns if item.client_id is not None]
@@ -434,6 +447,7 @@ def list_rows(
     dormitory_id: EntityId,
     tab_id: EntityId,
     _user: SubscribedUser,
+    membership: Membership,
     db: DbSession,
     dormitory: OwnDormitory,
     paging: Paging,
@@ -450,7 +464,7 @@ def list_rows(
         )
         .order_by(CustomTabEntry.id)
     )
-    resolver = FillResolver(db, dormitory_id)
+    resolver = FillResolver(db, dormitory_id, curator_personnel_scope(db, membership))
     options = options_for(tab)
     period_filter: Callable[[CustomTabEntry], bool] | None = None
     if from_date and to_date and options.table_format == "list" and options.period_mode != "none":

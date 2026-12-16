@@ -6,6 +6,7 @@ import type {
   SavedList,
   Source,
 } from '../../api/personnel';
+import { formatWholeNumber } from '../../components/formatWholeNumber';
 
 export type ListCriteria = Omit<SavedList, 'id' | 'name'>;
 export type EmployeeListField = {
@@ -15,6 +16,30 @@ export type EmployeeListField = {
   table?: string;
   columns?: PersonnelSourceColumn[];
 };
+export const RESIDENCE_COLUMN: EmployeeListField = {
+  id: 'residence',
+  label: 'Проживание',
+  kind: 'text',
+};
+
+export function employeeColumnOptions(fields: EmployeeListField[]): EmployeeListField[] {
+  return [
+    RESIDENCE_COLUMN,
+    ...fields.filter((field) => field.id !== 'residence' && field.id !== 'full_name'),
+  ];
+}
+
+export function employeeDisplayColumns(
+  fields: EmployeeListField[],
+  ids: readonly string[],
+): EmployeeListField[] {
+  const options = new Map(employeeColumnOptions(fields).map((field) => [field.id, field]));
+  return [...new Set(ids)].flatMap((id) => {
+    const field = options.get(id);
+    return field ? [field] : [];
+  });
+}
+
 const standardFields: EmployeeListField[] = [
   { id: 'residence_status', label: 'Статус проживания', kind: 'select' },
   { id: 'full_name', label: 'Сотрудник / ФИО', kind: 'text' },
@@ -32,7 +57,7 @@ export const sourceColumnFieldId = (column: PersonnelSourceColumn): string =>
 
 export function sourceInScope(
   source: Pick<Source, 'dormitory_id'>,
-  criteria: ListCriteria,
+  criteria: Pick<ListCriteria, 'dormitory' | 'scope'>,
 ): boolean {
   return (
     (criteria.dormitory == null || source.dormitory_id === criteria.dormitory) &&
@@ -41,7 +66,7 @@ export function sourceInScope(
 }
 export function employeeListFields(
   data: PersonnelData,
-  criteria: ListCriteria,
+  criteria: Pick<ListCriteria, 'dormitory' | 'scope'>,
 ): EmployeeListField[] {
   const sourceFields = new Map<string, EmployeeListField>();
   for (const column of data.source_columns ?? []) {
@@ -106,6 +131,26 @@ export function employeeFieldValues(
   else values = current.map((source) => scalar(source.values[field.id]));
   return [...new Set(values.filter((text) => text.trim()))];
 }
+
+export function employeeFieldCell(
+  person: Employee,
+  field: EmployeeListField,
+  data: PersonnelData,
+  criteria: ListCriteria,
+): { text: string; sortValue?: string } {
+  const values = employeeFieldValues(person, field, data, criteria);
+  const original = values.join(' · ');
+  if (
+    field.kind !== 'number' ||
+    field.columns?.some((column) => column.builtin_key === 'personnel_number')
+  )
+    return { text: original || '—' };
+  return {
+    text: values.map((value) => formatWholeNumber(value, false)).join(' · ') || '—',
+    sortValue: original,
+  };
+}
+
 export function employeeFieldOptions(
   field: EmployeeListField,
   data: PersonnelData,

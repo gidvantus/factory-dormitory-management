@@ -163,6 +163,10 @@
   gap: 12px;
   margin-bottom: 14px;
 }
+
+.tableOptions {
+  margin-bottom: var(--gap-20);
+}
 .columnHeading h4 {
   margin: 0;
   font-size: 15px;
@@ -208,6 +212,17 @@
 .column > .hint {
   display: block;
   margin: 8px 0 0 30px;
+}
+.systemColumn {
+  border-color: var(--color-accent);
+  background: var(--color-bg-alt);
+}
+.systemBadge {
+  display: block;
+  margin: 8px 0 0 30px;
+  color: var(--color-accent);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .archived {
   background: var(--color-bg-alt);

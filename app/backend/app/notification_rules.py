@@ -36,6 +36,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import audit
+from app.config import get_settings
 from app.models.custom_tab import CustomTab, CustomTabEntry
 from app.models.dormitory import Dormitory
 from app.models.payment import PaymentEntry
@@ -616,7 +617,14 @@ def queue_rule_events(
 
     Коммитит сама: уведомление не часть транзакции записи, и падение рассылки не
     должно откатывать уже подтверждённую строку.
+
+    При выключенных уведомлениях (`TELEGRAM_NOTIFICATIONS_ENABLED=false`) очередь
+    не пополняется вовсе: правило не читается, доставка не создаётся, коммита нет.
+    Старые `pending`-строки остаются как есть и станут доступны боту после
+    включения флага.
     """
+    if not get_settings().telegram_notifications_enabled:
+        return 0
     rules = list(
         db.scalars(
             select(NotificationRule)

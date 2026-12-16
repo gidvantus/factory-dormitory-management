@@ -4,8 +4,10 @@ from copy import deepcopy
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from app.models.table_column import TableColumn
 from tests.conftest import sign_in
 from tests.test_dormitory_structure import custom, table
 from tests.test_reports import create_dormitory
@@ -15,6 +17,75 @@ def input_columns(columns):
     return [
         {key: col[key] for key in ("id", "name", "kind", "options", "archived")} for col in columns
     ]
+
+
+def test_standard_add_row_blocks_only_manual_creation_in_selected_tables(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dormitory_id = create_dormitory(client)
+    base = f"/api/dormitories/{dormitory_id}"
+    resident = client.post(base + "/residents")
+    assert resident.status_code == 201, resident.text
+    settings = client.get(base + "/settings").json()
+    disabled = dict.fromkeys(
+        ("residents", "inflow", "outflow", "advance", "archive", "report"), False
+    )
+    saved = client.put(
+        base + "/settings", json={"revision": settings["revision"], "standard_add_row": disabled}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["revision"] != settings["revision"]
+    assert client.get(base).json()["standard_add_row"] == disabled
+
+    identity = {"mode": "new", "full_name": "Иванов Иван", "check_token": "0" * 64}
+    attempts = [
+        (base + "/residents", None),
+        (base + "/inflow", None),
+        (
+            base + "/inflow/entries",
+            {"identity": identity, "month": "2026-10-01", "schema_token": "0" * 64},
+        ),
+        (base + "/outflow", None),
+        (base + "/payments/advance", None),
+        (base + "/tables/archive/rows", None),
+        (base + "/report/rows", {"name": "Тестовая строка"}),
+        (
+            "/api/personnel/records",
+            {"dormitory_id": dormitory_id, "table_key": "residents", "identity": identity},
+        ),
+        (
+            "/api/personnel/records",
+            {"dormitory_id": dormitory_id, "table_key": "outflow", "identity": identity},
+        ),
+    ]
+    for path, body in attempts:
+        response = client.post(path, json=body)
+        if path.endswith("/inflow/entries") or path.endswith("/personnel/records"):
+            # Карточку из таблицы создать нельзя (#350): составляющие карточку данные
+            # отклоняются до проверки запрета на добавление строки.
+            assert response.status_code == 422, (path, response.text)
+            assert "Создайте" in response.text
+            continue
+        assert response.status_code == 409, (path, response.text)
+        assert "Добавление строк отключено" in response.json()["detail"]
+
+    # Запись на выплату из действий проживающего и другая подвкладка работают.
+    resident_id = resident.json()["id"]
+    edited = client.patch(
+        f"{base}/residents/{resident_id}?month=2026-10-01",
+        json={"full_name": "Иванов Иван", "personnel_number": "123"},
+    )
+    assert edited.status_code == 200, edited.text
+    assert client.post(f"{base}/residents/{resident_id}/payments/advance").status_code == 201
+    assert client.post(base + "/payments/settlement").status_code == 201
+    restored = client.put(
+        base + "/settings",
+        json={"revision": saved.json()["revision"], "standard_add_row": {"residents": True}},
+    )
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["standard_add_row"] == {**disabled, "residents": True}
+    assert client.post(base + "/residents").status_code == 201
 
 
 @pytest.mark.parametrize(
@@ -238,6 +309,7 @@ def test_structure_template_is_frozen_and_remaps_links_without_records(
             "standard_period_filters": {
                 "residents": {"source": "column", "column_id": start_date["id"]}
             },
+            "standard_add_row": {"report": False},
         },
     )
     assert response.status_code == 200, response.text
@@ -263,6 +335,7 @@ def test_structure_template_is_frozen_and_remaps_links_without_records(
     assert created.status_code == 201, created.text
     target_base = f"/api/dormitories/{created.json()['id']}"
     target = client.get(target_base + "/settings").json()
+    assert target["standard_add_row"] == {"report": False}
     copied = next(item for item in target["tabs"] if item["name"] == "Документы")
     copied_status = next(
         col for col in target["tables"][copied["table_key"]] if col["name"] == "Статус"
@@ -330,3 +403,111 @@ def test_partial_template_detaches_subtab_and_rejects_missing_link_source_atomic
     response = client.post("/api/dormitories", json=payload)
     assert response.status_code == 422 and "Документы оформлены" in response.text
     assert client.get("/api/dormitories").json() == before
+
+
+def test_used_by_lists_dependent_columns_in_insertion_order(
+    client: TestClient, db_session: Session
+) -> None:
+    """`used_by` не зависит от порядка столбцов на экране (#310, Б3).
+
+    Снимок читает столбцы общежития одним запросом в порядке `position, id`, а
+    раньше `fill_dependencies` шёл по порядку вставки. Порядок названий в
+    `used_by` входит в `revision`, поэтому перестановка столбцов на экране не
+    должна его менять: зависимые столбцы перечисляются по `id`, как в прежней
+    выборке без `ORDER BY`.
+    """
+    sign_in(client, db_session)
+    dormitory_id = create_dormitory(client)
+    base = f"/api/dormitories/{dormitory_id}"
+    source = custom(client, dormitory_id, "Источник")
+    created = client.post(
+        f"{base}/tabs/{source['id']}/table",
+        json={"columns": [{"name": "Ключ", "kind": "text"}]},
+    )
+    assert created.status_code == 201, created.text
+    source_column = client.get(f"{base}/tables/{source['table_key']}/columns").json()[0]
+
+    target = custom(client, dormitory_id, "Приёмник")
+    fill = {
+        "mode": "pick",
+        "source": source["table_key"],
+        "field": str(source_column["id"]),
+    }
+    created = client.post(
+        f"{base}/tabs/{target['id']}/table",
+        json={
+            "columns": [
+                {"name": "Первый", "kind": "text", "fill": fill},
+                {"name": "Второй", "kind": "text", "fill": fill},
+            ]
+        },
+    )
+    assert created.status_code == 201, created.text
+    columns = client.get(f"{base}/tables/{target['table_key']}/columns").json()
+    first = next(column for column in columns if column["name"] == "Первый")
+    second = next(column for column in columns if column["name"] == "Второй")
+    # «Второй» создан позже, значит у него больший `id`; ставим его первым на экране.
+    for column, position in ((first, 1), (second, 0)):
+        db_session.execute(
+            update(TableColumn).where(TableColumn.id == column["id"]).values(position=position)
+        )
+    db_session.commit()
+
+    settings = client.get(f"{base}/settings").json()
+    source_settings = next(
+        column
+        for column in settings["tables"][source["table_key"]]
+        if column["id"] == source_column["id"]
+    )
+    assert source_settings["used_by"] == ["Ячейки «Первый»", "Ячейки «Второй»"]
+
+
+def test_table_fill_dependencies_lists_columns_in_insertion_order(
+    client: TestClient, db_session: Session
+) -> None:
+    """`delete_block_reason` заполнения не зависит от порядка на экране (#310, Б1).
+
+    `table_fill_dependencies` собирает имена зависимых столбцов в текст
+    `delete_block_reason` вкладки-источника. Раньше их давал один `SELECT` без
+    `ORDER BY` (порядок вставки); снимок читает столбцы блоками по таблицам в
+    порядке `position, id`. Перестановка столбцов на экране не должна менять
+    текст: имена перечисляются по `id`.
+    """
+    sign_in(client, db_session)
+    dormitory_id = create_dormitory(client)
+    base = f"/api/dormitories/{dormitory_id}"
+    source = custom(client, dormitory_id, "Источник")
+    created = client.post(
+        f"{base}/tabs/{source['id']}/table",
+        json={"columns": [{"name": "Ключ", "kind": "text"}]},
+    )
+    assert created.status_code == 201, created.text
+    source_column = client.get(f"{base}/tables/{source['table_key']}/columns").json()[0]
+
+    fill = {
+        "mode": "pick",
+        "source": source["table_key"],
+        "field": str(source_column["id"]),
+    }
+    targets = []
+    for name in ("Первый", "Второй"):
+        target = custom(client, dormitory_id, name)
+        created = client.post(
+            f"{base}/tabs/{target['id']}/table",
+            json={"columns": [{"name": name, "kind": "text", "fill": fill}]},
+        )
+        assert created.status_code == 201, created.text
+        column = client.get(f"{base}/tables/{target['table_key']}/columns").json()[0]
+        targets.append((name, column))
+    # «Второй» создан позже, значит у него больший `id`; ставим его первым на экране.
+    for name, column in targets:
+        db_session.execute(
+            update(TableColumn)
+            .where(TableColumn.id == column["id"])
+            .values(position=0 if name == "Второй" else 10)
+        )
+    db_session.commit()
+
+    metadata = client.get(f"{base}/tabs").json()
+    reason = next(item for item in metadata if item["id"] == source["id"])["delete_block_reason"]
+    assert reason == "Вкладка используется для заполнения ячеек: Первый, Второй"

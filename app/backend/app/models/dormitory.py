@@ -7,9 +7,10 @@
 общежития.
 """
 
-from datetime import datetime
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, false, func, text
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, false, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -28,6 +29,11 @@ class Dormitory(Base):
     created_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # Курирующий комендант общежития. Один на общежитие: `NULL` — не назначен.
+    # `SET NULL` не даёт удалению пользователя уронить общежитие.
+    curator_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     client_name: Mapped[str] = mapped_column(String(255), nullable=False)
     section_states: Mapped[dict[str, str]] = mapped_column(
@@ -42,11 +48,19 @@ class Dormitory(Base):
     standard_clear_list: Mapped[dict[str, bool]] = mapped_column(
         JSON, default=dict, server_default=text("'{}'")
     )
+    standard_add_row: Mapped[dict[str, bool]] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'")
+    )
     standard_period_filters: Mapped[dict[str, dict[str, int | str | bool | None]]] = mapped_column(
         JSON, default=dict, server_default=text("'{}'")
     )
     transfer_column_mappings: Mapped[dict[str, dict[str, int]]] = mapped_column(
         JSON, default=dict, server_default=text("'{}'")
+    )
+    resident_history_since: Mapped[date] = mapped_column(
+        Date,
+        default=lambda: datetime.now(ZoneInfo("Europe/Moscow")).date(),
+        server_default=func.current_date(),
     )
     is_archived: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()

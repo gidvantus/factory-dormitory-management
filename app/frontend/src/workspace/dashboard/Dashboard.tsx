@@ -4,13 +4,14 @@ import type { FormEvent, ReactNode } from 'react';
 import { WorkspaceIcon } from '../WorkspaceIcon';
 import { BUILTIN_BLOCK_NAMES } from '../../api/dashboardBlocks';
 import type { BuiltinMetric } from '../../api/dashboardBlocks';
+import { canEdit, useExchangePermissions } from '../../auth/exchangePermissions';
 import { DashboardChart } from './DashboardChart';
 import { EMPTY_DASHBOARD, loadDashboard, METRICS } from './data';
 import type { DashboardData, DashboardLoader, DailyMetrics, Metric } from './data';
 import { currentMonth, formatDate, rangeError, todayDate } from './dates';
 import type { DateRange } from './dates';
 import styles from './Dashboard.module.css';
-import { usePageRefresh } from '../usePageRefresh';
+import { DASHBOARD_REFRESH_MS, usePageRefresh } from '../usePageRefresh';
 import { DashboardBlocks } from './DashboardBlocks';
 import { DashboardSummary, ReportProgress } from './DashboardSummary';
 import { reportReady } from './summary';
@@ -26,12 +27,14 @@ export function Dashboard({
   tariffSlot?: ReactNode;
 }): JSX.Element {
   const [range, setRange] = useState<DateRange>(() => currentMonth());
+  const permissions = useExchangePermissions();
+  const canManage = canEdit(permissions, 'overview');
   const [draft, setDraft] = useState<DateRange>(range);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<Metric[]>(METRICS.map((metric) => metric.key));
   const [chartDormitoryId, setChartDormitoryId] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const revision = usePageRefresh();
+  const revision = usePageRefresh({ intervalMs: DASHBOARD_REFRESH_MS });
   const [result, setResult] = useState<{
     range: DateRange;
     data: DashboardData;
@@ -41,6 +44,7 @@ export function Dashboard({
     range: DateRange;
     dormitoryId: string;
     rows: DailyMetrics[];
+    percentMetrics?: Metric[];
     status: 'loading' | 'ready' | 'error';
   } | null>(null);
 
@@ -54,7 +58,14 @@ export function Dashboard({
     void loader(range, controller.signal, null)
       .then((data) => {
         if (!controller.signal.aborted) {
-          setResult({ range, data, status: 'ready' });
+          setResult((current) => {
+            const previousLayout = current.range === range ? current.data.layout : undefined;
+            const layout =
+              previousLayout && previousLayout.revision > (data.layout?.revision ?? -1)
+                ? previousLayout
+                : data.layout;
+            return { range, data: { ...data, layout }, status: 'ready' };
+          });
           setChartDormitoryId((current) =>
             data.dormitories.some((item) => item.id === current) ? current : '',
           );
@@ -79,6 +90,7 @@ export function Dashboard({
             range,
             dormitoryId: chartDormitoryId,
             rows: data.daily,
+            percentMetrics: data.chartPercentMetrics ?? data.percentMetrics,
             status: 'ready',
           });
       })
@@ -103,6 +115,7 @@ export function Dashboard({
     loading || (!!chartDormitoryId && (!scopedChart || scopedChart.status === 'loading'));
   const chartError = !!chartDormitoryId && scopedChart?.status === 'error';
   const chartRows = chartDormitoryId ? (scopedChart?.rows ?? []) : data.daily;
+  const chartPercentMetrics = chartDormitoryId ? scopedChart?.percentMetrics : data.percentMetrics;
 
   function applyPeriod(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -145,6 +158,12 @@ export function Dashboard({
       </div>
 
       {tariffSlot}
+
+      {!canManage && (
+        <p className="state" data-testid="overview-readonly">
+          Только просмотр: изменять блоки и раскладку может должность с правом изменения раздела.
+        </p>
+      )}
 
       <form
         className={styles.periodForm}
@@ -220,7 +239,21 @@ export function Dashboard({
         </div>
       )}
 
-      <DashboardSummary data={data} range={range} snapshot={snapshot} loading={loading} />
+      <DashboardSummary
+        data={data}
+        range={range}
+        snapshot={snapshot}
+        loading={loading}
+        onSaved={(layout) => {
+          setResult((current) =>
+            (current.data.layout?.revision ?? -1) > layout.revision
+              ? current
+              : { ...current, data: { ...current.data, layout } },
+          );
+          setAttempt((value) => value + 1);
+        }}
+        onRefresh={() => setAttempt((value) => value + 1)}
+      />
 
       {chartError && !loading && (
         <div className={styles.loadError} role="alert">
@@ -236,6 +269,7 @@ export function Dashboard({
       )}
       <DashboardChart
         rows={chartLoading ? [] : chartRows}
+        percentMetrics={chartPercentMetrics}
         loading={chartLoading}
         failed={chartError || result.status === 'error'}
         range={range}
@@ -250,6 +284,7 @@ export function Dashboard({
         data={data}
         range={range}
         loading={loading}
+        canManage={canManage}
         onChange={() => setAttempt((value) => value + 1)}
         cards={[
           ...breakdowns.map((metric) => ({
@@ -264,6 +299,7 @@ export function Dashboard({
               <section
                 className={`${styles.card} ${styles.reportsCard}`}
                 aria-labelledby="reports-status-title"
+                data-snow-cap="inset"
               >
                 <div className={styles.cardHead}>
                   <div>

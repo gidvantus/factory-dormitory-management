@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { CustomTab, CustomTabRow, CustomTabTemplate, TableColumn } from '../../api/client';
 import { mockFetch } from '../../test/mockFetch';
+import { simpleRowDeletion } from '../../test/tableColumns';
 import { renderApp } from '../../test/renderApp';
 import { renderWithExchangePermissions as render } from '../../test/renderWithExchangePermissions';
 import { CreateCustomTabDialog } from './CreateCustomTabDialog';
@@ -85,7 +86,7 @@ it('передаёт выбранный формат, период и кнопк
   expect(screen.getByLabelText('Выбор периода')).toHaveValue('month');
   expect(screen.queryByRole('option', { name: 'Без периода' })).not.toBeInTheDocument();
   await user.click(screen.getByLabelText('Очистить список'));
-  await user.click(screen.getByLabelText('Действия со строкой — удаление'));
+  await user.click(screen.getByLabelText('Удалить строку через «Действия»'));
   await user.click(screen.getByRole('button', { name: 'Создать вкладку' }));
   await waitFor(() => expect(onCreated).toHaveBeenCalled());
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -139,7 +140,7 @@ it('переключает месяцы, скрывает ненужные во�
   const user = userEvent.setup();
   await screen.findByLabelText('Статус, строка 20');
   expect(screen.queryByRole('button', { name: '+ Добавить строку' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Удалить' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Удалить строку' })).not.toBeInTheDocument();
   expect(screen.queryByRole('columnheader', { name: 'Выезд' })).not.toBeInTheDocument();
   expect(
     calls.some((url) =>
@@ -173,7 +174,7 @@ it('сохраняет дневные значения и показывает �
       period_mode: 'month' as const,
     },
   };
-  const values: Record<string, string> = {};
+  const values: Record<string, string> = { '2026-02-13': '0012' };
   mockFetch((url, init) => {
     const page = customPageResponse(url, [tab]);
     if (page) return page;
@@ -194,13 +195,18 @@ it('сохраняет дневные значения и показывает �
   await screen.findByLabelText('Статус, строка 20');
   fireEvent.change(screen.getByLabelText('Месяц'), { target: { value: '2026-02' } });
   const input = await screen.findByLabelText('12.02.2026, строка 20');
-  await user.type(input, '42');
+  await user.type(input, '42,5');
   await user.tab();
-  await waitFor(() => expect(values['2026-02-12']).toBe('42'));
+  await waitFor(() => expect(values['2026-02-12']).toBe('42,5'));
+  expect(input).toHaveValue('43');
+  expect(screen.getByLabelText('13.02.2026, строка 20')).toHaveValue('0012');
   await user.click(screen.getByRole('button', { name: 'Следующий месяц' }));
   expect(await screen.findByLabelText('12.03.2026, строка 20')).toHaveValue('');
   await user.click(screen.getByRole('button', { name: 'Предыдущий месяц' }));
-  expect(await screen.findByLabelText('12.02.2026, строка 20')).toHaveValue('42');
+  const returned = await screen.findByLabelText('12.02.2026, строка 20');
+  expect(returned).toHaveValue('43');
+  await user.click(returned);
+  expect(returned).toHaveValue('42,5');
 });
 
 it('показывает диапазон в панели таблицы и убирает его во вкладке без периода', async () => {
@@ -258,6 +264,24 @@ it('добавляет локальную вкладку, блокирует с�
   const requests = mockFetch((url, init) => {
     if (url.includes('/personnel/bindings/'))
       return { status: 200, body: { fields: {}, columns: [] } };
+    if (url.includes('/api/personnel/lookup'))
+      return {
+        status: 200,
+        body: {
+          items: [
+            {
+              id: 'person',
+              full_name: 'Иванов Иван',
+              personnel_number: '7',
+              phone: null,
+            },
+          ],
+        },
+      };
+    if (url.endsWith('/api/personnel/rows') && init?.method === 'POST') {
+      rows = [{ id: 20, custom_values: {} }];
+      return { status: 201, body: { row_id: 20, employee_id: 'person' } };
+    }
     if (url === '/api/me')
       return {
         status: 200,
@@ -359,6 +383,10 @@ it('добавляет локальную вкладку, блокирует с�
   );
   expect(screen.queryByRole('button', { name: 'Связь с персоналом' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '+ Добавить строку' }));
+  const picker = await screen.findByTestId('employee-picker');
+  await user.type(within(picker).getByTestId('employee-picker-search'), 'Иванов');
+  await waitFor(() => expect(within(picker).getByTestId('employee-picker-submit')).toBeEnabled());
+  await user.click(within(picker).getByTestId('employee-picker-submit'));
   await user.selectOptions(await screen.findByLabelText('Статус, строка 20'), 'ready');
   await waitFor(() => expect(rows[0].custom_values['101']).toBe('ready'));
   app.unmount();
@@ -427,7 +455,9 @@ it('не удаляет строку до подтверждения и сохр
     if (url.endsWith('/columns')) return { status: 200, body: columns };
     if (url.includes('/personnel/bindings/'))
       return { status: 200, body: { fields: {}, columns: [] } };
-    if (init?.method === 'DELETE') {
+    if (url.endsWith('/tables/custom_9/rows/20/deletion/preview'))
+      return { status: 200, body: simpleRowDeletion('Документы') };
+    if (url.endsWith('/tables/custom_9/rows/20/deletion') && init?.method === 'POST') {
       if (failed) return { status: 503, body: { detail: 'Повторите позже' } };
       rows = [];
       return { status: 204 };
@@ -436,13 +466,19 @@ it('не удаляет строку до подтверждения и сохр
   });
   render(<CustomTabTable dormitoryId="7" tab={ready} range={currentMonth()} onChanged={vi.fn()} />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Удалить' }));
-  expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
-  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить' }));
+  await user.click(await screen.findByRole('button', { name: 'Удалить строку' }));
+  expect(
+    fetch.mock.calls.some(([url, init]) => url.endsWith('/deletion') && init?.method === 'POST'),
+  ).toBe(false);
+  await user.click(
+    await within(screen.getByRole('dialog')).findByRole('button', { name: 'Удалить строку' }),
+  );
   expect(await screen.findByRole('alert')).toHaveTextContent('Повторите позже');
   expect(screen.getByTestId('custom-row-20')).toBeInTheDocument();
   failed = false;
-  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить' }));
+  await user.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить строку' }),
+  );
   await waitFor(() => expect(screen.queryByTestId('custom-row-20')).not.toBeInTheDocument());
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });

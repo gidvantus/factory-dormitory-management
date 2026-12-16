@@ -93,14 +93,6 @@
   letter-spacing: -0.7px;
   margin: 6px 0;
 }
-.heading h1 small {
-  display: inline-block;
-  font: 700 13px var(--font-body);
-  background: #edf2e9;
-  padding: 5px 8px;
-  border-radius: 7px;
-  vertical-align: middle;
-}
 .heading p,
 .hint {
   color: #6a756f;
@@ -136,13 +128,6 @@
   color: #2f7658;
   border-bottom-color: #2f7658;
   font-weight: 800;
-}
-.tabs b {
-  background: #edf2e9;
-  font-size: 11px;
-  padding: 2px 6px;
-  margin-left: 5px;
-  border-radius: 5px;
 }
 .toolbar {
   display: flex;
@@ -448,6 +433,10 @@
   margin-top: 16px;
   font-size: 12px;
 }
+.listPagination {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
 /* Локальное объявление `--font-body` убрано: первым в цепочке и здесь, и в
    `:root` стоит один и тот же `'Nunito Sans'`, поэтому отрисовка не меняется,
    а владелец токена снова один — `index.css`. */
@@ -486,6 +475,20 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+}
+/* Форма правки карточки (#368): подсказка под полем Т/н делает ячейку выше
+   соседа; без `start` телефон растягивался на высоту ряда. Только форма
+   карточки — `.formGrid` берут ещё шесть диалогов раздела. */
+.editForm .formGrid {
+  align-items: start;
+}
+/* Поля формы одной высоты: ФИО стоит вне `.formGrid`, поэтому высоту и шрифт
+   задаёт правило для всей формы карточки. */
+.editForm input:not([type='checkbox']):not([type='radio']),
+.editForm select {
+  height: 44px;
+  padding: 0 11px;
+  font-size: 14px;
 }
 .formGrid > label:first-child:last-child {
   grid-column: 1 / -1;

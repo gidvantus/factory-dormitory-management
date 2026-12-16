@@ -1,5 +1,6 @@
 import { personnelApi } from '../../api/personnel';
 import type { ArrivalPlan, ArrivalVisit, EmployeeDetail, PersonnelData } from '../../api/personnel';
+import { personnelCardColumnsApi } from '../../api/personnelCardColumns';
 import { addDays } from '../../workspace/personnel/helpers';
 import { defaultConfiguration } from '../../workspace/personnel/arrivals/adapter';
 import { copy, fail, Sandbox } from '../constructor-sandbox/store';
@@ -45,6 +46,7 @@ export function installProjectPersonnelApis(
   details: Record<string, EmployeeDetail>,
 ): () => void {
   const previous = { ...personnelApi };
+  const previousCardColumns = { ...personnelCardColumnsApi };
   const plan = (id: string): ArrivalPlan =>
     store.personnel.arrival_plans.find((plan) => plan.id === id) ?? fail('Заезд не найден.', 404);
   const revision = (item: ArrivalPlan, value: number): void => {
@@ -245,7 +247,11 @@ export function installProjectPersonnelApis(
     },
   };
   Object.assign(personnelApi, handlers);
+  personnelCardColumnsApi.load = async () => ({ dormitories: [] });
+  personnelCardColumnsApi.save = async () =>
+    fail('Настройки источников доступны в рабочем кабинете.');
   return () => {
     Object.assign(personnelApi, previous);
+    Object.assign(personnelCardColumnsApi, previousCardColumns);
   };
 }

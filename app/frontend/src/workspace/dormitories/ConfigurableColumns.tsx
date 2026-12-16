@@ -3,6 +3,7 @@ import {
   Fragment,
   cloneElement,
   isValidElement,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -30,6 +31,7 @@ import { BindingDialog } from '../personnel/BindingDialog';
 import type { SourceTable } from '../../api/personnel';
 import { EmployeeNameCell } from './EmployeeNameCell';
 import { personnelCellFields } from './personnelCellFields';
+import { systemColumnRole, systemColumnValue } from './systemFields';
 import styles from './ConfigurableColumns.module.css';
 import { ColumnsContext, useColumns } from './tableColumnsContext';
 import type { ColumnsDialog, TableColumnsContext } from './tableColumnsContext';
@@ -45,6 +47,7 @@ import { ColumnArchiveTabs } from '../../components/ColumnArchiveTabs';
 import { WorkingTable } from '../../components/WorkingTable';
 import type { PagedTableRows } from '../../components/WorkingTable';
 import { useWorkingColumns } from '../../components/workingTableContext';
+import { WholeNumberInput } from './WholeNumberInput';
 
 export function TableColumnsProvider({
   dormitoryId,
@@ -108,7 +111,7 @@ export function TableColumnsProvider({
     return tracked;
   }
 
-  async function waitForRowSaves(rowId: number, exceptKey?: string): Promise<void> {
+  const waitForRowSaves = useCallback(async (rowId: number, exceptKey?: string): Promise<void> => {
     const prefix = `${rowId}:`;
     let pending: Promise<unknown>[];
     while (
@@ -121,7 +124,7 @@ export function TableColumnsProvider({
     if ([...failedSaves.current].some((key) => key.startsWith(prefix) && key !== exceptKey)) {
       throw new ApiError(422, 'Сначала исправьте ошибки сохранения в этой строке.');
     }
-  }
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -302,7 +305,6 @@ function ManageColumns(): JSX.Element {
   const { columns, dormitoryId, table, reload, edit } = useColumns();
   const [binding, setBinding] = useState<SourceTable | null>(null);
   const [pending, setPending] = useState(false);
-  const [confirm, setConfirm] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [archived, setArchived] = useState(false);
   async function change(column: TableColumn): Promise<void> {
@@ -311,7 +313,6 @@ function ManageColumns(): JSX.Element {
     try {
       if (column.archived) await api.restoreColumn(dormitoryId, table, column.id);
       else await api.deleteColumn(dormitoryId, table, column.id);
-      setConfirm(null);
       reload();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Не удалось изменить столбец.');
@@ -341,8 +342,8 @@ function ManageColumns(): JSX.Element {
       ) : (
         <>
           <p className={styles.help}>
-            При удалении столбец исчезнет из таблицы. Его значения сохранятся и будут доступны после
-            восстановления.
+            Скрытый столбец исчезнет из таблицы. Его значения сохранятся и вернутся, когда вы
+            покажете столбец снова.
           </p>
           {(table === 'archive' || table.startsWith('custom_')) && (
             <button
@@ -369,7 +370,7 @@ function ManageColumns(): JSX.Element {
                     <strong>{column.name}</strong>
                     <small>
                       {kinds[column.kind]}
-                      {column.archived ? ' · удалён' : ''}
+                      {column.archived ? ' · скрыт' : ''}
                     </small>
                   </span>
                   {!column.archived && (
@@ -384,21 +385,13 @@ function ManageColumns(): JSX.Element {
                     </button>
                   )}
                   <button
-                    className={`btn ${column.archived ? 'btn--ghost' : 'btn--danger'} btn--compact`}
+                    className="btn btn--ghost btn--compact"
                     type="button"
                     disabled={pending}
-                    aria-label={`${column.archived ? 'Восстановить' : confirm === column.id ? 'Подтвердить удаление' : 'Удалить'} столбец ${column.name}`}
-                    onClick={() =>
-                      column.archived || confirm === column.id
-                        ? void change(column)
-                        : setConfirm(column.id)
-                    }
+                    aria-label={`${column.archived ? 'Показать' : 'Скрыть'} столбец ${column.name}`}
+                    onClick={() => void change(column)}
                   >
-                    {column.archived
-                      ? 'Восстановить'
-                      : confirm === column.id
-                        ? 'Подтвердить удаление'
-                        : 'Удалить'}
+                    {column.archived ? 'Показать' : 'Скрыть'}
                   </button>
                 </li>
               ))}
@@ -707,6 +700,7 @@ export function ConfiguredTable({
     <WorkingTable
       className={className}
       configured
+      stickyHeader
       pasteCells
       pagedRows={pagedRows}
       readOnly={settings?.readOnly}
@@ -829,11 +823,13 @@ export function ConfiguredCells({
   const columns = useWorkingColumns(context.columns);
   const settings = useSettingsNavigation();
   const cells = Children.toArray(children);
+  const fill = context.fillRows?.[row.id] ?? row;
   const actionColumns = columns.filter((column) => !column.archived && isRowAction(column));
   const actionsReadOnly = readOnly || !!settings?.readOnly;
-  const menuItems =
-    settings && !actionResult
-      ? actionColumns.flatMap((column) =>
+  const menuItems = settings
+    ? actionColumns
+        .filter((column) => !actionResult || column.builtin_key === 'action_delete')
+        .flatMap((column) =>
           Children.toArray(
             actionParts(
               cells[fields.indexOf(column.builtin_key ?? '')],
@@ -843,12 +839,11 @@ export function ConfiguredCells({
             ),
           ).map((item, position) => <Fragment key={`${column.id}:${position}`}>{item}</Fragment>),
         )
-      : [];
-  const actions = menuItems.length ? (
+    : [];
+  const actions = menuItems.length > 0 && (
     <RowActionsMenu label={`Действия, строка ${row.id}`}>{menuItems}</RowActionsMenu>
-  ) : (
-    actionResult && <span className={styles.rowActionResult}>{actionResult}</span>
   );
+  const status = actionResult && <span className={styles.rowActionResult}>{actionResult}</span>;
   const ids = columns
     .filter((column) => !column.archived && (!settings || !isRowAction(column)))
     .map((column) => String(column.id));
@@ -861,10 +856,23 @@ export function ConfiguredCells({
           .map((column) =>
             actionResult && isRowAction(column) ? (
               <td key={column.id} className={styles.rowActions}>
-                {column.id === actionColumns[0]?.id && actions}
+                {column.id === actionColumns[0]?.id && status}
+                {column.builtin_key === 'action_delete' &&
+                  actionParts(
+                    cells[fields.indexOf('action_delete')],
+                    column,
+                    actionsReadOnly,
+                    true,
+                  )}
               </td>
             ) : column.fill ? (
-              <td key={column.id} className={styles.customCell}>
+              <td
+                key={column.id}
+                className={styles.customCell}
+                data-sort-value={
+                  column.kind === 'number' ? String(fill.fill_values?.[column.id] ?? '') : undefined
+                }
+              >
                 <CellFillCell
                   column={column}
                   row={row}
@@ -873,19 +881,27 @@ export function ConfiguredCells({
               </td>
             ) : column.builtin_key ? (
               <Fragment key={column.id}>{cells[fields.indexOf(column.builtin_key)]}</Fragment>
-            ) : (
-              <td key={column.id} className={styles.customCell}>
-                <CustomCell
-                  column={column}
-                  row={row}
-                  readOnly={readOnly || !!settings?.readOnly}
-                  onPersonnelLinked={onPersonnelLinked}
-                />
+            ) : systemColumnRole(column) === 'phone' ? (
+              <td
+                key={column.id}
+                className={styles.customCell}
+                data-testid={`system-phone-${row.id}`}
+              >
+                {String(row.custom_values?.[column.id] ?? '') || '—'}
               </td>
+            ) : (
+              <CustomCell
+                key={column.id}
+                column={column}
+                row={row}
+                readOnly={readOnly || !!settings?.readOnly}
+                onPersonnelLinked={onPersonnelLinked}
+              />
             ),
           )}
         {settings && actionColumns.length > 0 && (
           <td className={styles.rowActions}>
+            {status}
             {actions}
             {actionColumns.map((column) => (
               <Fragment key={column.id}>
@@ -954,6 +970,7 @@ function CustomCell({
     reload,
   } = useColumns();
   const key = `${row.id}:${column.id}`;
+  const systemRole = systemColumnRole(column, personnelFields);
   const initial = key in values ? values[key] : (row.custom_values?.[column.id] ?? null);
   const [draft, setDraft] = useState<CellValue>(initial);
   const [committed, setCommitted] = useState<CellValue>(initial);
@@ -986,9 +1003,12 @@ function CustomCell({
     }
   }
   const label = `${column.name}, строка ${row.id}`;
-  return (
+  const numeric = column.kind === 'number';
+  const CellInput =
+    numeric && personnelFields?.personnel_number !== column.id ? WholeNumberInput : 'input';
+  const contents = (
     <div className={styles.cell}>
-      {column.kind === 'text' && personnelFields?.full_name === column.id ? (
+      {systemRole === 'full_name' ? (
         <EmployeeNameCell
           dormitoryId={dormitoryId}
           tableKey={table as SourceTable}
@@ -1006,8 +1026,12 @@ function CustomCell({
           onSave={(name) => save(name.trim() || null)}
           beforeOpen={() => waitForRowSaves(row.id)}
           onLinked={onPersonnelLinked}
-          readOnly={readOnly}
+          readOnly
         />
+      ) : systemRole ? (
+        <span className={styles.systemValue} data-testid={`system-field-${row.id}-${column.id}`}>
+          {systemColumnValue(systemRole, personnelCellFields(row, values, personnelFields)) || '—'}
+        </span>
       ) : table === 'outflow' &&
         column.id === outflowFields?.reason_column?.id &&
         column.kind === 'text' ? (
@@ -1061,10 +1085,10 @@ function CustomCell({
           }}
         />
       ) : (
-        <input
+        <CellInput
           aria-label={label}
-          type={column.kind === 'date' ? 'date' : column.kind === 'number' ? 'number' : 'text'}
-          step={column.kind === 'number' ? 'any' : undefined}
+          type={column.kind === 'date' ? 'date' : numeric ? 'number' : 'text'}
+          step={numeric ? 'any' : undefined}
           value={String(draft ?? '')}
           maxLength={5000}
           disabled={saving || readOnly}
@@ -1092,5 +1116,10 @@ function CustomCell({
         </span>
       )}
     </div>
+  );
+  return (
+    <td className={styles.customCell} data-sort-value={numeric ? String(draft ?? '') : undefined}>
+      {contents}
+    </td>
   );
 }

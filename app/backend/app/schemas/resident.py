@@ -69,3 +69,18 @@ class HostelOption(BaseModel):
 class ResidentsResponse(BaseModel):
     residents: list[ResidentResponse]
     hostels: list[HostelOption]
+
+
+class ResidentHistoryRow(BaseModel):
+    id: int
+    full_name: str | None
+    personnel_number: str | None
+    hostel_name: str | None
+
+
+class ResidentHistoryPage(BaseModel):
+    since: date
+    availability: Literal["available", "before_history", "future"]
+    rows: list[ResidentHistoryRow] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1

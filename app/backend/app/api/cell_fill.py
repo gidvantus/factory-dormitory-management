@@ -6,7 +6,13 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
+from app.access import (
+    SUBSCRIBED_USER_RESPONSES,
+    OwnDormitory,
+    SubscribedUser,
+    curator_personnel_scope,
+)
+from app.api.organization import Membership
 from app.cell_fill import FillResolver, choose_record, source_catalog
 from app.db import get_db
 from app.models.custom_tab import CustomTabEntry
@@ -44,12 +50,13 @@ def records(
     source: Annotated[str, Query(min_length=1, max_length=32)],
     field: Annotated[str, Query(min_length=1, max_length=64)],
     _user: SubscribedUser,
+    membership: Membership,
     db: DbSession,
     _dormitory: OwnDormitory,
     search: Annotated[str, Query(max_length=200)] = "",
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> dict[str, Any]:
-    resolver = FillResolver(db, dormitory_id)
+    resolver = FillResolver(db, dormitory_id, curator_personnel_scope(db, membership))
     resolver.field(source, field)
     found = []
     query = search.strip().casefold()
@@ -78,6 +85,7 @@ def select_record(
     column_id: EntityId,
     payload: CellSelectionRequest,
     _user: SubscribedUser,
+    membership: Membership,
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> TabEntryResponse:
@@ -88,7 +96,13 @@ def select_record(
         raise HTTPException(422, "Выбор записи доступен в пользовательских таблицах")
     column = get_column(db, dormitory_id, table_key, column_id)
     try:
-        result = choose_record(db, row, column, payload.record_id)
+        result = choose_record(
+            db,
+            row,
+            column,
+            payload.record_id,
+            personnel_scope=curator_personnel_scope(db, membership),
+        )
     except HTTPException:
         db.rollback()
         raise
@@ -101,6 +115,7 @@ def values(
     dormitory_id: EntityId,
     table_key: TableKey,
     _user: SubscribedUser,
+    membership: Membership,
     db: DbSession,
     _dormitory: OwnDormitory,
     row_ids: Annotated[str | None, Query(pattern=r"^[0-9]{1,10}(?:,[0-9]{1,10}){0,99}$")] = None,
@@ -108,7 +123,7 @@ def values(
     if not table_key.startswith("custom_"):
         raise HTTPException(422, "Связанные ячейки доступны в пользовательских таблицах")
     tab = get_custom_tab(db, dormitory_id, int(table_key[7:]), require_table=True)
-    resolver = FillResolver(db, dormitory_id)
+    resolver = FillResolver(db, dormitory_id, curator_personnel_scope(db, membership))
     query = select(CustomTabEntry).where(
         CustomTabEntry.dormitory_id == dormitory_id, CustomTabEntry.tab_id == tab.id
     )

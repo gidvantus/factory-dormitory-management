@@ -270,8 +270,17 @@ it('показывает прочерк при ошибке формулы ил�
           name: 'Доля',
           position: 5,
           formula: '=1/[Сбежал]',
-          values: {},
+          display_percent: true,
+          values: { '2026-10-08': '0.756' },
           errors: { '2026-10-09': 'Деление на ноль' },
+        },
+        {
+          id: 7,
+          name: 'Разница',
+          position: 6,
+          formula: '=-3/2',
+          values: { '2026-10-08': '-1.5' },
+          errors: {},
         },
       ],
     },
@@ -280,4 +289,8 @@ it('показывает прочерк при ошибке формулы ил�
   expect(await screen.findByTitle('Проверьте связь: столбец удалён')).toHaveTextContent(/^—$/);
   expect(screen.getByTitle('Деление на ноль')).toHaveTextContent(/^—$/);
   expect(screen.getByText('0', { selector: 'output' })).toBeInTheDocument();
+  const percent = screen.getByText(/^76\s%$/, { selector: 'output' });
+  expect(percent.closest('td')).toHaveAttribute('data-sort-value', '0.756');
+  const number = screen.getByText('-2', { selector: 'output' });
+  expect(number.closest('td')).toHaveAttribute('data-sort-value', '-1.5');
 });

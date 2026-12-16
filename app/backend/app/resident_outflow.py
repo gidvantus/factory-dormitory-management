@@ -7,17 +7,18 @@ from typing import Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.payment import PaymentEntry
 from app.models.resident import Resident
-from app.outflow_fields import manual_outflow_columns, outflow_fields
+from app.outflow_fields import manual_outflow_columns, outflow_fields, sync_copied_departure_date
+from app.personnel import legacy_payments_with_number, resident_number_is_ambiguous
 from app.schemas.outflow import UpdateOutflowRequest
 from app.schemas.resident import UpdateResidentRequest
 from app.schemas.resident_outflow import ResidentOutflowPreview
-from app.schemas.resident_transfer import TransferWarning
 from app.schemas.table_column import ColumnResponse
+from app.schemas.transfer_columns import TransferWarning
 from app.section_state import require_section_writable
 from app.table_data import ensure_columns, lock_dormitory
 from app.transfer_columns import TransferColumns, matching_value
@@ -32,7 +33,9 @@ class OutflowPlan:
     preview: ResidentOutflowPreview
 
 
-def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> OutflowPlan:
+def prepare_outflow(
+    db: Session, dormitory_id: int, resident_id: int, *, legacy_employee_id: str | None = None
+) -> OutflowPlan:
     lock_dormitory(db, dormitory_id)
     require_section_writable(db, dormitory_id, "outflow")
     resident = db.scalar(
@@ -65,7 +68,7 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
         if source.archived:
             if raw is None or raw == "":
                 continue
-            reason = "Столбец удалён в исходной таблице"
+            reason = "Столбец скрыт в исходной таблице"
         matches = mapping.matches(source)
         if not reason:
             if not matches:
@@ -103,14 +106,23 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
             )
 
     conditions = [PaymentEntry.source_resident_id == resident_id]
-    # Ручные записи сопоставляем только по табельному номеру; ФИО не уникально.
-    if number := resident.personnel_number:
+    # Ручные записи узнаём по карточке (#348). Номер — только запасной ключ для
+    # совсем старых строк без `employee_id` и лишь когда он однозначен.
+    if employee_id := resident.employee_id or legacy_employee_id:
         conditions.append(
             and_(
                 PaymentEntry.source_resident_id.is_(None),
-                func.lower(func.trim(PaymentEntry.personnel_number)) == number.strip().lower(),
+                PaymentEntry.employee_id == employee_id,
             )
         )
+    if (number := resident.personnel_number) and not resident_number_is_ambiguous(
+        db, dormitory_id, number, exclude_id=resident.id
+    ):
+        legacy = legacy_payments_with_number(
+            db, dormitory_id, number, ("advance", "settlement"), for_update=True
+        )
+    else:
+        legacy = []
     payments = list(
         db.scalars(
             select(PaymentEntry)
@@ -124,8 +136,11 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
             .execution_options(populate_existing=True)
         )
     )
+    payments.extend(legacy)
     for kind in {payment.kind for payment in payments}:
         require_section_writable(db, dormitory_id, kind)
+    form_fields = outflow_fields(db, dormitory_id, targets)
+    sync_copied_departure_date(form_fields.departure_column, fields, custom)
     snapshot = {
         "dormitory": dormitory_id,
         "resident_id": resident_id,
@@ -163,7 +178,7 @@ def prepare_outflow(db: Session, dormitory_id: int, resident_id: int) -> Outflow
                 for kind in ("advance", "settlement")
             },
             preview_token=token,
-            fields=outflow_fields(db, dormitory_id, targets),
+            fields=form_fields,
             column_choices=mapping.choices(
                 resident, copied=copied, occupied=occupied, schema=UpdateOutflowRequest
             ),

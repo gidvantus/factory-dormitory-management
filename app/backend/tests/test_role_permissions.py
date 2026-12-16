@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
 from app.models.role_permission import ACCESS_ROLES, RolePermission
 from app.role_permissions import EXPORT_FORBIDDEN_DETAIL, IMPORT_FORBIDDEN_DETAIL
@@ -17,18 +18,28 @@ from tests.conftest import add_colleague, login, sign_in
 PLATFORM = "/api/platform/access-rights"
 HEADERS = {"X-Operator-Token": "unit-test-permissions-token"}
 MENU_ENABLED = {
-    section + "_enabled": True
-    for section in (
-        "overview",
-        "dormitories",
-        "personnel",
-        "statistics",
-        "documents",
-        "shop",
-        "organization",
-        "members",
-        "profile",
-    )
+    **{
+        section + "_enabled": True
+        for section in (
+            "overview",
+            "dormitories",
+            "personnel",
+            "statistics",
+            "documents",
+            "shop",
+            "organization",
+            "members",
+            "profile",
+        )
+    },
+    "dormitory_manage_enabled": True,
+    "hostel_manage_enabled": True,
+    "table_settings_enabled": True,
+    "overview_edit_enabled": True,
+    "personnel_edit_enabled": True,
+    "statistics_edit_enabled": True,
+    "personnel_card_edit_enabled": True,
+    "report_structure_enabled": True,
 }
 
 
@@ -48,6 +59,12 @@ def setup_role(client: TestClient, db: Session, role: str) -> tuple[int, int]:
     member = db.scalar(select(OrganizationMember).where(OrganizationMember.user_id == user.id))
     assert member is not None
     member.role = role
+    if role == "commandant":
+        # Комендант видит только свои дома, поэтому созданное общежитие
+        # назначается ему куратором напрямую в базе: API этого сделать не даст.
+        dormitory = db.get(Dormitory, dorm)
+        assert dormitory is not None
+        dormitory.curator_id = user.id
     db.commit()
     assert user.active_organization_id is not None
     return dorm, user.active_organization_id
@@ -157,14 +174,15 @@ def test_import_and_export_are_independent_and_revoked_in_active_session(
 ) -> None:
     dorm, _ = setup_role(client, db_session, "admin")
     exchange = f"/api/dormitories/{dorm}/data-transfer/residents"
-    assert client.get(exchange + "/template").status_code == 200
+    # Импорт отключён для всех ролей (#350), экспорт подчиняется своему праву.
+    assert client.get(exchange + "/template").status_code == 403
     client.patch(PLATFORM + "/admin", headers=HEADERS, json={"import_enabled": False})
     assert client.get(exchange + "/template").status_code == 403
     assert client.get(exchange + "/export").status_code == 200
     client.patch(
         PLATFORM + "/admin", headers=HEADERS, json={"import_enabled": True, "export_enabled": False}
     )
-    assert client.get(exchange + "/template").status_code == 200
+    assert client.get(exchange + "/template").status_code == 403
     assert client.get(exchange + "/export").status_code == 403
 
 
@@ -179,8 +197,23 @@ def test_owner_always_keeps_both_rights(client: TestClient, db_session: Session)
         "export_enabled": True,
     }
     exchange = f"/api/dormitories/{dorm}/data-transfer/residents"
-    assert client.get(exchange + "/template").status_code == 200
+    assert client.get(exchange + "/template").status_code == 403
     assert client.get(exchange + "/export").status_code == 200
+
+
+def test_edit_permissions_are_partial_and_independent(client: TestClient) -> None:
+    response = client.patch(
+        PLATFORM + "/manager", headers=HEADERS, json={"overview_edit_enabled": False}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["overview_edit_enabled"] is False
+    assert response.json()["personnel_edit_enabled"] is True
+    response = client.patch(
+        PLATFORM + "/manager", headers=HEADERS, json={"report_structure_enabled": False}
+    )
+    assert response.json()["overview_edit_enabled"] is False
+    assert response.json()["personnel_edit_enabled"] is True
+    assert response.json()["report_structure_enabled"] is False
 
 
 def test_permission_belongs_to_role_across_organizations(

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import { formatDate } from '../dashboard/dates';
 import { useColumns } from './tableColumnsContext';
+import { WholeNumberInput } from './WholeNumberInput';
 
 export function CustomDayCell({
   tabId,
@@ -16,14 +17,15 @@ export function CustomDayCell({
   initial: string;
   readOnly: boolean;
 }): JSX.Element {
-  const { dormitoryId, trackSave } = useColumns();
-  const [draft, setDraft] = useState(initial);
-  const [committed, setCommitted] = useState(initial);
+  const { dormitoryId, trackSave, saved, values } = useColumns();
+  const key = `${rowId}:day:${day}`;
+  const persisted = key in values ? String(values[key] ?? '') : initial;
+  const [draft, setDraft] = useState(persisted);
+  const [committed, setCommitted] = useState(persisted);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   async function save(): Promise<void> {
     if (saving || readOnly) return;
-    const key = `${rowId}:day:${day}`;
     if (draft === committed) {
       await trackSave(key, Promise.resolve());
       setError('');
@@ -35,6 +37,7 @@ export function CustomDayCell({
       const result = await trackSave(key, api.saveCustomDay(dormitoryId, tabId, rowId, day, draft));
       setDraft(result.value);
       setCommitted(result.value);
+      saved(key, result.value);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Не удалось сохранить значение.');
     } finally {
@@ -42,8 +45,9 @@ export function CustomDayCell({
     }
   }
   return (
-    <td>
-      <input
+    <td data-sort-value={draft}>
+      <WholeNumberInput
+        inferDecimal
         aria-label={`${formatDate(day)}, строка ${rowId}`}
         value={draft}
         maxLength={2000}

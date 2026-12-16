@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
+import { downloadBlob } from '../api/download';
 import { personnelApi } from '../api/personnel';
 import type {
   Block,
@@ -8,33 +9,42 @@ import type {
   EmployeeColumnFilter,
   Filter,
   PersonnelData,
+  PersonnelImportJob,
   Preferences,
   SavedList,
 } from '../api/personnel';
 import { useSession } from '../auth/SessionProvider';
+import { canEdit as canEditSection, useExchangePermissions } from '../auth/exchangePermissions';
 import { currentMonth, dateNumber } from './dashboard/dates';
 import type { DateRange } from './dashboard/dates';
 import { DormitoryPeriod } from './dormitories/DormitoryPeriod';
 import { useFrameRefresh, usePageRefresh } from './usePageRefresh';
+import { lockBodyScroll } from '../components/bodyScrollLock';
 import { ArrivalPlanningBoard } from './personnel/ArrivalPlanningBoard';
 import { ArrivalPlanningPage } from './personnel/ArrivalPlanningPage';
 import { PersonnelEmployeeFocus } from './personnel/PersonnelEmployeeFocus';
 import { FinishedShifts } from './personnel/FinishedShifts';
 import { BlockDialog, SaveListDialog } from './personnel/Dialogs';
 import type { Mutate } from './personnel/Forms';
+import { PersonnelCreateDialog } from './personnel/PersonnelCreateDialog';
+import { EmployeeProfileDialog } from './personnel/EmployeeProfileDialog';
+import { PersonnelImportDialog, IMPORT_MAX_BYTES } from './personnel/PersonnelImportDialog';
 import { PersonnelProfile } from './personnel/PersonnelProfile';
 import type { ProfileTab } from './personnel/PersonnelProfile';
+import {
+  PersonnelSettingsButton,
+  PersonnelSettingsDialog,
+} from './personnel/PersonnelSettingsDialog';
 import { PersonnelWorkspaceBlock } from './personnel/PersonnelWorkspaceBlock';
 import { PersonnelBlockIcon } from './personnel/PersonnelBlockIcon';
 import { EmployeeListFilters } from './personnel/EmployeeListFilterPanel';
 import { SelectedEmployeesDialog } from './personnel/SelectedEmployeesDialog';
+import { useEmployeeList, useDebounced, PAGE_SIZE } from './personnel/serverList';
 import {
-  useEmployeeList,
-  useDebounced,
-  useEmployeeCounts,
-  PAGE_SIZE,
-} from './personnel/serverList';
-import { employeeListFields, sourceInScope } from './personnel/employeeListFilters';
+  employeeDisplayColumns,
+  employeeListFields,
+  sourceInScope,
+} from './personnel/employeeListFilters';
 import plant from '../assets/plant.svg';
 import resident from '../assets/avatar-rezident.svg';
 import personnel from '../assets/avatar-kadrovik.svg';
@@ -50,6 +60,7 @@ import {
 } from './personnel/helpers';
 import s from './personnel/Personnel.module.css';
 import w from './personnel/PersonnelWorkspace.module.css';
+import x from './personnel/PersonnelExchange.module.css';
 import listStyles from './personnel/EmployeeList.module.css';
 import f from './personnel/PersonnelFocus.module.css';
 import type { PersonnelPageExtension } from './personnel/PersonnelPageExtension';
@@ -58,9 +69,27 @@ type View = 'workspace' | 'list' | 'planning';
 type OpenPerson = (id: string, tab?: ProfileTab) => void;
 type Criteria = Omit<SavedList, 'id' | 'name'>;
 
+function directoryCard(person: Employee, archived: ReadonlySet<number>): Employee | null {
+  if (!archived.size) return person;
+  const current = person.current.filter((item) => !archived.has(item.dormitory_id));
+  const sources = person.sources.filter((item) => !archived.has(item.dormitory_id));
+  const history = person.history_dormitory_ids.filter((id) => !archived.has(id));
+  if (
+    current.length === person.current.length &&
+    sources.length === person.sources.length &&
+    history.length === person.history_dormitory_ids.length
+  )
+    return person;
+  return current.length || sources.length || history.length
+    ? { ...person, current, sources, history_dormitory_ids: history }
+    : null;
+}
+
 export function Personnel({ extension }: { extension?: PersonnelPageExtension } = {}): JSX.Element {
   const [params] = useSearchParams();
-  return params.get('view') === 'planning' && !extension?.active ? (
+  const permissions = useExchangePermissions();
+  const canEdit = canEditSection(permissions, 'personnel');
+  return params.get('view') === 'planning' && !extension?.active && canEdit ? (
     <ArrivalPlanningPage extension={extension} />
   ) : (
     <PersonnelDirectory extension={extension} />
@@ -69,6 +98,9 @@ export function Personnel({ extension }: { extension?: PersonnelPageExtension } 
 
 function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension }): JSX.Element {
   const { user } = useSession();
+  const permissions = useExchangePermissions();
+  const canImport = permissions.import_enabled !== false;
+  const canEdit = canEditSection(permissions, 'personnel');
   const [params, setParams] = useSearchParams();
   const selectedId = params.get('employee');
   const [profileTab, setProfileTab] = useState<ProfileTab>('overview');
@@ -81,7 +113,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [view, setViewState] = useState<View>(
-    params.get('view') === 'planning'
+    params.get('view') === 'planning' && canEdit
       ? 'planning'
       : params.get('view') === 'list'
         ? 'list'
@@ -111,6 +143,18 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     const id = Number(params.get('dormitory'));
     return Number.isSafeInteger(id) && id > 0 ? id : null;
   });
+  const directoryView = view === 'list' && !customActive;
+  const archivedSelection =
+    directoryView && data?.dormitories.some((item) => item.id === dormitory && item.is_archived);
+  const dormitoryFilter = archivedSelection ? null : dormitory;
+  useEffect(() => {
+    if (!archivedSelection) return;
+    setDormitory(null);
+    if (params.get('dormitory') !== String(dormitory)) return;
+    const next = new URLSearchParams(params);
+    next.delete('dormitory');
+    setParams(next, { replace: true });
+  }, [archivedSelection, dormitory, params, setParams]);
   const [selectedPeriod, setSelectedPeriod] = useState<DateRange | null>(null);
   const today = data?.today;
   const monthPeriod = useMemo(
@@ -133,6 +177,12 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
    * браузере: одна и та же граница у «завершают вахту» и у блоков.
    */
   const days = Math.min(365, Math.max(1, dayDiff(period.from, period.to)));
+  /**
+   * Условия рамки — даты, а не объект периода: смена только фильтра списка не
+   * меняет `days`/период и не должна перезапрашивать рамку на 164 КБ (#375).
+   */
+  const periodFrom = period.from;
+  const periodTo = period.to;
   const [listMode, setFilter] = useState<Filter | 'finished'>('current');
   const finished = listMode === 'finished';
   const filter = listMode === 'finished' ? 'current' : listMode;
@@ -145,8 +195,28 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   const [configuring, setConfiguring] = useState(false);
   const [blockEditor, setBlockEditor] = useState<Block | 'new' | null>(null);
   const [savingList, setSavingList] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const mutating = useRef(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importJob, setImportJob] = useState<PersonnelImportJob | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState('');
+  /**
+   * Номер последнего действия с импортом: загрузка или отмена. Ответы опроса,
+   * отправленные до действия человека, устарели — иначе запоздавший `pending`
+   * перезаписал бы отмену и опрос пошёл бы заново.
+   */
+  const importRequest = useRef(0);
+  /** Пауза опроса задания: растёт при сетевых ошибках, сбрасывается успешным ответом. */
+  const importPollDelay = useRef(500);
+  const [importPollTick, setImportPollTick] = useState(0);
+  /**
+   * Ключ идемпотентности привязан к файлу, а не к клику: если ответ на старт
+   * импорта потерялся, повтор того же файла вернёт то же задание, а не второе.
+   */
+  const importKey = useRef<{ file: string; key: string } | null>(null);
   /**
    * Две ревизии вместо одной (#251): рамка обновляется ещё и по таймеру, а страница
    * сотрудников и её счётчики — только по фокусу и после сохранений. Иначе открытая
@@ -155,6 +225,9 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
    */
   const refresh = usePageRefresh({ timer: false });
   const frameRefresh = useFrameRefresh();
+  // Список перечитывается после архивации или восстановления общежитий.
+  const archivedDormitoryKey = useRef<string | null>(null);
+  const [directoryRevision, setDirectoryRevision] = useState(0);
   /**
    * Условия, по которым реально идёт запрос: поиск и условия столбцов применяются
    * после паузы в наборе (#247). Каждый запрос сервер собирает карточки всей
@@ -169,9 +242,25 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     }
     const controller = new AbortController();
     void personnelApi
-      .workspace(controller.signal, { employees: 'none', dormitory, days, period })
+      .workspace(controller.signal, {
+        employees: 'none',
+        dormitory: dormitoryFilter,
+        days,
+        period: { from: periodFrom, to: periodTo },
+      })
       .then((result) => {
         if (!controller.signal.aborted) {
+          const nextArchived = result.dormitories
+            .filter((item) => item.is_archived)
+            .map((item) => item.id)
+            .sort((left, right) => left - right)
+            .join(',');
+          if (
+            archivedDormitoryKey.current !== null &&
+            archivedDormitoryKey.current !== nextArchived
+          )
+            setDirectoryRevision((value) => value + 1);
+          archivedDormitoryKey.current = nextArchived;
           setData(result);
           setLoading(false);
           setError('');
@@ -184,17 +273,26 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
         }
       });
     return () => controller.abort();
-  }, [attempt, refresh, frameRefresh, user?.is_active, dormitory, days, period]);
+  }, [
+    attempt,
+    refresh,
+    frameRefresh,
+    user?.is_active,
+    dormitoryFilter,
+    days,
+    periodFrom,
+    periodTo,
+  ]);
   const criteria: Criteria = {
     filter,
-    dormitory,
+    dormitory: dormitoryFilter,
     days,
     period,
     query: debouncedQuery,
     scope,
     column_filters: debouncedColumnFilters,
   };
-  const revision = attempt + refresh;
+  const revision = attempt + refresh + directoryRevision;
   /**
    * Условия для полей ввода и сохранения списка: показывают набранное сразу, тогда
    * как запросы идут по условиям после паузы. Иначе строка фильтра появлялась бы
@@ -215,16 +313,10 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   /** Счётчики списка при пустых поиске и фильтрах совпадают со сводкой — второй раз их не считаем. */
   const sameAsSummary = !debouncedQuery.trim() && !scope.length && !debouncedColumnFilters.length;
   /**
-   * У активного фильтра число уже пришло с показанной страницей (`total`), поэтому
-   * отдельный запрос нужен только второму статусу (#247).
+   * Числа остальных фильтров приходят с показанной страницей полем `totals`
+   * (#375): сервер считает их из того же отбора, поэтому отдельных запросов
+   * `per_page=1` на каждый фильтр больше нет.
    */
-  const otherFilters = (['current', 'ending'] as Filter[]).filter((id) => id !== filter);
-  const listCounts = useEmployeeCounts(
-    criteria,
-    otherFilters,
-    view === 'list' && !finished && !sameAsSummary,
-    revision,
-  );
   /**
    * Ответ за пределами последнего листа: условия сузили список, пока человек стоял
    * на третьей странице. Показываем последнюю существующую, а не пустой экран (#247).
@@ -247,15 +339,19 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
   }, [data]);
   useEffect(() => {
     setPage(0);
-  }, [listMode, debouncedQuery, dormitory, period, scope, debouncedColumnFilters]);
-  const modalOpen = !!selectedId || !!blockEditor || savingList || selectedList !== null;
+  }, [listMode, debouncedQuery, dormitoryFilter, period, scope, debouncedColumnFilters]);
+  const modalOpen =
+    !!selectedId ||
+    !!blockEditor ||
+    savingList ||
+    selectedList !== null ||
+    createOpen ||
+    importOpen;
   useEffect(() => {
     if (!modalOpen) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = previous;
-    };
+    // Прокрутку держит общий счётчик: карточка сотрудника поверх страницы
+    // отпускает блокировку, не возвращая прокрутку раньше времени (Д1 приёмки).
+    return lockBodyScroll();
   }, [modalOpen]);
   const mutate: Mutate = async (action) => {
     if (mutating.current) throw new ApiError(409, 'Дождитесь завершения предыдущего сохранения.');
@@ -274,6 +370,97 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
       mutating.current = false;
       setBusy(false);
     }
+  };
+  /**
+   * Задание импорта живёт на сервере (#339): опрос продолжается и после закрытия
+   * окна, а по завершении список перечитывается — новые карточки уже в реестре.
+   * Ответ применяется только пока он не устарел: загрузка нового файла и отмена
+   * поднимают `importRequest`, и запоздавший опрос прошлого задания молчит.
+   * Успешный ответ сбрасывает паузу, а сетевая ошибка не «замораживает»
+   * прогресс: следующий тик планируется с удвоенной паузой (до 8 с).
+   */
+  const applyImportJob = useCallback((request: number, next: PersonnelImportJob): void => {
+    if (request !== importRequest.current) return;
+    importPollDelay.current = 500;
+    // Терминальный статус закрывает попытку: тот же файл в следующий раз — новое
+    // задание, а не возврат старого по тому же `Idempotency-Key` (Ф4 ревью #362).
+    if (next.status !== 'pending') importKey.current = null;
+    setImportError('');
+    setImportJob(next);
+    if (next.status !== 'pending') setAttempt((value) => value + 1);
+  }, []);
+  useEffect(() => {
+    if (!importJob || importJob.status !== 'pending') return;
+    const request = importRequest.current;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void personnelApi
+        .importJob(importJob.id)
+        .then((next) => {
+          if (!cancelled) applyImportJob(request, next);
+        })
+        .catch((caught) => {
+          if (cancelled || request !== importRequest.current) return;
+          setImportError(message(caught));
+          importPollDelay.current = Math.min(importPollDelay.current * 2, 8000);
+          setImportPollTick((value) => value + 1);
+        });
+    }, importPollDelay.current);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [importJob, importPollTick, applyImportJob]);
+  const uploadImport = (file: File): void => {
+    setImportError('');
+    if (!file.name.toLowerCase().endsWith('.xlsx')) {
+      setImportError('Выберите файл .xlsx — шаблон импорта сотрудников.');
+      return;
+    }
+    if (file.size > IMPORT_MAX_BYTES) {
+      setImportError('Файл больше 20 МБ — уменьшите его и попробуйте снова.');
+      return;
+    }
+    const request = (importRequest.current += 1);
+    const fileId = `${file.name}:${file.size}:${file.lastModified}`;
+    if (importKey.current?.file !== fileId)
+      importKey.current = { file: fileId, key: crypto.randomUUID() };
+    setImportBusy(true);
+    void personnelApi
+      .startImport(file, importKey.current.key)
+      .then((job) => applyImportJob(request, job))
+      .catch((caught) => {
+        if (request === importRequest.current) setImportError(message(caught));
+      })
+      .finally(() => setImportBusy(false));
+  };
+  const cancelImport = (): void => {
+    if (!importJob || importBusy) return;
+    const request = (importRequest.current += 1);
+    setImportBusy(true);
+    setImportError('');
+    void personnelApi
+      .cancelImport(importJob.id)
+      .then((job) => applyImportJob(request, job))
+      .catch((caught) => {
+        if (request === importRequest.current) setImportError(message(caught));
+      })
+      .finally(() => setImportBusy(false));
+  };
+  const downloadTemplate = (): void => {
+    setImportError('');
+    void personnelApi
+      .importTemplate()
+      .then((blob) => downloadBlob(blob, 'Шаблон-сотрудники.xlsx'))
+      .catch((caught) => setImportError(message(caught)));
+  };
+  const downloadSkipped = (): void => {
+    if (!importJob) return;
+    setImportError('');
+    void personnelApi
+      .importSkipped(importJob.id)
+      .then((blob) => downloadBlob(blob, 'Пропущенные-строки.xlsx'))
+      .catch((caught) => setImportError(message(caught)));
   };
   if (user?.is_active === false)
     return (
@@ -317,7 +504,14 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     cards.current.get(id) ??
     data.employees.find((person) => person.id === id || person.member_ids.includes(id)) ??
     [...cards.current.values()].find((person) => person.member_ids.includes(id));
-  const rows = list.result?.items ?? [];
+  const archived = new Set(
+    data.dormitories.filter((item) => item.is_archived).map((item) => item.id),
+  );
+  const rows = (list.result?.items ?? []).flatMap((person) => {
+    const card = directoryCard(person, archived);
+    if (!card || (filter !== 'all' && person.current.length && !card.current.length)) return [];
+    return [card];
+  });
   const total = list.result?.total ?? 0;
   const pages = Math.max(1, list.result?.pages ?? 1);
   /**
@@ -329,20 +523,38 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
     ...person,
     current: person.current.filter((source) => sourceInScope(source, criteria)),
   }));
-  const selectedRows = selected.flatMap((id) => (cardOf(id) ? [cardOf(id)!] : []));
+  const directorySelection = (ids: string[]): Employee[] =>
+    ids.flatMap((id) => {
+      const person = cardOf(id);
+      return person ? (directoryCard(person, archived) ?? []) : [];
+    });
+  const selectedRows = directorySelection(selected);
   const selectedInRows = rows.filter((person) => selected.includes(person.id));
-  const listFields = employeeListFields(data, criteria);
+  const listData = archived.size
+    ? {
+        ...data,
+        source_columns: data.source_columns?.filter((item) => !archived.has(item.dormitory_id)),
+      }
+    : data;
+  const listFields = employeeListFields(listData, criteria);
   const extraFields = listFields.filter(
     (field) => field.table && columnFilters.some((rule) => rule.field === field.id),
   );
   const fullCriteria = { ...criteria, dormitory: null, scope: [] };
-  const previewFields = employeeListFields(data, fullCriteria).filter((field) =>
+  const availableFields = employeeListFields(listData, fullCriteria);
+  const previewFields = availableFields.filter((field) =>
     extraFields.some((item) => item.id === field.id),
   );
+  const columnIds = data.preferences.employee_list_columns;
   const employee = selectedId ? cardOf(selectedId) : undefined;
   const savePreferences = async (changes: Partial<Preferences>): Promise<void> => {
     await mutate(async () => {
-      await personnelApi.preferences({ ...data.preferences, blocks, ...changes });
+      const preferences = await personnelApi.preferences({
+        ...data.preferences,
+        blocks,
+        ...changes,
+      });
+      setData((current) => (current ? { ...current, preferences } : current));
     });
   };
   const onPerson: OpenPerson = (id, tab = 'overview') => {
@@ -374,10 +586,11 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
    * фильтра — `total` показанной страницы, у второго статуса — его счётчик (#247).
    */
   const listSummary = (id: Filter): number | null => {
-    if (sameAsSummary) return summary(id);
+    if (sameAsSummary) return data.directory_counts?.[id] ?? summary(id);
     if (id === filter && list.result) return list.result.total;
-    return listCounts[id] ?? null;
+    return list.result?.totals?.[id] ?? null;
   };
+  const importRunning = importJob?.status === 'pending';
   return (
     <section
       className={view === 'workspace' ? w.surface : `${s.page} ${w.surface} ${f.surface}`}
@@ -387,16 +600,34 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
       <div className={`${s.heading} ${w.heading}`}>
         <div>
           <span className={`${s.eyebrow} ${w.eyebrow}`}>ЛЮДИ И ИХ ИСТОРИЯ</span>
-          <h1>
-            Персонал <small>{summary('all') ?? '—'}</small>
-          </h1>
+          <h1>Персонал</h1>
           <p>Проживание, вахты и контакты — в одном месте.</p>
         </div>
-        {(extension || view === 'workspace') && (
-          <div className={s.actions}>
-            {extension?.actions}
-            {view === 'workspace' && !extension?.active && (
-              <>
+        <div className={s.actions}>
+          {canEdit && (
+            <PersonnelSettingsButton disabled={busy} onClick={() => setSettingsOpen(true)} />
+          )}
+          {canImport && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--compact"
+              data-testid="personnel-import-open"
+              onClick={() => setImportOpen(true)}
+            >
+              Импорт из Excel
+            </button>
+          )}
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                className="btn btn--primary btn--compact"
+                data-testid="personnel-add-employee"
+                onClick={() => setCreateOpen(true)}
+              >
+                Добавить сотрудника
+              </button>
+              {view === 'workspace' && !extension?.active && (
                 <button
                   type="button"
                   className="btn btn--primary btn--compact"
@@ -405,11 +636,17 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                 >
                   <PersonnelBlockIcon name="plus" /> Добавить блок
                 </button>
-              </>
-            )}
-          </div>
-        )}
+              )}
+            </>
+          )}
+        </div>
       </div>
+      {!canEdit && (
+        <p className="state" data-testid="personnel-readonly">
+          Только просмотр: изменять списки, блоки и планирование может должность с правом изменения
+          раздела. Карточка сотрудника правится отдельно.
+        </p>
+      )}
       <div className={`${s.tabs} ${w.tabs}`} role="tablist" aria-label="Раздел персонала">
         {(
           [
@@ -417,26 +654,70 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
             ['list', 'Сотрудники'],
             ['planning', 'План заездов'],
           ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={!extension?.active && view === id}
-            onClick={() => {
-              if (
-                id === 'planning' &&
-                data.dormitories.some((item) => item.id === dormitory && item.is_archived)
-              )
-                setDormitory(null);
-              setView(id);
-            }}
-          >
-            {label}
-            {id === 'list' && <b>{summary('all') ?? ''}</b>}
-          </button>
-        ))}
+        )
+          .filter(([id]) => canEdit || id !== 'planning')
+          .map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={!extension?.active && view === id}
+              onClick={() => {
+                if (
+                  id === 'planning' &&
+                  data.dormitories.some((item) => item.id === dormitory && item.is_archived)
+                )
+                  setDormitory(null);
+                setView(id);
+              }}
+            >
+              {label}
+            </button>
+          ))}
         {extension?.tabs}
       </div>
+      {!extension?.active && view === 'list' && importRunning && !importOpen && (
+        <div className={x.runningBar} data-testid="personnel-import-running" role="status">
+          <strong>{importJob?.filename || 'Файл импорта'}</strong>
+          <span>
+            {importJob?.progress?.rows_total
+              ? `${importJob.progress.rows_processed} из ${importJob.progress.rows_total} · ${Math.min(
+                  100,
+                  Math.round(
+                    (importJob.progress.rows_processed / importJob.progress.rows_total) * 100,
+                  ),
+                )}%`
+              : 'Проверяем файл…'}
+          </span>
+          <progress
+            aria-label="Прогресс импорта"
+            value={
+              importJob?.progress?.rows_total
+                ? Math.round(
+                    (importJob.progress.rows_processed / importJob.progress.rows_total) * 100,
+                  )
+                : 0
+            }
+            max={100}
+          />
+          <button
+            type="button"
+            className="btn btn--ghost btn--compact"
+            data-testid="personnel-import-running-open"
+            onClick={() => setImportOpen(true)}
+          >
+            Открыть окно
+          </button>
+          <button
+            type="button"
+            className="btn btn--outline btn--compact"
+            data-testid="personnel-import-running-cancel"
+            onClick={cancelImport}
+            disabled={importBusy}
+          >
+            Отменить
+          </button>
+        </div>
+      )}
       {extension?.active ? (
         extension.content({ onPerson, onList })
       ) : (
@@ -475,7 +756,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                 Общежитие
                 <select
                   aria-label="Общежитие на странице"
-                  value={dormitory ?? 'all'}
+                  value={dormitoryFilter ?? 'all'}
                   onChange={(event) => {
                     setDormitory(event.target.value === 'all' ? null : Number(event.target.value));
                     setScope([]);
@@ -483,7 +764,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                 >
                   <option value="all">Все общежития</option>
                   {data.dormitories
-                    .filter((dorm) => view !== 'planning' || !dorm.is_archived)
+                    .filter((dorm) => view === 'workspace' || !dorm.is_archived)
                     .map((dorm) => (
                       <option key={dorm.id} value={dorm.id}>
                         {dorm.name}
@@ -504,15 +785,17 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
               )}
             </div>
             {view === 'workspace' ? (
-              <button
-                type="button"
-                className={`btn btn--compact ${configuring ? 'btn--primary' : 'btn--outline'}`}
-                aria-pressed={configuring}
-                onClick={() => setConfiguring((value) => !value)}
-              >
-                <PersonnelBlockIcon name="settings" />
-                {configuring ? 'Завершить настройку' : 'Настроить поверхность'}
-              </button>
+              canEdit ? (
+                <button
+                  type="button"
+                  className={`btn btn--compact ${configuring ? 'btn--primary' : 'btn--outline'}`}
+                  aria-pressed={configuring}
+                  onClick={() => setConfiguring((value) => !value)}
+                >
+                  <PersonnelBlockIcon name="settings" />
+                  {configuring ? 'Завершить настройку' : 'Настроить поверхность'}
+                </button>
+              ) : null
             ) : view !== 'planning' ? (
               <span className={s.hint}>Нажмите на имя, чтобы открыть карточку</span>
             ) : null}
@@ -520,14 +803,6 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           {error && (
             <p role="alert" className={s.error}>
               {error} <button onClick={() => setAttempt((n) => n + 1)}>Обновить данные</button>
-            </p>
-          )}
-          {selectedId && !employee && (
-            <p role="alert" className={s.notice}>
-              Карточка не найдена: полный список сотрудников на странице больше не загружается, и
-              карточка доступна только среди уже показанных.{' '}
-              <button onClick={closeProfile}>Закрыть</button>{' '}
-              <Link to="/cabinet/personnel?view=list">Открыть список сотрудников</Link>
             </p>
           )}
           {!data.dormitories.length && view !== 'planning' && (
@@ -576,14 +851,14 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                     data={data}
                     preview={data.block_previews?.find((item) => item.id === block.id)}
                     dormitory={dormitory}
-                    configuring={configuring}
+                    configuring={canEdit && configuring}
                     busy={busy}
                     first={index === 0}
                     last={index === blocks.length - 1}
                     onPerson={onPerson}
                     onList={onList}
-                    onPlanning={() => setView('planning')}
-                    onEdit={() => setBlockEditor(block)}
+                    onPlanning={canEdit ? () => setView('planning') : undefined}
+                    onEdit={canEdit ? () => setBlockEditor(block) : undefined}
                     onMove={(direction) => {
                       const next = [...blocks];
                       [next[index], next[index + direction]] = [
@@ -600,22 +875,24 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                   />
                 ))}
               </div>
-              <button
-                type="button"
-                className={`btn btn--outline btn--compact ${w.addCard}`}
-                disabled={blocks.length >= 20 || busy}
-                onClick={() => setBlockEditor('new')}
-              >
-                <PersonnelBlockIcon name="plus" />
-                <span>
-                  <strong>
-                    {blocks.length >= 20 ? 'Добавлено 20 блоков' : 'Добавить свой блок'}
-                  </strong>
-                  <small>Список, контакты или отдельное общежитие</small>
-                </span>
-                <img src={plant} alt="" />
-              </button>
-              {configuring && (
+              {canEdit && (
+                <button
+                  type="button"
+                  className={`btn btn--outline btn--compact ${w.addCard}`}
+                  disabled={blocks.length >= 20 || busy}
+                  onClick={() => setBlockEditor('new')}
+                >
+                  <PersonnelBlockIcon name="plus" />
+                  <span>
+                    <strong>
+                      {blocks.length >= 20 ? 'Добавлено 20 блоков' : 'Добавить свой блок'}
+                    </strong>
+                    <small>Список, контакты или отдельное общежитие</small>
+                  </span>
+                  <img src={plant} alt="" />
+                </button>
+              )}
+              {canEdit && configuring && (
                 <div className={s.toolbar}>
                   <span className={s.hint}>
                     До 20 блоков. Расположение и содержимое сохраняются в вашем аккаунте.
@@ -631,7 +908,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
               )}
             </>
           )}
-          {view === 'planning' && (
+          {view === 'planning' && canEdit && (
             <ArrivalPlanningBoard data={data} dormitory={dormitory} mutate={mutate} />
           )}
           {view === 'list' && (
@@ -641,20 +918,22 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                 {data.preferences.lists.map((list) => (
                   <span key={list.id}>
                     <button onClick={() => onList(list)}>{list.name}</button>
-                    <button
-                      disabled={busy}
-                      aria-label={`Убрать сохранённый список «${list.name}»`}
-                      onClick={() =>
-                        void savePreferences({
-                          lists: data.preferences.lists.filter((item) => item.id !== list.id),
-                        }).catch(() => {})
-                      }
-                    >
-                      ×
-                    </button>
+                    {canEdit && (
+                      <button
+                        disabled={busy}
+                        aria-label={`Убрать сохранённый список «${list.name}»`}
+                        onClick={() =>
+                          void savePreferences({
+                            lists: data.preferences.lists.filter((item) => item.id !== list.id),
+                          }).catch(() => {})
+                        }
+                      >
+                        ×
+                      </button>
+                    )}
                   </span>
                 ))}
-                {!finished && (
+                {canEdit && !finished && (
                   <button
                     disabled={busy || data.preferences.lists.length >= 50}
                     onClick={() => setSavingList(true)}
@@ -680,17 +959,35 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                 />
               </div>
               <div className={s.chips}>
-                {(['current', 'ending', 'finished'] as const).map((id) => (
-                  <button key={id} aria-pressed={listMode === id} onClick={() => setFilter(id)}>
-                    {id === 'finished' ? 'Закончили вахту' : names[id]}
-                  </button>
-                ))}
+                {(['all', 'current', 'ending', 'finished'] as const).map((id) => {
+                  // Доступное имя повторяет видимый текст: у «Все сотрудники» в нём
+                  // есть счётчик, иначе axe ругается label-content-name-mismatch.
+                  const text =
+                    id === 'finished'
+                      ? 'Закончили вахту'
+                      : id === 'all'
+                        ? `${names[id]} · ${listSummary(id) ?? 0}`
+                        : names[id];
+                  return (
+                    <button
+                      key={id}
+                      aria-pressed={listMode === id}
+                      data-testid={
+                        id === 'finished' ? 'personnel-filter-finished' : `personnel-filter-${id}`
+                      }
+                      aria-label={text}
+                      onClick={() => setFilter(id)}
+                    >
+                      {text}
+                    </button>
+                  );
+                })}
               </div>
               {finished ? (
                 <FinishedShifts
-                  key={JSON.stringify([dormitory, period.from, period.to, debouncedQuery])}
+                  key={JSON.stringify([dormitoryFilter, period.from, period.to, debouncedQuery])}
                   data={data}
-                  dormitory={dormitory}
+                  dormitory={dormitoryFilter}
                   period={period}
                   query={debouncedQuery}
                   revision={revision}
@@ -706,7 +1003,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                     </p>
                   )}
                   <EmployeeListFilters
-                    data={data}
+                    data={listData}
                     criteria={shownCriteria}
                     fields={listFields}
                     onChange={setColumnFilters}
@@ -763,23 +1060,39 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                     data={data}
                     criteria={criteria}
                     fields={extraFields}
+                    columns={
+                      columnIds == null
+                        ? undefined
+                        : employeeDisplayColumns(availableFields, columnIds)
+                    }
                     onPerson={onPerson}
+                    pagination={
+                      <nav
+                        className={`${s.pagination} ${s.listPagination}`}
+                        aria-label="Страницы списка сотрудников"
+                        data-testid="personnel-pagination"
+                      >
+                        <span>
+                          {total ? shownPage * PAGE_SIZE + 1 : 0}–
+                          {Math.min(total, (shownPage + 1) * PAGE_SIZE)} из {total}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={shownPage === 0}
+                          onClick={() => setPage(shownPage - 1)}
+                        >
+                          Назад
+                        </button>
+                        <button
+                          type="button"
+                          disabled={shownPage >= pages - 1}
+                          onClick={() => setPage(shownPage + 1)}
+                        >
+                          Далее
+                        </button>
+                      </nav>
+                    }
                   />
-                  <div className={s.pagination} data-testid="personnel-pagination">
-                    <span>
-                      {total ? shownPage * PAGE_SIZE + 1 : 0}–
-                      {Math.min(total, (shownPage + 1) * PAGE_SIZE)} из {total}
-                    </span>
-                    <button disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)}>
-                      Назад
-                    </button>
-                    <button
-                      disabled={shownPage >= pages - 1}
-                      onClick={() => setPage(shownPage + 1)}
-                    >
-                      Далее
-                    </button>
-                  </div>
                 </>
               )}
             </section>
@@ -796,8 +1109,8 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
       )}
       {selectedList !== null && (
         <SelectedEmployeesDialog
-          people={selectedList.flatMap((id) => (cardOf(id) ? [cardOf(id)!] : []))}
-          data={data}
+          people={directorySelection(selectedList)}
+          data={listData}
           criteria={fullCriteria}
           fields={previewFields}
           onPerson={onPerson}
@@ -813,9 +1126,36 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           onClose={closeProfile}
           mutate={mutate}
           onReload={() => setAttempt((n) => n + 1)}
+          onCardFieldChoice={(field, value) => {
+            // Обновлённая карточка может уйти со страницы после пересчёта фильтра.
+            const current = cards.current.get(employee.id) ?? employee;
+            cards.current.set(employee.id, { ...current, [field]: value });
+          }}
         />
       )}
-      {blockEditor && (
+      {selectedId && !employee && (
+        <EmployeeProfileDialog employeeId={selectedId} onClose={closeProfile} />
+      )}
+      {canEdit && settingsOpen && (
+        <PersonnelSettingsDialog
+          initialPage={
+            view === 'list' && !customActive ? 'columns' : extension?.settings ? 'tabs' : 'cards'
+          }
+          dormitory={dormitory}
+          tabs={extension?.settings?.tabs}
+          columns={{
+            fields: availableFields,
+            initial: columnIds ?? ['residence', ...extraFields.map((field) => field.id)],
+            onSave: (ids) => savePreferences({ employee_list_columns: ids }),
+          }}
+          onClose={() => setSettingsOpen(false)}
+          onCardsSaved={() => {
+            cards.current.clear();
+            setAttempt((value) => value + 1);
+          }}
+        />
+      )}
+      {canEdit && blockEditor && (
         <BlockDialog
           block={blockEditor === 'new' ? null : blockEditor}
           data={data}
@@ -830,7 +1170,7 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
           }
         />
       )}
-      {savingList && (
+      {canEdit && savingList && (
         <SaveListDialog
           criteria={shownCriteria}
           data={data}
@@ -859,6 +1199,32 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
                   ]
                 : blocks,
             });
+          }}
+        />
+      )}
+      {createOpen && (
+        <PersonnelCreateDialog
+          onClose={() => setCreateOpen(false)}
+          onCreated={() => setAttempt((value) => value + 1)}
+          onOpen={(id) => {
+            setCreateOpen(false);
+            onPerson(id);
+          }}
+        />
+      )}
+      {importOpen && (
+        <PersonnelImportDialog
+          job={importJob}
+          busy={importBusy}
+          error={importError}
+          onUpload={uploadImport}
+          onCancel={cancelImport}
+          onClose={() => setImportOpen(false)}
+          onDownloadTemplate={downloadTemplate}
+          onDownloadSkipped={downloadSkipped}
+          onOpenCard={(id) => {
+            setImportOpen(false);
+            onPerson(id);
           }}
         />
       )}

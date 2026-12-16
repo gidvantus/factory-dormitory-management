@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { api, ApiError } from '../../api/client';
 import type { CellFillRecord, CellFillRow, TableColumn } from '../../api/client';
 import { Modal, ModalCancelButton } from '../../components/Modal';
+import { formatWholeNumber } from '../../components/formatWholeNumber';
 import { useColumns } from './tableColumnsContext';
 import s from './CellFill.module.css';
 
@@ -90,7 +91,9 @@ export function CellFillCell({
           : 'Нет'
         : column.kind === 'date'
           ? String(value).split('-').reverse().join('.')
-          : String(value);
+          : column.kind === 'number' && context.personnelFields?.personnel_number !== column.id
+            ? formatWholeNumber(value, false)
+            : String(value);
   return (
     <div className={s.cell}>
       {config.mode === 'pick' ? (

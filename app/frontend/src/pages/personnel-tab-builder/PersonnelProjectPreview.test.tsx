@@ -67,7 +67,7 @@ describe('Конструктор на штатной странице проек
       within(tabs)
         .getAllByRole('tab')
         .map((tab) => tab.textContent),
-    ).toEqual(['Рабочая поверхность', 'Сотрудники5', 'План заездов', 'Учёт работы']);
+    ).toEqual(['Рабочая поверхность', 'Сотрудники', 'План заездов', 'Учёт работы']);
     expect(screen.getByTestId('personnel-workspace')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Настроить поверхность' })).toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: /^Сотрудники/ }));
@@ -90,7 +90,9 @@ describe('Конструктор на штатной странице проек
     open('?tab=work-register');
     await screen.findByRole('table', { name: 'Учёт работы' });
     await user.click(screen.getByRole('button', { name: 'Изменить запись 1' }));
-    fireEvent.change(screen.getByLabelText('Часы'), { target: { value: '9' } });
+    fireEvent.change(screen.getByLabelText('Часы', { selector: 'input' }), {
+      target: { value: '9' },
+    });
     await user.click(screen.getByRole('button', { name: 'Сохранить запись' }));
     expect(tableRows()[0].cells[3].textContent?.replace(/\s/g, '')).toBe('3600');
     await user.click(screen.getByRole('button', { name: 'Изменить формулу начисления' }));
@@ -130,7 +132,18 @@ describe('Конструктор на штатной странице проек
     const user = userEvent.setup();
     const { router } = open();
     await screen.findByRole('tablist', { name: 'Раздел персонала' });
-    await user.click(screen.getByRole('button', { name: '+ Добавить подвкладку' }));
+    expect(
+      screen.queryByRole('button', { name: 'Управление подвкладками' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+ Добавить подвкладку' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Настройки' }));
+    const settings = screen.getByRole('dialog', { name: 'Настройки персонала' });
+    expect(within(settings).getByRole('button', { name: 'Подвкладки' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await user.click(within(settings).getByRole('button', { name: '+ Добавить подвкладку' }));
+    expect(settings).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Название подвкладки'), {
       target: { value: 'Проверить документы' },
     });
@@ -144,5 +157,17 @@ describe('Конструктор на штатной странице проек
     expect(router.state.location.search).toContain('tab=');
     expect(screen.getByRole('tab', { name: 'План заездов' })).toBeInTheDocument();
     expect(localStorage.getItem(STORAGE_KEY)).toBe(previous);
+
+    await user.click(screen.getByRole('button', { name: 'Настройки' }));
+    const manager = within(screen.getByRole('dialog', { name: 'Настройки персонала' }));
+    await user.click(
+      manager.getByRole('button', { name: 'В архив подвкладку Проверить документы' }),
+    );
+    expect(screen.queryByRole('tab', { name: 'Проверить документы' })).not.toBeInTheDocument();
+    await user.click(manager.getByText('Архив подвкладок (1)'));
+    await user.click(
+      manager.getByRole('button', { name: 'Восстановить подвкладку Проверить документы' }),
+    );
+    expect(screen.getByRole('tab', { name: 'Проверить документы' })).toBeInTheDocument();
   });
 });

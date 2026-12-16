@@ -42,8 +42,8 @@ export function OutflowResidentDialog({
   const [previewToken, setPreviewToken] = useState<string | null>(null);
   const [preview, setPreview] = useState<ResidentOutflowPreview | null>(null);
   const [reason, setReason] = useState('');
-  const [departure, setDeparture] = useState(todayDate());
-  const initialized = useRef(false);
+  const [departureOverride, setDepartureOverride] = useState<string>();
+  const departure = departureOverride ?? preview?.departure_date ?? todayDate();
   const [checking, setChecking] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
@@ -73,10 +73,6 @@ export function OutflowResidentDialog({
         if (!controller.signal.aborted) {
           setPreviewToken(result.preview_token);
           setPreview(result);
-          if (!initialized.current) {
-            setDeparture(result.departure_date ?? todayDate());
-            initialized.current = true;
-          }
           setReason((current) =>
             result.fields.reason_column?.kind === 'select' &&
             !result.fields.reasons.some((option) => option.value === current)
@@ -173,7 +169,7 @@ export function OutflowResidentDialog({
             reason={reason}
             departure={departure}
             onReason={setReason}
-            onDeparture={setDeparture}
+            onDeparture={setDepartureOverride}
             disabled={saving}
           />
         )}

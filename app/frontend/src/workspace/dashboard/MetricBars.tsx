@@ -8,7 +8,13 @@ export function MetricBars({
   items,
   clients = false,
 }: {
-  items: { id: string; label: string; value: number | null; archived?: boolean }[];
+  items: {
+    id: string;
+    label: string;
+    value: number | null;
+    display_percent?: boolean;
+    archived?: boolean;
+  }[];
   clients?: boolean;
 }): JSX.Element {
   const maximum = Math.max(1, ...items.map((item) => item.value ?? 0));
@@ -29,7 +35,7 @@ export function MetricBars({
               {item.label}
               {item.archived ? ' (Архив)' : ''}
             </span>
-            <strong>{formatCount(item.value)}</strong>
+            <strong>{formatCount(item.value, item.display_percent)}</strong>
             <span className={styles.barTrack} aria-hidden="true" data-unknown={item.value === null}>
               <span style={{ width: `${(Math.max(0, item.value ?? 0) / maximum) * 100}%` }} />
             </span>

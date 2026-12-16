@@ -167,6 +167,14 @@ class InviteMemberRequest(BaseModel):
         return normalize_full_name(value)
 
 
+class UpdateMemberRoleRequest(BaseModel):
+    """Смена роли участника. Роли те же, что выдаёт приглашение."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: InviteRole
+
+
 class OrganizationMemberResponse(BaseModel):
     """Участник организации: строка членства плюс данные его учётной записи.
 
@@ -181,3 +189,7 @@ class OrganizationMemberResponse(BaseModel):
     role: str
     is_active: bool
     created_at: datetime
+
+
+class OrganizationPresenceResponse(BaseModel):
+    online_member_ids: list[int]

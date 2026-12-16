@@ -2,6 +2,7 @@
 
 from typing import Literal, TypedDict
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.dormitory import Dormitory
@@ -70,6 +71,22 @@ def restore_table_colors(
             "column_colors": {**view.state.get("column_colors", {}), **columns},
         }
         view.revision += 1
+
+
+def prefetch_views(db: Session, organization_id: int, scope: str) -> None:
+    """Прочитать раскладки области одним `SELECT`.
+
+    Сохранение настроек сбрасывает порядок столбцов в каждой таблице через
+    `clear_view_order`, а тот делает `db.get` на таблицу. Один запрос грузит все
+    раскладки области в ту же сессию, и `db.get` находит их без обращения к базе.
+    """
+    list(
+        db.scalars(
+            select(TableView).where(
+                TableView.organization_id == organization_id, TableView.scope == scope
+            )
+        )
+    )
 
 
 def clear_view_order(

@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.report_defaults import ReportMetric
+from app.report_defaults import ReportMetric, normalized_report_name
 from app.schemas.table_column import ColumnResponse, PlaceMetric, TableKey
 from app.table_views import TableColor
 
@@ -62,14 +62,14 @@ class SummaryMetric(StrictModel):
 
 
 class SummaryConfig(StrictModel):
-    view: Literal["totals", "daily"] = "totals"
+    view: Literal["totals", "daily", "expandable"] = "totals"
     label: Literal["dormitory", "client"] = "dormitory"
     dormitory_ids: list[int] = Field(default_factory=list, max_length=1000)
     metrics: list[SummaryMetric] = Field(min_length=1, max_length=100)
 
     @model_validator(mode="after")
     def unique_metrics(self) -> "SummaryConfig":
-        names = [" ".join(metric.name.lower().replace("ё", "е").split()) for metric in self.metrics]
+        names = [normalized_report_name(metric.name) for metric in self.metrics]
         if any(not name for name in names) or len(names) != len(set(names)):
             raise ValueError("Выберите разные показатели с непустыми названиями")
         for metric in self.metrics:
@@ -139,11 +139,80 @@ class BuiltinBlockConfig(StrictModel):
         return WidgetConfig.clean_name(value)
 
 
+DashboardSummaryMetric = Literal[
+    "residents", "attendance", "turnover", "inflow", "outflow", "staffing"
+]
+SUMMARY_REPORT_SOURCE_LIMIT = 1000
+
+
+class DashboardSummaryReportSource(StrictModel):
+    kind: Literal["report"]
+    name: str = Field(min_length=1, max_length=200)
+    sources: list[ReportWidgetSource] = Field(
+        default_factory=list, max_length=SUMMARY_REPORT_SOURCE_LIMIT
+    )
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        return WidgetConfig.clean_name(value)
+
+    @field_validator("sources")
+    @classmethod
+    def unique_dormitories(cls, value: list[ReportWidgetSource]) -> list[ReportWidgetSource]:
+        if len({source.dormitory_id for source in value}) != len(value):
+            raise ValueError("Выберите одну строку показателя на общежитие")
+        return value
+
+    @property
+    def key(self) -> str:
+        return f"report:{normalized_report_name(self.name)}"
+
+
+DashboardSummarySource = DashboardSummaryMetric | DashboardSummaryReportSource
+
+
+class DashboardSummarySettings(StrictModel):
+    title: str = Field(default="Общежития в одном ритме", min_length=1, max_length=120)
+    primary: DashboardSummarySource = "residents"
+    chart: DashboardSummarySource = "attendance"
+    movement_title: str = Field(default="Текучка", min_length=1, max_length=120)
+    movement: tuple[DashboardSummarySource, DashboardSummarySource] = ("inflow", "outflow")
+    show_reports: bool = True
+    show_charts: bool = True
+
+    @field_validator("title", "movement_title")
+    @classmethod
+    def clean_title(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value or "\x00" in value:
+            raise ValueError("Укажите название для сводки")
+        return value
+
+    @field_validator("movement")
+    @classmethod
+    def different_movement_metrics(
+        cls, value: tuple[DashboardSummarySource, DashboardSummarySource]
+    ) -> tuple[DashboardSummarySource, DashboardSummarySource]:
+        keys = [
+            source.key if isinstance(source, DashboardSummaryReportSource) else source
+            for source in value
+        ]
+        if keys[0] == keys[1]:
+            raise ValueError("Выберите два разных показателя движения")
+        return value
+
+
+class DashboardSummaryPreview(StrictModel):
+    sources: list[DashboardSummaryReportSource] = Field(max_length=4)
+
+
 class LayoutMutation(StrictModel):
     revision: int = Field(ge=0)
     order: list[str] = Field(max_length=1004)
     hidden: list[str] = Field(default_factory=list, max_length=1004)
     builtin_settings: dict[ReportMetric, BuiltinBlockConfig] | None = None
+    summary_settings: DashboardSummarySettings | None = None
 
 
 class WidgetDefinition(BaseModel):
@@ -157,12 +226,14 @@ class LayoutResponse(BaseModel):
     hidden: list[str]
     blocks: list[WidgetDefinition]
     builtin_settings: dict[ReportMetric, BuiltinBlockConfig] = Field(default_factory=dict)
+    summary_settings: DashboardSummarySettings = Field(default_factory=DashboardSummarySettings)
 
 
 class WidgetValue(BaseModel):
     label: str
     value: float | None
     is_archived: bool = False
+    display_percent: bool = False
 
 
 class WidgetPoint(BaseModel):
@@ -174,6 +245,8 @@ class WidgetSeries(BaseModel):
     dormitory_id: int
     label: str
     is_archived: bool = False
+    display_percent: bool = False
+    percent_dates: list[date] = Field(default_factory=list)
     daily: list[WidgetPoint]
 
 
@@ -182,6 +255,8 @@ class WidgetResult(BaseModel):
     value: float | None
     items: list[WidgetValue]
     errors: list[str]
+    display_percent: bool = False
+    percent_dates: list[date] = Field(default_factory=list)
     daily: list[WidgetPoint] = Field(default_factory=list)
     series: list[WidgetSeries] = Field(default_factory=list)
     summary: "SummaryResult | None" = None
@@ -194,12 +269,24 @@ class SummaryValue(BaseModel):
     row_name: str | None = None
     aggregate: Literal["sum", "average", "last"]
     value: float | None
+    display_percent: bool = False
+    percent_dates: list[date] = Field(default_factory=list)
     daily: list[WidgetPoint]
+
+
+class SummaryTotal(BaseModel):
+    metric: str
+    aggregate: Literal["sum", "average", "last"]
+    value: float | None
+    display_percent: bool = False
+    daily: list[WidgetPoint] = Field(default_factory=list)
+    percent_dates: list[date] = Field(default_factory=list)
 
 
 class SummaryResult(BaseModel):
     dates: list[date]
     rows: list[SummaryValue]
+    totals: list[SummaryTotal] = Field(default_factory=list)
 
 
 class CatalogSource(BaseModel):

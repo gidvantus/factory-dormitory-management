@@ -5,6 +5,7 @@ import { useContext, useState } from 'react';
 import type { PersonnelData } from '../../api/personnel';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import { formatPercent } from '../../components/formatPercent';
+import { formatWholeNumber } from '../../components/formatWholeNumber';
 import { addDays, dateLabel, personName } from '../../workspace/personnel/helpers';
 import { RecordEditor } from './RecordEditor';
 import { downloadCsv } from './csv';
@@ -18,15 +19,29 @@ import { RowCalculationDialog } from './RowCalculationDialog';
 import { useCalculationEngine } from './useCalculationEngine';
 import { useBuilderDraft } from './useBuilderDraft';
 
-const numberFormat = new Intl.NumberFormat('ru', { maximumFractionDigits: 6 });
+const exportNumber = new Intl.NumberFormat('ru', { maximumFractionDigits: 6 });
+const exportPercent = new Intl.NumberFormat('ru', { style: 'percent', maximumFractionDigits: 2 });
+const decimalDayValue = /^[+-]?\d*[.,]\d+$/;
 
-function sum(values: string[], percent: boolean): string {
+function displayNumber(value: string | number, percent: boolean, precise: boolean): string {
+  if (!precise)
+    return percent ? formatPercent(value) : formatWholeNumber(value, typeof value === 'number');
+  if (!percent) return typeof value === 'number' ? exportNumber.format(value) : value;
+  const number = typeof value === 'number' ? value : Number(value.replace(',', '.'));
+  return String(value).trim() && Number.isFinite(number)
+    ? exportPercent.format(number)
+    : String(value);
+}
+
+function displayDayInput(value: string): string {
+  return decimalDayValue.test(value.trim()) ? formatWholeNumber(value, false) : value;
+}
+
+function sum(values: string[]): number | null {
   const numbers = values
     .filter((value) => /^[+-]?\d+(?:[.,]\d+)?$/.test(value.trim()))
     .map((value) => Number(value.replace(',', '.')));
-  if (!numbers.length) return '—';
-  const total = numbers.reduce((sum, value) => sum + value, 0);
-  return percent ? formatPercent(total) : numberFormat.format(total);
+  return numbers.length ? numbers.reduce((total, value) => total + value, 0) : null;
 }
 
 export function TableContent({
@@ -54,6 +69,7 @@ export function TableContent({
   const [error, setError] = useState('');
   const [month, setMonth] = useState(data.today.slice(0, 7));
   const [range, setRange] = useState({ from: data.today, to: addDays(data.today, 6) });
+  const [editingCell, setEditingCell] = useState<string | null>(null);
   const options = tab.tableOptions;
   const calendar = options.table_format === 'calendar';
   const period = options.period_mode === 'month' ? monthRange(month) : range;
@@ -68,42 +84,49 @@ export function TableContent({
   const engine = useCalculationEngine(tab, tabs, data, {
     range: options.period_mode === 'none' ? null : period,
   });
-  const text = (result: CellResult, percent = false, errorDetails = false): string => {
+  const text = (result: CellResult, percent = false, precise = false, numeric = false): string => {
     if (result.pending) return '…';
-    if (result.error) return errorDetails ? `Ошибка: ${result.error}` : '—';
-    if (percent && (typeof result.value === 'number' || typeof result.value === 'string'))
-      return formatPercent(result.value);
-    return typeof result.value === 'number'
-      ? numberFormat.format(result.value)
-      : String(result.value ?? '');
+    if (result.error) return precise ? `Ошибка: ${result.error}` : '—';
+    if (
+      typeof result.value === 'number' ||
+      ((percent || numeric) && typeof result.value === 'string')
+    )
+      return displayNumber(result.value, percent, precise);
+    return String(result.value ?? '');
   };
-  const dayText = (row: RecordRow, day: string, errorDetails = false): string =>
-    text(engine.day(tab, row, day), showsPercent(row.rule), errorDetails);
+  const dayText = (row: RecordRow, day: string, precise = false): string => {
+    const result = engine.day(tab, row, day);
+    const numeric = typeof result.value === 'string' && decimalDayValue.test(result.value.trim());
+    return text(result, showsPercent(row.rule), precise, numeric);
+  };
   const dayTotal = (
     items: RecordRow[],
     days: string[],
     percent = false,
-  ): { text: string; error?: string } => {
+    precise = false,
+  ): { text: string; error?: string; value?: number } => {
     const values = items.flatMap((row) => days.map((day) => engine.day(tab, row, day)));
     if (values.some((value) => value.pending)) return { text: '…' };
     const errors = new Set(values.flatMap(({ error }) => (error ? [error] : [])));
-    return errors.size
-      ? { text: 'Ошибка расчёта', error: [...errors].join('\n') }
-      : {
-          text: sum(
-            values.map(({ value }) => String(value ?? '')),
-            percent,
-          ),
-        };
+    if (errors.size) return { text: 'Ошибка расчёта', error: [...errors].join('\n') };
+    const value = sum(values.map(({ value }) => String(value ?? '')));
+    return value === null ? { text: '—' } : { text: displayNumber(value, percent, precise), value };
   };
-  const renderDayTotal = (items: RecordRow[], days: string[], percent = false): JSX.Element => {
-    const total = dayTotal(items, days, percent);
-    return <span title={total.error}>{total.error ? '—' : total.text}</span>;
+  const renderDayTotal = (total: ReturnType<typeof dayTotal>): JSX.Element => (
+    <span title={total.error}>{total.error ? '—' : total.text}</span>
+  );
+  const renderRowTotal = (row: RecordRow): JSX.Element => {
+    const total = dayTotal([row], dates, showsPercent(row.rule));
+    return (
+      <td data-sort-value={total.value}>
+        <strong>{renderDayTotal(total)}</strong>
+      </td>
+    );
   };
-  const label = (row: RecordRow, column: Column, errorDetails = false): string => {
+  const label = (row: RecordRow, column: Column, precise = false): string => {
     if (calendar && column.id === columns[0]?.id && row.name) return row.name;
     const result = engine.column(tab, row, column.id);
-    if (result.error || result.pending) return text(result, false, errorDetails);
+    if (result.error || result.pending) return text(result, false, precise);
     return column.kind === 'employee'
       ? personName(
           data.employees.find(
@@ -117,7 +140,7 @@ export function TableContent({
           : 'Нет'
         : column.kind === 'date'
           ? dateLabel(String(result.value ?? ''), true)
-          : text(result, showsPercent(column.rule));
+          : text(result, showsPercent(column.rule), precise, column.kind === 'number');
   };
   const inPeriod = tab.rows.filter(
     (row) =>
@@ -127,12 +150,13 @@ export function TableContent({
         String(engine.column(tab, row, tab.dateColumnId ?? '').value ?? '') >= period.from &&
         String(engine.column(tab, row, tab.dateColumnId ?? '').value ?? '') <= period.to),
   );
+  const needle = query.toLocaleLowerCase('ru');
   const rows = inPeriod.filter(
     (row) =>
       !tab.actions.search ||
-      !query ||
+      !needle ||
       allColumns.some((column) =>
-        label(row, column, true).toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru')),
+        label(row, column, true).toLocaleLowerCase('ru').includes(needle),
       ),
   );
   const rowName = (row: RecordRow): string => rowTitle(tab, row, data);
@@ -177,6 +201,9 @@ export function TableContent({
         item.id === row.id ? { ...item, dayValues: { ...item.dayValues, [day]: value } } : item,
       ),
     });
+  }
+  function markEditingCell(key: string, editing: boolean): void {
+    setEditingCell((current) => (editing ? key : current === key ? null : current));
   }
   function moveRow(row: RecordRow, index: number, step: number): void {
     const target = rows[index + step];
@@ -291,7 +318,7 @@ export function TableContent({
                     ...(calendar
                       ? [
                           ...dates.map((day) => dayText(row, day, true)),
-                          dayTotal([row], dates, showsPercent(row.rule)).text,
+                          dayTotal([row], dates, showsPercent(row.rule), true).text,
                         ]
                       : []),
                   ]),
@@ -432,6 +459,12 @@ export function TableContent({
                     key={column.id}
                     data-error={!!engine.column(tab, row, column.id).error}
                     data-computed={isComputed(column.rule)}
+                    data-sort-value={
+                      (column.kind === 'number' || showsPercent(column.rule)) &&
+                      editingCell !== `${row.id}:column:${column.id}`
+                        ? String(engine.column(tab, row, column.id).value ?? '')
+                        : undefined
+                    }
                   >
                     {calendar && column.id === columns[0]?.id && row.name ? (
                       <>
@@ -464,6 +497,11 @@ export function TableContent({
                         value={row.values[column.id]}
                         label={`${column.name}, строка ${index + 1}`}
                         data={data}
+                        onEditingChange={
+                          column.kind === 'number'
+                            ? (editing) => markEditingCell(`${row.id}:column:${column.id}`, editing)
+                            : undefined
+                        }
                         onCommit={(value) =>
                           onChange({
                             ...tab,
@@ -501,6 +539,11 @@ export function TableContent({
                     data-today={day === data.today}
                     data-computed={isComputed(row.rule)}
                     data-error={!!engine.day(tab, row, day).error}
+                    data-sort-value={
+                      editingCell === `${row.id}:day:${day}`
+                        ? undefined
+                        : String(engine.day(tab, row, day).value ?? '')
+                    }
                   >
                     {isComputed(row.rule) ? (
                       <span
@@ -517,8 +560,14 @@ export function TableContent({
                     ) : (
                       <input
                         aria-label={`${rowName(row)}, ${day}`}
-                        value={row.dayValues?.[day] ?? ''}
+                        value={
+                          editingCell === `${row.id}:day:${day}`
+                            ? (row.dayValues?.[day] ?? '')
+                            : displayDayInput(row.dayValues?.[day] ?? '')
+                        }
                         maxLength={2000}
+                        onFocus={() => markEditingCell(`${row.id}:day:${day}`, true)}
+                        onBlur={() => markEditingCell(`${row.id}:day:${day}`, false)}
                         onChange={(event) => updateDay(row, day, event.target.value)}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter') event.currentTarget.blur();
@@ -527,11 +576,7 @@ export function TableContent({
                     )}
                   </td>
                 ))}
-                {calendar && (
-                  <td>
-                    <strong>{renderDayTotal([row], dates, showsPercent(row.rule))}</strong>
-                  </td>
-                )}
+                {calendar && renderRowTotal(row)}
                 <td>
                   <div className={s.buttons}>
                     <button
@@ -610,9 +655,9 @@ export function TableContent({
                   <th key={column.id}>{!index ? 'Итого за день' : ''}</th>
                 ))}
                 {dates.map((day) => (
-                  <td key={day}>{renderDayTotal(totalRows, [day])}</td>
+                  <td key={day}>{renderDayTotal(dayTotal(totalRows, [day]))}</td>
                 ))}
-                <td>{renderDayTotal(totalRows, dates)}</td>
+                <td>{renderDayTotal(dayTotal(totalRows, dates))}</td>
                 <td />
               </tr>
             </tfoot>

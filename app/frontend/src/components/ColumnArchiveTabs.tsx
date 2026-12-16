@@ -33,7 +33,7 @@ export function ColumnArchiveTabs({
             }
           }}
         >
-          {value ? 'Архивные столбцы' : 'Текущие столбцы'}
+          {value ? 'Скрытые столбцы' : 'Текущие столбцы'}
           <span>{value ? archivedCount : currentCount}</span>
         </button>
       ))}

@@ -7,25 +7,28 @@ from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select, union_all
 from sqlalchemy.orm import Session, lazyload
 
 from app import notification_rules
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser, own_dormitory
 from app.api.organization import Membership
 from app.db import get_db
+from app.hostel_occupancy import occupancy_today
 from app.hostel_resident_fields import set_occupancy_day
 from app.models.arrival_plan import ArrivalVisit
 from app.models.hostel import Hostel
 from app.models.outflow import PersonnelOutflow
 from app.models.payment import PaymentEntry
-from app.models.resident import Resident
+from app.models.resident import Resident, ResidentHistory
+from app.outflow_departure_cancellation import resident_restore_snapshot
 from app.outflow_fields import apply_outflow_fields
-from app.personnel import record_changed
+from app.personnel import RESIDENT_OUTFLOW_TITLE, record_changed
+from app.resident_history import name_columns
 from app.resident_identity import entry_fields
 from app.resident_outflow import prepare_outflow
 from app.resident_payments import copy_payment_values, existing_payment
-from app.resident_transfer import prepare_transfer
+from app.resident_transfer import execute_transfer, prepare_transfer
 from app.schemas.outflow import OutflowResponse
 from app.schemas.payment import (
     PaymentColumnsRequired,
@@ -36,6 +39,8 @@ from app.schemas.payment import (
 )
 from app.schemas.resident import (
     HostelOption,
+    ResidentHistoryPage,
+    ResidentHistoryRow,
     ResidentResponse,
     ResidentsResponse,
     UpdateResidentRequest,
@@ -45,11 +50,12 @@ from app.schemas.resident_transfer import (
     TransferPreviewRequest,
     TransferPreviewResponse,
     TransferResidentRequest,
+    TransferResidentResponse,
 )
-from app.section_state import require_section_writable
+from app.section_state import require_section, require_section_writable, require_standard_add_row
 from app.standard_period_filters import filter_period
 from app.table_data import columns_for, lock_dormitory, validate_resident_gender
-from app.table_pagination import Paging, record_page
+from app.table_pagination import PAGE_SIZE, Paging, page_number, record_page
 
 router = APIRouter(
     prefix="/dormitories/{dormitory_id}/residents",
@@ -89,6 +95,77 @@ def resident_response(
 class ResidentsPage(ResidentsResponse):
     total: int
     page: int
+
+
+@router.get("/history", response_model=ResidentHistoryPage, summary="Состав проживающих на дату")
+def residents_on_day(
+    dormitory_id: DormitoryId,
+    day: Annotated[date, Query()],
+    _user: SubscribedUser,
+    db: DbSession,
+    dormitory: OwnDormitory,
+    paging: Paging,
+) -> ResidentHistoryPage:
+    require_section(db, dormitory_id, "residents")
+    since = dormitory.resident_history_since
+    if day < since:
+        return ResidentHistoryPage(since=since, availability="before_history")
+    if day > occupancy_today():
+        return ResidentHistoryPage(since=since, availability="future")
+
+    column = name_columns(db, [dormitory_id]).get(dormitory_id)
+    name = (
+        func.coalesce(
+            func.nullif(Resident.custom_values[str(column)].as_string(), ""), Resident.full_name
+        )
+        if column is not None
+        else Resident.full_name
+    )
+    active = (
+        select(
+            Resident.id,
+            name.label("full_name"),
+            Resident.personnel_number,
+            Hostel.name.label("hostel_name"),
+        )
+        .outerjoin(Hostel, Hostel.id == Resident.hostel_id)
+        .where(
+            Resident.dormitory_id == dormitory_id,
+            or_(Resident.history_started_on.is_(None), Resident.history_started_on <= day),
+        )
+    )
+    closed = select(
+        ResidentHistory.resident_id,
+        ResidentHistory.full_name,
+        ResidentHistory.personnel_number,
+        ResidentHistory.hostel_name,
+    ).where(
+        ResidentHistory.dormitory_id == dormitory_id,
+        ResidentHistory.starts_on <= day,
+        ResidentHistory.ends_on > day,
+    )
+    composition = union_all(active, closed).subquery()
+    query = select(composition)
+    for word in paging.q.split():
+        query = query.where(
+            or_(
+                composition.c.full_name.icontains(word, autoescape=True),
+                composition.c.personnel_number.icontains(word, autoescape=True),
+                composition.c.hostel_name.icontains(word, autoescape=True),
+            )
+        )
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    page = page_number(paging.page, total)
+    rows = db.execute(
+        query.order_by(composition.c.id.desc()).offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE)
+    ).mappings()
+    return ResidentHistoryPage(
+        since=since,
+        availability="available",
+        rows=[ResidentHistoryRow.model_validate(row) for row in rows],
+        total=total,
+        page=page,
+    )
 
 
 @router.get(
@@ -171,13 +248,13 @@ def create_resident(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> ResidentResponse:
-    require_section_writable(db, dormitory_id, "residents")
+    require_standard_add_row(db, dormitory_id, "residents")
     resident = Resident(dormitory_id=dormitory_id)
     db.add(resident)
     db.commit()
     db.refresh(resident)
-    # «Добавить строку» — полноценная запись «Проживающих»: правило этой таблицы
-    # обязано срабатывать и здесь, а не только на заселении из притока.
+    # Legacy-маршрут создания пустой строки сохранён для внутренних сценариев
+    # (ячейки, подготовка данных). Карточку он не создаёт (#350).
     notification_rules.notify_row_written(
         db,
         dormitory_id=dormitory_id,
@@ -218,7 +295,7 @@ def register_payment(
         kind,
         check_columns=preview_only or bool(payload and payload.check_columns),
     )
-    existing = existing_payment(db, dormitory_id, resident_id, kind, fields)
+    existing = existing_payment(db, dormitory_id, resident, kind, fields)
     if existing is not None:
         response.status_code = status.HTTP_200_OK
         db.commit()
@@ -238,6 +315,7 @@ def register_payment(
         dormitory_id=dormitory_id,
         kind=kind,
         source_resident_id=resident_id,
+        employee_id=resident.employee_id,
         custom_values=custom,
         **fields,
     )
@@ -281,7 +359,7 @@ def preview_transfer(
     return plan.preview
 
 
-@router.post("/{resident_id}/transfer", response_model=ResidentResponse)
+@router.post("/{resident_id}/transfer", response_model=TransferResidentResponse)
 def transfer_resident(
     dormitory_id: DormitoryId,
     resident_id: ResidentId,
@@ -290,36 +368,28 @@ def transfer_resident(
     membership: Membership,
     db: DbSession,
     _dormitory: OwnDormitory,
-) -> ResidentResponse:
+) -> TransferResidentResponse:
     own_dormitory(db, payload.target_dormitory_id, membership)
     plan = prepare_transfer(
         db, dormitory_id, resident_id, payload.target_dormitory_id, payload.month
     )
-    if payload.preview_token != plan.preview.preview_token:
-        raise HTTPException(409, "Данные или столбцы изменились. Повторно проверьте перевод")
-    if plan.preview.warnings and not payload.confirm_loss:
-        raise HTTPException(409, "Подтвердите перевод без перечисленных полей")
-    record_changed(
-        db, plan.resident, _user.id, kind="transfer", title="Перевод · предыдущее проживание"
-    )
-    for field in UpdateResidentRequest.model_fields:
-        setattr(plan.resident, field, plan.fields.get(field))
-    plan.resident.custom_values = plan.custom
-    plan.resident.dormitory_id = payload.target_dormitory_id
-    record_changed(db, plan.resident, _user.id, kind="transfer", title="Перевод · новое проживание")
+    result = execute_transfer(db, plan, payload, _user.id)
     db.commit()
-    db.refresh(plan.resident)
-    # Перевод — штатный путь появления строки «Проживающих» в целевом общежитии,
-    # поэтому правило срабатывает у **целевого** общежития: строка теперь живёт
-    # в нём. Источник события не получает — там строка ушла.
+    notification_rules.notify_row_written(
+        db,
+        dormitory_id=dormitory_id,
+        table_key="outflow",
+        row_id=result.outflow_id,
+        actor_id=_user.id,
+    )
     notification_rules.notify_row_written(
         db,
         dormitory_id=payload.target_dormitory_id,
-        table_key="residents",
-        row_id=plan.resident.id,
+        table_key="inflow",
+        row_id=result.inflow_id,
         actor_id=_user.id,
     )
-    return resident_response(db, plan.resident)
+    return result
 
 
 @router.post("/{resident_id}/outflow/preview", response_model=ResidentOutflowPreview)
@@ -360,13 +430,18 @@ def move_to_outflow(
         plan.custom,
         payload.model_dump(exclude_unset=True, include={"reason", "departure_date"}),
     )
+    departure_date = plan.fields.get("departure_date")
     record_changed(
         db,
         plan.resident,
         _user.id,
         kind="outflow",
-        title="Проживание завершено · перенос в отток",
-        happened_on=payload.departure_date,
+        title=RESIDENT_OUTFLOW_TITLE,
+        happened_on=departure_date,
+        snapshot_extra={
+            "resident_record": resident_restore_snapshot(plan.resident),
+            "deleted_payment_count": len(plan.payments),
+        },
     )
     row = PersonnelOutflow(
         dormitory_id=dormitory_id,
@@ -376,10 +451,10 @@ def move_to_outflow(
     )
     db.add(row)
     db.flush()
-    record_changed(db, row, _user.id)
+    record_changed(db, row, _user.id, snapshot_extra={"source_resident_id": resident_id})
     for payment in plan.payments:
         db.delete(payment)
-    set_occupancy_day(plan.resident, payload.departure_date)
+    set_occupancy_day(plan.resident, departure_date)
     db.delete(plan.resident)
     db.commit()
     db.refresh(row)

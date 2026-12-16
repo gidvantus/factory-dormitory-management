@@ -1,6 +1,7 @@
 import { AutoGrowTextarea } from '../../components/AutoGrowTextarea';
 import { FormulaResultFormat } from '../../components/FormulaResultFormat';
 import { formatPercent } from '../../components/formatPercent';
+import { formatWholeNumber } from '../../components/formatWholeNumber';
 import { WorkingTable } from '../../components/WorkingTable';
 import { ungroupClipboardNumber } from '../../components/tablePaste';
 import type { TablePasteCell } from '../../components/tablePaste';
@@ -12,6 +13,7 @@ import { api, ApiError } from '../../api/client';
 import type { ReportLink, ReportRow } from '../../api/client';
 import { BUILTIN_BLOCK_NAMES } from '../../api/dashboardBlocks';
 import type { BuiltinMetric } from '../../api/dashboardBlocks';
+import { useExchangePermissions } from '../../auth/exchangePermissions';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import { useEditorPreview } from '../../components/EditorSurface';
 import { EditorSection } from '../../components/EditorSection';
@@ -23,6 +25,7 @@ import { ReportLinkEditor } from './ReportLinkEditor';
 import { useSettingsNavigation } from './settingsContext';
 import { DormitoryTableFrame } from './DormitoryTableFrame';
 import { useDormitoryPages } from './useDormitoryPages';
+import { WholeNumberInput } from './WholeNumberInput';
 
 interface Props {
   dormitoryId: string;
@@ -166,28 +169,31 @@ function ReportCellInput({
   }
 
   return (
-    <div className={styles.cellEditor} data-save-state={state}>
-      <input
-        ref={input}
-        aria-label={`${row.name}, ${formatDate(date)}`}
-        data-testid={`report-cell-${row.id}-${date}`}
-        value={draft}
-        onChange={(event) => change(event.target.value)}
-        onBlur={() => void commit()}
-        disabled={disabled}
-        maxLength={200}
-        title={
-          state === 'error'
-            ? 'Не удалось сохранить — измените значение или выйдите из ячейки'
-            : undefined
-        }
-      />
-      {state === 'error' && (
-        <span className={styles.cellState} title="Ошибка сохранения">
-          !
-        </span>
-      )}
-    </div>
+    <td data-report-date={date} data-sort-value={draft}>
+      <div className={styles.cellEditor} data-save-state={state}>
+        <WholeNumberInput
+          inferDecimal
+          ref={input}
+          aria-label={`${row.name}, ${formatDate(date)}`}
+          data-testid={`report-cell-${row.id}-${date}`}
+          value={draft}
+          onChange={(event) => change(event.target.value)}
+          onBlur={() => void commit()}
+          disabled={disabled}
+          maxLength={200}
+          title={
+            state === 'error'
+              ? 'Не удалось сохранить — измените значение или выйдите из ячейки'
+              : undefined
+          }
+        />
+        {state === 'error' && (
+          <span className={styles.cellState} title="Ошибка сохранения">
+            !
+          </span>
+        )}
+      </div>
+    </td>
   );
 }
 
@@ -676,6 +682,9 @@ function SaveTemplateDialog({
 }
 
 export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
+  const permissions = useExchangePermissions();
+  const canEditTableSettings = permissions.table_settings_enabled !== false;
+  const canEditStructure = permissions.report_structure_enabled !== false;
   const settings = useSettingsNavigation();
   const settingsRevision = settings?.revision;
   const [rows, setRows] = useState<ReportRow[]>([]);
@@ -800,25 +809,29 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
         </div>
       }
       secondary={
-        <button
-          className="btn btn--ghost btn--compact"
-          type="button"
-          onClick={() => setTemplateDialogOpen(true)}
-          disabled={status !== 'ready' || outline.length === 0}
-          data-testid="report-save-template"
-        >
-          Сохранить как шаблон
-        </button>
+        canEditTableSettings && (
+          <button
+            className="btn btn--ghost btn--compact"
+            type="button"
+            onClick={() => setTemplateDialogOpen(true)}
+            disabled={status !== 'ready' || outline.length === 0}
+            data-testid="report-save-template"
+          >
+            Сохранить как шаблон
+          </button>
+        )
       }
-      primary={
-        <button
-          className="btn btn--primary btn--compact"
-          type="button"
-          onClick={() => setEditing('new')}
-          data-testid="report-add-row"
-        >
-          + Добавить строку
-        </button>
+      addRow={
+        canEditStructure ? (
+          <button
+            className="btn btn--primary btn--compact"
+            type="button"
+            onClick={() => setEditing('new')}
+            data-testid="report-add-row"
+          >
+            + Добавить строку
+          </button>
+        ) : undefined
       }
     >
       {templateNotice && (
@@ -863,9 +876,6 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
       {status === 'ready' && rows.length === 0 && !pager.search && (
         <div className={styles.empty}>
           <strong>Пока нет строк отчёта</strong>
-          <p>
-            Добавьте строку, дайте ей название и выберите ручной ввод, формулу или связь с таблицей.
-          </p>
         </div>
       )}
       {status === 'ready' && rows.length > 0 && (
@@ -873,6 +883,7 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
           <div className={styles.tableScroll}>
             <WorkingTable
               className={styles.table}
+              stickyHeader
               {...pager.tableProps}
               pasteCells={pasteReportCells}
               readOnly={settings?.readOnly}
@@ -902,79 +913,88 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
                   <tr key={row.id} data-report-row={row.id}>
                     <th scope="row">
                       <div className={styles.rowName}>
-                        <button
-                          type="button"
-                          onClick={() => setEditing(row)}
-                          aria-label={`Настроить строку ${row.name}`}
-                          data-testid={`report-edit-row-${row.id}`}
-                        >
-                          {row.name}
-                          <ReportFormulaMark row={row} />
-                          {row.link && (
-                            <sup
-                              className="table-rule-mark"
-                              title="Количество записей из другой таблицы"
-                              aria-label="Связь с таблицей"
+                        {canEditStructure ? (
+                          <button
+                            type="button"
+                            onClick={() => setEditing(row)}
+                            aria-label={`Настроить строку ${row.name}`}
+                            data-testid={`report-edit-row-${row.id}`}
+                          >
+                            {row.name}
+                            <ReportFormulaMark row={row} />
+                            {row.link && (
+                              <sup
+                                className="table-rule-mark"
+                                title="Количество записей из другой таблицы"
+                                aria-label="Связь с таблицей"
+                              >
+                                ↗
+                              </sup>
+                            )}
+                          </button>
+                        ) : (
+                          <span>
+                            {row.name}
+                            <ReportFormulaMark row={row} />
+                          </span>
+                        )}
+                        {canEditStructure && (
+                          <span className={styles.rowMove} data-table-fixed-controls>
+                            <button
+                              type="button"
+                              aria-label={`Переместить строку ${row.name} вверх`}
+                              title="Переместить вверх"
+                              disabled={row.id === outline[0]?.id || movingRow !== null}
+                              onClick={() => void moveRow(row.id, 'up')}
                             >
-                              ↗
-                            </sup>
-                          )}
-                        </button>
-                        <span className={styles.rowMove} data-table-fixed-controls>
-                          <button
-                            type="button"
-                            aria-label={`Переместить строку ${row.name} вверх`}
-                            title="Переместить вверх"
-                            disabled={row.id === outline[0]?.id || movingRow !== null}
-                            onClick={() => void moveRow(row.id, 'up')}
-                          >
-                            ↑
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Переместить строку ${row.name} вниз`}
-                            title="Переместить вниз"
-                            disabled={row.id === outline.at(-1)?.id || movingRow !== null}
-                            onClick={() => void moveRow(row.id, 'down')}
-                          >
-                            ↓
-                          </button>
-                        </span>
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Переместить строку ${row.name} вниз`}
+                              title="Переместить вниз"
+                              disabled={row.id === outline.at(-1)?.id || movingRow !== null}
+                              onClick={() => void moveRow(row.id, 'down')}
+                            >
+                              ↓
+                            </button>
+                          </span>
+                        )}
                       </div>
                     </th>
-                    {days.map((day) => (
-                      <td key={day} data-report-date={day}>
-                        {row.formula || row.link ? (
+                    {days.map((day) => {
+                      const value = row.values[day];
+                      const error = row.errors[day];
+                      return row.formula || row.link ? (
+                        <td key={day} data-report-date={day} data-sort-value={error ? '' : value}>
                           <output
-                            className={row.errors[day] ? styles.formulaError : styles.formulaValue}
-                            title={
-                              row.errors[day] || row.formula || 'Количество подходящих записей'
-                            }
+                            className={error ? styles.formulaError : styles.formulaValue}
+                            title={error || row.formula || 'Количество подходящих записей'}
                           >
-                            {row.errors[day]
+                            {error || value == null
                               ? '—'
-                              : row.formula && row.display_percent && row.values[day] != null
-                                ? formatPercent(row.values[day])
-                                : (row.values[day] ?? '—')}
+                              : row.display_percent || row.percent_dates?.includes(day)
+                                ? formatPercent(value)
+                                : formatWholeNumber(value, false)}
                           </output>
-                        ) : (
-                          <ReportCellInput
-                            key={`${row.id}-${day}`}
-                            row={row}
-                            date={day}
-                            value={row.values[day] ?? ''}
-                            editors={editors}
-                            disabled={pasting || !!settings?.readOnly}
-                            onSave={async (value) => {
-                              await api.saveReportCell(dormitoryId, row.id, day, value);
-                              setSaveError('');
-                              refresh();
-                            }}
-                            onError={() => setSaveError('Не удалось сохранить ячейку.')}
-                          />
-                        )}
-                      </td>
-                    ))}
+                        </td>
+                      ) : (
+                        <ReportCellInput
+                          key={day}
+                          row={row}
+                          date={day}
+                          value={value ?? ''}
+                          editors={editors}
+                          disabled={pasting || !!settings?.readOnly}
+                          onSave={async (value) => {
+                            await api.saveReportCell(dormitoryId, row.id, day, value);
+                            setSaveError('');
+                            refresh();
+                          }}
+                          onError={() => setSaveError('Не удалось сохранить ячейку.')}
+                        />
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>
@@ -988,7 +1008,7 @@ export function ReportTable({ dormitoryId, range }: Props): JSX.Element {
           </div>
         </div>
       )}
-      {editing && (
+      {canEditStructure && editing && (
         <RowDialog
           dormitoryId={dormitoryId}
           row={editing === 'new' ? null : editing}

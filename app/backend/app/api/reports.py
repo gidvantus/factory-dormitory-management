@@ -1,9 +1,9 @@
 """Конструктор отчёта: строки, формулы и автоматически сохраняемые ячейки."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy import delete, func, select, tuple_
@@ -12,18 +12,21 @@ from sqlalchemy.orm import Session
 
 from app import read_cache
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
-from app.arrival_plans import report_arrivals
+from app.api.organization import membership_role
 from app.db import get_db
 from app.models.dashboard_block import DashboardLayout
 from app.models.report import ReportCell, ReportRow
+from app.models.user import User
 from app.report_defaults import REPORT_METRIC_BLOCK_NAMES
 from app.report_formula import (
+    DivisionByZero,
     FormulaError,
-    calculate_formula,
     compile_formula,
     format_number,
+    formula_calculator,
     validate_row_formulas,
 )
+from app.role_permissions import permissions_for
 from app.schemas.report import (
     CreateReportRowRequest,
     MoveReportRowRequest,
@@ -33,14 +36,20 @@ from app.schemas.report import (
     SaveReportCellsRequest,
     UpdateReportRowRequest,
 )
-from app.schemas.table_column import ArrivalPlanReportLink, PlaceReportLink, report_link_adapter
+from app.schemas.table_column import (
+    ArrivalPlanReportLink,
+    PlaceReportLink,
+    ReportLink,
+    ReportSourceLink,
+    report_link_adapter,
+)
 from app.schemas.user import ErrorResponse
-from app.section_state import require_section_writable
+from app.section_state import require_section_writable, require_standard_add_row
 from app.sql_diagnostics import stage
 from app.table_data import (
     Record,
-    linked_counts,
-    linked_place_values,
+    linked_counts_validated,
+    linked_place_values_bulk,
     lock_dormitory,
     validate_link,
 )
@@ -61,13 +70,14 @@ RowId = Annotated[int, Path(ge=1, le=2147483647)]
 
 
 def get_rows(db: Session, dormitory_id: int) -> list[ReportRow]:
-    return list(
-        db.scalars(
-            select(ReportRow)
-            .where(ReportRow.dormitory_id == dormitory_id)
-            .order_by(ReportRow.position, ReportRow.id)
-        )
-    )
+    """Строки отчёта общежития — из кэша чтения запроса (`read_cache`).
+
+    Запрос один и тот же: `WHERE dormitory_id = … ORDER BY position, id`. Кэш
+    нужен, чтобы дашборд читал строки всех общежитий одним `SELECT` заранее, а
+    отчёт внутри цикла уже не ходил в базу за тем же. Без предварительного
+    чтения функция делает тот же запрос сама.
+    """
+    return read_cache.report_rows(db, dormitory_id)
 
 
 def get_row(db: Session, dormitory_id: int, row_id: int) -> ReportRow:
@@ -75,6 +85,20 @@ def get_row(db: Session, dormitory_id: int, row_id: int) -> ReportRow:
     if row is None or row.dormitory_id != dormitory_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Строка не найдена")
     return row
+
+
+REPORT_STRUCTURE_FORBIDDEN_DETAIL = "Нет права на изменение структуры отчёта"
+
+
+def require_report_structure(user: User, db: Session) -> None:
+    """Структуру «Общего отчёта» меняет должность с отдельным правом (#360).
+
+    Ячейки остаются редактируемыми: право закрывает только строки — создание,
+    переименование, формулу, перемещение и удаление.
+    """
+    role = membership_role(user, db)
+    if role is not None and not permissions_for(db, role).report_structure_enabled:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, REPORT_STRUCTURE_FORBIDDEN_DETAIL)
 
 
 def check_names_and_formulas(formulas: dict[str, str | None]) -> None:
@@ -91,7 +115,7 @@ def row_response(row: ReportRow) -> ReportRowResponse:
         metric_key=row.metric_key,
         position=row.position,
         formula=row.formula,
-        display_percent=row.display_percent,
+        display_percent=bool(row.formula) and row.display_percent,
         link=row.link,
         values={},
         errors={},
@@ -102,6 +126,16 @@ class ReportPage(ReportResponse):
     total: int
     page: int
     outline: list[ReportRowResponse]
+
+
+class _ReportValue(NamedTuple):
+    """Строка отчёта без ORM-атрибутов в горячем цикле расчёта по дням."""
+
+    id: int
+    has_link: bool
+    calculator: Callable[[Callable[[str], Decimal]], Decimal] | None
+    stored: dict[str, str] | None
+    errors: Mapping[date, str]
 
 
 @router.get("", response_model=ReportResponse | ReportPage, summary="Общий отчёт за период")
@@ -151,7 +185,10 @@ def report_with_block_names(
         rows=page.rows,
         total=page.total,
         page=page.page,
-        outline=[row.model_copy(update={"values": {}, "errors": {}}) for row in report.rows],
+        outline=[
+            row.model_copy(update={"values": {}, "errors": {}, "percent_dates": set()})
+            for row in report.rows
+        ],
     )
 
 
@@ -188,8 +225,7 @@ def read_report(
         stored: dict[int, dict[str, str]] = {row.id: {} for row in rows}
         for row_id, report_date, value in cells:
             stored[row_id][iso_by_date[report_date]] = value
-        names = {row.name: row for row in rows}
-        compiled = {row.id: compile_formula(row.formula)[0] for row in rows if row.formula}
+        compiled = {row.id: formula_calculator(row.formula) for row in rows if row.formula}
         computed_rows: list[tuple[ReportRowResponse, str]] = []
         for row, output in zip(rows, result, strict=True):
             if row.formula or row.link:
@@ -201,27 +237,82 @@ def read_report(
     daily_link_errors: dict[int, dict[date, str]] = {}
     source_records: dict[str, list[Record]] = {}
     with stage("report_links"):
-        for row in rows:
-            if row.link:
+        parsed_links: dict[int, tuple[ReportRowResponse, ReportSourceLink]] = {}
+        with stage("link_validate"):
+            for row, output in zip(rows, result, strict=True):
+                if not row.link:
+                    continue
                 try:
-                    link = report_link_adapter.validate_python(row.link)
+                    link = validate_link(
+                        db, dormitory_id, report_link_adapter.validate_python(row.link)
+                    )
+                except (HTTPException, ValueError) as exc:
+                    detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                    link_errors[row.id] = f"Проверьте связь: {detail}"
+                    continue
+                parsed_links[row.id] = output, link
+
+        with stage("link_arrivals"):
+            # Ошибка строки заездов не должна ронять весь дашборд: раньше цикл
+            # строк был под общим `try/except`, и битая связь давала ошибку
+            # только своей строке.
+            try:
+                for row_id, (_, link) in parsed_links.items():
                     if isinstance(link, ArrivalPlanReportLink):
-                        linked_values[row.id] = report_arrivals(
+                        linked_values[row_id] = read_cache.arrival_counts(
                             db, dormitory_id, from_date, to_date
                         )
-                        continue
-                    if isinstance(link, PlaceReportLink):
-                        if exclude_places:
-                            raise FormulaError("Строка отчёта зависит от размещения персонала")
-                        linked_values[row.id], daily_link_errors[row.id] = linked_place_values(
-                            db, dormitory_id, link, from_date, to_date
+            except (HTTPException, ValueError) as exc:
+                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                for row_id, (_, link) in parsed_links.items():
+                    if isinstance(link, ArrivalPlanReportLink):
+                        link_errors[row_id] = f"Проверьте связь: {detail}"
+
+        place_links = {
+            row_id: link
+            for row_id, (_, link) in parsed_links.items()
+            if isinstance(link, PlaceReportLink)
+        }
+        if place_links:
+            with stage("link_places"):
+                if exclude_places:
+                    for row_id in place_links:
+                        link_errors[row_id] = (
+                            "Проверьте связь: Строка отчёта зависит от размещения персонала"
                         )
-                        continue
+                else:
+                    # Ошибка группы размещения (легаси/частичные данные хостела
+                    # в `place_days`, `ValidationError` — это `ValueError`)
+                    # обрабатывается внутри `linked_place_values_bulk`: в
+                    # `link_errors`/`daily_link_errors` попадают только строки
+                    # сломанной группы. Внешний `try` — последний рубеж для
+                    # ошибки до разбиения на группы, чтобы не отдать 500.
+                    try:
+                        place_values = linked_place_values_bulk(
+                            db, dormitory_id, place_links, from_date, to_date
+                        )
+                    except (HTTPException, ValueError) as exc:
+                        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                        for row_id in place_links:
+                            link_errors[row_id] = f"Проверьте связь: {detail}"
+                    else:
+                        for row_id in place_links:
+                            output = parsed_links[row_id][0]
+                            values, errors, percent_days = place_values[row_id]
+                            linked_values[row_id] = values
+                            daily_link_errors[row_id] = errors
+                            output.percent_dates = {day.isoformat() for day in percent_days}
+
+        with stage("link_counts"):
+            for row_id, (_, link) in parsed_links.items():
+                if not isinstance(link, ReportLink):
+                    continue
+                try:
                     if link.table_key not in source_records:
                         source_records[link.table_key] = read_cache.records(
                             db, dormitory_id, link.table_key
                         )
-                    linked_values[row.id] = linked_counts(
+                    linked_values[row_id] = linked_counts_validated(
                         db,
                         dormitory_id,
                         link,
@@ -231,8 +322,26 @@ def read_report(
                     )
                 except (HTTPException, ValueError) as exc:
                     detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
-                    link_errors[row.id] = f"Проверьте связь: {detail}"
+                    link_errors[row_id] = f"Проверьте связь: {detail}"
+    # Значения связей приводятся к Decimal один раз: иначе `Decimal(count)`
+    # вызывался на каждый день каждой связанной строки.
+    with stage("link_convert"):
+        linked_values_decimal = {
+            row_id: {day: Decimal(value) for day, value in values.items()}
+            for row_id, values in linked_values.items()
+        }
     with stage("report_days"):
+        infos = {
+            row.name: _ReportValue(
+                id=row.id,
+                has_link=bool(row.link),
+                calculator=compiled.get(row.id),
+                stored=stored.get(row.id),
+                errors=daily_link_errors.get(row.id, {}),
+            )
+            for row in rows
+        }
+        formatted: dict[Decimal, str] = {}
         for day in days:
             iso_day = iso_by_date[day]
             day_cache: dict[str, Decimal] = {}
@@ -246,19 +355,17 @@ def read_report(
             ) -> Decimal:
                 if name in cache:
                     return cache[name]
-                row = names.get(name)
-                if row is None:
+                info = infos.get(name)
+                if info is None:
                     raise FormulaError(f"Строка не найдена: {name}")
-                if row.link:
-                    if error := link_errors.get(row.id) or daily_link_errors.get(row.id, {}).get(
-                        day
-                    ):
+                if info.has_link:
+                    if error := link_errors.get(info.id) or info.errors.get(day):
                         raise FormulaError(error)
-                    value = Decimal(linked_values[row.id].get(day, 0))
-                elif row.formula:
-                    value = calculate_formula(compiled[row.id], value_for)
+                    value = linked_values_decimal[info.id].get(day, Decimal(0))
+                elif info.calculator is not None:
+                    value = info.calculator(value_for)
                 else:
-                    values = stored.get(row.id)
+                    values = info.stored
                     text = values.get(iso_day) if values is not None else None
                     if text is None:
                         value = Decimal(0)
@@ -274,9 +381,15 @@ def read_report(
 
             for output, name in computed_rows:
                 try:
-                    output.values[iso_day] = format_number(value_for(name))
+                    number = value_for(name)
+                    rendered = formatted.get(number)
+                    if rendered is None:
+                        rendered = formatted[number] = format_number(number)
+                    output.values[iso_day] = rendered
                 except (FormulaError, InvalidOperation, OverflowError) as exc:
                     output.errors[iso_day] = str(exc)
+                    if isinstance(exc, DivisionByZero) and exc.empty_inputs:
+                        output._empty_division_dates.add(iso_day)
 
     return ReportResponse(from_date=from_date, to_date=to_date, rows=result)
 
@@ -294,7 +407,8 @@ def create_row(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> ReportRowResponse:
-    require_section_writable(db, dormitory_id, "report")
+    require_report_structure(_user, db)
+    require_standard_add_row(db, dormitory_id, "report")
     lock_dormitory(db, dormitory_id)
     if payload.link and payload.formula:
         raise HTTPException(422, "Выберите формулу или связь с таблицей")
@@ -332,6 +446,7 @@ def update_row(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> ReportRowResponse:
+    require_report_structure(_user, db)
     require_section_writable(db, dormitory_id, "report")
     lock_dormitory(db, dormitory_id)
     row = get_row(db, dormitory_id, row_id)
@@ -394,6 +509,7 @@ def move_row(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> ReportRowResponse:
+    require_report_structure(_user, db)
     require_section_writable(db, dormitory_id, "report")
     rows = get_rows(db, dormitory_id)
     index = next((index for index, row in enumerate(rows) if row.id == row_id), None)
@@ -421,6 +537,7 @@ def delete_row(
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> None:
+    require_report_structure(_user, db)
     require_section_writable(db, dormitory_id, "report")
     row = get_row(db, dormitory_id, row_id)
     if row.metric_key:

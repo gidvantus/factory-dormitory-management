@@ -6,6 +6,7 @@ import { ApiError } from '../../api/client';
 import { useSession } from '../../auth/SessionProvider';
 import { usePageRefresh } from '../usePageRefresh';
 import { ArrivalPlanningBoard } from './ArrivalPlanningBoard';
+import { PersonnelSettingsButton, PersonnelSettingsDialog } from './PersonnelSettingsDialog';
 import { addDays, message } from './helpers';
 import type { Mutate } from './Forms';
 import s from './Personnel.module.css';
@@ -32,6 +33,7 @@ export function ArrivalPlanningPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const mutating = useRef(false);
   const reloadingSaved = useRef(false);
   const refresh = usePageRefresh();
@@ -114,7 +116,9 @@ export function ArrivalPlanningPage({
           <h1>Персонал</h1>
           <p>Планирование заездов по общежитиям.</p>
         </div>
-        {extension && <div className={s.actions}>{extension.actions}</div>}
+        <div className={s.actions}>
+          <PersonnelSettingsButton disabled={busy} onClick={() => setSettingsOpen(true)} />
+        </div>
       </div>
       <div className={`${s.tabs} ${w.tabs}`} role="tablist" aria-label="Раздел персонала">
         {(
@@ -171,6 +175,15 @@ export function ArrivalPlanningPage({
         </p>
       )}
       {!data && loading && <p role="status">Загружаем план заездов…</p>}
+      {settingsOpen && (
+        <PersonnelSettingsDialog
+          initialPage={extension?.settings ? 'tabs' : 'columns'}
+          dormitory={dormitory}
+          tabs={extension?.settings?.tabs}
+          onClose={() => setSettingsOpen(false)}
+          onCardsSaved={() => setAttempt((value) => value + 1)}
+        />
+      )}
       {data && (
         <ArrivalPlanningBoard
           data={data}

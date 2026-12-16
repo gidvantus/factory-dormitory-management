@@ -22,6 +22,11 @@ export function dateNumber(value: string): number {
   return Date.parse(`${value}T00:00:00Z`);
 }
 
+export function isWeekendDate(value: string): boolean {
+  const day = new Date(dateNumber(value)).getUTCDay();
+  return day === 0 || day === 6;
+}
+
 export function isCalendarDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
   const timestamp = dateNumber(value);

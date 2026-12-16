@@ -6,7 +6,7 @@ import { api } from '../../api/client';
 import type { Dormitory, DormitorySettings, Resident, SettingsInput } from '../../api/client';
 import { defaultTabChoices, mockTableFetch as mockFetch } from '../../test/tableColumns';
 import { renderApp } from '../../test/renderApp';
-import { currentMonth } from '../dashboard/dates';
+import { currentMonth, todayDate } from '../dashboard/dates';
 
 const DORMITORY: Dormitory = {
   id: 7,
@@ -56,6 +56,119 @@ async function fillDialog(user: ReturnType<typeof userEvent.setup>): Promise<voi
 }
 
 describe('общежития', () => {
+  it('показывает поимённый состав за прошлый день через обычный фильтр', async () => {
+    const past = '2026-01-11';
+    const requests: URL[] = [];
+    mockFetch((url) => {
+      if (url.endsWith('/api/me')) return { status: 200, body: USER };
+      if (url.endsWith('/api/dormitories/7')) return { status: 200, body: DORMITORY };
+      const request = new URL(url, 'http://localhost');
+      if (request.pathname === '/api/dormitories/7/residents/history') {
+        requests.push(request);
+        return {
+          status: 200,
+          body: {
+            since: '2026-01-10',
+            availability: 'available',
+            rows: [{ id: 8, full_name: 'Петров Пётр', personnel_number: '0138', hostel_name: 'А' }],
+            total: 1,
+            page: 1,
+          },
+        };
+      }
+      if (request.pathname === '/api/dormitories/7/residents') {
+        requests.push(request);
+        return { status: 200, body: { residents: [], hostels: [] } };
+      }
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+    renderApp('/cabinet/dormitories/7/residents');
+    await screen.findByRole('button', { name: '+ Добавить строку' });
+    async function applyDay(day: string): Promise<void> {
+      fireEvent.change(screen.getByTestId('dormitory-period-from'), { target: { value: day } });
+      fireEvent.change(screen.getByTestId('dormitory-period-to'), { target: { value: day } });
+      await user.click(screen.getByRole('button', { name: 'Применить' }));
+    }
+
+    await applyDay(past);
+    expect(await screen.findByRole('table', { name: 'Проживающие на дату' })).toHaveTextContent(
+      'Петров Пётр',
+    );
+    expect(screen.getByText('1 чел. · Только просмотр')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+ Добавить строку' })).not.toBeInTheDocument();
+    expect(requests.at(-1)?.searchParams.get('day')).toBe(past);
+    expect(requests.at(-1)?.searchParams.get('page')).toBe('1');
+
+    await applyDay(todayDate());
+    expect(await screen.findByRole('button', { name: '+ Добавить строку' })).toBeInTheDocument();
+    await waitFor(() => expect(requests.at(-1)?.pathname).toBe('/api/dormitories/7/residents'));
+    expect(requests.at(-1)?.searchParams.has('from')).toBe(false);
+  });
+
+  it('выключает и возвращает добавление строк только в выбранной вкладке', async () => {
+    const snapshot: DormitorySettings = {
+      revision: 'a'.repeat(64),
+      sections: [
+        {
+          key: 'residents',
+          name: 'Проживающие',
+          parent_key: null,
+          status: 'active',
+          has_data: false,
+          delete_block_reason: null,
+        },
+      ],
+      tabs: [],
+      tables: {},
+      rules: [],
+    };
+    mockFetch((url, init) => {
+      if (url.endsWith('/api/me')) return { status: 200, body: USER };
+      if (url.endsWith('/7')) {
+        return { status: 200, body: { ...DORMITORY, standard_add_row: snapshot.standard_add_row } };
+      }
+      if (url.endsWith('/7/settings')) {
+        if (init?.method === 'PUT') {
+          const input = JSON.parse(String(init.body)) as SettingsInput;
+          expect(input.standard_add_row).toEqual({
+            residents: !(snapshot.standard_add_row?.residents ?? true),
+          });
+          snapshot.standard_add_row = input.standard_add_row;
+        }
+        return { status: 200, body: snapshot };
+      }
+      if (url.includes('/7/residents?'))
+        return { status: 200, body: { residents: [], hostels: [] } };
+      if (url.includes('/7/inflow?')) return { status: 200, body: { rows: [], total: 0, page: 1 } };
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+    renderApp('/cabinet/dormitories/7/residents');
+
+    async function toggleAddRow(enabled: boolean): Promise<void> {
+      await user.click(screen.getByRole('button', { name: 'Настроить' }));
+      const settings = within(screen.getByRole('dialog', { name: 'Настройки общежития' }));
+      const checkbox = await settings.findByRole('checkbox', { name: 'Добавить строку' });
+      expect(checkbox).toHaveProperty('checked', enabled);
+      await user.click(checkbox);
+      await user.click(settings.getByRole('button', { name: 'Сохранить изменения' }));
+      await settings.findByText('Изменения сохранены');
+      await user.click(settings.getByRole('button', { name: 'Закрыть' }));
+    }
+
+    const addRow = { name: '+ Добавить строку' };
+    expect(await screen.findByRole('button', addRow)).toBeInTheDocument();
+    await toggleAddRow(true);
+    expect(screen.queryByRole('button', addRow)).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('dormitory-tab-movement'));
+    expect(await screen.findByRole('button', addRow)).toBeInTheDocument();
+    await user.click(screen.getByTestId('dormitory-tab-residents'));
+    expect(screen.queryByRole('button', addRow)).not.toBeInTheDocument();
+    await toggleAddRow(false);
+    expect(await screen.findByRole('button', addRow)).toBeInTheDocument();
+  });
+
   it('включает очистку уже созданного списка проживающих отдельно от других вкладок', async () => {
     const snapshot: DormitorySettings = {
       revision: 'a'.repeat(64),
@@ -403,6 +516,48 @@ describe('общежития', () => {
     ).toBe(false);
   });
 
+  it('без права структуры отчёта прячет добавление строки, но оставляет ячейки', async () => {
+    const day = currentMonth().from;
+    const row = {
+      id: 1,
+      name: 'Своя строка',
+      position: 1,
+      formula: null,
+      values: {},
+      errors: {},
+    };
+    mockFetch((url) => {
+      if (url.endsWith('/api/me'))
+        return {
+          status: 200,
+          body: {
+            ...USER,
+            permissions: {
+              import_enabled: true,
+              export_enabled: false,
+              report_structure_enabled: false,
+            },
+          },
+        };
+      if (url.endsWith('/api/dormitories/7')) return { status: 200, body: DORMITORY };
+      if (url.includes('/api/dormitories/7/report?'))
+        return {
+          status: 200,
+          body: {
+            from_date: currentMonth().from,
+            to_date: currentMonth().to,
+            rows: [row],
+            outline: [row],
+          },
+        };
+      return { status: 404, body: {} };
+    });
+    renderApp('/cabinet/dormitories/7/report');
+    expect(await screen.findByText('Своя строка')).toBeInTheDocument();
+    expect(screen.queryByTestId('report-add-row')).not.toBeInTheDocument();
+    expect(screen.getByTestId(`report-cell-1-${day}`)).toBeEnabled();
+  });
+
   it('создаёт строку отчёта и автоматически сохраняет ячейку за выбранную дату', async () => {
     const day = currentMonth().from;
     let rows: Array<{
@@ -496,6 +651,10 @@ describe('общежития', () => {
     expect(save).toHaveBeenCalledWith({ cells: changes });
     await waitFor(() => expect(screen.getByTestId(`report-cell-3-${second}`)).toHaveValue(''));
     expect(screen.getByTestId(`report-cell-3-${from}`)).toHaveValue('30');
+    const decimal = screen.getByTestId(`report-cell-1-${second}`);
+    expect(decimal).toHaveValue('1235');
+    await user.click(decimal);
+    expect(decimal).toHaveValue('1234,5');
     expect(screen.getByText('Вставлено ячеек: 4. Пропущено: 2.')).toBeInTheDocument();
   });
 

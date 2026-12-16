@@ -7,7 +7,7 @@ import { useExchangePermissions } from '../../auth/exchangePermissions';
 import type { Employee, PersonnelData } from '../../api/personnel';
 import { Modal } from '../../components/Modal';
 import type { EmployeeListField, ListCriteria } from './employeeListFilters';
-import { employeeFieldValues } from './employeeListFilters';
+import { employeeFieldCell } from './employeeListFilters';
 import { dateLabel, dormName, personName, value, message } from './helpers';
 import s from './Personnel.module.css';
 import styles from './EmployeeList.module.css';
@@ -137,11 +137,14 @@ export function SelectedEmployeesDialog({
                   </span>
                 </td>
                 <td>{person.phone ?? 'Не указан'}</td>
-                {fields.map((field) => (
-                  <td key={field.id}>
-                    {employeeFieldValues(person, field, data, criteria).join(' · ') || '—'}
-                  </td>
-                ))}
+                {fields.map((field) => {
+                  const cell = employeeFieldCell(person, field, data, criteria);
+                  return (
+                    <td key={field.id} data-sort-value={cell.sortValue}>
+                      {cell.text}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>

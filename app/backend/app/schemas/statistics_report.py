@@ -72,11 +72,14 @@ class StatisticsItem(StrictModel):
     label: str
     is_archived: bool
     value: float | None
+    display_percent: bool = False
 
 
 class StatisticsResult(StrictModel):
     id: str
     value: float | None
+    display_percent: bool = False
+    percent_dates: list[date] = Field(default_factory=list)
     daily: list[WidgetPoint] = Field(default_factory=list)
     series: list[WidgetSeries] = Field(default_factory=list)
     items: list[StatisticsItem] = Field(default_factory=list)

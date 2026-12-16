@@ -26,12 +26,22 @@ from tests.test_reports import create_dormitory
 def prepare(client: TestClient, db: Session) -> tuple[int, int, int]:
     sign_in(client, db)
     dorm = create_dormitory(client)
-    resident_id = client.post(f"/api/dormitories/{dorm}/residents").json()["id"]
-    response = client.patch(
-        f"/api/dormitories/{dorm}/residents/{resident_id}?month=2026-10-01",
+    employee = client.post(
+        "/api/personnel/employees",
         json={"full_name": "Иванов Иван", "personnel_number": "123"},
     )
-    assert response.status_code == 200, response.text
+    assert employee.status_code == 201, employee.text
+    response = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": dorm,
+            "table_key": "residents",
+            "employee_id": employee.json()["employee_id"],
+            "values": {},
+        },
+    )
+    assert response.status_code == 201, response.text
+    resident_id = response.json()["row_id"]
     resident = db.get(Resident, resident_id)
     assert resident and resident.employee_id
     row = PersonnelOutflow(
@@ -161,6 +171,19 @@ def test_finished_shifts_show_confirmed_evictions_in_period_and_keep_notes(
     }
     assert client.get(path + "?from=2026-10-20&to=2026-10-20").json()["total"] == 0
     assert client.get(f"/api/personnel/employees/{employee_id}/profile").status_code == 200
+
+    dormitory = f"/api/dormitories/{dorm}"
+    archived = client.patch(dormitory, json={"is_archived": True})
+    assert archived.status_code == 200, archived.text
+    for url in (path + period, path + period + f"&dormitory={dorm}"):
+        hidden = client.get(url)
+        assert hidden.status_code == 200, hidden.text
+        assert hidden.json() == {"rows": [], "total": 0, "page": 1}
+    assert client.get(f"/api/personnel/employees/{employee_id}/profile").status_code == 200
+    restored = client.patch(dormitory, json={"is_archived": False})
+    assert restored.status_code == 200, restored.text
+    assert client.get(path + period).json()["total"] == 2
+
     sign_in(client, db_session, email="foreign-finished-shifts@example.com")
     assert client.get(path + period).json()["total"] == 0
     assert client.get(path + period + f"&dormitory={dorm}").status_code == 404

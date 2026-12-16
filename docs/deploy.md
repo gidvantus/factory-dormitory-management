@@ -3,7 +3,7 @@
 Ручной деплой: GitHub Actions → «Деплой на боевой сервер» → «Run workflow».
 Один workflow — `.github/workflows/deploy.yml`, один сервер, один каталог
 `/srv/crm-dormitory`. Образец — `.github/workflows/deploy.yml` проекта Vahta,
-переписанный под этот стек: `db + api + web + bot` (+ `caddy` по профилю `tls`,
+переписанный под этот стек: `db + api + web` (+ `caddy` по профилю `tls`,
 плюс кабинет оператора — `operator-api` и `operator-web`).
 
 ## Что делает workflow и почему только он
@@ -36,7 +36,11 @@ workflow ходят на один сервер, и деплой монитори
 Страховка одна — шаг «Сервер: бэкап БД перед обновлением» (`pg_dump -Fc` в
 `/srv/crm-dormitory/backups/`). Она спасает только на существующей базе и только
 если дамп снялся успешно: на первом деплое (пустая база) бэкап пропускается с
-предупреждением, откатывать там нечего.
+предупреждением, откатывать там нечего. Если деплой дошёл до зелёных
+health-check, шаг «Сервер: дамп в S3 и ротация» выгружает этот дамп в
+`crmdormitory-prod/backup/db/`, оставляет в папке последние 10 дампов и удаляет
+локальную копию. Если деплой упал раньше — S3-шаг не выполняется, и локальный
+дамп остаётся в `backups/` для отката.
 
 Первое «да» на запуск даёт человек: пока доступов к серверу нет, workflow
 падает на шаге «Проверка: секреты деплоя заданы» и до SSH не доходит.
@@ -72,12 +76,11 @@ Windows-машины, приходит с `\r`, ssh такой файл не ч�
 4. `.env` в `/srv/crm-dormitory`, собранный по чек-листу `docs/ssl.md`:
    `SITE_DOMAIN`, `ACME_EMAIL`, `CADDY_ACME_CA`, `FRONTEND_PORT=127.0.0.1:8081`,
    `API_PORT=127.0.0.1:8001`, `FRONTEND_BASE_URL=https://<домен>`,
-   `SESSION_COOKIE_SECURE=true`, плюс секреты базы из `.env.example` и токены
-   бота `TELEGRAM_BOT_TOKEN`, `TELEGRAM_SERVICE_TOKEN`.
-   Токены бота нужны не «когда-нибудь потом»: без них `app/bot/__init__.py`
-   пишет в лог `Бот не запущен: не заданы …` и выходит, контейнер `bot` уходит
-   в рестарт по кругу (`restart: unless-stopped`), и шаг запуска стека падает на
-   `--wait`. Поэтому они проверяются до запуска, вместе с остальными.
+   `SESSION_COOKIE_SECURE=true`, плюс секреты базы из `.env.example`.
+   Токены `TELEGRAM_BOT_TOKEN`/`TELEGRAM_SERVICE_TOKEN` деплою не нужны: сервис
+   `bot` убран из стека, приложению эти ключи не требуются. Если сервис вернуть,
+   без них `app/bot/__init__.py` пишет в лог `Бот не запущен: не заданы …` и
+   выходит, контейнер уходит в рестарт по кругу.
    Шаг «Сервер: проверка .env по чек-листу TLS» падает, если чего-то нет, если
    `FRONTEND_PORT`/`API_PORT` не начинаются с `127.0.0.1` или если
    `SESSION_COOKIE_SECURE`/`OPERATOR_SESSION_COOKIE_SECURE` не `true`.
@@ -120,7 +123,7 @@ Windows-машины, приходит с `\r`, ssh такой файл не ч�
 
 ## Диагностика: шаг → что делает → типичная ошибка
 
-Шагов в workflow ровно двадцать, таблица повторяет их порядок и имена.
+Шагов в workflow ровно двадцать один, таблица повторяет их порядок и имена.
 
 | № | Шаг | Что делает | Типичная ошибка |
 |---|---|---|---|
@@ -131,19 +134,20 @@ Windows-машины, приходит с `\r`, ssh такой файл не ч�
 | 5 | `Проверка: одна голова миграций alembic` | запускает `python3 _tools/alembic-heads.py`: разбирает `app/backend/alembic/versions` и требует ровно одну голову; alembic и зависимости api на раннере не нужны | в дереве две головы: параллельно слили develop-s и develop-m (`#169`, `#170`) или две ветки независимо добавили сводящую ревизию. `api` на таком дереве уходит в цикл перезапуска на `alembic upgrade head`, а сайт отдаёт 502 — поэтому шаг красный ДО SSH и до бэкапа. Лечится одной командой `python _tools/alembic-heads.py --merge` (вручную — образец `0063_merge_main_heads.py`) |
 | 6 | `SSH: настроить ключ доступа` | пишет ключ в `~/.ssh/id_ed25519`, чистит CRLF, проверяет читаемость `ssh-keygen -y` и заводит псевдоним `crm-deploy` в `~/.ssh/config` (ключ, порт, `BatchMode`, `ConnectTimeout`) — дальше все шаги обращаются к серверу только по нему | ключ скопирован с CRLF или обрезан (нет `-----END`): `ssh-keygen` не читает файл |
 | 7 | `SSH: проверка подключения` | `ssh` с `BatchMode=yes`, печатает `===SSH-OK===`, `hostname`, `whoami` | публичная часть ключа не в `authorized_keys`, не тот пользователь, закрыт порт, `CRM_SSH_HOST` указывает не туда — `Permission denied (publickey)` или таймаут |
-| 8 | `Сервер: проверка .env по чек-листу TLS` | читает `.env` сервера и требует непустые `SITE_DOMAIN`, `ACME_EMAIL`, `CADDY_ACME_CA`, `FRONTEND_PORT`, `API_PORT`, `FRONTEND_BASE_URL`, `JWT_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_SERVICE_TOKEN`, `OPERATOR_USERNAME`, `OPERATOR_PASSWORD`, `OPERATOR_TOKEN_SECRET`, `SESSION_COOKIE_SECURE=true`, `OPERATOR_SESSION_COOKIE_SECURE=true`; порты `FRONTEND_PORT`, `API_PORT`, `OPERATOR_API_PORT`, `OPERATOR_FRONTEND_PORT` обязаны начинаться с `127.0.0.1`; заглушки `.env.example` (`OPERATOR_PASSWORD=change-me`, `JWT_SECRET` и `OPERATOR_TOKEN_SECRET` с `local-stand-only` или `change-me`) отклоняются | файла нет, ключ пуст, `FRONTEND_PORT=8080` без `127.0.0.1` (тогда caddy не получит порт 80), `OPERATOR_FRONTEND_PORT=8081` без `127.0.0.1` или `OPERATOR_API_PORT=0.0.0.0:8002`, `SESSION_COOKIE_SECURE` или `OPERATOR_SESSION_COOKIE_SECURE` не `true`, не заданы токены бота (`TELEGRAM_BOT_TOKEN`/`TELEGRAM_SERVICE_TOKEN`), не заданы `JWT_SECRET`/`OPERATOR_USERNAME`/`OPERATOR_PASSWORD`/`OPERATOR_TOKEN_SECRET`, оставлены заглушки `change-me` или `local-stand-only-…` — сообщение называет конкретный ключ и отправляет в `docs/ssl.md` и `docs/deploy.md` |
-| 9 | `Сервер: бэкап БД перед обновлением` | ищет контейнер через `docker compose ps -aq db` (ошибка «нет compose-файла» на первом деплое глушится), снимает `pg_dump -Fc` в `backups/crm_<TS>.dump`; контейнера нет — `::warning::` и дальше, контейнер есть но остановлен — ошибка и стоп | нет места на диске, `POSTGRES_USER`/`POSTGRES_DB` пусты в окружении контейнера — `pg_dump` возвращает ошибку и шаг красный; «БД существует, но не запущена» значит, что база остановлена, а деплой пошёл бы с миграциями без страховки — поднять `docker compose --profile tls up -d db` и повторить |
+| 8 | `Сервер: проверка .env по чек-листу TLS` | читает `.env` сервера и требует непустые `SITE_DOMAIN`, `ACME_EMAIL`, `CADDY_ACME_CA`, `FRONTEND_PORT`, `API_PORT`, `FRONTEND_BASE_URL`, `JWT_SECRET`, `OPERATOR_USERNAME`, `OPERATOR_PASSWORD`, `OPERATOR_TOKEN_SECRET`, `SESSION_COOKIE_SECURE=true`, `OPERATOR_SESSION_COOKIE_SECURE=true`; порты `FRONTEND_PORT`, `API_PORT`, `OPERATOR_API_PORT`, `OPERATOR_FRONTEND_PORT` обязаны начинаться с `127.0.0.1`; заглушки `.env.example` (`OPERATOR_PASSWORD=change-me`, `JWT_SECRET` и `OPERATOR_TOKEN_SECRET` с `local-stand-only` или `change-me`) отклоняются | файла нет, ключ пуст, `FRONTEND_PORT=8080` без `127.0.0.1` (тогда caddy не получит порт 80), `OPERATOR_FRONTEND_PORT=8081` без `127.0.0.1` или `OPERATOR_API_PORT=0.0.0.0:8002`, `SESSION_COOKIE_SECURE` или `OPERATOR_SESSION_COOKIE_SECURE` не `true`, не заданы `JWT_SECRET`/`OPERATOR_USERNAME`/`OPERATOR_PASSWORD`/`OPERATOR_TOKEN_SECRET`, оставлены заглушки `change-me` или `local-stand-only-…` — сообщение называет конкретный ключ и отправляет в `docs/ssl.md` и `docs/deploy.md` |
+| 9 | `Сервер: бэкап БД перед обновлением` | ищет контейнер через `docker compose ps -aq db` (ошибка «нет compose-файла» на первом деплое глушится), снимает `pg_dump -Fc` в `backups/crm_<TS>.dump`; имя — UTC и шаблон `crm_ГГГГММДД_ЧЧММСС.dump`, оно уходит в output шага; контейнера нет — `::warning::` и дальше, контейнер есть но остановлен — ошибка и стоп | нет места на диске, `POSTGRES_USER`/`POSTGRES_DB` пусты в окружении контейнера — `pg_dump` возвращает ошибку и шаг красный; «БД существует, но не запущена» значит, что база остановлена, а деплой пошёл бы с миграциями без страховки — поднять `docker compose --profile tls up -d db` и повторить |
 | 10 | `Архив: упаковать и передать на сервер` | `git archive` в `/tmp/deploy.tar` и `scp` на сервер | архив не собрался из-за автоконвертации строк (`core.autocrlf` уже отключён) или `scp` упёрся в квоту и место в `/tmp` сервера |
 | 11 | `Сервер: распаковка в $REMOTE_DIR` | `tar -xf` в `/tmp/crm-deploy-stage` и `rsync -a --delete` с исключениями `.env` и `backups/` | нет прав на `/srv/crm-dormitory` (каталог принадлежит другому пользователю); исключения сломаны — тогда уехали бы `.env` и дампы, поэтому их ровно два и `.env*` исключать нельзя (`.env.example` обязателен compose) |
 | 12 | `Сервер: остановить мониторинг` | если есть `monitor/.env` — `docker compose -f monitor/docker-compose.monitor.yml --env-file monitor/.env stop` и `ps -a` состава стека в лог (без `-a` остановленные контейнеры не видны). `stop` тома не удаляет; `down`, `rm` и `-v` здесь не используются | файла `monitor/.env` нет — `::warning::` «стек мониторинга на этом сервере не развёрнут», шаг зелёный, деплой идёт дальше; `stop` упал — тоже `::warning::` и зелёный шаг (деплой не блокируется, но алерты в Telegram могут шуметь) |
 | 13 | `Сервер: сборка образов` | `docker compose --profile tls build` в `/srv/crm-dormitory`; собираются четыре образа — `api`, `web`, `operator-api`, `operator-web` | кончилось место под образы, долгая сборка фронта по памяти, ошибка в `Dockerfile` — старый контейнер при этом ещё работает, простой не начался |
-| 14 | `Сервер: запуск стека (здесь же миграции)` | `docker compose --profile tls up -d --no-build --remove-orphans --wait --wait-timeout 300`; миграции применяет `api` при старте, а перед ними `app/backend/entrypoint.sh` требует ровно одну голову и падает с русской причиной в логах | упавшая миграция роняет `api` и теперь краснит ЭТОТ шаг (у `api` есть healthcheck), а не превращается в 502 на шаге 18; «ОШИБКА: в дереве миграций 2 головы» в логах — сводите головы (`--merge`, шаг 5 не пропустил бы такое в `main`); пустые `TELEGRAM_BOT_TOKEN`/`TELEGRAM_SERVICE_TOKEN` в `.env` роняют `bot` в рестарт по кругу (но такие `.env` отсекает шаг 8 — если красный всё-таки здесь, смотрите `docker compose logs bot`); `bind: address already in use` на `8081` — это `OPERATOR_FRONTEND_PORT` по умолчанию занял порт `FRONTEND_PORT`, задайте `OPERATOR_FRONTEND_PORT=127.0.0.1:8082`; `operator-api` в рестарте из-за пустого `OPERATOR_PASSWORD` (смотрите `docker compose logs operator-api`); `--wait` проверяет `db`, `api`, `caddy` и оба сервиса кабинета оператора, а у `web` и `bot` healthcheck'ов нет — настоящие проверки работоспособности ниже, шаги 17 и 18 |
+| 14 | `Сервер: запуск стека (здесь же миграции)` | `docker compose --profile tls up -d --no-build --remove-orphans --wait --wait-timeout 300`; миграции применяет `api` при старте, а перед ними `app/backend/entrypoint.sh` требует ровно одну голову и падает с русской причиной в логах | упавшая миграция роняет `api` и теперь краснит ЭТОТ шаг (у `api` есть healthcheck), а не превращается в 502 на шаге 18; «ОШИБКА: в дереве миграций 2 головы» в логах — сводите головы (`--merge`, шаг 5 не пропустил бы такое в `main`); `bind: address already in use` на `8081` — это `OPERATOR_FRONTEND_PORT` по умолчанию занял порт `FRONTEND_PORT`, задайте `OPERATOR_FRONTEND_PORT=127.0.0.1:8082`; `operator-api` в рестарте из-за пустого `OPERATOR_PASSWORD` (смотрите `docker compose logs operator-api`); `--wait` проверяет `db`, `api`, `caddy` и оба сервиса кабинета оператора, а у `web` healthcheck'а нет — настоящие проверки работоспособности ниже, шаги 17 и 18 |
 | 15 | `Сервер: ANALYZE после миграций` | находит контейнер БД через `docker compose ps -q db` и выполняет `psql -c 'ANALYZE'` | контейнер БД не найден (стек не поднялся) или `psql` недоступен в образе БД — шаг красный, деплой остановлен |
 | 16 | `Сервер: перечитать конфиг caddy` | `docker exec <id> caddy reload --config /etc/caddy/Caddyfile`, при ошибке — `up -d --force-recreate caddy` | `reload` падает на синтаксисе `Caddyfile`; тогда контейнер пересоздаётся, сертификаты переживают это в томе `caddy_data` — том не удалять |
 | 17 | `Проверка: /healthz по HTTP на сервере` | `curl http://localhost/healthz`, требует 200 | caddy не поднялся или сломан блок `:80` в `caddy/Caddyfile` (он обязан отдавать 200 без редиректа) |
 | 18 | `Проверка: /api/health по HTTPS` | читает `SITE_DOMAIN` из `.env` и делает `curl --resolve <домен>:443:127.0.0.1 https://<домен>/api/health`, требует 200 и `"status":"ok"`; затем то же для `operator.<домен>`: `/healthz` → 200 и тело `ok` (маршрут caddy → `operator-web`), `/api/health` → 200 (цепочка до `operator-api`) | нет A-записи или сертификат не выпущен (ошибка TLS), `api` упал после старта, nginx фронта не проксирует `/api/`; для операторского хоста — нет A-записи `operator.<домен>`, упал `operator-web`/`operator-api` или сломан site-блок поддомена. Код возврата curl захватывается явно: при провале шаг печатает текст ошибки curl и `docker compose --profile tls logs --tail=20 caddy` |
-| 19 | `Сервер: вернуть мониторинг` | только если шаг 12 остановил стек (`if: always() && steps.monitor_stop.outputs.stopped == 'true'`): `docker compose -f monitor/docker-compose.monitor.yml --env-file monitor/.env up -d --wait --wait-timeout 300` и `ps` проекта в лог | `up` не удался — `::error::` с ручной командой `cd /srv/crm-dormitory && docker compose -f monitor/docker-compose.monitor.yml --env-file monitor/.env up -d --wait`, шаг красный: мониторинг не имеет права остаться выключенным молча; `monitor/.env` исчез — `::warning::` и шаг зелёный |
-| 20 | `Итог: деплой завершён` | печатает `github.sha`, домен и `docker compose ps` | ошибки нет; по `ps` видно, все ли контейнеры `running` |
+| 19 | `Сервер: дамп в S3 и ротация` | только после зелёных health-check: `docker cp` дампа из `backups/` в контейнер `api`, `python -m app.backup_cli check` → `upload /tmp/<дамп> <дамп>` → `rotate backup/db 10` (тот же `KEEP` и та же папка, что у ежедневного бэкапа), затем `/tmp` контейнера и локальная копия удаляются | S3 выключен, `S3_ENV=test`, пуст `S3_PREFIX_PROD` или нет прав на бакет — `check`/`upload` печатают `ОШИБКА: …`, шаг красный, локальный дамп остаётся в `backups/`; дампа нет (первый деплой) — шаг зелёный и ничего не делает; код уже развёрнут, поэтому красный шаг здесь означает «копии в S3 нет», а не «сайт лежит» |
+| 20 | `Сервер: вернуть мониторинг` | только если шаг 12 остановил стек (`if: always() && steps.monitor_stop.outputs.stopped == 'true'`): `docker compose -f monitor/docker-compose.monitor.yml --env-file monitor/.env up -d --wait --wait-timeout 300` и `ps` проекта в лог | `up` не удался — `::error::` с ручной командой `cd /srv/crm-dormitory && docker compose -f monitor/docker-compose.monitor.yml --env-file monitor/.env up -d --wait`, шаг красный: мониторинг не имеет права остаться выключенным молча; `monitor/.env` исчез — `::warning::` и шаг зелёный |
+| 21 | `Итог: деплой завершён` | печатает `github.sha`, домен и `docker compose ps` | ошибки нет; по `ps` видно, все ли контейнеры `running` |
 
 ## Если основной домен отвечает 502 на `/api/health`
 
@@ -239,17 +243,21 @@ python _tools/new_migration.py "добавить поле согласия в з
    верните в `.env` боевую `CADDY_ACME_CA`, перезапустите caddy (шаг 16 сделает
    это сам) и запустите деплой ещё раз.
 5. Итог: шаг 17 и шаг 18 зелёные, `docker compose ps` показывает `db`, `api`,
-   `web`, `bot`, `caddy` и кабинет оператора — `operator-api`, `operator-web`.
+   `web`, `caddy` и кабинет оператора — `operator-api`, `operator-web`.
 
 ## Откат
 
 Автоматического отката нет: workflow не возвращает ни образы, ни схему.
 
-**Данные.** Сначала останавливаем писателей, потом восстанавливаем дамп:
+**Данные.** Сначала останавливаем писателей, потом восстанавливаем дамп.
+Локальная копия есть, только если деплой упал до или на шаге «Сервер: дамп в S3
+и ротация». После успешного деплоя она удалена: скачайте объект
+`crmdormitory-prod/backup/db/crm_<TS>.dump` из S3 в `/srv/crm-dormitory/backups/`
+(порядок — `docs/backup.md`, «Восстановление из S3»).
 
 ```bash
 # на сервере, в /srv/crm-dormitory
-docker compose --profile tls stop api bot
+docker compose --profile tls stop api
 DB="$(docker compose ps -q db)"
 DB_USER="$(docker exec "$DB" printenv POSTGRES_USER)"
 DB_NAME="$(docker exec "$DB" printenv POSTGRES_DB)"
@@ -261,15 +269,15 @@ docker exec "$DB" rm -f /tmp/restore.dump
 **Схема.** Дамп несёт и схему, поэтому восстановление возвращает базу к тому
 состоянию, в котором её снял шаг 9. Отдельного `alembic downgrade` в откате нет.
 
-**После восстановления `api` и `bot` остаются остановленными** — сайт отдаёт 502
-до тех пор, пока их не поднимут. Поднимает их только повторный деплой после
-`revert`: обычный `docker compose --profile tls up -d api bot` снова накатит
-`alembic upgrade head` и вернёт ту схему, от которой вы только что откатились
-(а `bot` без живого `api` всё равно не работает). Поэтому порядок такой:
+**После восстановления `api` остаётся остановленным** — сайт отдаёт 502
+до тех пор, пока его не поднимут. Поднимает его только повторный деплой после
+`revert`: обычный `docker compose --profile tls up -d api` снова накатит
+`alembic upgrade head` и вернёт ту схему, от которой вы только что откатились.
+Поэтому порядок такой:
 восстановили дамп → сделали `revert`-коммит в `develop-m` → слили `develop-m` в
 `main` → запустили деплой из `main`, и он поднимает стек уже на старых миграциях.
 Если откатывать код не нужно (revert не требуется), запускать деплой всё равно
-придётся: без него `api` и `bot` останутся лежать.
+придётся: без него `api` останется лежать.
 
 **Код.** Гвард пускает деплой только из `main`, поэтому откат кода — это
 `revert`-коммит в `develop-m` через pull request, слияние `develop-m` → `main`
@@ -280,30 +288,31 @@ merge-коммитом и повторный запуск workflow из `main`. 
 ## Что не автоматизировано
 
 - **Автоотката нет.** Плохой деплой откатывается руками по разделу «Откат».
-- **Healthcheck есть у `api`, у `web` и `bot` его нет.** `docker compose up
+- **Healthcheck есть у `api`, у `web` его нет.** `docker compose up
   --wait` проверяет `db`, `api`, `caddy`, `operator-api`, `operator-web`; `web`
   стартует только после того, как `api` стал `healthy`, поэтому 502 от nginx
   фронта на `/api/` теперь означает именно упавший `api`, а не гонку старта.
-  У `bot` healthcheck'а нет: это воркер опроса Bot API, его живость видна по
-  логам, и в проверках деплоя он не участвует.
-- **Ротации бэкапов и внешней копии нет.** Шаг 9 снимает дамп только перед
-  миграциями, копит его в `backups/` без ротации и никуда не выгружает.
-  Ежедневная копия в S3, ротация последних 10 дампов и восстановление из бакета
-  — `docs/backup.md` и `.github/workflows/backup-db.yml`.
+- **Бэкап деплоя уезжает в S3 только после зелёных health-check.** Шаг 9
+  снимает дамп перед миграциями, шаг 19 выгружает его в
+  `crmdormitory-prod/backup/db/` и оставляет последние 10 дампов. Если деплой
+  упал раньше, копия остаётся только локально на сервере и в S3 не попадает.
+  Ежедневная копия по расписанию, независимая от релиза, — `docs/backup.md` и
+  `.github/workflows/backup-db.yml`.
 - **Гейта тестов нет, гейт одной головы alembic есть.** Деплой запускается
   вручную и не ждёт прогонов `pytest`/`vitest`. Единственная проверка pull
   request — `.github/workflows/alembic-heads.yml` («одна голова миграций»):
   именно её отсутствие стоило четырёх падений `api` на стенде (#133, #139,
   #159 и 5 ноября 2026). Тесты остальных видов — отдельная задача.
 - **Мониторинг деплоится отдельно от приложения.** Метрики, алерты в Telegram
-  и вечерняя сводка есть (`docs/monitoring.md`), но у них свой стек
+  и на почту и вечерняя сводка есть (`docs/monitoring.md`), но у них свой стек
   (`monitor/`, compose-проект `crm-dormitory-monitor`) и свой запуск —
   `.github/workflows/deploy-monitoring.yml`. Обычный деплой мониторинг не
   пересобирает и поддомен не включает: он лишь обновляет `caddy/Caddyfile` и
   `.env` (пару входа на поддомен), а на время выкатки кода останавливает стек
   мониторинга и возвращает его после проверок по свежим `monitor/*.yml` (без
   пересборки образов) — сам поддомен включается запуском workflow мониторинга.
-  Уведомления приходят только в Telegram — пейджера, дежурств и
+  Уведомления приходят в Telegram и на почту (каналы независимы; почта полезна
+  и на сервере без маршрута до Telegram). Пейджера, дежурств и
   автовосстановления нет. **О падении ежедневного бэкапа по-прежнему никто не
   сообщает** (`docs/backup.md`): алерты про бэкап в правила не входят, смотреть
   Actions. Сообщение об упавшем деплое тоже никто не присылает.
@@ -318,6 +327,11 @@ merge-коммитом и повторный запуск workflow из `main`. 
   `operator.<домен>`.
 
 ## Сервер без прямого доступа к Telegram
+
+> **Сервис `bot` убран из `docker-compose.yml` (2026-12-08).** Раздел описывает
+> возврат бота: команды с сервисом `bot` работают только после того, как блок
+> вернут в compose и включат `TELEGRAM_NOTIFICATIONS_ENABLED=true`. Пока бота
+> нет, прокси нужен только notifier'у мониторинга (`MONITOR_TELEGRAM_PROXY_URL`).
 
 На боевом сервере маршрута до Telegram нет: `curl -v https://api.telegram.org/`
 показывает, что адрес получен (`149.154.166.110`), и дальше `Connection timed
@@ -350,7 +364,7 @@ Notifier мониторинга ходит в Telegram своим прокси �
 в `monitor/.env` (`docs/monitoring.md`).
 
 **Чего не делать.** Не задавать в `.env` `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`:
-файл общий для всех сервисов стека (`db`, `api`, `web`, `bot`, `operator-api`,
+файл общий для всех сервисов стека (`db`, `api`, `web`, `operator-api`,
 `operator-web`) и подключён к каждому как `env_file`. С этими переменными в
 прокси уехали бы внутренние запросы — `api:8000`, база, S3, а на сервере, где
 прокси нужен как раз потому, что внешнего маршрута нет, — ещё и всё остальное.
@@ -402,11 +416,11 @@ compose берёт из `COMPOSE_PROJECT_NAME` на сервере (`crm-dormito
 починки. Работающий без связи бот, наоборот, выдаёт доставку из очереди, получает
 `ConnectError` и помечает её `failed` — навсегда, повторной выдачи `failed` в
 текущей логике нет (лечение потери доставок — отдельная задача, не эта).
-Повторный деплой поднимает `bot` снова (`docker compose --profile tls up -d`),
-поэтому после каждого деплоя остановку нужно повторить, пока
-`TELEGRAM_PROXY_URL` не задан. `api`, `web` и кабинет оператора работают без
-бота: в кабинете копится очередь, на подключение Telegram кабинет отвечает как
-обычно.
+Повторный деплой поднимает сервис снова, если блок `bot` вернули в compose
+(`docker compose --profile tls up -d`), поэтому после каждого деплоя остановку
+нужно повторить, пока `TELEGRAM_PROXY_URL` не задан. `api`, `web` и кабинет
+оператора работают без бота: в кабинете копится очередь, на подключение Telegram
+кабинет отвечает как обычно.
 
 ## Мониторинг
 
@@ -471,6 +485,27 @@ rebase: иначе следующие слияния сломаются), пос
 
 ## Изменения
 
+- 2026-12-08 — сервис `bot` убран из `docker-compose.yml`: воркер Telegram-
+  уведомлений держал 65 MiB на сервере с 2 ГБ RAM. Код, ручки `/api/telegram/*`
+  и токены остались; без сервиса `TELEGRAM_NOTIFICATIONS_ENABLED` обязан
+  оставаться `false`, иначе очередь доставки некому забирать. Возврат сервиса —
+  блок в compose и флаг `true` (раздел «Сервер без прямого доступа к Telegram»).
+- 2026-12-08 — чек-лист `.env` больше не требует токенов Telegram:
+  `TELEGRAM_BOT_TOKEN`/`TELEGRAM_SERVICE_TOKEN` убраны из обязательных ключей
+  шага 8 и из комментариев `deploy.yml` и `stand.yml`. Задавать их в `.env`
+  по-прежнему можно — деплой на них не смотрит.
+- 2026-12-06 — дамп, снятый перед миграциями, после зелёных health-check
+  выгружается в S3 и участвует в общей ротации: новый шаг «Сервер: дамп в S3 и
+  ротация» (`docker cp` в `api` → `app.backup_cli check` → `upload` →
+  `rotate backup/db 10`), `KEEP: 10` в `env:` джобы. Папка и лимит те же, что у
+  ежедневного `backup-db.yml`, поэтому в бакете не больше 10 дампов. После
+  успешной выгрузки локальная копия удаляется; если деплой упал раньше, она
+  остаётся для отката. Шагов стало 21.
+- 2026-12-06 — исправлена ежедневная ротация S3: `docker compose exec -T` в
+  heredoc вычитывал stdin и обрывал серверный скрипт после `upload`, поэтому
+  `rotate` не выполнялся, а шаг был зелёным. Обе команды (`upload` и `rotate`)
+  получили `< /dev/null`; первый прогон после исправления удалит накопленные
+  дампы и оставит последние 10.
 - 2026-11-23 — деплой кода останавливает стек мониторинга перед сборкой образов
   и возвращает его после проверок: два новых шага («Сервер: остановить
   мониторинг» и «Сервер: вернуть мониторинг»), `MONITOR_DIR: monitor` в `env:`
@@ -556,7 +591,7 @@ rebase: иначе следующие слияния сломаются), пос
 - 2026-11-03 — добавлен ежедневный бэкап БД в S3
   (`.github/workflows/backup-db.yml`, `app/backend/app/backup_cli.py`) и runbook
   `docs/backup.md`: `pg_dump` по cron, выгрузка в `crmdormitory-prod/backup/db/`,
-  ротация последних 10 дампов. Шаг 8 деплоя не изменился.
+  ротация последних 10 дампов. Тогда шаг деплоя не менялся.
 - 2026-11-02 — деплой переведён на ветку `main`; шаг 7 проверяет переменные
   кабинета оператора.
 - 2026-10-30 — добавлен ручной деплой по SSH (`.github/workflows/deploy.yml`,
