@@ -119,6 +119,10 @@ it('не блокирует ФИО в не-текстовом столбце и 
   expect(dateColumn).not.toBeDisabled();
   expect(within(dateColumn).queryByRole('option', { name: 'ФИО' })).not.toBeInTheDocument();
   expect(within(dateColumn).getByRole('option', { name: 'Количество смен' })).toBeInTheDocument();
+  expect(
+    within(dateColumn).getByRole('option', { name: 'Поле недоступно — выберите другое' }),
+  ).toBeInTheDocument();
+  expect(dateColumn).toHaveValue('full_name');
   expect(screen.getByRole('alert')).toHaveTextContent('«ФИО»');
 });
 

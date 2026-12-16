@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.audit import mask
 from app.models.arrival_plan import ArrivalPlan
+from app.models.resident import Resident
 from tests.conftest import add_colleague, login, sign_in
 from tests.test_personnel import create as create_employee
 from tests.test_personnel import legacy_merge
@@ -587,6 +588,80 @@ def test_bound_person_keeps_employee_id_when_full_name_edited(
     assert result["employee_ids"] == {person["id"]: employee}
     assert result["people"][0]["full_name"] == "Иванов Иван Петрович"
     assert result["names"] == ["Иванов Иван Петрович"]
+
+
+def test_bound_person_with_legacy_settlement_saves_after_card_rename(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    employee = create_employee(
+        client,
+        dorm,
+        fields={"full_name": "Иванов Иван", "personnel_number": "Т-406-Б", "phone": None},
+    )["employee_id"]
+    payload = body(dorm)
+    payload["count"] = 1
+    payload["people"] = [
+        {
+            "id": str(uuid4()),
+            "full_name": "",
+            "employee_id": employee,
+            "custom_values": {"shifts": "15"},
+        }
+    ]
+    created = client.post(API, json=payload)
+    assert created.status_code == 201, created.text
+    plan = created.json()
+    person = plan["people"][0]
+    marked = client.post(
+        f"{API}/{plan['id']}/people/{person['id']}/status",
+        json={"revision": plan["revision"], "status": "arrived"},
+    )
+    assert marked.status_code == 200, marked.text
+    saved = marked.json()["plans"][0]
+    resident = Resident(dormitory_id=dorm, full_name="Иванов Иван", notes="Ранее заселён")
+    db_session.add(resident)
+    db_session.flush()
+    row = db_session.get(ArrivalPlan, plan["id"])
+    assert row
+    visit = row.visits[0]
+    visit.status = "settled"
+    visit.resident = resident
+    visit.settlement = {"settlement_date": "2026-10-27", "arrival_values": plan["custom_values"]}
+    db_session.commit()
+    assert (
+        client.patch(
+            f"/api/personnel/employees/{employee}",
+            json={"full_name": "Иванов Иван Петрович"},
+        ).status_code
+        == 200
+    )
+    update = {
+        "dormitory_id": dorm,
+        "date": payload["date"],
+        "count": 1,
+        "people": [
+            {
+                "id": person["id"],
+                "full_name": "Старое имя",
+                "custom_values": {"shifts": "15"},
+            }
+        ],
+        "custom_values": plan["custom_values"],
+        "settings_revision": 0,
+        "revision": saved["revision"],
+    }
+    edited = client.put(f"{API}/{plan['id']}", json=update)
+    assert edited.status_code == 200, edited.text
+    result = edited.json()
+    assert result["employee_ids"] == {person["id"]: employee}
+    assert result["people"][0]["full_name"] == "Иванов Иван Петрович"
+
+    changed = deepcopy(update)
+    changed["revision"] = result["revision"]
+    changed["people"][0]["custom_values"]["shifts"] = "20"
+    assert client.put(f"{API}/{plan['id']}", json=changed).status_code == 409
 
 
 def test_audit_masks_arrival_names_and_arbitrary_custom_values() -> None:

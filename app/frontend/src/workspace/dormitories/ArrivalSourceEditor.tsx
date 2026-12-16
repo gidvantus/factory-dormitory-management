@@ -164,6 +164,9 @@ export function ArrivalSourceEditor({
             const options = fields.filter(
               (field) => field.id !== 'full_name' || (!fullNameAssigned && column.kind === 'text'),
             );
+            const sourceUnavailable =
+              (source === 'full_name' && column.kind !== 'text') ||
+              (source !== '' && !fields.some((field) => field.id === source));
             return (
               <label key={key}>
                 {column.name || 'Новый столбец'}
@@ -179,7 +182,7 @@ export function ArrivalSourceEditor({
                   }}
                 >
                   <option value="">Не отображать данные</option>
-                  {source && !fields.some((field) => field.id === source) && (
+                  {sourceUnavailable && (
                     <option value={source}>Поле недоступно — выберите другое</option>
                   )}
                   {options.map((field) => (
