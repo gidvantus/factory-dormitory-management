@@ -1310,7 +1310,12 @@ def employee_cards(db: Session, context: WorkspaceContext) -> list[dict[str, Any
         for source in all_sources(
             db, context.dormitory_ids, context.dormitories, employee_ids=group
         ):
-            sources[context.roots[source.employee_id or ""]].append(
+            source_root = context.roots.get(source.employee_id or "")
+            if source_root is None:
+                # Карточка удалена, а строка-источник осталась с осиротевшим
+                # `employee_id`: относить её не к кому, пропускаем (#406).
+                continue
+            sources[source_root].append(
                 {
                     "table_key": source.table_key,
                     "row_id": source.row_id,

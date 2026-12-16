@@ -246,9 +246,9 @@ def guard_edit(plan: ArrivalPlan, values: dict[str, Any]) -> None:
         if changed and before_employee:
             # Имя привязанного человека берётся из карточки: его переименование
             # не должно блокировать сохранение отметок, остальные поля сравниваем.
-            changed = {
-                key: value for key, value in before.items() if key != "full_name"
-            } != {key: value for key, value in after.items() if key != "full_name"}
+            changed = {key: value for key, value in before.items() if key != "full_name"} != {
+                key: value for key, value in after.items() if key != "full_name"
+            }
         if (
             visit.status == "moved"
             or (visit.status == "settled" and (visit.settlement or visit.resident_id))
