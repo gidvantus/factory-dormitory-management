@@ -49,17 +49,17 @@ from app.schemas.user import ErrorResponse
 from app.solutions import (
     SOLUTION_REQUIRED_RESPONSES,
     TELEGRAM_NOTIFICATIONS,
-    require_solution,
+    require_owner_solution,
 )
 
 DbSession = Annotated[Session, Depends(get_db)]
 DormitoryId = Annotated[int, Path(ge=1, le=2147483647)]
 RuleId = Annotated[int, Path(ge=1, le=2147483647)]
 
-# Пользователь кабинета с действующим правом на уведомления в Telegram: то же
+# Владелец организации с действующим правом на уведомления в Telegram: то же
 # право, что у карточки подключения (`app/api/telegram.py`). Настройки только
 # персональные, поэтому общей настройки организации здесь нет.
-SolutionUser = Annotated[User, Depends(require_solution(TELEGRAM_NOTIFICATIONS))]
+SolutionUser = Annotated[User, Depends(require_owner_solution(TELEGRAM_NOTIFICATIONS))]
 
 # Отказы 404: общежитие чужое или удалено, правило чужое или удалено.
 NOT_FOUND_RESPONSES: dict[int | str, dict[str, object]] = {

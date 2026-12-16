@@ -57,7 +57,7 @@ from app.security import ServiceBot
 from app.solutions import (
     SOLUTION_REQUIRED_RESPONSES,
     TELEGRAM_NOTIFICATIONS,
-    require_solution,
+    require_owner_solution,
 )
 from app.telegram import render_message
 
@@ -73,10 +73,11 @@ DbSession = Annotated[Session, Depends(get_db)]
 ChatId = Annotated[str, Query(min_length=1, max_length=32)]
 FeedLimit = Annotated[int, Query(ge=1, le=100)]
 
-# Пользователь кабинета с действующим правом на уведомления в Telegram. Ручки
-# платной функции стоят на этой зависимости, а не на `ActiveUser`: без права ни
-# настроек, ни тестового сообщения быть не должно.
-SolutionUser = Annotated[User, Depends(require_solution(TELEGRAM_NOTIFICATIONS))]
+# Пользователь кабинета — владелец организации с действующим правом на
+# уведомления в Telegram. Ручки платной функции стоят на этой зависимости, а не
+# на `ActiveUser`: без права и роли владельца ни настроек, ни тестового
+# сообщения быть не должно.
+SolutionUser = Annotated[User, Depends(require_owner_solution(TELEGRAM_NOTIFICATIONS))]
 
 # Один и тот же 410 у бота: «код не подошёл». Причины не различаются, иначе по
 # ответу можно было бы узнать, существует ли код.

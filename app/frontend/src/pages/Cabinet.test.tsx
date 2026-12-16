@@ -174,7 +174,7 @@ describe('пункты меню учётной записи', () => {
 });
 
 describe('пункт меню «Уведомления»', () => {
-  const ACTIVE = { ...INACTIVE, is_active: true };
+  const ACTIVE = { ...INACTIVE, is_active: true, role: 'owner' };
 
   /** Каталог решений: одна строка, право — по параметру. */
   function solution(isOwned: boolean): Record<string, unknown> {

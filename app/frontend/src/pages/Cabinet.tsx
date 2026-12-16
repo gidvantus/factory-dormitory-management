@@ -367,8 +367,9 @@ function CabinetShell(): JSX.Element {
                 </NavLink>
               </li>
             )}
-            {SOLUTION_NAV_ITEMS.filter((item) => ownedCodes.has(item.code)).map((item) => (
-              <li key={item.code}>
+            {user?.role === 'owner' &&
+              SOLUTION_NAV_ITEMS.filter((item) => ownedCodes.has(item.code)).map((item) => (
+                <li key={item.code}>
                 {/* Раздел платной функции виден только при действующем праве
                     организации. Прямой заход по адресу без права показывает
                     состояние «решение не подключено». */}
