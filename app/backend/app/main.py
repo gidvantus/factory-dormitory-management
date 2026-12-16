@@ -34,6 +34,7 @@ from app.api import (
     hostels,
     inflow,
     notification_rules,
+    push,
     organization,
     outflow,
     payments,
@@ -501,6 +502,7 @@ def create_app() -> FastAPI:
     application.include_router(documents.router, prefix=API_PREFIX)
     application.include_router(telegram.router, prefix=API_PREFIX)
     application.include_router(notification_rules.router, prefix=API_PREFIX)
+    application.include_router(push.router, prefix=API_PREFIX)
 
     # -----------------------------------------------------------------------
     # Метрики Prometheus: `/metrics` живёт ВНЕ `/api` и вне публичной схемы.

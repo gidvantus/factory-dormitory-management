@@ -33,6 +33,9 @@ from app.models.base import Base
 # владельцу, а не всем коллегам по организации.
 NOTIFICATION_RULE_KIND = "notification_rule"
 
+# Вид доставки браузерного пуша: адресована подписке пользователя в `push_subscriptions`.
+PUSH_DELIVERY_KIND = "push"
+
 # Служебный вид тестового сообщения: оно всегда адресное, и отдельный код нужен,
 # чтобы тестовая доставка не путалась с настоящим событием.
 TELEGRAM_TEST_KIND = "telegram_test"
@@ -166,9 +169,9 @@ class NotificationDelivery(Base):
         nullable=False,
         index=True,
     )
-    # Адрес доставки на момент постановки в очередь: если человек отвяжет чат,
-    # уже поставленное сообщение всё равно должно уйти на прежний адрес.
-    chat_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    # Адрес доставки на момент постановки в очередь: для Telegram — chat_id
+    # получателя, для браузерного пуша — NULL (адрес берётся из подписки).
+    chat_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     kind: Mapped[str] = mapped_column(String(40), nullable=False)
     # Правило, событие которого породило доставку. `NULL` у событий без правила
     # (тестовое сообщение) и после удаления правила: `SET NULL` сохраняет
@@ -176,6 +179,14 @@ class NotificationDelivery(Base):
     rule_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("notification_rules.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    # Подписка на браузерные пуши, на которую ушла доставка. `NULL` для
+    # Telegram-доставок; для пушей ссылка на `push_subscriptions.id`.
+    push_subscription_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("push_subscriptions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )

@@ -37,6 +37,9 @@ dependencies = [
     # Метрики Prometheus (`app/metrics.py`): `/metrics` читает Prometheus на
     # мониторинговом стеке. Формат и имена метрик — контракт шва #213.
     "prometheus-client>=0.21,<1.0",
+    # Браузерные пуши: отправка в пуш-сервис браузера по протоколу Web Push
+    # (`app/push.py`). Обрабатывает VAPID-JWT, ECDH-обмен ключей и AES-GCM.
+    "pywebpush>=1.13,<2.0",
 ]
 
 [project.optional-dependencies]

@@ -431,6 +431,28 @@ export interface TelegramConnectResult {
   expires_at: string;
 }
 
+/** Состояние подписки на браузерные пуши. */
+export interface PushStatus {
+  subscribed: boolean;
+}
+
+/** Тело запроса подписки на браузерные пуши: endpoint и ключи из PushManager. */
+export interface PushSubscriptionRequest {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+/** Ответ подписки на браузерные пуши. */
+export interface PushSubscriptionResponse {
+  subscribed: boolean;
+}
+
+/** Ответ на отправку тестового пуш-уведомления. */
+export interface PushTestResponse {
+  queued: boolean;
+}
+
 /**
  * Оператор условия правила.
  *
@@ -1859,6 +1881,29 @@ export const api = {
   /** Тестовое уведомление: проверка всей цепочки до Telegram. */
   sendTelegramTestMessage(): Promise<{ queued: boolean }> {
     return request<{ queued: boolean }>('/telegram/test-message', { method: 'POST' });
+  },
+
+  /** Состояние подписки на браузерные пуши. */
+  pushStatus(signal?: AbortSignal): Promise<PushStatus> {
+    return request<PushStatus>('/push/status', { signal });
+  },
+
+  /** Подписка на браузерные пуши: endpoint и ключи из PushManager.subscribe. */
+  subscribePush(input: PushSubscriptionRequest): Promise<PushSubscriptionResponse> {
+    return request<PushSubscriptionResponse>('/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  /** Отписка от браузерных пушей: сообщения больше не уходят. */
+  unsubscribePush(): Promise<PushSubscriptionResponse> {
+    return request<PushSubscriptionResponse>('/push/unsubscribe', { method: 'POST' });
+  },
+
+  /** Тестовое пуш-уведомление: проверка всей цепочки до браузера. */
+  sendPushTestMessage(): Promise<PushTestResponse> {
+    return request<PushTestResponse>('/push/test-message', { method: 'POST' });
   },
 
   /**
