@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../api/client';
-import type { CellValue, CustomTab } from '../../api/client';
+import type { CellValue, CustomTab, DormitoryArrivalRow } from '../../api/client';
 import { WorkingTable } from '../../components/WorkingTable';
 import { formatWholeNumber } from '../../components/formatWholeNumber';
+import { EmployeeCardLink } from '../personnel/EmployeeCardLink';
 import type { DateRange } from '../dashboard/dates';
 import { formatDate } from '../dashboard/dates';
 import { ColumnsControls } from './ConfigurableColumns';
@@ -11,7 +12,6 @@ import { DormitoryTableFrame } from './DormitoryTableFrame';
 import { tablePage, useDormitoryPages } from './useDormitoryPages';
 import styles from './OutflowTable.module.css';
 
-type ArrivalRow = { id: string; date: string; custom_values: Record<string, CellValue> };
 function display(value: CellValue | undefined, kind: string): string {
   if (value == null || value === '') return '—';
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
@@ -31,7 +31,7 @@ export function DormitoryArrivalTable({
 }): JSX.Element {
   const { columns, loading: columnsLoading, error: columnsError, personnelFields } = useColumns();
   const visible = columns.filter((column) => !column.archived && column.kind !== 'action');
-  const [rows, setRows] = useState<ArrivalRow[] | null>(null);
+  const [rows, setRows] = useState<DormitoryArrivalRow[] | null>(null);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -160,21 +160,29 @@ export function DormitoryArrivalTable({
             <tbody>
               {rows.map((row) => (
                 <tr key={row.id}>
-                  {visible.map((column) => (
-                    <td
-                      key={column.id}
-                      data-sort-value={
-                        row.custom_values[String(column.id)] == null
-                          ? ''
-                          : String(row.custom_values[String(column.id)])
-                      }
-                    >
-                      {display(
-                        row.custom_values[String(column.id)],
-                        personnelFields?.personnel_number === column.id ? 'text' : column.kind,
-                      )}
-                    </td>
-                  ))}
+                  {visible.map((column) => {
+                    const value = row.custom_values[String(column.id)];
+                    const text = display(
+                      value,
+                      personnelFields?.personnel_number === column.id ? 'text' : column.kind,
+                    );
+                    const isFullName =
+                      tab.options?.arrival_columns?.[String(column.id)] === 'full_name';
+                    return (
+                      <td key={column.id} data-sort-value={value == null ? '' : String(value)}>
+                        {isFullName ? (
+                          <EmployeeCardLink
+                            employeeId={row.employee_id}
+                            name={text}
+                            linkTestId={`arrival-employee-link-${row.id}`}
+                            textTestId={`arrival-name-${row.id}`}
+                          />
+                        ) : (
+                          text
+                        )}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>

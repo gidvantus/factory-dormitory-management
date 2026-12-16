@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 
 import { TelegramNotifications } from './TelegramNotifications';
+import { BrowserPushNotifications } from './BrowserPushNotifications';
 import { NotificationRules } from './NotificationRules';
 import { useSession } from '../auth/SessionProvider';
 import { useSolutions } from './SolutionsProvider';
@@ -48,6 +49,7 @@ export function Notifications(): JSX.Element {
       {status !== 'loading' && hasAccess && (
         <>
           <TelegramNotifications />
+          <BrowserPushNotifications />
           <NotificationRules />
         </>
       )}

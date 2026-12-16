@@ -93,7 +93,14 @@ services:
       start_period: 120s
 
   web:
-    build: ./app/frontend
+    build:
+      context: ./app/frontend
+      args:
+        # Публичный ключ VAPID нужен браузеру при подписке; Vite вшивает его
+        # в сборку. Пустое значение ничего не ломает, пока пуши выключены.
+        # Отдельная переменная VITE_* необязательна: без неё берётся тот же
+        # VAPID_PUBLIC_KEY, что и у бэкенда.
+        VITE_VAPID_PUBLIC_KEY: ${VITE_VAPID_PUBLIC_KEY:-${VAPID_PUBLIC_KEY:-}}
     restart: unless-stopped
     logging: *logging
     depends_on:

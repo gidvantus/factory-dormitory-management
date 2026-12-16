@@ -420,3 +420,49 @@ it('сохраняет окно и настройки при ошибке сер
   expect(await within(editor).findByRole('alert')).toHaveTextContent('Настройки уже изменены');
   expect(within(editor).getByLabelText('Название поля')).toHaveValue('Кол-во смен');
 });
+
+it('открывает карточку сотрудника по ссылке в редакторе плана без источника', async () => {
+  const user = userEvent.setup();
+  const employee = {
+    id: 'emp-1',
+    full_name: 'Соколов Алексей Петрович',
+    personnel_number: 'Т-1',
+    phone: null,
+    member_ids: ['emp-1'],
+    identity_status: 'confirmed' as const,
+    current: [],
+    sources: [],
+    history_dormitory_ids: [],
+    variants: {},
+  };
+  const profile = vi.spyOn(personnelApi, 'profile').mockResolvedValue({
+    employee,
+    dormitories: data.dormitories,
+    detail: { employee_id: 'emp-1', notes: [], events: [], merges: [] },
+  });
+  const bound: ArrivalPlan = {
+    ...plan,
+    count: 1,
+    names: ['Соколов Алексей Петрович'],
+    people: [{ id: 'alex', full_name: 'Соколов Алексей Петрович', custom_values: {} }],
+    employee_ids: { alex: 'emp-1' },
+  };
+  render(
+    <ArrivalPlanningBoard
+      data={{
+        ...data,
+        arrival_plans: [bound],
+        arrival_settings: defaultConfiguration(),
+      }}
+      dormitory={1}
+      mutate={mutate}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Изменить заезд: Северное, 2026-10-20' }));
+  const dialog = screen.getByRole('dialog', { name: 'Изменить заезд' });
+  const link = within(dialog).getByTestId('arrival-person-link-0');
+  expect(link).toHaveTextContent('Соколов Алексей Петрович');
+  await user.click(link);
+  expect(await screen.findByTestId('personnel-profile')).toBeInTheDocument();
+  expect(profile).toHaveBeenCalledWith({ employeeId: 'emp-1' }, expect.any(AbortSignal));
+});

@@ -1,3 +1,4 @@
+import { EmployeeCardLink } from '../EmployeeCardLink';
 import { WorkingTable } from '../../../components/WorkingTable';
 import { FieldControl } from './ArrivalFields';
 import type { Field, Person } from './data';
@@ -86,12 +87,22 @@ export function PeopleEditor({
                     <th scope="row">{number + 1}</th>
                     <td>
                       <div className={s.personSlot}>
-                        <span
-                          className={selected ? s.personSlotName : s.personSlotEmpty}
-                          title={name || undefined}
-                        >
-                          {selected ? name || 'ФИО не указано' : 'Сотрудник не выбран'}
-                        </span>
+                        {person.employeeId ? (
+                          <EmployeeCardLink
+                            employeeId={person.employeeId}
+                            name={name || 'ФИО не указано'}
+                            linkTestId={`arrival-person-link-${number}`}
+                            textTestId={`arrival-person-name-${number}`}
+                            className={s.personSlotName}
+                          />
+                        ) : (
+                          <span
+                            className={selected ? s.personSlotName : s.personSlotEmpty}
+                            title={name || undefined}
+                          >
+                            {selected ? name || 'ФИО не указано' : 'Сотрудник не выбран'}
+                          </span>
+                        )}
                         <button
                           type="button"
                           className={
