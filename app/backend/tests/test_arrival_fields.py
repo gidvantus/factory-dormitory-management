@@ -524,6 +524,71 @@ def test_replacing_marked_employee_with_same_name_is_rejected(
     assert replaced.json() == {"detail": detail}
 
 
+def test_bound_person_keeps_employee_id_when_full_name_edited(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    employee = create_employee(
+        client,
+        dorm,
+        fields={"full_name": "Иванов Иван", "personnel_number": "Т-406-А", "phone": None},
+    )["employee_id"]
+    payload = body(dorm)
+    payload["count"] = 1
+    payload["people"] = [
+        {
+            "id": str(uuid4()),
+            "full_name": "",
+            "employee_id": employee,
+            "custom_values": {"shifts": "15"},
+        }
+    ]
+    created = client.post(API, json=payload)
+    assert created.status_code == 201, created.text
+    plan = created.json()
+    person = plan["people"][0]
+    assert plan["employee_ids"] == {person["id"]: employee}
+    update = {
+        "dormitory_id": dorm,
+        "date": payload["date"],
+        "count": 1,
+        "people": [
+            {
+                "id": person["id"],
+                "full_name": "Ручная подмена",
+                "custom_values": {"shifts": "18"},
+            }
+        ],
+        "custom_values": plan["custom_values"],
+        "settings_revision": 0,
+        "revision": plan["revision"],
+    }
+    edited = client.put(f"{API}/{plan['id']}", json=update)
+    assert edited.status_code == 200, edited.text
+    saved = edited.json()
+    assert saved["employee_ids"] == {person["id"]: employee}
+    assert saved["people"][0]["full_name"] == "Иванов Иван"
+    assert saved["names"] == ["Иванов Иван"]
+    assert saved["people"][0]["custom_values"] == {"shifts": "18"}
+
+    assert (
+        client.patch(
+            f"/api/personnel/employees/{employee}", json={"full_name": "Иванов Иван Петрович"}
+        ).status_code
+        == 200
+    )
+    update["revision"] = saved["revision"]
+    update["people"][0]["full_name"] = "Старое имя"
+    update["people"][0]["employee_id"] = employee
+    renamed = client.put(f"{API}/{plan['id']}", json=update)
+    assert renamed.status_code == 200, renamed.text
+    result = renamed.json()
+    assert result["employee_ids"] == {person["id"]: employee}
+    assert result["people"][0]["full_name"] == "Иванов Иван Петрович"
+    assert result["names"] == ["Иванов Иван Петрович"]
+
+
 def test_audit_masks_arrival_names_and_arbitrary_custom_values() -> None:
     data = {
         "names": ["Секретное Имя"],

@@ -63,3 +63,57 @@ it('выбирает план заездов внутри конструктор
   expect(settings.row_actions).toBe(false);
   expect(settings.period_mode).toBe('month');
 });
+
+const arrivalFields = [
+  { id: 'full_name', label: 'ФИО', kind: 'text' },
+  { id: 'person:shifts', label: 'Количество смен', kind: 'number' },
+];
+
+it('фиксирует системное ФИО и убирает его из остальных столбцов', async () => {
+  mockFetch(() => ({ status: 200, body: arrivalFields }));
+  render(
+    <CustomTabOptionsEditor
+      dormitoryId="37"
+      value={{
+        ...defaultTabOptions,
+        data_source: 'arrival_plan',
+        arrival_columns: { '1': 'full_name', '2': 'person:shifts' },
+      }}
+      onChange={vi.fn()}
+      columns={[
+        { id: 1, name: 'ФИО', kind: 'text', archived: false },
+        { id: 2, name: 'Смены', kind: 'number', archived: false },
+      ]}
+    />,
+  );
+  const fullName = await screen.findByRole('combobox', {
+    name: 'Поле плана заездов: ФИО',
+  });
+  expect(fullName).toBeDisabled();
+  expect(fullName).toHaveTextContent('ФИО (системное поле)');
+  const shifts = screen.getByRole('combobox', { name: 'Поле плана заездов: Смены' });
+  expect(within(shifts).queryByRole('option', { name: 'ФИО' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('требует назначить ФИО в старой вкладке без системного столбца', async () => {
+  mockFetch(() => ({ status: 200, body: arrivalFields }));
+  render(
+    <CustomTabOptionsEditor
+      dormitoryId="37"
+      value={{
+        ...defaultTabOptions,
+        data_source: 'arrival_plan',
+        arrival_columns: { '2': 'person:shifts' },
+      }}
+      onChange={vi.fn()}
+      columns={[
+        { id: 1, name: 'ФИО', kind: 'text', archived: false },
+        { id: 2, name: 'Смены', kind: 'number', archived: false },
+      ]}
+    />,
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent('«ФИО»');
+  const nameColumn = screen.getByRole('combobox', { name: 'Поле плана заездов: ФИО' });
+  expect(within(nameColumn).getByRole('option', { name: 'ФИО' })).toBeInTheDocument();
+});

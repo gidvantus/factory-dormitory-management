@@ -1412,6 +1412,13 @@ export interface TablePageOptions {
   sort?: { column: string; direction: 'ascending' | 'descending' };
 }
 
+export type DormitoryArrivalRow = {
+  id: string;
+  date: string;
+  employee_id?: string | null;
+  custom_values: Record<string, CellValue>;
+};
+
 function tableQuery(filters: Record<string, string> = {}, options?: TablePageOptions): string {
   const params = new URLSearchParams(filters);
   if (options) {
@@ -1438,10 +1445,7 @@ export const api = {
     signal?: AbortSignal,
     range?: { from: string; to: string },
     paging?: TablePageOptions,
-  ): Promise<
-    | TablePage<{ id: string; date: string; custom_values: Record<string, CellValue> }>
-    | { id: string; date: string; custom_values: Record<string, CellValue> }[]
-  > {
+  ): Promise<TablePage<DormitoryArrivalRow> | DormitoryArrivalRow[]> {
     const query = tableQuery(range, paging);
     return request(`/dormitories/${encodeURIComponent(id)}/tabs/${tabId}/arrival-rows${query}`, {
       signal,

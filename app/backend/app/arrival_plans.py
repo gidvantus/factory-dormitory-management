@@ -1,5 +1,6 @@
 """Общие данные плана заездов и источника общего отчёта."""
 
+from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
@@ -7,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.arrival_settings import active_people
+from app.employee_names import employee_names
 from app.models.arrival_plan import ArrivalPlan, ArrivalVisit
 from app.models.dormitory import Dormitory
 
@@ -21,19 +23,30 @@ def employee_is_planned(plan: ArrivalPlan, member_ids: list[str]) -> bool:
     )
 
 
-def plan_response(plan: ArrivalPlan) -> dict[str, Any]:
+def plan_response(
+    plan: ArrivalPlan,
+    db: Session | None = None,
+    names: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     people = active_people(plan)
     person_ids = {person["id"] for person in people}
+    resolved = dict(names or {})
+    if names is None and db is not None:
+        resolved = employee_names(db, [person.get("employee_id") for person in people])
+    exposed = []
+    for person in people:
+        item = {key: value for key, value in person.items() if key != "employee_id"}
+        employee_id = person.get("employee_id")
+        if employee_id and resolved.get(str(employee_id)):
+            item["full_name"] = resolved[str(employee_id)]
+        exposed.append(item)
     return {
         "id": plan.id,
         "dormitory_id": plan.dormitory_id,
         "date": plan.date.isoformat(),
         "count": len(people),
-        "names": [person["full_name"] for person in people if person["full_name"]],
-        "people": [
-            {key: value for key, value in person.items() if key != "employee_id"}
-            for person in people
-        ],
+        "names": [person["full_name"] for person in exposed if person["full_name"]],
+        "people": exposed,
         "employee_ids": {
             person["id"]: person["employee_id"] for person in people if person.get("employee_id")
         },
@@ -59,6 +72,17 @@ def plan_response(plan: ArrivalPlan) -> dict[str, Any]:
     }
 
 
+def plans_response(db: Session, plans: list[ArrivalPlan]) -> list[dict[str, Any]]:
+    employee_ids = [
+        person.get("employee_id")
+        for plan in plans
+        for person in active_people(plan)
+        if person.get("employee_id")
+    ]
+    names = employee_names(db, employee_ids)
+    return [plan_response(plan, names=names) for plan in plans]
+
+
 def active_arrivals(
     db: Session, dormitory_ids: list[int], start: date | None = None, end: date | None = None
 ) -> list[dict[str, Any]]:
@@ -80,7 +104,7 @@ def active_arrivals(
         statement = statement.where(ArrivalPlan.date >= start)
     if end is not None:
         statement = statement.where(ArrivalPlan.date <= end)
-    return [plan_response(plan) for plan in db.scalars(statement)]
+    return plans_response(db, list(db.scalars(statement)))
 
 
 def report_arrivals(db: Session, dormitory_id: int, start: date, end: date) -> dict[date, int]:

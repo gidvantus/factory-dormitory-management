@@ -118,6 +118,11 @@ export function ArrivalSourceEditor({
     return () => controller.abort();
   }, [dormitoryId, attempt]);
   const visible = columns?.filter((column) => !column.archived && column.kind !== 'action') ?? [];
+  function sourceOf(column: SourceColumn): string {
+    const key = column.id ? String(column.id) : 'name:' + column.name;
+    return value.arrival_columns?.[key] ?? value.arrival_columns?.['name:' + column.name] ?? '';
+  }
+  const fullNameAssigned = visible.some((column) => sourceOf(column) === 'full_name');
   return (
     <EditorSection
       title="Поля плана заездов"
@@ -131,12 +136,31 @@ export function ArrivalSourceEditor({
           </button>
         </p>
       )}
+      {visible.length > 0 && !fullNameAssigned && (
+        <p role="alert">Для плана заездов назначьте поле «ФИО» текстовому столбцу.</p>
+      )}
       {visible.length ? (
         <div className={styles.selects}>
           {visible.map((column) => {
             const key = column.id ? String(column.id) : 'name:' + column.name;
-            const source =
-              value.arrival_columns?.[key] ?? value.arrival_columns?.['name:' + column.name] ?? '';
+            const source = sourceOf(column);
+            if (source === 'full_name') {
+              return (
+                <label key={key}>
+                  {column.name || 'Новый столбец'}
+                  <select
+                    aria-label={'Поле плана заездов: ' + column.name}
+                    value="full_name"
+                    disabled
+                  >
+                    <option value="full_name">ФИО (системное поле)</option>
+                  </select>
+                </label>
+              );
+            }
+            const options = fields.filter(
+              (field) => field.id !== 'full_name' || (!fullNameAssigned && column.kind === 'text'),
+            );
             return (
               <label key={key}>
                 {column.name || 'Новый столбец'}
@@ -155,7 +179,7 @@ export function ArrivalSourceEditor({
                   {source && !fields.some((field) => field.id === source) && (
                     <option value={source}>Поле недоступно — выберите другое</option>
                   )}
-                  {fields.map((field) => (
+                  {options.map((field) => (
                     <option key={field.id} value={field.id}>
                       {field.label}
                     </option>
