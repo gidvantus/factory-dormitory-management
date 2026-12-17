@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
 
 from app.access import require_own_dormitory
 from app.action_permissions import required_action
@@ -394,3 +395,32 @@ def test_action_rules_match_the_inventory() -> None:
 
     assert not mismatches, "; ".join(mismatches)
     assert not allowed_but_blocked, "; ".join(allowed_but_blocked)
+
+
+# --- Платформенные объявления (#414) --------------------------------------
+
+# Маршрут не содержит `{dormitory_id}` и не берёт `dormitory_id` телом, поэтому
+# он не входит в инвентарь OwnDormitory. Он обязан быть объявлен в схеме
+# (обход маршрутов должен его видеть) и его write-ручки обязаны требовать
+# сессию пользователя — иначе anybody мог бы опубликовать объявление.
+PLATFORM_ANNOUNCEMENTS_PATH = "/api/platform/announcements"
+
+
+def test_platform_announcements_route_declared() -> None:
+    """Новый маршрут присутствует в `openapi.json`: обход маршрутов его видит."""
+    declared = set(app.openapi()["paths"])
+    assert f"{PLATFORM_ANNOUNCEMENTS_PATH}" in declared, (
+        "маршрут объявлений платформы отсутствует в схеме: " + ", ".join(sorted(declared))
+    )
+
+
+def test_platform_announcements_write_routes_require_session() -> None:
+    """Write-ручки объявлений без сессии пользователя — `401`."""
+    client = TestClient(app)
+    for method, path in [
+        ("post", PLATFORM_ANNOUNCEMENTS_PATH),
+        ("patch", f"{PLATFORM_ANNOUNCEMENTS_PATH}/1"),
+        ("post", f"{PLATFORM_ANNOUNCEMENTS_PATH}/1/read"),
+    ]:
+        response = client.request(method, path, json={"title": "Текст"})
+        assert response.status_code == 401, f"{method.upper()} {path}: {response.status_code}"

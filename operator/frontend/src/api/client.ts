@@ -956,3 +956,79 @@ export function updateCompanyDetails(payload: CompanyDetailsUpdate): Promise<Com
     body: JSON.stringify(payload),
   });
 }
+
+// --- Объявления платформы ---------------------------------------------------
+// Форма ответа — та же, что у основного API (`app/backend/app/schemas/platform_announcement.py`):
+// кабинет-API её не переписывает (`operator/backend/app/schemas.py`).
+// `published_at` и `expires_at` — ISO-строки, `null` означает «не задано».
+// `organization_id: null` — объявление для всех пользователей платформы.
+
+/** Строка реестра объявлений платформы. */
+export interface PlatformAnnouncement {
+  id: number;
+  title: string;
+  text: string;
+  published_at: string | null;
+  expires_at: string | null;
+  is_active: boolean;
+  author_id: number;
+  organization_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Страница списка объявлений: элементы и общее число. */
+export interface PlatformAnnouncementPage {
+  items: PlatformAnnouncement[];
+  total: number;
+}
+
+/** Тело создания объявления: уходит в основной API как есть. */
+export interface PlatformAnnouncementCreate {
+  title: string;
+  text: string;
+  published_at?: string | null;
+  expires_at?: string | null;
+  is_active?: boolean;
+  organization_id?: number | null;
+}
+
+/** Тело правки объявления: уходят только присланные поля. */
+export interface PlatformAnnouncementUpdate {
+  title?: string;
+  text?: string;
+  published_at?: string | null;
+  expires_at?: string | null;
+  is_active?: boolean;
+  organization_id?: number | null;
+}
+
+/** Список объявлений: свежие сверху. `limit` 1..100, `offset` ≥ 0. */
+export function listAnnouncements(
+  limit: number,
+  offset: number,
+): Promise<PlatformAnnouncementPage> {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  return request<PlatformAnnouncementPage>(`/announcements?${query.toString()}`);
+}
+
+/** Создать объявление: ответ — то, что сохранил основной API. */
+export function createAnnouncement(
+  payload: PlatformAnnouncementCreate,
+): Promise<PlatformAnnouncement> {
+  return request<PlatformAnnouncement>('/announcements', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Снять с публикации / опубликовать объявление: ответ — сохранённая строка. */
+export function updateAnnouncement(
+  id: number,
+  payload: PlatformAnnouncementUpdate,
+): Promise<PlatformAnnouncement> {
+  return request<PlatformAnnouncement>(`/announcements/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}

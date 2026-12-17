@@ -552,3 +552,63 @@ class JournalPage(BaseModel):
     items: list[JournalEntry]
     next_cursor: str | None
     total: int | None
+
+
+# --- Объявления платформы ---------------------------------------------------
+# Модели повторяют форму ответа основного API
+# (`app/backend/app/schemas/platform_announcement.py`) один в один, а тела
+# запроса проверяются там же, наверху. Кабинет не переименовывает и не сокращает
+# поля: иначе фронтенд знал бы два разных контракта на одни и те же данные.
+# `text` — plain text, разметка не входит по постановке.
+
+
+class PlatformAnnouncement(BaseModel):
+    """Одна строка реестра объявлений платформы."""
+
+    id: int
+    title: str
+    text: str
+    published_at: str | None
+    expires_at: str | None
+    is_active: bool
+    author_id: int
+    organization_id: int | None
+    created_at: str
+    updated_at: str
+
+
+class PlatformAnnouncementPage(BaseModel):
+    """Страница списка объявлений: элементы и общее число."""
+
+    items: list[PlatformAnnouncement]
+    total: int
+
+
+class PlatformAnnouncementCreate(BaseModel):
+    """Тело создания объявления: уходит в основной API как есть.
+
+    Поля без строгой приведения типов: пустое название, неверный формат даты и
+    прочее отсекает основной API, и его отказ уходит клиенту дословно.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Any = None
+    text: Any = None
+    published_at: Any = None
+    expires_at: Any = None
+    is_active: Any = None
+    organization_id: Any = None
+
+
+class PlatformAnnouncementUpdate(BaseModel):
+    """Тело правки объявления: уходят только присланные поля."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Any = None
+    text: Any = None
+    published_at: Any = None
+    expires_at: Any = None
+    is_active: Any = None
+    organization_id: Any = None

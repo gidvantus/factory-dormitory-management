@@ -10,6 +10,7 @@ from fastapi import FastAPI
 
 from app.api import (
     access_rights,
+    announcements,
     auth,
     company,
     health,
@@ -47,6 +48,9 @@ def create_app() -> FastAPI:
     # Пользователи платформы — второй раздел того же контура: кабинет только
     # проксирует их в основной API по сервисному токену.
     application.include_router(users.router, prefix=API_PREFIX)
+    # Объявления платформы — третий раздел того же контура: список, создание и
+    # снятие с публикации. Кабинет только проксирует их в основной API.
+    application.include_router(announcements.router, prefix=API_PREFIX)
     # Счета платформы — третий раздел того же контура: список всех организаций,
     # оплата, отмена и печатные формы. Кабинет только проксирует их в основной
     # API — правил статусов и своей базы у него нет.

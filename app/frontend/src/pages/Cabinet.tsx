@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
-import { api } from '../api/client';
+import { api, type PlatformAnnouncement as PlatformAnnouncementDTO } from '../api/client';
 import { useSession } from '../auth/SessionProvider';
 import { hasSectionAccess, sectionForPath } from '../auth/sectionPermissions';
 import { SubscriptionProvider } from '../auth/SubscriptionProvider';
 import { TrialProvider, useTrial } from '../auth/TrialProvider';
 import { subscribeToTrialExpired } from '../auth/trial';
+import { PlatformAnnouncement } from '../components/PlatformAnnouncement';
 import { TableHorizontalScrollbar } from '../components/TableHorizontalScrollbar';
 import { NewYearSnow } from '../seasonal/NewYearSnow';
 import { isSnowEnabled } from '../seasonal/snowConfig';
@@ -123,6 +124,7 @@ function CabinetShell(): JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState('');
+  const [announcements, setAnnouncements] = useState<PlatformAnnouncementDTO[]>([]);
   // Новогоднее оформление (#330) — декоративный слой кабинета. Атрибут на корне
   // включает снежные шапки в `snow.css`; при выключенном конфиге, вне сезона и
   // при `prefers-reduced-motion` его нет, и кабинет выглядит как обычно.
@@ -216,6 +218,24 @@ function CabinetShell(): JSX.Element {
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [menuOpen]);
+
+  useEffect(() => {
+    // Объявления подгружаются при открытии кабинета и при возврате на вкладку
+    // (visibilitychange). Ошибка фонового опроса не выводится — по макету #414
+    // шума в кабинете не должно.
+    loadAnnouncements();
+    document.addEventListener('visibilitychange', loadAnnouncements);
+    return () => document.removeEventListener('visibilitychange', loadAnnouncements);
+  }, []);
+
+  async function loadAnnouncements(): Promise<void> {
+    try {
+      const page = await api.getAnnouncements();
+      setAnnouncements(page);
+    } catch {
+      // Фоновый опрос: ошибка не выводится, старые объявления остаются на экране.
+    }
+  }
 
   function closeMenu(): void {
     setMenuOpen(false);
@@ -516,6 +536,7 @@ function CabinetShell(): JSX.Element {
           </div>
         </header>
         <main ref={mainRef}>
+          <PlatformAnnouncement announcements={announcements} />
           {user?.is_active === false && (
             <p className={styles['activation-banner']} data-testid="activation-banner" role="alert">
               Кабинет не активирован: мы отправили письмо со ссылкой. Откройте её или{' '}

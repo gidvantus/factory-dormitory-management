@@ -2731,7 +2731,31 @@ export const api = {
       body: JSON.stringify({ cells }),
     });
   },
+
+  /** Активные непрочитанные объявления платформы. Только чтение. */
+  getAnnouncements(signal?: AbortSignal): Promise<PlatformAnnouncement[]> {
+    return request<PlatformAnnouncement[]>('/platform/announcements', { signal });
+  },
+
+  /** Отметить объявление прочитанным: оно больше не показывается пользователю. */
+  markAnnouncementRead(id: number): Promise<void> {
+    return request<void>(`/platform/announcements/${id}/read`, { method: 'POST' });
+  },
 };
+
+/** Интерфейс одной строки реестра объявлений платформы (форма основного API). */
+export interface PlatformAnnouncement {
+  id: number;
+  title: string;
+  text: string;
+  published_at: string | null;
+  expires_at: string | null;
+  is_active: boolean;
+  author_id: number;
+  organization_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
 
 /** Адрес шаблона импорта: скачивание идёт навигацией браузера, без `fetch`. */
 export function placesImportTemplateUrl(id: string, month: string): string {
