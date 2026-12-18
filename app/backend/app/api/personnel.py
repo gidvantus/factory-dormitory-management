@@ -86,6 +86,12 @@ from app.personnel_import import (
 )
 from app.personnel_import_queue import lock_progress as lock_personnel_progress
 from app.personnel_legacy import apply_backfill, build_report, page_report
+from app.personnel_merge import (
+    MERGE_REASON as OPERATOR_MERGE_REASON,
+)
+from app.personnel_merge import (
+    MERGE_UNDO_UNSUPPORTED_DETAIL as OPERATOR_MERGE_UNDO_DETAIL,
+)
 from app.resident_identity import (
     checked_entry_fields,
     entry_fields_from,
@@ -1480,6 +1486,10 @@ def undo_merge(
     operation = db.get(EmployeeMerge, str(merge_id))
     if operation is None:
         raise HTTPException(404, "Операция объединения не найдена")
+    # Операторское слияние переносит ссылки и историю физически: откат оставил бы
+    # полувосстановленную карточку без строк, поэтому отменять его нельзя.
+    if operation.reason == OPERATOR_MERGE_REASON:
+        raise HTTPException(409, OPERATOR_MERGE_UNDO_DETAIL)
     # Объединение касается карточек, у которых нет своей организации: проверяем,
     # что хотя бы одна из них видна в общежитиях организации из сессии.
     employee_in_scope(
