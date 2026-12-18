@@ -28,6 +28,7 @@ from app.employee_names import load_employee_chains
 from app.models.arrival_plan import ArrivalPlan
 from app.models.dormitory import Dormitory
 from app.models.personnel import Employee
+from app.occupancy import require_not_occupied
 from app.personnel import (
     employee_group_in_scope,
     employee_in_scope,
@@ -187,6 +188,22 @@ def apply_employee_cards(db: Session, membership: Membership, people: list[dict[
         person["full_name"] = full_name
 
 
+def ensure_people_free(
+    db: Session,
+    people: list[dict[str, Any]],
+    dormitory_id: int,
+    *,
+    exclude_plan_id: str | None = None,
+) -> None:
+    """Не сохранять в план заезда сотрудника, занятого в другом общежитии (#422)."""
+    for person in people:
+        employee_id = person.get("employee_id")
+        if employee_id:
+            require_not_occupied(
+                db, str(employee_id), dormitory_id, exclude_plan_id=exclude_plan_id
+            )
+
+
 def commit_plan(db: Session, plan: ArrivalPlan) -> dict[str, Any]:
     try:
         db.commit()
@@ -237,6 +254,7 @@ def create_arrival(
     )
     values = plan_values(db, payload, plan, config)
     apply_employee_cards(db, membership, values["people"])
+    ensure_people_free(db, values["people"], payload.dormitory_id)
     values["names"] = [person["full_name"] for person in values["people"] if person["full_name"]]
     for field, value in values.items():
         setattr(plan, field, value)
@@ -262,6 +280,7 @@ def add_employee_to_arrival(
     member_ids = group_ids(db, employee.id)
     config = lock_configuration(db, membership.organization_id)
     writable_dormitory(db, payload.dormitory_id, membership)
+    require_not_occupied(db, employee.id, payload.dormitory_id)
     plan = db.scalar(
         select(ArrivalPlan)
         .where(
@@ -333,6 +352,7 @@ def update_arrival(
     # иначе переименование в карточке выглядело бы заменой человека с отметками.
     workflow.guard_edit(plan, values)
     apply_employee_cards(db, membership, values["people"])
+    ensure_people_free(db, values["people"], payload.dormitory_id, exclude_plan_id=plan.id)
     # Скрытые исходные строки нужны только для истории и повтора запроса переноса.
     moved_ids = {visit.person_id for visit in plan.visits if visit.status == "moved"}
     values["people"].extend(

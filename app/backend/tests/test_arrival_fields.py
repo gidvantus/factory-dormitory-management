@@ -54,9 +54,15 @@ def test_employee_appends_to_existing_arrival_and_keeps_link_after_edit(
     client: TestClient, db_session: Session, shifts: str | None
 ) -> None:
     sign_in(client, db_session)
-    source = create_dormitory(client, "Северное")
     destination = create_dormitory(client, "Южное")
-    employee = create_employee(client, source, values={"shift_count": 17})["employee_id"]
+    employee = client.post(
+        "/api/personnel/employees",
+        json={
+            "full_name": "Семёнов Иван Иванович",
+            "personnel_number": "Т-10",
+            "phone": "+7 912 000 00 01",
+        },
+    ).json()["employee_id"]
     settings = config(client)
     assert settings["display"]["namesLimit"] == 10000
     settings["display"]["namesLimit"] = 3

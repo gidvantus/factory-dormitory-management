@@ -264,11 +264,11 @@ def test_explicit_existing_preserves_source_variants_and_deletion_history(
     client: TestClient, db_session: Session
 ) -> None:
     sign_in(client, db_session)
-    a, b = create_dormitory(client), create_dormitory(client, "Южное")
+    a = create_dormitory(client)
     first = create(client, a)
     second = create(
         client,
-        b,
+        a,
         employee=first["employee_id"],
         table="inflow",
         fields={"full_name": "Семенов И. И.", "personnel_number": "Т-10"},

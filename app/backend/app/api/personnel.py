@@ -19,12 +19,10 @@ from app.access import (
     SubscribedUser,
     own_dormitory,
     role_dormitories,
-    scoped_dormitories,
 )
 from app.api.organization import Membership
 from app.arrival_settings import settings_response
 from app.db import get_db
-from app.dormitory_curator import CURATOR_ROLE
 from app.employee_card_columns import employee_card_conflicts, resolve_card_field
 from app.employee_profile import load_profile
 from app.finished_shifts import finished_shifts
@@ -50,6 +48,11 @@ from app.models.personnel_import_job import (
 from app.models.resident import Resident
 from app.models.table_column import ArchiveEntry
 from app.models.user import User
+from app.occupancy import (
+    OCCUPANCY_TABLE_KEYS,
+    occupied_for_groups,
+    require_not_occupied,
+)
 from app.personnel import (
     IDENTITY_FIELDS,
     Row,
@@ -60,7 +63,6 @@ from app.personnel import (
     dormitory_list,
     employee_cards,
     employee_detail,
-    employee_group_in_scope,
     employee_in_scope,
     event,
     fulfill_arrival,
@@ -143,48 +145,15 @@ def dormitory_scope(db: Session, membership: Membership, *, active_only: bool = 
 
     Само правило принадлежности живёт в `app.access.scoped_dormitories`; здесь
     только его проекция на `id` для функций домена, которым нужен список.
-    Область сужается `curator_scope_blocks`: комендант работает только по своим
-    домам, а не по всей организации — иначе поиск, проверка и привязка
-    сотрудника (`/lookup`, `/check`, `/records`, `/link`) касались бы чужих
-    жителей.
+    Область сужается `curator_scope_blocks`: комендант читает строки и таблицы
+    только своих домов. Кадровый поиск карточек (#422) от этой области не
+    зависит и идёт по всей организации.
     """
     return [
         item.id
         for item in role_dormitories(db, membership)
         if not active_only or not item.is_archived
     ]
-
-
-def require_employee_in_curator_scope(
-    db: Session,
-    employee_id: str,
-    membership: Membership,
-) -> None:
-    """Не дать коменданту привязать карточку жителя чужого дома.
-
-    `employee_in_scope` пропускает карточку по организации, поэтому известный
-    `employee_id` чужого жителя прошёл бы на запись. Своя видимость — строка или
-    событие в домах коменданта. Карточку без единой строки (её заводят в
-    «Персонале» перед привязкой) комендант привязать может: она ещё ничья. Если
-    же карточка живая в другом доме организации, для коменданта её нет — `404`,
-    как и на чтении. Карточка чужой организации не проходит независимо от роли:
-    граница организации здесь та же, что в `employee_in_scope`.
-    """
-    if membership.role != CURATOR_ROLE:
-        return
-    ids = group_ids(db, str(employee_id))
-    organizations = {
-        item
-        for item in db.scalars(select(Employee.organization_id).where(Employee.id.in_(ids)))
-        if item is not None
-    }
-    if organizations and membership.organization_id not in organizations:
-        raise HTTPException(404, "Карточка сотрудника не найдена")
-    if employee_group_in_scope(db, ids, dormitory_scope(db, membership)):
-        return
-    organization_ids = [item.id for item in scoped_dormitories(db, membership.organization_id)]
-    if employee_group_in_scope(db, ids, organization_ids):
-        raise HTTPException(404, "Карточка сотрудника не найдена")
 
 
 def json_response(payload: Any) -> Response:
@@ -738,16 +707,24 @@ def lookup_employees(
     db: DbSession,
     query: Annotated[str, Query(max_length=255)] = "",
     limit: Annotated[int, Query(ge=1, le=20)] = 20,
+    dormitory_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> dict[str, Any]:
-    """Узкий поиск карточек для пикера строки общежития (#350).
+    """Поиск карточек по всей организации для пикера строки общежития (#350, #422).
 
     Доступен роли с разделом «Общежития» без «Персонал»: отдаёт только
-    идентификаторы и ФИО/номер/телефон, без полного реестра и фильтров.
+    идентификаторы и ФИО/номер/телефон, без полного реестра и фильтров. Поиск
+    идёт по корням организации без архивных карточек, включая карточки без
+    строк и событий; алиасы слитых участников возвращают корень. С
+    `dormitory_id` каждому элементу добавляется признак занятости в другом
+    общежитии.
     """
     if not query.strip():
         return {"items": []}
-    ids = dormitory_scope(db, membership, active_only=True)
-    context = workspace_context(db, ids, membership.organization_id)
+    if dormitory_id is not None:
+        own_dormitory(db, dormitory_id, membership)
+    # Для поиска карточек строки общежитий не нужны: область пустая, а
+    # кандидаты приходят из общего набора карточек организации.
+    context = workspace_context(db, [], membership.organization_id)
     criteria = personnel_page.ListCriteria(filter="all", query=query.strip())
     selected, _total = page_selection(
         db,
@@ -759,16 +736,23 @@ def lookup_employees(
         dormitories=dormitory_list(context),
         source_columns=[],
     )
-    cards = cards_by_ids(db, context, selected)
+    occupied: dict[str, dict[str, Any] | None] = {}
+    if dormitory_id is not None:
+        groups: dict[str, list[str]] = {root: [] for root in selected}
+        for member, root in context.roots.items():
+            if root in groups:
+                groups[root].append(member)
+        occupied = occupied_for_groups(db, groups, dormitory_id)
     return {
         "items": [
             {
-                "id": card["id"],
-                "full_name": card.get("full_name"),
-                "personnel_number": card.get("personnel_number"),
-                "phone": card.get("phone"),
+                "id": root,
+                "full_name": context.identities.get(root, {}).get("full_name"),
+                "personnel_number": context.identities.get(root, {}).get("personnel_number"),
+                "phone": context.identities.get(root, {}).get("phone"),
+                "occupied": occupied.get(root) if dormitory_id is not None else None,
             }
-            for card in cards
+            for root in selected
         ]
     }
 
@@ -878,7 +862,12 @@ def export_selected(
 def check(
     payload: IdentityFields, _user: SubscribedUser, membership: Membership, db: DbSession
 ) -> dict[str, Any]:
-    return check_identity(db, payload, dormitory_scope(db, membership))
+    return check_identity(
+        db,
+        payload,
+        dormitory_scope(db, membership),
+        organization_id=membership.organization_id,
+    )
 
 
 @router.post("/records", status_code=201)
@@ -898,8 +887,6 @@ def create_record(
         require_standard_add_row(db, payload.dormitory_id, payload.table_key)
     else:
         require_writable_table(db, payload.dormitory_id, payload.table_key, data=True)
-    if payload.identity.employee_id is not None:
-        require_employee_in_curator_scope(db, str(payload.identity.employee_id), membership)
     columns = ensure_columns(db, payload.dormitory_id, payload.table_key)
     entry_columns = (
         {str(role): column for role, column in payload.entry_columns.items()}
@@ -915,6 +902,8 @@ def create_record(
         dormitory_scope(db, membership),
         organization_id=membership.organization_id,
     )
+    if payload.table_key in OCCUPANCY_TABLE_KEYS:
+        require_not_occupied(db, employee.id, payload.dormitory_id)
     values = dict(payload.values)
     schemas: dict[str, type[BaseModel]] = {
         "residents": UpdateResidentRequest,
@@ -1039,7 +1028,8 @@ def create_row(
         dormitory_scope(db, membership),
         organization_id=membership.organization_id,
     )
-    require_employee_in_curator_scope(db, str(payload.employee_id), membership)
+    if payload.table_key in OCCUPANCY_TABLE_KEYS:
+        require_not_occupied(db, employee.id, payload.dormitory_id)
     columns = ensure_columns(db, payload.dormitory_id, payload.table_key)
     values = dict(payload.values)
     schemas: dict[str, type[BaseModel]] = {
@@ -1171,8 +1161,6 @@ def link_record(
     require_writable_table(db, payload.dormitory_id, payload.table_key, data=True)
     if payload.identity.mode != "existing":
         raise HTTPException(422, "Создайте карточку в разделе «Персонал»")
-    if payload.identity.employee_id is not None:
-        require_employee_in_curator_scope(db, str(payload.identity.employee_id), membership)
     identity_lock(db)
     row = get_record(db, payload.dormitory_id, payload.table_key, payload.row_id)
     if not isinstance(
@@ -1189,6 +1177,8 @@ def link_record(
     if old_id and get_employee(db, old_id).id == employee.id:
         db.commit()
         return {"employee_id": employee.id}
+    if payload.table_key in OCCUPANCY_TABLE_KEYS:
+        require_not_occupied(db, employee.id, payload.dormitory_id)
     previous = list(
         db.scalars(
             select(EmployeeEvent).where(
@@ -1240,7 +1230,7 @@ def get_employee_profile(
     membership: Membership,
     db: DbSession,
 ) -> dict[str, Any]:
-    dormitories = scoped_dormitories(db, membership.organization_id)
+    dormitories = role_dormitories(db, membership)
     return load_profile(db, membership.organization_id, dormitories, employee_id=str(employee_id))
 
 
@@ -1251,7 +1241,7 @@ def get_employee_profile_by_name(
     membership: Membership,
     db: DbSession,
 ) -> dict[str, Any]:
-    dormitories = scoped_dormitories(db, membership.organization_id)
+    dormitories = role_dormitories(db, membership)
     return load_profile(db, membership.organization_id, dormitories, full_name=payload.full_name)
 
 
@@ -1262,14 +1252,14 @@ def detail(
     membership: Membership,
     db: DbSession,
 ) -> dict[str, Any]:
-    dormitories = scoped_dormitories(db, membership.organization_id)
+    dormitories = role_dormitories(db, membership)
     employee = employee_in_scope(
         db,
         str(employee_id),
         [dorm.id for dorm in dormitories],
         organization_id=membership.organization_id,
     )
-    data = employee_detail(db, employee.id)
+    data = employee_detail(db, employee.id, [dorm.id for dorm in dormitories])
     conflicts = employee_card_conflicts(db, membership.organization_id, employee, dormitories)
     if conflicts:
         data["card_field_conflicts"] = conflicts
@@ -1285,7 +1275,7 @@ def choose_card_field(
     db: DbSession,
 ) -> dict[str, bool]:
     identity_lock(db)
-    dormitories = scoped_dormitories(db, membership.organization_id)
+    dormitories = role_dormitories(db, membership)
     employee = employee_in_scope(
         db,
         str(employee_id),
