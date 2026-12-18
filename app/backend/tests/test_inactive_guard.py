@@ -93,6 +93,11 @@ EXEMPT_PATHS = frozenset(
         "/api/platform/organizations/{organization_id}/subscription",
         "/api/platform/organizations/{organization_id}/subscription/deactivate",
         "/api/platform/organizations/{organization_id}/solutions/{code}/deactivate",
+        # Реестр объявлений платформы (#414) — ручка контура оператора:
+        # открывается только `X-Operator-Token`, остальные ручки объявлений
+        # (`GET/POST /api/platform/announcements`, `PATCH`, `/read`) — операции
+        # кабинета и остаются под guard неактивного аккаунта.
+        "/api/platform/announcements/all",
         # Раздача файлов: это не операция кабинета, а ссылка на файл, и она живёт
         # вне `/api`. Отказы там свои и закреплены контрактом: аноним получает
         # `404` (существование файла не подтверждается), вошедший без прав —

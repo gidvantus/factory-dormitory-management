@@ -3133,3 +3133,219 @@ input[type='number']::-webkit-outer-spin-button {
     display: none;
   }
 }
+
+/* ============================================================================
+   Объявления платформы (#414): форма создания с предпросмотром и реестр
+   объявлений. Предпросмотр нарисован токенами кабинета пользователя
+   (кремовый фон, мятный корешок) — теми же, что видит пользователь.
+   ========================================================================== */
+
+.page--announcements {
+  max-width: 1180px;
+}
+
+.page--list .announce-table th:nth-child(1) {
+  width: 44%;
+}
+
+.page--list .announce-table th:nth-child(2) {
+  width: 24%;
+}
+
+.page--list .announce-table th:nth-child(3) {
+  width: 18%;
+}
+
+.page--list .announce-table th:nth-child(4) {
+  width: 14%;
+}
+
+.announce-table td {
+  vertical-align: top;
+}
+
+.announce__title {
+  margin: 0 0 2px;
+  color: var(--n-ink);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.announce__text {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-body);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.announce__period {
+  color: var(--color-text-body);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.announce__title-cell,
+.announce__period-cell,
+.announce__state-cell {
+  min-width: 0;
+}
+
+.announce-form__grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.announce-preview {
+  display: grid;
+  gap: 12px;
+  padding: 20px 24px 22px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg-surface);
+}
+
+.announce-preview__head {
+  display: grid;
+  gap: 4px;
+}
+
+.announce-preview__title {
+  margin: 0;
+  color: var(--n-ink);
+  font: 600 15px/1.3 var(--font-display);
+}
+
+.announce-preview__note {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* Фон кабинета пользователя (`--cream-50` основного продукта). */
+.announce-preview__canvas {
+  padding: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: #f8f5ee;
+}
+
+.announce-preview__empty {
+  padding: 20px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* Карточка предпросмотра: цвета и радиусы «Домового» (app/frontend/src/index.css). */
+.platform-announcement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid #e8e3d8;
+  border-left: 4px solid #2f7d62;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 10px 24px -14px rgba(39, 49, 61, 0.22);
+}
+
+.platform-announcement__icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 50%;
+  background: #dceee4;
+  color: #2f7d62;
+}
+
+.platform-announcement__icon svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.6;
+}
+
+.platform-announcement__body {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.platform-announcement__title {
+  margin: 0;
+  color: #262420;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.platform-announcement__text {
+  margin: 0;
+  max-width: 68ch;
+  overflow-wrap: anywhere;
+  color: #55534d;
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-line;
+}
+
+.platform-announcement__close {
+  flex: none;
+}
+
+@media (max-width: 900px) {
+  .announce-form__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .announce-preview {
+    padding: 18px 20px 20px;
+  }
+
+  .page--announcements .announce-table tr {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .page--announcements .announce-table td {
+    grid-column: 1 / -1;
+    grid-row: auto;
+  }
+
+  .page--announcements .announce-table .announce__period {
+    white-space: normal;
+  }
+
+  .page--announcements .announce-table .list__action {
+    margin-top: 4px;
+    text-align: start;
+  }
+
+  .page--announcements .announce-table .list__action .btn {
+    width: 100%;
+  }
+
+  .platform-announcement__title {
+    font-size: 16px;
+  }
+
+  .platform-announcement__close {
+    width: 100%;
+  }
+}

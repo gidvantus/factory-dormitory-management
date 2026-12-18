@@ -28,7 +28,11 @@ from app.security import CurrentOperator
 
 router = APIRouter(prefix="/announcements", tags=["announcements"])
 
+# Путь основного API. Список для кабинета — не пользовательская ручка
+# (`GET /api/platform/announcements` отдаёт только активные непрочитанные
+# пользователю), а операторский реестр `/all`: он видит и снятые, и истёкшие.
 MAIN_API_ANNOUNCEMENTS_PATH = "/api/platform/announcements"
+MAIN_API_ANNOUNCEMENTS_ALL_PATH = f"{MAIN_API_ANNOUNCEMENTS_PATH}/all"
 
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 100
@@ -42,25 +46,20 @@ LIST_RESPONSES: dict[int | str, dict[str, object]] = {
     },
 }
 
-DETAILS_RESPONSES: dict[int | str, dict[str, object]] = {
+CREATE_RESPONSES: dict[int | str, dict[str, object]] = {
     **UNAUTHORIZED_RESPONSES,
     **GATEWAY_RESPONSES,
-    status.HTTP_404_NOT_FOUND: {
+    status.HTTP_422_UNPROCESSABLE_ENTITY: {
         "model": ErrorResponse,
-        "description": "Объявление не найден",
+        "description": ("Пустой заголовок или текст, конец показа раньше начала или лишнее поле"),
     },
 }
 
 UPDATE_RESPONSES: dict[int | str, dict[str, object]] = {
-    **UNAUTHORIZED_RESPONSES,
-    **GATEWAY_RESPONSES,
+    **CREATE_RESPONSES,
     status.HTTP_404_NOT_FOUND: {
         "model": ErrorResponse,
-        "description": "Объявление не найден",
-    },
-    status.HTTP_422_UNPROCESSABLE_ENTITY: {
-        "model": ErrorResponse,
-        "description": "Пустой заголовок или текст, или лишнее поле",
+        "description": "Объявление не найдено",
     },
 }
 
@@ -84,7 +83,7 @@ def list_announcements(
     response = call(
         client,
         "GET",
-        MAIN_API_ANNOUNCEMENTS_PATH,
+        MAIN_API_ANNOUNCEMENTS_ALL_PATH,
         params={"limit": limit, "offset": offset},
     )
     return PlatformAnnouncementPage.model_validate(response.json())
@@ -93,16 +92,19 @@ def list_announcements(
 @router.post(
     "",
     response_model=PlatformAnnouncement,
-    status_code=status.HTTP_201_CREATED,
     summary="Создать объявление платформы",
-    responses=UPDATE_RESPONSES,
+    responses=CREATE_RESPONSES,
 )
 def create_announcement(
     _operator: CurrentOperator,
     client: MainApiClient,
     payload: PlatformAnnouncementCreate,
 ) -> PlatformAnnouncement:
-    """Создать объявление: тело уходит в основной API как есть."""
+    """Создать объявление: тело уходит в основной API как есть.
+
+    Ответ `200`, а не `201`: общий `call()` считает успехом только `200`/`204`,
+    и `201` от основного API стал бы `502`.
+    """
     response = call(
         client,
         "POST",

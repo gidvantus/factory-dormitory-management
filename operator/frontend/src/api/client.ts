@@ -971,7 +971,7 @@ export interface PlatformAnnouncement {
   published_at: string | null;
   expires_at: string | null;
   is_active: boolean;
-  author_id: number;
+  author_id: number | null;
   organization_id: number | null;
   created_at: string;
   updated_at: string;

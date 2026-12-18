@@ -24,36 +24,33 @@ export function PlatformAnnouncement({
   const [closed, setClosed] = useState<Set<number>>(new Set());
   const [errors, setErrors] = useState<Record<number, string>>({});
 
-  const handleClose = useCallback(
-    async (id: number): Promise<void> => {
-      setClosing((current) => new Set([...current, id]));
-      setErrors((current) => {
-        const next = { ...current };
-        delete next[id];
+  const handleClose = useCallback(async (id: number): Promise<void> => {
+    setClosing((current) => new Set([...current, id]));
+    setErrors((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    try {
+      await api.markAnnouncementRead(id);
+      setClosing((current) => {
+        const next = new Set(current);
+        next.delete(id);
         return next;
       });
-      try {
-        await api.markAnnouncementRead(id);
-        setClosing((current) => {
-          const next = new Set(current);
-          next.delete(id);
-          return next;
-        });
-        setClosed((current) => new Set([...current, id]));
-      } catch {
-        setClosing((current) => {
-          const next = new Set(current);
-          next.delete(id);
-          return next;
-        });
-        setErrors((current) => ({
-          ...current,
-          [id]: 'Не удалось закрыть объявление. Проверьте соединение и попробуйте ещё раз.',
-        }));
-      }
-    },
-    [],
-  );
+      setClosed((current) => new Set([...current, id]));
+    } catch {
+      setClosing((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+      setErrors((current) => ({
+        ...current,
+        [id]: 'Не удалось закрыть объявление. Проверьте соединение и попробуйте ещё раз.',
+      }));
+    }
+  }, []);
 
   const items: PlatformAnnouncement[] = Array.isArray(announcements)
     ? announcements.filter((item) => !closed.has(item.id))

@@ -571,7 +571,8 @@ class PlatformAnnouncement(BaseModel):
     published_at: str | None
     expires_at: str | None
     is_active: bool
-    author_id: int
+    # NULL — публикация из кабинета оператора: пользователя-автора у неё нет.
+    author_id: int | None
     organization_id: int | None
     created_at: str
     updated_at: str

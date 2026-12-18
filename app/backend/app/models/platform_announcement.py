@@ -33,7 +33,10 @@ class PlatformAnnouncement(Base):
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
-    author_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Автор из кабинета пользователя (роль owner/admin) — его `users.id`.
+    # Объявление из кабинета оператора создаёт сервисный контур: строки в
+    # `users` у него нет, поэтому `author_id` там `NULL`.
+    author_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     organization_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

@@ -9,6 +9,7 @@ import json
 from typing import Any
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main_api import (
@@ -18,11 +19,12 @@ from app.main_api import (
     OPERATOR_TOKEN_HEADER,
 )
 from app.security import UNAUTHORIZED_DETAIL
-from tests.conftest import MainApi, login, respond, SERVICE_TOKEN
+from tests.conftest import SERVICE_TOKEN, MainApi, login, respond
 
 API = "/api"
 ANNOUNCEMENTS = f"{API}/announcements"
 MAIN_API_ANNOUNCEMENTS = "/api/platform/announcements"
+MAIN_API_ANNOUNCEMENTS_ALL = f"{MAIN_API_ANNOUNCEMENTS}/all"
 
 ANNOUNCEMENT = {
     "id": 3,
@@ -67,7 +69,8 @@ def test_list_is_proxied(client: TestClient, main_api: MainApi) -> None:
     assert response.json() == PAGE
     request = main_api.requests[-1]
     assert request.method == "GET"
-    assert request.url.path == MAIN_API_ANNOUNCEMENTS
+    # Оператор видит весь реестр (включая снятые и истёкшие), поэтому идёт в `/all`.
+    assert request.url.path == MAIN_API_ANNOUNCEMENTS_ALL
     assert request.url.params["limit"] == "10"
     assert request.url.params["offset"] == "20"
     # Кабинет доказывает основному API, что он кабинет, только этим заголовком.
@@ -78,12 +81,12 @@ def test_list_is_proxied(client: TestClient, main_api: MainApi) -> None:
 
 
 def test_create_forwards_the_body(client: TestClient, main_api: MainApi) -> None:
-    main_api.handler = lambda request: httpx.Response(201, json=ANNOUNCEMENT)
+    main_api.handler = lambda request: httpx.Response(200, json=ANNOUNCEMENT)
     login(client)
 
     response = client.post(ANNOUNCEMENTS, json={"title": "Текст", "text": "Текст"})
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 200, response.text
     assert response.json() == ANNOUNCEMENT
     request = main_api.requests[-1]
     assert request.method == "POST"
@@ -95,9 +98,7 @@ def test_create_forwards_the_body(client: TestClient, main_api: MainApi) -> None
 # --- Правка -----------------------------------------------------------------
 
 
-def test_patch_forwards_only_the_fields_it_was_given(
-    client: TestClient, main_api: MainApi
-) -> None:
+def test_patch_forwards_only_the_fields_it_was_given(client: TestClient, main_api: MainApi) -> None:
     main_api.handler = lambda request: httpx.Response(200, json=ANNOUNCEMENT)
     login(client)
 
@@ -116,13 +117,25 @@ def test_patch_forwards_only_the_fields_it_was_given(
 
 
 def test_data_refusals_are_passed_through(client: TestClient, main_api: MainApi) -> None:
-    main_api.handler = respond("Объявление не найден", 404)
+    main_api.handler = respond("Объявление не найдено", 404)
     login(client)
 
     response = client.patch(f"{ANNOUNCEMENTS}/3", json={"is_active": False})
 
     assert response.status_code == 404
-    assert response.json() == {"detail": "Объявление не найден"}
+    assert response.json() == {"detail": "Объявление не найдено"}
+
+
+def test_validation_refusals_are_passed_through(client: TestClient, main_api: MainApi) -> None:
+    """Текст `422` основного API (ошибки полей) доходит до фронтенда дословно."""
+    errors = [{"loc": ["body", "title"], "msg": "Value error, Укажите заголовок"}]
+    main_api.handler = respond(errors, 422)
+    login(client)
+
+    response = client.post(ANNOUNCEMENTS, json={"title": "", "text": "Текст"})
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": errors}
 
 
 def test_rejected_token_is_a_bad_gateway(client: TestClient, main_api: MainApi) -> None:

@@ -222,20 +222,29 @@ function CabinetShell(): JSX.Element {
   useEffect(() => {
     // Объявления подгружаются при открытии кабинета и при возврате на вкладку
     // (visibilitychange). Ошибка фонового опроса не выводится — по макету #414
-    // шума в кабинете не должно.
+    // шума в кабинете не должно; прежние объявления остаются на экране.
+    let request: AbortController | undefined;
+
+    function loadAnnouncements(): void {
+      if (document.visibilityState === 'hidden') return;
+      request?.abort();
+      request = new AbortController();
+      const signal = request.signal;
+      void api.getAnnouncements(signal).then(
+        (items) => {
+          if (!signal.aborted) setAnnouncements(items);
+        },
+        () => undefined,
+      );
+    }
+
     loadAnnouncements();
     document.addEventListener('visibilitychange', loadAnnouncements);
-    return () => document.removeEventListener('visibilitychange', loadAnnouncements);
+    return () => {
+      document.removeEventListener('visibilitychange', loadAnnouncements);
+      request?.abort();
+    };
   }, []);
-
-  async function loadAnnouncements(): Promise<void> {
-    try {
-      const page = await api.getAnnouncements();
-      setAnnouncements(page);
-    } catch {
-      // Фоновый опрос: ошибка не выводится, старые объявления остаются на экране.
-    }
-  }
 
   function closeMenu(): void {
     setMenuOpen(false);

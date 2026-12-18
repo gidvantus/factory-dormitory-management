@@ -11,6 +11,9 @@ import { Screen } from '../components/Screen';
 const PAGE_SIZE = 50;
 
 const LOAD_ERROR = 'Не удалось загрузить объявления';
+const TITLE_REQUIRED = 'Укажите заголовок';
+const TEXT_REQUIRED = 'Напишите текст объявления';
+const PERIOD_INVALID = 'Конец показа должен быть позже начала';
 
 /** Состояние списка. */
 type ListState =
@@ -20,6 +23,9 @@ type ListState =
 
 /** Состояние формы создания. */
 type FormState = { status: 'idle' } | { status: 'saving' } | { status: 'error'; text: string };
+
+/** Ошибки полей формы: показываются под своим полем, без запроса на сервер. */
+type FieldErrors = { title?: string; text?: string; expires?: string };
 
 /** Поля формы создания. */
 type AnnouncementForm = {
@@ -65,7 +71,7 @@ function rowState(item: PlatformAnnouncement): {
   const expired = item.expires_at !== null && new Date(item.expires_at) <= now;
   if (expired) return { label: 'Срок истёк', flag: 'off', action: null };
   if (!item.is_active) return { label: 'Снято с публикации', flag: 'off', action: 'republish' };
-  const published = item.published_at !== null && new Date(item.published_at) <= now;
+  const published = item.published_at === null || new Date(item.published_at) <= now;
   if (published) return { label: 'Опубликовано', flag: 'on', action: 'unpublish' };
   return { label: 'Запланировано', flag: 'off', action: 'unpublish' };
 }
@@ -79,10 +85,21 @@ function toDateTimeLocal(value: string | null): string | null {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** Значение `<input type="datetime-local">` (местное время) → ISO UTC для сервера. */
+function toIso(value: string | null): string | undefined {
+  if (!value) return undefined;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return d.toISOString();
+}
+
 /** Новое объявление: форма, предпросмотр и список. */
 export function Announcements(): JSX.Element {
   const [listState, setListState] = useState<ListState>({ status: 'loading' });
   const [formState, setFormState] = useState<FormState>({ status: 'idle' });
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState<number | null>(null);
   const [form, setForm] = useState<AnnouncementForm>({
     title: '',
     text: '',
@@ -121,29 +138,51 @@ export function Announcements(): JSX.Element {
 
   function handleTitleChange(event: ChangeEvent<HTMLInputElement>): void {
     setForm((current) => ({ ...current, title: event.target.value }));
+    setFieldErrors((current) => ({ ...current, title: undefined }));
   }
 
   function handleTextChange(event: ChangeEvent<HTMLTextAreaElement>): void {
     setForm((current) => ({ ...current, text: event.target.value }));
+    setFieldErrors((current) => ({ ...current, text: undefined }));
   }
 
   function handleStartsChange(event: ChangeEvent<HTMLInputElement>): void {
     setForm((current) => ({ ...current, published_at: event.target.value || null }));
+    setFieldErrors((current) => ({ ...current, expires: undefined }));
   }
 
   function handleExpiresChange(event: ChangeEvent<HTMLInputElement>): void {
     setForm((current) => ({ ...current, expires_at: event.target.value || null }));
+    setFieldErrors((current) => ({ ...current, expires: undefined }));
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+
+    const nextErrors: FieldErrors = {};
+    if (form.title.trim() === '') nextErrors.title = TITLE_REQUIRED;
+    if (form.text.trim() === '') nextErrors.text = TEXT_REQUIRED;
+    if (form.published_at !== null && form.expires_at !== null) {
+      if (new Date(form.expires_at).getTime() <= new Date(form.published_at).getTime()) {
+        nextErrors.expires = PERIOD_INVALID;
+      }
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setFormState({ status: 'idle' });
+      return;
+    }
+
+    setFieldErrors({});
     setFormState({ status: 'saving' });
+    const publishedAt = toIso(form.published_at);
+    const expiresAt = toIso(form.expires_at);
     try {
       await createAnnouncement({
-        title: form.title,
+        title: form.title.trim(),
         text: form.text,
-        ...(form.published_at !== null ? { published_at: form.published_at } : {}),
-        ...(form.expires_at !== null ? { expires_at: form.expires_at } : {}),
+        ...(publishedAt !== undefined ? { published_at: publishedAt } : {}),
+        ...(expiresAt !== undefined ? { expires_at: expiresAt } : {}),
       });
       setFormState({ status: 'idle' });
       setForm({ title: '', text: '', published_at: null, expires_at: null });
@@ -153,35 +192,30 @@ export function Announcements(): JSX.Element {
     }
   }
 
-  async function handleUnpublish(id: number): Promise<void> {
+  async function changePublication(id: number, active: boolean): Promise<void> {
+    if (actionBusy !== null) return;
+    setActionError(null);
+    setActionBusy(id);
     try {
-      await updateAnnouncement(id, { is_active: false });
+      await updateAnnouncement(id, { is_active: active });
       await reloadList();
     } catch (error: unknown) {
-      setListState((current) =>
-        current.status === 'ready' ? { status: 'error', text: errorMessage(error) } : current,
-      );
-    }
-  }
-
-  async function handleRepublish(id: number): Promise<void> {
-    try {
-      await updateAnnouncement(id, { is_active: true });
-      await reloadList();
-    } catch (error: unknown) {
-      setListState((current) =>
-        current.status === 'ready' ? { status: 'error', text: errorMessage(error) } : current,
-      );
+      setActionError(errorMessage(error));
+    } finally {
+      setActionBusy(null);
     }
   }
 
   const ready = listState.status === 'ready' ? listState : null;
-  const publishedCount = ready ? ready.items.filter((item) => item.is_active).length : 0;
+  const publishedCount = ready
+    ? ready.items.filter((item) => rowState(item).label === 'Опубликовано').length
+    : 0;
+  const showPreview = form.title.trim() !== '' && form.text.trim() !== '';
 
   return (
     <Screen nav={<OperatorNav />} right={<OperatorTopBar />}>
       <main className="screen__main">
-        <div className="page page--list" data-testid="operator-announcements">
+        <div className="page page--list page--announcements" data-testid="operator-announcements">
           <div className="page__head">
             <h1 className="page__title">Объявления</h1>
             {ready && (
@@ -210,16 +244,16 @@ export function Announcements(): JSX.Element {
                     value={form.title}
                     onChange={handleTitleChange}
                     data-testid="operator-announcement-title-input"
-                    aria-invalid={formState.status === 'error' ? true : undefined}
-                    aria-describedby={formState.status === 'error' ? 'ann-title-msg' : undefined}
+                    aria-invalid={fieldErrors.title !== undefined ? true : undefined}
+                    aria-describedby={fieldErrors.title !== undefined ? 'ann-title-msg' : undefined}
                   />
-                  {formState.status === 'error' && (
+                  {fieldErrors.title !== undefined && (
                     <p
                       className="field__error"
                       id="ann-title-msg"
                       data-testid="operator-announcement-title-error"
                     >
-                      {formState.text}
+                      {fieldErrors.title}
                     </p>
                   )}
                 </div>
@@ -228,25 +262,25 @@ export function Announcements(): JSX.Element {
                     Текст объявления
                   </label>
                   <textarea
-                    className="field__input"
+                    className="field__input field__input--area"
                     id="ann-text"
                     rows={3}
                     value={form.text}
                     onChange={handleTextChange}
                     data-testid="operator-announcement-text-input"
-                    aria-invalid={formState.status === 'error' ? true : undefined}
-                    aria-describedby={formState.status === 'error' ? 'ann-text-msg' : undefined}
+                    aria-invalid={fieldErrors.text !== undefined ? true : undefined}
+                    aria-describedby={fieldErrors.text !== undefined ? 'ann-text-msg' : undefined}
                   />
                   <p className="field__hint">
                     Обычный текст: переносы строк сохраняются, разметка и ссылки не поддерживаются.
                   </p>
-                  {formState.status === 'error' && (
+                  {fieldErrors.text !== undefined && (
                     <p
                       className="field__error"
                       id="ann-text-msg"
                       data-testid="operator-announcement-text-error"
                     >
-                      {formState.text}
+                      {fieldErrors.text}
                     </p>
                   )}
                 </div>
@@ -274,19 +308,21 @@ export function Announcements(): JSX.Element {
                     value={toDateTimeLocal(form.expires_at) ?? ''}
                     onChange={handleExpiresChange}
                     data-testid="operator-announcement-expires-input"
-                    aria-invalid={formState.status === 'error' ? true : undefined}
-                    aria-describedby={formState.status === 'error' ? 'ann-expires-msg' : undefined}
+                    aria-invalid={fieldErrors.expires !== undefined ? true : undefined}
+                    aria-describedby={
+                      fieldErrors.expires !== undefined ? 'ann-expires-msg' : 'ann-expires-hint'
+                    }
                   />
                   <p className="field__hint" id="ann-expires-hint">
                     После этого времени объявление исчезнет у всех, кто его не закрыл.
                   </p>
-                  {formState.status === 'error' && (
+                  {fieldErrors.expires !== undefined && (
                     <p
                       className="field__error"
                       id="ann-expires-msg"
                       data-testid="operator-announcement-expires-error"
                     >
-                      {formState.text}
+                      {fieldErrors.expires}
                     </p>
                   )}
                 </div>
@@ -321,28 +357,44 @@ export function Announcements(): JSX.Element {
                 </p>
               </div>
               <div className="announce-preview__canvas">
-                {(form.title === '' || form.text === '') && (
+                {!showPreview && (
                   <div className="announce-preview__empty">
                     Заполните заголовок и текст — здесь появится объявление в том виде, в каком его
                     увидят пользователи.
                   </div>
                 )}
-                {form.title !== '' && form.text !== '' && (
+                {showPreview && (
                   <article
                     className="platform-announcement"
                     aria-labelledby="preview-announcement-title"
+                    data-testid="platform-announcement"
                   >
                     <span className="platform-announcement__icon" aria-hidden="true">
-                      <svg viewBox="0 0 24 24">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
                         <circle cx="12" cy="12" r="9" />
                         <path d="M12 11v6M12 7h.01" />
                       </svg>
                     </span>
                     <div className="platform-announcement__body">
-                      <h2 className="platform-announcement__title" id="preview-announcement-title">
+                      <h2
+                        className="platform-announcement__title"
+                        id="preview-announcement-title"
+                        data-testid="platform-announcement-title"
+                      >
                         {form.title}
                       </h2>
-                      <p className="platform-announcement__text">{form.text}</p>
+                      <p
+                        className="platform-announcement__text"
+                        data-testid="platform-announcement-text"
+                      >
+                        {form.text}
+                      </p>
                     </div>
                     <button
                       className="btn btn--ghost btn--compact platform-announcement__close"
@@ -358,6 +410,16 @@ export function Announcements(): JSX.Element {
             </div>
           </section>
 
+          {actionError !== null && (
+            <p
+              className="alert alert--error"
+              role="alert"
+              data-testid="operator-announcement-error"
+            >
+              {actionError}
+            </p>
+          )}
+
           {listState.status === 'loading' && (
             <div className="state" role="status" data-testid="operator-announcements-loading">
               <span className="spinner" aria-hidden="true" />
@@ -366,7 +428,7 @@ export function Announcements(): JSX.Element {
           )}
 
           {listState.status === 'error' && (
-            <div className="states-retry-line">
+            <div className="alert-line">
               <p
                 className="alert alert--error"
                 role="alert"
@@ -377,7 +439,7 @@ export function Announcements(): JSX.Element {
               <button
                 className="btn btn--ghost btn--compact"
                 type="button"
-                onClick={reloadList}
+                onClick={() => void reloadList()}
                 data-testid="operator-announcements-retry"
               >
                 Повторить
@@ -385,7 +447,7 @@ export function Announcements(): JSX.Element {
             </div>
           )}
 
-          {ready && ready.items.length === 0 && listState.status === 'ready' && (
+          {ready && ready.items.length === 0 && (
             <div className="empty" data-testid="operator-announcements-empty">
               <span className="empty__icon" aria-hidden="true">
                 <svg
@@ -427,6 +489,7 @@ export function Announcements(): JSX.Element {
                 <tbody>
                   {ready.items.map((item) => {
                     const state = rowState(item);
+                    const busy = actionBusy === item.id;
                     return (
                       <tr key={item.id} data-testid="operator-announcement-row">
                         <td className="announce__title-cell">
@@ -466,7 +529,9 @@ export function Announcements(): JSX.Element {
                             <button
                               className="btn btn--ghost btn--compact"
                               type="button"
-                              onClick={() => handleUnpublish(item.id)}
+                              disabled={busy}
+                              aria-busy={busy ? true : undefined}
+                              onClick={() => void changePublication(item.id, false)}
                               data-testid="operator-announcement-unpublish"
                             >
                               Снять с публикации
@@ -476,7 +541,9 @@ export function Announcements(): JSX.Element {
                             <button
                               className="btn btn--ghost btn--compact"
                               type="button"
-                              onClick={() => handleRepublish(item.id)}
+                              disabled={busy}
+                              aria-busy={busy ? true : undefined}
+                              onClick={() => void changePublication(item.id, true)}
                               data-testid="operator-announcement-republish"
                             >
                               Опубликовать

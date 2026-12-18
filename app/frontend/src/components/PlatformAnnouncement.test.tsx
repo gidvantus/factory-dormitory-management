@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { PlatformAnnouncement } from './PlatformAnnouncement';
-import { mockFetch, type MockResponse } from '../test/mockFetch';
+import { callsTo, mockFetch, type MockResponse } from '../test/mockFetch';
 
 const ANNOUNCEMENTS = [
   {
@@ -33,7 +33,7 @@ const ANNOUNCEMENTS = [
 ];
 
 function handlerFor(response: MockResponse) {
-  return (_url: string, _init?: RequestInit) => response;
+  return () => response;
 }
 
 describe('баннер платформенных объявлений в кабинете', () => {
@@ -62,7 +62,7 @@ describe('баннер платформенных объявлений в каб
   });
 
   it('закрытие отправляет POST /read и убирает карточку', async () => {
-    mockFetch(handlerFor({ status: 204, body: undefined }));
+    const fetchMock = mockFetch(handlerFor({ status: 204, body: undefined }));
     render(<PlatformAnnouncement announcements={ANNOUNCEMENTS} />);
     const user = userEvent.setup();
 
@@ -70,13 +70,18 @@ describe('баннер платформенных объявлений в каб
 
     expect(screen.queryAllByTestId('platform-announcement')).toHaveLength(1);
     expect(screen.getByText('Тарифы с 1 января')).toBeInTheDocument();
+    const readCalls = callsTo(fetchMock, '/api/platform/announcements/7/read');
+    expect(readCalls).toHaveLength(1);
+    expect(readCalls[0][1]).toMatchObject({ method: 'POST', credentials: 'include' });
   });
 
   it('отказ закрытия — карточка остаётся, ошибка под ней, кнопка активна', async () => {
-    mockFetch(handlerFor({
-      status: 502,
-      body: { detail: 'Основной API недоступен' },
-    }));
+    mockFetch(
+      handlerFor({
+        status: 502,
+        body: { detail: 'Основной API недоступен' },
+      }),
+    );
     render(<PlatformAnnouncement announcements={ANNOUNCEMENTS} />);
     const user = userEvent.setup();
 
