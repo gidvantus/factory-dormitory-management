@@ -16,6 +16,7 @@ from app.api import (
     invoices,
     journal,
     organizations,
+    personnel_duplicates,
     solutions,
     tariffs,
     users,
@@ -66,6 +67,9 @@ def create_app() -> FastAPI:
     # правка полей и снятие с продажи (#188). Кабинет только проксирует их в
     # основной API — правил правки и своей базы у него нет.
     application.include_router(solutions.router, prefix=API_PREFIX)
+    # Дубли персонала (#423): список групп и слияние карточек. Кабинет только
+    # проксирует их в основной API по сервисному токену.
+    application.include_router(personnel_duplicates.router, prefix=API_PREFIX)
     application.include_router(access_rights.router, prefix=API_PREFIX)
     application.include_router(health.router, prefix=API_PREFIX)
     return application

@@ -66,6 +66,9 @@ def test_openapi_documents_the_contract(client: TestClient) -> None:
         # и снятие с продажи (#188).
         "/api/solutions",
         "/api/solutions/{solution_id}",
+        # Дубли персонала операторки: список групп и слияние карточек (#423).
+        "/api/personnel-duplicates",
+        "/api/personnel-duplicates/merge",
         "/api/access-rights",
         "/api/access-rights/{role}",
     }
@@ -97,6 +100,21 @@ def test_openapi_documents_the_platform_contour(client: TestClient) -> None:
     assert details["responses"]["404"] is not None
     assert update["responses"]["409"] is not None
     assert update["responses"]["422"] is not None
+
+
+def test_openapi_documents_the_personnel_duplicates_contour(client: TestClient) -> None:
+    """Дубли персонала: список и слияние описывают отказы шлюза и данные."""
+    schema = client.get("/openapi.json").json()
+    listing = schema["paths"]["/api/personnel-duplicates"]["get"]
+    merging = schema["paths"]["/api/personnel-duplicates/merge"]["post"]
+
+    for operation in (listing, merging):
+        assert operation["responses"]["401"] is not None
+        assert operation["responses"]["502"] is not None
+        assert operation["responses"]["503"] is not None
+    assert merging["responses"]["404"] is not None
+    assert merging["responses"]["409"] is not None
+    assert merging["responses"]["422"] is not None
 
 
 def test_openapi_documents_the_subscription_contour(client: TestClient) -> None:
