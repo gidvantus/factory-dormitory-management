@@ -142,7 +142,7 @@ def load_profile(
     tab_names = select(CustomTab.id, CustomTab.name).where(CustomTab.id.in_(tab_ids))
     tabs = {f"custom_{id}": name for id, name in db.execute(tab_names)} if tab_ids else {}
     sources = [source_summary(row, values, tabs) for row, values in rows]
-    history = employee_history(db, root, ids)
+    history = employee_history(db, root, ids, dormitory_ids)
     conflicts = card_field_conflicts(
         db,
         organization_id,

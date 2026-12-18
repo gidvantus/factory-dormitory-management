@@ -53,11 +53,18 @@ it('выбирает сотрудника в пикере и отправляе�
     full_name: 'Соколов Алексей Петрович',
     personnel_number: 'Т-1',
     phone: null,
+    occupied: null,
   };
   const create = vi.spyOn(personnelApi, 'createArrival').mockResolvedValue(plan);
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
     items: [
-      { id: 'emp-2', full_name: 'Соколова Анна', personnel_number: 'Т-2', phone: null },
+      {
+        id: 'emp-2',
+        full_name: 'Соколова Анна',
+        personnel_number: 'Т-2',
+        phone: null,
+        occupied: null,
+      },
       employee,
     ],
   });
@@ -133,7 +140,15 @@ it('разрешает количество без сотрудника и не 
   const user = userEvent.setup();
   const create = vi.spyOn(personnelApi, 'createArrival').mockResolvedValue(plan);
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
-    items: [{ id: 'emp-2', full_name: 'Петров Пётр', personnel_number: 'Т-2', phone: null }],
+    items: [
+      {
+        id: 'emp-2',
+        full_name: 'Петров Пётр',
+        personnel_number: 'Т-2',
+        phone: null,
+        occupied: null,
+      },
+    ],
   });
   render(<ArrivalPlanningBoard data={data} dormitory={null} mutate={mutate} />);
   await user.click(screen.getByRole('button', { name: 'Добавить заезд: Южное, 2026-10-20' }));
@@ -274,8 +289,14 @@ it('сохраняет настройку нового личного чекбо
   vi.spyOn(personnelApi, 'searchEmployees').mockImplementation(async (query) => ({
     items: [
       query.includes('Перв')
-        ? { id: 'first', full_name: 'Первый', personnel_number: 'Т-1', phone: null }
-        : { id: 'second', full_name: 'Второй', personnel_number: 'Т-2', phone: null },
+        ? { id: 'first', full_name: 'Первый', personnel_number: 'Т-1', phone: null, occupied: null }
+        : {
+            id: 'second',
+            full_name: 'Второй',
+            personnel_number: 'Т-2',
+            phone: null,
+            occupied: null,
+          },
     ],
   }));
   render(<ArrivalPlanningBoard data={data} dormitory={null} mutate={mutate} />);
@@ -361,7 +382,15 @@ it('заменяет выбранного сотрудника и показыв
     .spyOn(personnelApi, 'updateArrival')
     .mockRejectedValue(new ApiError(409, 'Этот сотрудник уже есть в заезде'));
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
-    items: [{ id: 'emp-new', full_name: 'Новиков Иван', personnel_number: 'Т-3', phone: null }],
+    items: [
+      {
+        id: 'emp-new',
+        full_name: 'Новиков Иван',
+        personnel_number: 'Т-3',
+        phone: null,
+        occupied: null,
+      },
+    ],
   });
   render(
     <ArrivalPlanningBoard

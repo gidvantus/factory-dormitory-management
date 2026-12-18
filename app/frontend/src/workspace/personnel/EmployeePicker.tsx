@@ -42,6 +42,13 @@ export function EmployeePicker({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const trimmed = query.trim();
+  // Занятость проверяется для таблиц общежития и плана заезда (#422).
+  const occupancyDormitoryId =
+    tableKey === 'residents' || tableKey === 'inflow' || tableKey === 'outflow'
+      ? dormitoryId
+      : onSelect
+        ? dormitoryId
+        : undefined;
 
   useEffect(() => {
     if (!trimmed) {
@@ -53,11 +60,12 @@ export function EmployeePicker({
     setSearching(true);
     const timer = window.setTimeout(() => {
       void personnelApi
-        .searchEmployees(trimmed, controller.signal)
+        .searchEmployees(trimmed, occupancyDormitoryId, controller.signal)
         .then((page) => {
           if (controller.signal.aborted) return;
           setResults(page.items);
-          setSelected(page.items.length === 1 ? page.items[0] : null);
+          const only = page.items.length === 1 ? page.items[0] : null;
+          setSelected(only && !only.occupied ? only : null);
           setSearching(false);
         })
         .catch((caught) => {
@@ -70,10 +78,10 @@ export function EmployeePicker({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [trimmed]);
+  }, [trimmed, occupancyDormitoryId]);
 
   async function submit(): Promise<void> {
-    if (!selected || busy) return;
+    if (!selected || selected.occupied || busy) return;
     setBusy(true);
     setError('');
     try {
@@ -157,15 +165,22 @@ export function EmployeePicker({
                   type="radio"
                   name="employee-picker-choice"
                   data-testid={`employee-picker-option-${employee.id}`}
-                  disabled={busy}
+                  disabled={busy || Boolean(employee.occupied)}
                   checked={selected?.id === employee.id}
-                  onChange={() => setSelected(employee)}
+                  onChange={() => {
+                    if (!employee.occupied) setSelected(employee);
+                  }}
                 />
                 <span>
                   <strong>{employee.full_name ?? 'ФИО не указано'}</strong>
                   <small>
                     Т/н {employee.personnel_number ?? '—'} · {employee.phone ?? 'телефон не указан'}
                   </small>
+                  {employee.occupied && (
+                    <span className={s.busy} data-testid={`employee-picker-busy-${employee.id}`}>
+                      {employee.occupied.message}
+                    </span>
+                  )}
                 </span>
               </label>
             ))}
@@ -173,7 +188,7 @@ export function EmployeePicker({
         )}
         {selected && renderExtra?.(selected)}
         {error && (
-          <p role="alert" className={s.error}>
+          <p role="alert" data-testid="employee-picker-error" className={s.error}>
             {error}
           </p>
         )}
@@ -189,7 +204,7 @@ export function EmployeePicker({
           <button
             className="btn btn--primary btn--compact"
             data-testid="employee-picker-submit"
-            disabled={!selected || busy}
+            disabled={!selected || Boolean(selected.occupied) || busy}
           >
             {onSelect ? (busy ? 'Выбираем…' : 'Выбрать') : busy ? 'Добавляем…' : 'Добавить строку'}
           </button>

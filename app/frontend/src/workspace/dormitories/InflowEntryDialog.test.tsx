@@ -80,7 +80,7 @@ async function pickEmployee(): Promise<HTMLElement> {
 it('отправляет действующие поля вместе с выбранной карточкой', async () => {
   vi.spyOn(api, 'inflowEntryForm').mockResolvedValue(form);
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
-    items: [employee],
+    items: [{ ...employee, occupied: null }],
   });
   const create = vi.spyOn(api, 'createInflowEntry').mockResolvedValue(result);
   renderDialog();
@@ -128,7 +128,7 @@ it('показывает ФИО карточки один раз в пользо
     columns: [column(10, 'ФИО', 'text'), column(11, 'Телефон', 'number')],
   });
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
-    items: [employee],
+    items: [{ ...employee, occupied: null }],
   });
   const create = vi.spyOn(api, 'createInflowEntry').mockResolvedValue(result);
   renderDialog();
@@ -163,7 +163,7 @@ it('после изменения столбцов обновляет форму
       ],
     });
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
-    items: [employee],
+    items: [{ ...employee, occupied: null }],
   });
   const create = vi
     .spyOn(api, 'createInflowEntry')
