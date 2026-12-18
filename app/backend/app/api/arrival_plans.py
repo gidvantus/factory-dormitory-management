@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app import arrival_workflow as workflow
 from app.access import SUBSCRIBED_USER_RESPONSES, SubscribedUser, own_dormitory, scoped_dormitories
 from app.api.organization import Membership
-from app.arrival_plans import active_arrivals, employee_is_planned, plan_response
+from app.arrival_plans import active_arrivals, employee_is_planned, plans_response
 from app.arrival_settings import (
     active_people,
     effective_people,
@@ -24,9 +24,11 @@ from app.arrival_settings import (
 )
 from app.db import get_db
 from app.employee_arrival import employee_arrival_values
+from app.employee_names import load_employee_chains
 from app.models.arrival_plan import ArrivalPlan
 from app.models.dormitory import Dormitory
 from app.models.personnel import Employee
+from app.occupancy import require_not_occupied
 from app.personnel import (
     employee_group_in_scope,
     employee_in_scope,
@@ -104,22 +106,6 @@ def get_plan(db: Session, plan_id: UUID, membership: Membership) -> ArrivalPlan:
     if plan is None:
         raise HTTPException(404, "Запись плана не найдена")
     return plan
-
-
-def load_employee_chains(db: Session, ids: list[str]) -> dict[str, Employee]:
-    """Карточки и их цепочки слияния: один запрос на волну, а не на человека."""
-    loaded: dict[str, Employee] = {}
-    pending = set(ids)
-    while pending:
-        rows = list(db.scalars(select(Employee).where(Employee.id.in_(pending))))
-        for row in rows:
-            loaded[row.id] = row
-        pending = {
-            row.merged_into_id
-            for row in rows
-            if row.merged_into_id and row.merged_into_id not in loaded
-        }
-    return loaded
 
 
 def employee_root(employees: dict[str, Employee], employee_id: str) -> Employee:
@@ -202,6 +188,22 @@ def apply_employee_cards(db: Session, membership: Membership, people: list[dict[
         person["full_name"] = full_name
 
 
+def ensure_people_free(
+    db: Session,
+    people: list[dict[str, Any]],
+    dormitory_id: int,
+    *,
+    exclude_plan_id: str | None = None,
+) -> None:
+    """Не сохранять в план заезда сотрудника, занятого в другом общежитии (#422)."""
+    for person in people:
+        employee_id = person.get("employee_id")
+        if employee_id:
+            require_not_occupied(
+                db, str(employee_id), dormitory_id, exclude_plan_id=exclude_plan_id
+            )
+
+
 def commit_plan(db: Session, plan: ArrivalPlan) -> dict[str, Any]:
     try:
         db.commit()
@@ -211,7 +213,7 @@ def commit_plan(db: Session, plan: ArrivalPlan) -> dict[str, Any]:
             409, "На эту дату уже есть план для общежития. Отредактируйте его."
         ) from exc
     db.refresh(plan)
-    return plan_response(plan)
+    return plans_response(db, [plan])[0]
 
 
 @router.get("/settings")
@@ -250,8 +252,9 @@ def create_arrival(
         names=[],
         custom_values={},
     )
-    values = plan_values(payload, plan, config)
+    values = plan_values(db, payload, plan, config)
     apply_employee_cards(db, membership, values["people"])
+    ensure_people_free(db, values["people"], payload.dormitory_id)
     values["names"] = [person["full_name"] for person in values["people"] if person["full_name"]]
     for field, value in values.items():
         setattr(plan, field, value)
@@ -277,6 +280,7 @@ def add_employee_to_arrival(
     member_ids = group_ids(db, employee.id)
     config = lock_configuration(db, membership.organization_id)
     writable_dormitory(db, payload.dormitory_id, membership)
+    require_not_occupied(db, employee.id, payload.dormitory_id)
     plan = db.scalar(
         select(ArrivalPlan)
         .where(
@@ -287,7 +291,7 @@ def add_employee_to_arrival(
     )
     if plan is not None:
         if employee_is_planned(plan, member_ids):
-            return {"created": False, "plan": plan_response(plan)}
+            return {"created": False, "plan": plans_response(db, [plan])[0]}
         if len(active_people(plan)) >= 10000:
             raise HTTPException(422, "В заезде уже 10 000 человек")
 
@@ -343,11 +347,12 @@ def update_arrival(
     db.refresh(plan, with_for_update=True)
     if plan.revision != payload.revision:
         raise HTTPException(409, "План уже изменён. Закройте окно и откройте запись заново.")
-    values = plan_values(payload, plan, config)
+    values = plan_values(db, payload, plan, config)
     # Сначала сверяем с прежним снимком, потом канонизируем ФИО из карточек:
     # иначе переименование в карточке выглядело бы заменой человека с отметками.
     workflow.guard_edit(plan, values)
     apply_employee_cards(db, membership, values["people"])
+    ensure_people_free(db, values["people"], payload.dormitory_id, exclude_plan_id=plan.id)
     # Скрытые исходные строки нужны только для истории и повтора запроса переноса.
     moved_ids = {visit.person_id for visit in plan.visits if visit.status == "moved"}
     values["people"].extend(
@@ -396,7 +401,11 @@ def read_arrival(
         raise HTTPException(404, "Запись плана не найдена")
     dorm = db.get(Dormitory, plan.dormitory_id)
     assert dorm is not None
-    return {**plan_response(plan), "dormitory_name": dorm.name, "is_archived": dorm.is_archived}
+    return {
+        **plans_response(db, [plan])[0],
+        "dormitory_name": dorm.name,
+        "is_archived": dorm.is_archived,
+    }
 
 
 def workflow_plan(db: Session, plan_id: UUID, membership: Membership) -> ArrivalPlan:
@@ -418,7 +427,7 @@ def mark_person(
     plan = workflow_plan(db, plan_id, membership)
     workflow.mark(plan, str(person_id), payload.status, payload.revision, user.id)
     db.commit()
-    return {"plans": [plan_response(plan)], "deleted_plan_ids": []}
+    return {"plans": plans_response(db, [plan]), "deleted_plan_ids": []}
 
 
 @router.post("/{plan_id}/people/{person_id}/move")
@@ -433,7 +442,7 @@ def move_person(
     plan = workflow_plan(db, plan_id, membership)
     target = workflow.move(db, plan, str(person_id), payload.date, payload.revision, user.id)
     db.commit()
-    return {"plans": [plan_response(plan), plan_response(target)], "deleted_plan_ids": []}
+    return {"plans": plans_response(db, [plan, target]), "deleted_plan_ids": []}
 
 
 @router.post("/{plan_id}/people/{person_id}/undo-move")
@@ -450,6 +459,6 @@ def undo_person_move(
     target_id = target.id
     db.commit()
     return {
-        "plans": [plan_response(plan)] + ([] if deleted else [plan_response(target)]),
+        "plans": plans_response(db, [plan] if deleted else [plan, target]),
         "deleted_plan_ids": [target_id] if deleted else [],
     }

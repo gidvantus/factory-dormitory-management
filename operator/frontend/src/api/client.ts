@@ -1032,3 +1032,95 @@ export function updateAnnouncement(
     body: JSON.stringify(payload),
   });
 }
+
+// --- Дубли персонала операторки ----------------------------------------------
+// Форма ответа — та же, что у основного API
+// (`app/backend/app/schemas/platform_personnel.py`) и у кабинета
+// (`operator/backend/app/schemas.py`): экран её не переписывает. Тексты отказов
+// `404/409/422` приходят из основного API и показываются дословно.
+
+/** Счётчики строк-источников карточки по таблицам. */
+export interface PersonnelDuplicateSources {
+  residents: number;
+  inflow: number;
+  outflow: number;
+  archive: number;
+  custom: number;
+  payments: number;
+}
+
+/** Карточка сотрудника в группе дублей. */
+export interface PersonnelDuplicateCard {
+  id: string;
+  full_name: string | null;
+  personnel_number: string | null;
+  alias_numbers: string[];
+  phone: string | null;
+  identity_status: 'pending' | 'confirmed';
+  is_archived: boolean;
+  sources: PersonnelDuplicateSources;
+  /** ISO-8601 из API. */
+  created_at: string;
+}
+
+/** Группа карточек с общим нормализованным табельным номером или ФИО. */
+export interface PersonnelDuplicateGroup {
+  key: string;
+  value: string;
+  organization_id: number;
+  cards: PersonnelDuplicateCard[];
+}
+
+/** Обе выборки дублей: по табельному номеру и по ФИО. */
+export interface PersonnelDuplicatesResponse {
+  by_number: PersonnelDuplicateGroup[];
+  by_name: PersonnelDuplicateGroup[];
+}
+
+export interface PersonnelDuplicatesMergeRequest {
+  keep_id: string;
+  remove_ids: string[];
+}
+
+/** Сколько ссылок перенесено на оставляемую карточку по таблицам. */
+export interface PersonnelDuplicatesMoved {
+  residents: number;
+  inflow: number;
+  outflow: number;
+  archive: number;
+  custom: number;
+  payments: number;
+  events: number;
+  aliases: number;
+  notes: number;
+  plans: number;
+  arrivals: number;
+}
+
+/** Итог слияния карточек дублей. */
+export interface PersonnelDuplicatesMergeResponse {
+  ok: boolean;
+  kept_id: string;
+  removed_ids: string[];
+  moved: PersonnelDuplicatesMoved;
+}
+
+/** Обе выборки дублей персонала по всем организациям. */
+export function listPersonnelDuplicates(): Promise<PersonnelDuplicatesResponse> {
+  return request<PersonnelDuplicatesResponse>('/personnel-duplicates');
+}
+
+/**
+ * Объединить карточки одной группы в `keep_id`.
+ *
+ * Состав группы проверяет сервер: при изменившемся составе приходит `409`, и
+ * текст `detail` показывается дословно.
+ */
+export function mergePersonnelDuplicates(
+  payload: PersonnelDuplicatesMergeRequest,
+): Promise<PersonnelDuplicatesMergeResponse> {
+  return request<PersonnelDuplicatesMergeResponse>('/personnel-duplicates/merge', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}

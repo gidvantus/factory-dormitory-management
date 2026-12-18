@@ -262,6 +262,7 @@ ACTION_TITLES: dict[str, str] = {
     "post_platform_announcements": "Опубликовать объявление платформы",
     "patch_platform_announcements": "Изменить объявление платформы",
     "post_platform_announcements_read": "Отметить объявление платформы прочитанным",
+    "post_platform_personnel_duplicates_merge": "Объединить дубли карточек сотрудников",
     "post_report_templates": "Сохранить структуру отчёта как шаблон",
     "delete_report_templates": "Удалить шаблон отчёта",
     "post_telegram_chat": "Привязать чат бота к кабинету по коду",

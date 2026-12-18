@@ -548,6 +548,12 @@
 .candidate .warning {
   color: #976531;
 }
+.candidate .busy {
+  display: block;
+  color: #976531;
+  font-size: 12px;
+  margin-top: 4px;
+}
 .profileHero {
   display: flex;
   align-items: center;

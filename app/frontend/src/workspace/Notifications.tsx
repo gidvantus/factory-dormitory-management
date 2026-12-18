@@ -1,7 +1,9 @@
 import { Link } from 'react-router-dom';
 
 import { TelegramNotifications } from './TelegramNotifications';
+import { BrowserPushNotifications } from './BrowserPushNotifications';
 import { NotificationRules } from './NotificationRules';
+import { useSession } from '../auth/SessionProvider';
 import { useSolutions } from './SolutionsProvider';
 import { TELEGRAM_NOTIFICATIONS_CODE } from './solutions';
 import styles from './Workspace.module.css';
@@ -14,14 +16,17 @@ import styles from './Workspace.module.css';
  * `telegram_notifications` страница показывает состояние «решение не
  * подключено» со ссылкой в магазин, а не настройки.
  *
- * Право спрашивается у провайдера (`useSolutions`), а не запросом отсюда:
- * каталог уже загружен оболочкой, и второй запрос к тому же адресу только шумел
- * бы. Пока состояние неизвестно, показывается загрузка — сервер всё равно
- * закроет ручки 403, и гадать «есть право или нет» не нужно.
+ * Доступ только у владельца организации: остальные сотрудники не видят ни
+ * пункта меню, ни самой страницы. Право спрашивается у провайдера
+ * (`useSolutions`), а не запросом отсюда: каталог уже загружен оболочкой, и
+ * второй запрос к тому же адресу только шумел бы. Пока состояние неизвестно,
+ * показывается загрузка — сервер всё равно закроет ручки 403, и гадать «есть
+ * право или нет» не нужно.
  */
 export function Notifications(): JSX.Element {
+  const { user } = useSession();
   const { status, ownedCodes } = useSolutions();
-  const hasAccess = ownedCodes.has(TELEGRAM_NOTIFICATIONS_CODE);
+  const hasAccess = user?.role === 'owner' && ownedCodes.has(TELEGRAM_NOTIFICATIONS_CODE);
 
   return (
     <section aria-labelledby="notifications-title" data-testid="notifications-page">
@@ -44,6 +49,7 @@ export function Notifications(): JSX.Element {
       {status !== 'loading' && hasAccess && (
         <>
           <TelegramNotifications />
+          <BrowserPushNotifications />
           <NotificationRules />
         </>
       )}

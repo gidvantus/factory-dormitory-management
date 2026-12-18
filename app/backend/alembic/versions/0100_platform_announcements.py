@@ -14,8 +14,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0099_platform_announcements"
-down_revision: str | None = "0098_dashboard_role_permissions"
+revision: str = "0100_platform_announcements"
+down_revision: str | None = "0099_push_notifications"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

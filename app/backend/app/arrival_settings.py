@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from app.employee_names import employee_names
 from app.models.arrival_plan import ArrivalPlan, ArrivalSettings
 from app.models.dormitory import Dormitory
 from app.models.organization import Organization
@@ -286,7 +287,7 @@ def validate_plan_volume(people: list[dict[str, Any]], values: dict[str, Any]) -
 
 
 def plan_values(
-    payload: ArrivalInput, plan: ArrivalPlan, config: ArrivalSettings | None
+    db: Session, payload: ArrivalInput, plan: ArrivalPlan, config: ArrivalSettings | None
 ) -> dict[str, Any]:
     revision = config.revision if config else 0
     if payload.people is not None and payload.settings_revision != revision:
@@ -320,9 +321,10 @@ def plan_values(
                 dumped["employee_id"] = str(item.employee_id)
             people.append(dumped)
     validate_values(payload.custom_values, fields, "arrival")
-    linked_people = any(person.get("employee_id") for person in (plan.people or ()))
-    previous = effective_people(plan) if linked_people else []
-    previous_ids = {person["id"]: person for person in previous if person.get("employee_id")}
+    previous = effective_people(plan) if plan.people is not None else []
+    previous_ids = {person["id"]: person for person in previous}
+    prepared: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+    linked_ids: list[str] = []
     for index, person in enumerate(people):
         try:
             validate_values(person["custom_values"], fields, "person")
@@ -331,12 +333,24 @@ def plan_values(
         old = previous_ids.get(person["id"])
         if payload.people is None and index < len(previous) and previous[index].get("employee_id"):
             old = previous[index]
-        if old and old["full_name"] == person["full_name"]:
-            if not person.get("employee_id"):
+        if old and old.get("employee_id") and not person.get("employee_id"):
+            person["id"] = old["id"]
+            person["employee_id"] = old["employee_id"]
+        if person.get("employee_id"):
+            if old and old.get("employee_id") == person["employee_id"]:
                 person["id"] = old["id"]
-                person["employee_id"] = old["employee_id"]
-            elif person.get("employee_id") == old.get("employee_id"):
-                person["id"] = old["id"]
+            linked_ids.append(str(person["employee_id"]))
+        prepared.append((person, old))
+    names = employee_names(db, linked_ids)
+    for person, old in prepared:
+        employee_id = person.get("employee_id")
+        if not employee_id:
+            continue
+        resolved = names.get(str(employee_id))
+        if resolved:
+            person["full_name"] = resolved
+        elif old and old.get("employee_id") == employee_id:
+            person["full_name"] = old["full_name"]
     validate_plan_volume(people, payload.custom_values)
     return {
         "dormitory_id": payload.dormitory_id,

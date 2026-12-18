@@ -199,6 +199,16 @@ def test_bulk_settings_leave_card_values_untouched(client: TestClient, db_sessio
             ),
         )
         assert created.is_success, created.text
+        # Второе общежитие заполняем только после обработки первого притока:
+        # необработанный приток в другом доме делает сотрудника занятым (#422).
+        if dorm == first:
+            from app.models.inflow import PersonnelInflow
+
+            first_row = db_session.get(PersonnelInflow, created.json()["id"])
+            assert first_row is not None
+            first_row.processed_as = "outflow"
+            first_row.processed_row_id = 999
+            db_session.commit()
         mappings.append(
             {
                 "dormitory_id": dorm,

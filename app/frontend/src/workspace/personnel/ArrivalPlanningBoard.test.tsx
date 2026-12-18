@@ -53,11 +53,18 @@ it('выбирает сотрудника в пикере и отправляе�
     full_name: 'Соколов Алексей Петрович',
     personnel_number: 'Т-1',
     phone: null,
+    occupied: null,
   };
   const create = vi.spyOn(personnelApi, 'createArrival').mockResolvedValue(plan);
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
     items: [
-      { id: 'emp-2', full_name: 'Соколова Анна', personnel_number: 'Т-2', phone: null },
+      {
+        id: 'emp-2',
+        full_name: 'Соколова Анна',
+        personnel_number: 'Т-2',
+        phone: null,
+        occupied: null,
+      },
       employee,
     ],
   });
@@ -133,7 +140,15 @@ it('разрешает количество без сотрудника и не 
   const user = userEvent.setup();
   const create = vi.spyOn(personnelApi, 'createArrival').mockResolvedValue(plan);
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
-    items: [{ id: 'emp-2', full_name: 'Петров Пётр', personnel_number: 'Т-2', phone: null }],
+    items: [
+      {
+        id: 'emp-2',
+        full_name: 'Петров Пётр',
+        personnel_number: 'Т-2',
+        phone: null,
+        occupied: null,
+      },
+    ],
   });
   render(<ArrivalPlanningBoard data={data} dormitory={null} mutate={mutate} />);
   await user.click(screen.getByRole('button', { name: 'Добавить заезд: Южное, 2026-10-20' }));
@@ -274,8 +289,14 @@ it('сохраняет настройку нового личного чекбо
   vi.spyOn(personnelApi, 'searchEmployees').mockImplementation(async (query) => ({
     items: [
       query.includes('Перв')
-        ? { id: 'first', full_name: 'Первый', personnel_number: 'Т-1', phone: null }
-        : { id: 'second', full_name: 'Второй', personnel_number: 'Т-2', phone: null },
+        ? { id: 'first', full_name: 'Первый', personnel_number: 'Т-1', phone: null, occupied: null }
+        : {
+            id: 'second',
+            full_name: 'Второй',
+            personnel_number: 'Т-2',
+            phone: null,
+            occupied: null,
+          },
     ],
   }));
   render(<ArrivalPlanningBoard data={data} dormitory={null} mutate={mutate} />);
@@ -361,7 +382,15 @@ it('заменяет выбранного сотрудника и показыв
     .spyOn(personnelApi, 'updateArrival')
     .mockRejectedValue(new ApiError(409, 'Этот сотрудник уже есть в заезде'));
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
-    items: [{ id: 'emp-new', full_name: 'Новиков Иван', personnel_number: 'Т-3', phone: null }],
+    items: [
+      {
+        id: 'emp-new',
+        full_name: 'Новиков Иван',
+        personnel_number: 'Т-3',
+        phone: null,
+        occupied: null,
+      },
+    ],
   });
   render(
     <ArrivalPlanningBoard
@@ -419,4 +448,50 @@ it('сохраняет окно и настройки при ошибке сер
   await user.click(within(editor).getByRole('button', { name: 'Сохранить настройки' }));
   expect(await within(editor).findByRole('alert')).toHaveTextContent('Настройки уже изменены');
   expect(within(editor).getByLabelText('Название поля')).toHaveValue('Кол-во смен');
+});
+
+it('открывает карточку сотрудника по ссылке в редакторе плана без источника', async () => {
+  const user = userEvent.setup();
+  const employee = {
+    id: 'emp-1',
+    full_name: 'Соколов Алексей Петрович',
+    personnel_number: 'Т-1',
+    phone: null,
+    member_ids: ['emp-1'],
+    identity_status: 'confirmed' as const,
+    current: [],
+    sources: [],
+    history_dormitory_ids: [],
+    variants: {},
+  };
+  const profile = vi.spyOn(personnelApi, 'profile').mockResolvedValue({
+    employee,
+    dormitories: data.dormitories,
+    detail: { employee_id: 'emp-1', notes: [], events: [], merges: [] },
+  });
+  const bound: ArrivalPlan = {
+    ...plan,
+    count: 1,
+    names: ['Соколов Алексей Петрович'],
+    people: [{ id: 'alex', full_name: 'Соколов Алексей Петрович', custom_values: {} }],
+    employee_ids: { alex: 'emp-1' },
+  };
+  render(
+    <ArrivalPlanningBoard
+      data={{
+        ...data,
+        arrival_plans: [bound],
+        arrival_settings: defaultConfiguration(),
+      }}
+      dormitory={1}
+      mutate={mutate}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Изменить заезд: Северное, 2026-10-20' }));
+  const dialog = screen.getByRole('dialog', { name: 'Изменить заезд' });
+  const link = within(dialog).getByTestId('arrival-person-link-0');
+  expect(link).toHaveTextContent('Соколов Алексей Петрович');
+  await user.click(link);
+  expect(await screen.findByTestId('personnel-profile')).toBeInTheDocument();
+  expect(profile).toHaveBeenCalledWith({ employeeId: 'emp-1' }, expect.any(AbortSignal));
 });

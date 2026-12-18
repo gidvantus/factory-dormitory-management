@@ -29,6 +29,7 @@ from app.inflow_status import residence_ids_in_outflow
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
 from app.models.resident import Resident
+from app.occupancy import require_not_occupied
 from app.outflow_fields import apply_outflow_fields
 from app.personnel import (
     IDENTITY_FIELDS,
@@ -268,6 +269,7 @@ def create_entry(
             [item.id for item in scoped_dormitories(db, membership.organization_id)],
             organization_id=membership.organization_id,
         )
+    require_not_occupied(db, employee.id, dormitory_id)
     identity_values = {field: getattr(employee, field) for field in IDENTITY_FIELDS}
     for field, column_id in form.identity_columns.items():
         key = str(column_id)

@@ -34,6 +34,7 @@ from app.models.personnel import (
 )
 from app.models.personnel_builder import PersonnelBuilder
 from app.models.personnel_import_job import PersonnelImportJob, PersonnelImportProgress
+from app.models.push import PushSubscription
 from app.models.recovery_request import RecoveryRequest
 from app.models.report import ReportCell, ReportRow
 from app.models.report_readiness import ReportReadiness
@@ -102,6 +103,7 @@ __all__ = [
     "PersonnelInflow",
     "PersonnelOutflow",
     "PersonnelPreferences",
+    "PushSubscription",
     "RecoveryRequest",
     "ReportCell",
     "ReportReadiness",

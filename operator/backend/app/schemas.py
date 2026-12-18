@@ -613,3 +613,88 @@ class PlatformAnnouncementUpdate(BaseModel):
     expires_at: Any = None
     is_active: Any = None
     organization_id: Any = None
+
+
+# --- Дубли персонала операторки (#423) ---------------------------------------
+# Форма ответа — та же, что у основного API
+# (`app/backend/app/schemas/platform_personnel.py`): кабинет её не переписывает.
+# Тексты отказов `404/409/422` приходят из основного API и показываются на
+# фронтенде дословно.
+
+
+class PersonnelDuplicateSources(BaseModel):
+    """Сколько строк-источников ведёт на карточку по таблицам."""
+
+    residents: int
+    inflow: int
+    outflow: int
+    archive: int
+    custom: int
+    payments: int
+
+
+class PersonnelDuplicateCard(BaseModel):
+    """Карточка сотрудника в группе дублей."""
+
+    id: str
+    full_name: str | None
+    personnel_number: str | None
+    alias_numbers: list[str]
+    phone: str | None
+    identity_status: Literal["pending", "confirmed"]
+    is_archived: bool
+    sources: PersonnelDuplicateSources
+    created_at: datetime
+
+
+class PersonnelDuplicateGroup(BaseModel):
+    """Группа карточек с общим нормализованным номером или ФИО."""
+
+    key: str
+    value: str
+    organization_id: int
+    cards: list[PersonnelDuplicateCard]
+
+
+class PersonnelDuplicatesResponse(BaseModel):
+    """Обе выборки дублей: по табельному номеру и по ФИО."""
+
+    by_number: list[PersonnelDuplicateGroup]
+    by_name: list[PersonnelDuplicateGroup]
+
+
+class PersonnelDuplicatesMergeRequest(ForwardedBody):
+    """Тело слияния дублей — передаётся в основной API как есть.
+
+    Типы полей — `Any`, а не `str`/`list`: иначе `pydantic` отклонил бы неверный
+    тип своим английским текстом, а контракт обещает русский `422` основного
+    API. Обязательность и состав проверяет основной API.
+    """
+
+    keep_id: Any = None
+    remove_ids: Any = None
+
+
+class PersonnelDuplicatesMoved(BaseModel):
+    """Сколько ссылок перенесено на оставляемую карточку по таблицам."""
+
+    residents: int
+    inflow: int
+    outflow: int
+    archive: int
+    custom: int
+    payments: int
+    events: int
+    aliases: int
+    notes: int
+    plans: int
+    arrivals: int
+
+
+class PersonnelDuplicatesMergeResponse(BaseModel):
+    """Итог слияния дублей из основного API."""
+
+    ok: Literal[True] = True
+    kept_id: str
+    removed_ids: list[str]
+    moved: PersonnelDuplicatesMoved

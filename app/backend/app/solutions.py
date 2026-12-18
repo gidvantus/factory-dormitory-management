@@ -32,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.models.organization import OrganizationMember
 from app.models.solution import OrganizationSolution, Solution
 from app.models.user import User
 from app.schemas.user import ErrorResponse
@@ -251,6 +252,44 @@ def require_solution(code: str) -> Callable[..., User]:
 
     def dependency(user: ActiveUser, db: DbSession) -> User:
         require_solution_access(db, user.active_organization_id, code)
+        return user
+
+    return dependency
+
+
+def require_owner_solution_access(
+    db: Session, organization_id: int | None, user_id: int, code: str
+) -> None:
+    """Проверка доступа к решению только для владельца организации.
+
+    Сначала обычная проверка права организации на решение (тариф + право),
+    затем — роль пользователя в этой организации: только `owner` может
+    настраивать уведомления. Чужой сотрудник получает 403, не distinguishing
+    «нет права» от «не владелец».
+    """
+    require_solution_access(db, organization_id, code)
+    member = db.scalar(
+        select(OrganizationMember).where(
+            OrganizationMember.organization_id == organization_id,
+            OrganizationMember.user_id == user_id,
+        )
+    )
+    if member is None or member.role != "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=SOLUTION_REQUIRED_DETAIL,
+        )
+
+
+def require_owner_solution(code: str) -> Callable[..., User]:
+    """Зависимость FastAPI: владелец организации с действующим тарифом и правом.
+
+    Порядок проверок: активация → тариф → право организации → роль владельца.
+    Без права на решение — 403 про магазин, с правом, но не владелец — тоже 403.
+    """
+
+    def dependency(user: ActiveUser, db: DbSession) -> User:
+        require_owner_solution_access(db, user.active_organization_id, user.id, code)
         return user
 
     return dependency

@@ -290,7 +290,7 @@ def test_commandant_sees_only_curated_dormitories(client: TestClient, db_session
     assert patched.json() == {"detail": "Нет права на управление общежитием"}
 
 
-def test_commandant_lookup_and_check_do_not_leak_other_dormitory(
+def test_commandant_searches_shared_base_and_cannot_add_occupied_employee(
     client: TestClient, db_session: Session
 ) -> None:
     from tests.test_personnel import create
@@ -305,12 +305,19 @@ def test_commandant_lookup_and_check_do_not_leak_other_dormitory(
     foreign_row = create(
         client, foreign["id"], fields={"full_name": "Петров Пётр Петрович", "phone": ""}
     )
-    # Карточка из «Персонала» без единой строки: она ещё ничья, её привязать можно.
+    # Карточка из другого общежития только с историческим оттоком: она свободна.
+    free_row = create(
+        client,
+        foreign["id"],
+        table="outflow",
+        fields={"full_name": "Сидоров Олег Олегович", "phone": ""},
+    )
+    # Карточка из «Персонала» без единой строки: её тоже видно и можно привязать.
     unbound_card = client.post(
         "/api/personnel/employees",
         json={"full_name": "Новиков Илья", "personnel_number": "Т-777"},
     ).json()["employee_id"]
-    # Карточка чужой организации проходит мимо области общежитий — её тоже нет.
+    # Карточка чужой организации не показывается никогда.
     stranger = create_user(db_session, email="stranger@example.com")
     foreign_organization, _ = organizations_for(db_session, stranger)
     alien_card = Employee(full_name="Алиен Извне", organization_id=foreign_organization.id)
@@ -327,13 +334,36 @@ def test_commandant_lookup_and_check_do_not_leak_other_dormitory(
     )
     assert login(client, "com@example.com").status_code == 200
 
-    found = client.get("/api/personnel/lookup", params={"query": "Иванов"})
-    assert found.status_code == 200, found.text
-    assert [item["full_name"] for item in found.json()["items"]] == ["Иванов Иван Иванович"]
+    own_lookup = client.get("/api/personnel/lookup", params={"query": "Иванов"})
+    assert own_lookup.status_code == 200, own_lookup.text
+    assert [item["full_name"] for item in own_lookup.json()["items"]] == ["Иванов Иван Иванович"]
+    assert own_lookup.json()["items"][0]["occupied"] is None
 
-    leaked = client.get("/api/personnel/lookup", params={"query": "Петров"})
-    assert leaked.status_code == 200, leaked.text
-    assert leaked.json()["items"] == []
+    foreign_lookup = client.get(
+        "/api/personnel/lookup", params={"query": "Петров", "dormitory_id": home["id"]}
+    )
+    assert foreign_lookup.status_code == 200, foreign_lookup.text
+    [petrov] = foreign_lookup.json()["items"]
+    assert petrov["id"] == foreign_row["employee_id"]
+    assert petrov["occupied"] == {
+        "dormitories": [{"id": foreign["id"], "name": "Южное"}],
+        "message": "Сотрудник занят: проживает в общежитии «Южное»",
+    }
+    without_target = client.get("/api/personnel/lookup", params={"query": "Петров"})
+    assert without_target.json()["items"][0]["occupied"] is None
+
+    free_lookup = client.get(
+        "/api/personnel/lookup", params={"query": "Сидоров", "dormitory_id": home["id"]}
+    )
+    assert free_lookup.status_code == 200, free_lookup.text
+    assert [item["id"] for item in free_lookup.json()["items"]] == [free_row["employee_id"]]
+    assert free_lookup.json()["items"][0]["occupied"] is None
+
+    assert client.get("/api/personnel/lookup", params={"query": "Алиен"}).json()["items"] == []
+    assert (
+        client.get("/api/personnel/lookup", params={"query": "Новиков"}).json()["items"][0]["id"]
+        == unbound_card
+    )
 
     own_check = client.post("/api/personnel/check", json={"full_name": "Иванов Иван Иванович"})
     assert own_check.status_code == 200, own_check.text
@@ -341,11 +371,15 @@ def test_commandant_lookup_and_check_do_not_leak_other_dormitory(
 
     foreign_check = client.post("/api/personnel/check", json={"full_name": "Петров Пётр Петрович"})
     assert foreign_check.status_code == 200, foreign_check.text
-    assert foreign_check.json()["candidates"] == []
-
-    # Путь записи: известный UUID чужого жителя не привязывается к своей строке.
-    own_token = own_check.json()["check_token"]
-    foreign_token = foreign_check.json()["check_token"]
+    assert [item["id"] for item in foreign_check.json()["candidates"]] == [
+        foreign_row["employee_id"]
+    ]
+    free_check = client.post("/api/personnel/check", json={"full_name": "Сидоров Олег Олегович"})
+    assert [item["id"] for item in free_check.json()["candidates"]] == [free_row["employee_id"]]
+    unbound_check = client.post("/api/personnel/check", json={"full_name": "Новиков Илья"})
+    assert [item["id"] for item in unbound_check.json()["candidates"]] == [unbound_card]
+    alien_check = client.post("/api/personnel/check", json={"full_name": "Алиен Извне"})
+    assert alien_check.json()["candidates"] == []
 
     def existing(employee_id: str, full_name: str, token: str) -> dict[str, Any]:
         return {
@@ -355,6 +389,8 @@ def test_commandant_lookup_and_check_do_not_leak_other_dormitory(
             "check_token": token,
         }
 
+    occupied_message = "Сотрудник занят: проживает в общежитии «Южное»"
+    foreign_token = foreign_check.json()["check_token"]
     refused = client.post(
         "/api/personnel/records",
         json={
@@ -363,8 +399,8 @@ def test_commandant_lookup_and_check_do_not_leak_other_dormitory(
             "identity": existing(foreign_row["employee_id"], "Петров Пётр Петрович", foreign_token),
         },
     )
-    assert refused.status_code == 404, refused.text
-    assert refused.json() == {"detail": "Карточка сотрудника не найдена"}
+    assert refused.status_code == 409, refused.text
+    assert refused.json() == {"detail": occupied_message}
     refused_link = client.post(
         "/api/personnel/link",
         json={
@@ -374,8 +410,8 @@ def test_commandant_lookup_and_check_do_not_leak_other_dormitory(
             "identity": existing(foreign_row["employee_id"], "Петров Пётр Петрович", foreign_token),
         },
     )
-    assert refused_link.status_code == 404, refused_link.text
-    assert refused_link.json() == {"detail": "Карточка сотрудника не найдена"}
+    assert refused_link.status_code == 409, refused_link.text
+    assert refused_link.json() == {"detail": occupied_message}
     refused_row = client.post(
         "/api/personnel/rows",
         json={
@@ -384,51 +420,59 @@ def test_commandant_lookup_and_check_do_not_leak_other_dormitory(
             "employee_id": foreign_row["employee_id"],
         },
     )
-    assert refused_row.status_code == 404, refused_row.text
+    assert refused_row.status_code == 409, refused_row.text
+    assert refused_row.json() == {"detail": occupied_message}
 
-    # Своя карточка — успех.
+    # Свободная карточка из другого общежития (только исторический отток)
+    # привязывается к строке своего дома.
+    accepted_row = client.post(
+        "/api/personnel/rows",
+        json={
+            "dormitory_id": home["id"],
+            "table_key": "residents",
+            "employee_id": free_row["employee_id"],
+        },
+    )
+    assert accepted_row.status_code == 201, accepted_row.text
+
+    # Своя карточка — успех по-прежнему.
     accepted = client.post(
         "/api/personnel/records",
         json={
             "dormitory_id": home["id"],
             "table_key": "residents",
-            "identity": existing(home_row["employee_id"], "Иванов Иван Иванович", own_token),
+            "identity": existing(
+                home_row["employee_id"], "Иванов Иван Иванович", own_check.json()["check_token"]
+            ),
         },
     )
     assert accepted.status_code == 201, accepted.text
     assert accepted.json()["employee_id"] == home_row["employee_id"]
 
-    # Ещё не привязанная карточка из «Персонала» проходит: иначе коменданту не
-    # завести жителя по новой карточке.
-    unbound_token = client.post("/api/personnel/check", json={"full_name": "Новиков Илья"}).json()[
-        "check_token"
-    ]
+    # Карточка без строк из «Персонала» проходит.
     unbound = client.post(
         "/api/personnel/records",
         json={
             "dormitory_id": home["id"],
             "table_key": "residents",
-            "identity": existing(unbound_card, "Новиков Илья", unbound_token),
+            "identity": existing(unbound_card, "Новиков Илья", unbound_check.json()["check_token"]),
         },
     )
     assert unbound.status_code == 201, unbound.text
 
     # Карточка чужой организации не проходит независимо от известного UUID.
-    alien_token = client.post("/api/personnel/check", json={"full_name": "Алиен Извне"}).json()[
-        "check_token"
-    ]
     alien = client.post(
         "/api/personnel/records",
         json={
             "dormitory_id": home["id"],
             "table_key": "residents",
-            "identity": existing(alien_card.id, "Алиен Извне", alien_token),
+            "identity": existing(alien_card.id, "Алиен Извне", alien_check.json()["check_token"]),
         },
     )
     assert alien.status_code == 404, alien.text
     assert alien.json() == {"detail": "Карточка сотрудника не найдена"}
 
-    # Чужой сотрудник существует — проверка скрывает его только от коменданта.
+    # Владелец видит того же сотрудника в проверке по всей организации.
     assert login(client, "owner@example.com").status_code == 200
     visible = client.post("/api/personnel/check", json={"full_name": "Петров Пётр Петрович"})
     assert [item["id"] for item in visible.json()["candidates"]] == [foreign_row["employee_id"]]

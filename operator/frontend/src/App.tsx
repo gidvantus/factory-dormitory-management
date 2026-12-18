@@ -8,6 +8,7 @@ import { Journal } from './pages/Journal';
 import { Login } from './pages/Login';
 import { OrganizationCard } from './pages/OrganizationCard';
 import { Organizations } from './pages/Organizations';
+import { PersonnelDuplicates } from './pages/PersonnelDuplicates';
 import { Solutions } from './pages/Solutions';
 import { Tariffs } from './pages/Tariffs';
 import { Announcements } from './pages/Announcements';
@@ -23,7 +24,8 @@ import { Users } from './pages/Users';
  * `/tariffs` — прайс платформы с правкой и снятием с продажи; `/solutions` —
  * каталог решений магазина улучшений с правкой и порядком витрины; `/company` —
  * реквизиты поставщика и строка про НДС; `/users` — список учётных записей
- * платформы; `/users/:id` — карточка пользователя. Всё остальное редиректит
+ * платформы; `/users/:id` — карточка пользователя; `/personnel-duplicates` —
+ * дубли карточек персонала с объединением. Всё остальное редиректит
  * на `/`, чтобы старый адрес не давал 404.
  */
 export function App(): JSX.Element {
@@ -115,6 +117,14 @@ export function App(): JSX.Element {
         element={
           <RequireOperator>
             <Announcements />
+          </RequireOperator>
+        }
+      />
+      <Route
+        path="/personnel-duplicates"
+        element={
+          <RequireOperator>
+            <PersonnelDuplicates />
           </RequireOperator>
         }
       />

@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.arrival_settings import active_people, defaults
+from app.employee_names import employee_names
 from app.models.arrival_plan import ArrivalPlan, ArrivalSettings
 from app.personnel import today
 
@@ -47,21 +48,28 @@ def arrival_rows(
     current = today()
     start = start or current
     end = end or (start + timedelta(days=365))
-    plans = db.scalars(
-        select(ArrivalPlan)
-        .where(
-            ArrivalPlan.dormitory_id == dormitory_id,
-            ArrivalPlan.date >= start,
-            ArrivalPlan.date <= end,
+    plans = list(
+        db.scalars(
+            select(ArrivalPlan)
+            .where(
+                ArrivalPlan.dormitory_id == dormitory_id,
+                ArrivalPlan.date >= start,
+                ArrivalPlan.date <= end,
+            )
+            .options(selectinload(ArrivalPlan.visits))
+            .order_by(ArrivalPlan.date, ArrivalPlan.id)
         )
-        .options(selectinload(ArrivalPlan.visits))
-        .order_by(ArrivalPlan.date, ArrivalPlan.id)
     )
-    result = []
+    records: list[tuple[dict[str, Any], dict[str, Any], str | None]] = []
+    employee_ids: list[str] = []
     for plan in plans:
         visits = {visit.person_id: visit for visit in plan.visits}
         for person in active_people(plan):
             visit = visits.get(person["id"])
+            employee_id = person.get("employee_id") or (visit.employee_id if visit else None)
+            resolved_id = str(employee_id) if employee_id else None
+            if resolved_id:
+                employee_ids.append(resolved_id)
             values = {
                 "full_name": person["full_name"],
                 "date": plan.date.isoformat(),
@@ -71,15 +79,29 @@ def arrival_rows(
                     "person:" + key: value for key, value in person.get("custom_values", {}).items()
                 },
             }
-            result.append(
-                {
-                    "id": plan.id + ":" + person["id"],
-                    "date": plan.date.isoformat(),
-                    "custom_values": {
-                        column: values.get(field) for column, field in mapping.items()
+            records.append(
+                (
+                    {
+                        "id": plan.id + ":" + person["id"],
+                        "date": plan.date.isoformat(),
+                        "employee_id": resolved_id,
+                        "custom_values": {},
                     },
-                }
+                    values,
+                    resolved_id,
+                )
             )
+    names = employee_names(db, employee_ids)
+    result = []
+    for row, values, employee_id in records:
+        if employee_id:
+            if employee_id in names:
+                values["full_name"] = names[employee_id] or values["full_name"]
+            else:
+                # Карточки нет — строка остаётся текстом-снимком без ссылки.
+                row["employee_id"] = None
+        row["custom_values"] = {column: values.get(field) for column, field in mapping.items()}
+        result.append(row)
     # Ближайшие будущие заезды выше; прошедшие доступны при выборе периода.
     result.sort(
         key=lambda item: (

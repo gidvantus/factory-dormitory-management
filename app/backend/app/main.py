@@ -47,10 +47,12 @@ from app.api import (
     platform_invoices,
     platform_journal,
     platform_organizations,
+    platform_personnel,
     platform_solutions,
     platform_subscription,
     platform_tariffs,
     platform_users,
+    push,
     recovery,
     report_readiness,
     report_templates,
@@ -444,6 +446,9 @@ def create_app() -> FastAPI:
     # акта берут из них блок «Поставщик» и строку про НДС. Тот же заголовок
     # `X-Operator-Token` и та же зависимость на роутере.
     application.include_router(platform_company.router, prefix=API_PREFIX)
+    # Дубли карточек персонала (#423): список групп и объединение карточек в
+    # одну. Тот же сервисный токен и та же зависимость на роутере.
+    application.include_router(platform_personnel.router, prefix=API_PREFIX)
     application.include_router(platform_access_rights.router, prefix=API_PREFIX)
     application.include_router(journal_router, prefix=API_PREFIX)
     application.include_router(
@@ -541,6 +546,7 @@ def create_app() -> FastAPI:
     application.include_router(documents.router, prefix=API_PREFIX)
     application.include_router(telegram.router, prefix=API_PREFIX)
     application.include_router(notification_rules.router, prefix=API_PREFIX)
+    application.include_router(push.router, prefix=API_PREFIX)
 
     # -----------------------------------------------------------------------
     # Метрики Prometheus: `/metrics` живёт ВНЕ `/api` и вне публичной схемы.

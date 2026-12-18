@@ -180,7 +180,18 @@ def test_employee_directory_excludes_archived_dormitories_until_they_are_restore
     shared = person("Жуков Иван", "Т-1")
     ends_soon = {"shift_end": str(today() + timedelta(days=1))}
     shared_id = create(client, active, fields=shared, values=ends_soon)["employee_id"]
-    create(client, archived, fields=shared, employee=shared_id, values=ends_soon)
+    # Второе проживание того же сотрудника в другом доме заводим в обход API:
+    # занятость (#422) не даёт оформить его двумя строками «Проживающих».
+    db_session.add(
+        Resident(
+            dormitory_id=archived,
+            employee_id=shared_id,
+            full_name=shared["full_name"],
+            personnel_number=shared["personnel_number"],
+            shift_end=today() + timedelta(days=1),
+        )
+    )
+    db_session.commit()
     archived_fields = person("Иванова Анна", "Т-2")
     archived_id = create(client, archived, fields=archived_fields, values=ends_soon)["employee_id"]
     frame_params = {"employees": "none"}

@@ -25,6 +25,8 @@ export function OperatorNav(): JSX.Element {
   const onJournal = pathname === '/journal' || pathname.startsWith('/journal/');
   const onCompany = pathname === '/company' || pathname.startsWith('/company/');
   const onAccessRights = pathname === '/access-rights' || pathname.startsWith('/access-rights/');
+  const onDuplicates =
+    pathname === '/personnel-duplicates' || pathname.startsWith('/personnel-duplicates/');
   const onOrganizations = pathname === '/' || pathname.startsWith('/organizations/');
 
   return (
@@ -100,6 +102,14 @@ export function OperatorNav(): JSX.Element {
         data-testid="operator-nav-company"
       >
         Реквизиты
+      </Link>
+      <Link
+        className="nav__link"
+        to="/personnel-duplicates"
+        aria-current={onDuplicates ? 'page' : undefined}
+        data-testid="operator-nav-personnel-duplicates"
+      >
+        Дубли персонала
       </Link>
     </nav>
   );
