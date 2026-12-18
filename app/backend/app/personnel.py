@@ -84,7 +84,10 @@ def organization_identity_lock(db: Session, organization_id: int | None) -> None
 
     Дедуп табельного номера нужен только внутри организации, поэтому длинный
     импорт не должен блокировать правку карточек других организаций. Ключ
-    двухкомпонентный: он не пересекается с общим `identity_lock`.
+    двухкомпонентный и не совпадает с общим `identity_lock`: где нужны оба
+    (слияние дублей #423, правка карточки с номером в `update_employee`),
+    сначала берётся глобальный `identity_lock`, затем этот — единый порядок
+    захвата исключает клинч.
     """
     if organization_id is not None and db.get_bind().dialect.name == "postgresql":
         db.execute(

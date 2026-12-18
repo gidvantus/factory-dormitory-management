@@ -74,15 +74,6 @@ SOURCE_MODELS: tuple[tuple[str, type[Any]], ...] = (
     ("custom", CustomTabEntry),
     ("payments", PaymentEntry),
 )
-# Для архивности карточки важны те же таблицы, что и для видимости в «Персонале»:
-# выплаты в общежитии карточку в справочнике не держат.
-DIRECTORY_MODELS: tuple[type[Any], ...] = (
-    Resident,
-    PersonnelInflow,
-    PersonnelOutflow,
-    ArchiveEntry,
-    CustomTabEntry,
-)
 # Количество строк, которые переносятся при слиянии, — по таблицам ссылок.
 MOVE_MODELS: tuple[tuple[str, type[Any]], ...] = (
     ("residents", Resident),
@@ -379,19 +370,24 @@ def merge_duplicates(
 ) -> DuplicatesMergeResponse:
     """Объединить карточки одной группы дублей в `keep_id`.
 
-    Одна транзакция под замком организации: состав группы перепроверяется после
-    блокировки, поэтому устаревший запрос из открытого окна получает `409`.
+    Одна транзакция под замками: сначала общий `identity_lock` (его берут
+    legacy-писатели строк, карточек и `undo_merge`), затем замок организации.
+    Порядок единый с правкой номера (`update_employee` → `change_personnel_number`),
+    поэтому взаимоблокировки нет, а конкурентная вставка/перепривязка строки или
+    алиаса не может проскочить между чтением и коммитом. Состав группы
+    перепроверяется после блокировок, поэтому устаревший запрос получает `409`.
     """
     clean_keep, clean_remove = _validate_request(keep_id, remove_ids)
-    keep = db.get(Employee, clean_keep)
-    if keep is None:
+    identity_lock(db)
+    lock_row = db.execute(
+        select(Employee.id, Employee.organization_id).where(Employee.id == clean_keep)
+    ).first()
+    if lock_row is None:
         raise HTTPException(404, CARD_NOT_FOUND_DETAIL)
-    lock_org = keep.organization_id
+    lock_org = lock_row.organization_id
     if lock_org is not None:
         organization_identity_lock(db, lock_org)
-    else:
-        identity_lock(db)
-    # После замка читаем состояние заново: соседний запрос мог уже объединить
+    # После замков читаем состояние заново: соседний запрос мог уже объединить
     # карточки или добавить новую в ту же группу.
     db.expire_all()
     all_ids = [clean_keep, *clean_remove]

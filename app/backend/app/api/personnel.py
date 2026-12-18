@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from app import audit, notification_rules, personnel_page
+from app import audit, notification_rules, personnel_merge, personnel_page
 from app.access import (
     OwnDormitory,
     SubscribedUser,
@@ -86,12 +86,6 @@ from app.personnel_import import (
 )
 from app.personnel_import_queue import lock_progress as lock_personnel_progress
 from app.personnel_legacy import apply_backfill, build_report, page_report
-from app.personnel_merge import (
-    MERGE_REASON as OPERATOR_MERGE_REASON,
-)
-from app.personnel_merge import (
-    MERGE_UNDO_UNSUPPORTED_DETAIL as OPERATOR_MERGE_UNDO_DETAIL,
-)
 from app.resident_identity import (
     checked_entry_fields,
     entry_fields_from,
@@ -1488,8 +1482,8 @@ def undo_merge(
         raise HTTPException(404, "Операция объединения не найдена")
     # Операторское слияние переносит ссылки и историю физически: откат оставил бы
     # полувосстановленную карточку без строк, поэтому отменять его нельзя.
-    if operation.reason == OPERATOR_MERGE_REASON:
-        raise HTTPException(409, OPERATOR_MERGE_UNDO_DETAIL)
+    if operation.reason == personnel_merge.MERGE_REASON:
+        raise HTTPException(409, personnel_merge.MERGE_UNDO_UNSUPPORTED_DETAIL)
     # Объединение касается карточек, у которых нет своей организации: проверяем,
     # что хотя бы одна из них видна в общежитиях организации из сессии.
     employee_in_scope(

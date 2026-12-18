@@ -71,6 +71,7 @@ export function PersonnelDuplicates(): JSX.Element {
     const id = ++requestId.current;
     setState({ status: 'loading' });
     setMergeError(null);
+    setSelected({});
     try {
       const data = await listPersonnelDuplicates();
       if (requestId.current !== id) return;
@@ -91,7 +92,7 @@ export function PersonnelDuplicates(): JSX.Element {
 
   function handleToggle(kind: Tab, group: PersonnelDuplicateGroup, cardId: string): void {
     const key = selectKey(kind, group);
-    if (sending === key) return;
+    if (sending !== null) return;
     setSelected((current) => ({
       ...current,
       [key]: current[key] === cardId ? undefined : cardId,
@@ -104,7 +105,9 @@ export function PersonnelDuplicates(): JSX.Element {
   async function handleMerge(kind: Tab, group: PersonnelDuplicateGroup): Promise<void> {
     const key = selectKey(kind, group);
     const keepId = selected[key];
-    if (!keepId || sending !== null) return;
+    if (!keepId || sending !== null || !group.cards.some((card) => card.id === keepId)) {
+      return;
+    }
     const removeIds = group.cards.filter((card) => card.id !== keepId).map((card) => card.id);
     if (removeIds.length === 0) return;
 
@@ -230,7 +233,10 @@ export function PersonnelDuplicates(): JSX.Element {
           {state.status === 'ready' &&
             groups.map((group) => {
               const key = selectKey(tab, group);
-              const selectedId = selected[key];
+              const rawSelectedId = selected[key];
+              const selectedId = group.cards.some((card) => card.id === rawSelectedId)
+                ? rawSelectedId
+                : undefined;
               const isSending = sending === key;
               const groupError = mergeError?.group === key ? mergeError.text : null;
               return (
@@ -252,7 +258,7 @@ export function PersonnelDuplicates(): JSX.Element {
                       <button
                         className="btn btn--primary"
                         type="button"
-                        disabled={!selectedId || isSending}
+                        disabled={!selectedId || sending !== null}
                         aria-busy={isSending ? true : undefined}
                         onClick={() => void handleMerge(tab, group)}
                         data-testid={`duplicates-merge-${group.key}`}
@@ -275,7 +281,7 @@ export function PersonnelDuplicates(): JSX.Element {
                             type="checkbox"
                             className="duplicates-card__keep"
                             checked={isSelected}
-                            disabled={isSending}
+                            disabled={sending !== null}
                             aria-label={`Выбрать карточку ${
                               card.full_name ?? card.id
                             } для сохранения`}

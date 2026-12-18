@@ -70,6 +70,31 @@ const PAGE = {
   by_number: [BY_NUMBER_GROUP],
   by_name: [BY_NAME_GROUP],
 };
+const SECOND_BY_NUMBER_GROUP = {
+  key: '1:0203',
+  value: '0203',
+  organization_id: 1,
+  cards: [CARD_BY_NAME_ONE, CARD_BY_NAME_TWO],
+};
+const PAGE_WITH_TWO_GROUPS = {
+  by_number: [BY_NUMBER_GROUP, SECOND_BY_NUMBER_GROUP],
+  by_name: [],
+};
+const OVERLAP_PAGE = {
+  by_number: [{ ...BY_NUMBER_GROUP, cards: [CARD_ONE, CARD_TWO] }],
+  by_name: [
+    {
+      key: '1:петров сергей михайлович',
+      value: 'Петров Сергей Михайлович',
+      organization_id: 1,
+      cards: [CARD_ONE, CARD_TWO],
+    },
+  ],
+};
+const OVERLAP_AFTER = {
+  by_number: [{ ...BY_NUMBER_GROUP, cards: [CARD_TWO, CARD_ARCHIVE] }],
+  by_name: [],
+};
 const EMPTY = { by_number: [], by_name: [] };
 const MERGED = {
   ok: true,
@@ -216,6 +241,63 @@ describe('страница «Дубли персонала» кабинета о
 
     resolveMerge({ status: 200, body: MERGED });
     await waitFor(() => expect(screen.getByTestId('duplicates-keep-e2')).toBeEnabled());
+  });
+
+  it('во время отправки блокирует чекбоксы и «ОК» во всех группах', async () => {
+    let resolveMerge: (response: MockResponse) => void = () => undefined;
+    const pending = new Promise<MockResponse>((resolve) => {
+      resolveMerge = resolve;
+    });
+    renderPage([
+      { status: 200, body: PAGE_WITH_TWO_GROUPS },
+      () => pending,
+      { status: 200, body: PAGE_WITH_TWO_GROUPS },
+    ]);
+    const user = userEvent.setup();
+    await screen.findByTestId('duplicates-group-1:0147');
+
+    await user.click(screen.getByTestId('duplicates-keep-n1'));
+    expect(screen.getByTestId('duplicates-merge-1:0203')).toBeEnabled();
+    await user.click(screen.getByTestId('duplicates-keep-e1'));
+    await user.click(screen.getByTestId('duplicates-merge-1:0147'));
+
+    expect(screen.getByTestId('duplicates-merge-1:0147')).toBeDisabled();
+    expect(screen.getByTestId('duplicates-merge-1:0203')).toBeDisabled();
+    for (const testId of [
+      'duplicates-keep-e1',
+      'duplicates-keep-e2',
+      'duplicates-keep-n1',
+      'duplicates-keep-n2',
+    ]) {
+      expect(screen.getByTestId(testId)).toBeDisabled();
+    }
+
+    resolveMerge({ status: 200, body: MERGED });
+    await screen.findByText('Объединено карточек: 3');
+    await waitFor(() => expect(screen.getByTestId('duplicates-keep-n1')).toBeEnabled());
+  });
+
+  it('после перезагрузки сброшенный выбор не делает «ОК» активной и не отправляет старый id', async () => {
+    const network = renderPage([
+      { status: 200, body: OVERLAP_PAGE },
+      { status: 200, body: { ...MERGED, kept_id: 'e2', removed_ids: ['e1'] } },
+      { status: 200, body: OVERLAP_AFTER },
+    ]);
+    const user = userEvent.setup();
+    await screen.findByTestId('duplicates-group-1:0147');
+
+    await user.click(screen.getByTestId('duplicates-keep-e1'));
+    await user.click(screen.getByTestId('duplicates-tab-name'));
+    await user.click(screen.getByTestId('duplicates-keep-e2'));
+    await user.click(screen.getByTestId('duplicates-merge-1:петров сергей михайлович'));
+
+    expect(await screen.findByTestId('duplicates-empty')).toBeInTheDocument();
+    await user.click(screen.getByTestId('duplicates-tab-number'));
+
+    expect(await screen.findByTestId('duplicates-group-1:0147')).toBeInTheDocument();
+    expect(screen.getByTestId('duplicates-merge-1:0147')).toBeDisabled();
+    expect(screen.queryByTestId('duplicates-keep-e1')).not.toBeInTheDocument();
+    expect(network.calls).toHaveLength(3);
   });
 
   it('показывает ошибку слияния дословно, сохраняет выбор и не перезагружает список', async () => {

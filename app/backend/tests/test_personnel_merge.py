@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import personnel_merge as personnel_merge_module
 from app.config import get_settings
 from app.models.arrival_plan import ArrivalPlan, ArrivalVisit
 from app.models.custom_tab import CustomTab, CustomTabEntry
@@ -80,6 +81,41 @@ def merge(client: TestClient, keep_id: str, remove_ids: list[str]):
     )
 
 
+LINK_MODELS = (
+    Resident,
+    PersonnelInflow,
+    PersonnelOutflow,
+    ArchiveEntry,
+    CustomTabEntry,
+    PaymentEntry,
+    ArrivalVisit,
+    EmployeeEvent,
+    EmployeeAlias,
+    EmployeeNote,
+    EmployeePlan,
+)
+
+
+def assert_no_removed_references(db_session: Session, removed_ids: list[str]) -> None:
+    """После слияния ни одна строка и ни один undone-merge не смотрит на удалённых."""
+    db_session.expire_all()
+    for model in LINK_MODELS:
+        left = db_session.scalar(
+            select(func.count()).select_from(model).where(model.employee_id.in_(removed_ids))
+        )
+        assert left == 0, model.__name__
+    dangling = db_session.scalar(
+        select(func.count())
+        .select_from(EmployeeMerge)
+        .join(Employee, Employee.id == EmployeeMerge.source_id)
+        .where(
+            EmployeeMerge.undone_at.is_not(None),
+            Employee.merged_into_id == EmployeeMerge.target_id,
+        )
+    )
+    assert dangling == 0
+
+
 def test_groups_by_number_include_card_field_and_aliases(
     client: TestClient, db_session: Session, operator_token: None
 ) -> None:
@@ -124,9 +160,9 @@ def test_groups_by_normalized_name_and_by_number(
     data = get_duplicates(client)
 
     name_groups = data["by_name"]
-    assert any({card["id"] for card in group["cards"]} == {first, second} for group in name_groups)
-    assert all(len(group["cards"]) >= 2 for group in name_groups)
-    assert all(not group["cards"] for group in data["by_number"])
+    assert len(name_groups) == 1
+    assert {card["id"] for card in name_groups[0]["cards"]} == {first, second}
+    assert data["by_number"] == []
 
 
 def test_organization_separation_and_archived_card_flag(
@@ -177,10 +213,8 @@ def test_organization_separation_and_archived_card_flag(
     assert cards[first]["is_archived"] is True
     assert cards[first]["sources"]["residents"] == 1
     assert cards[second]["is_archived"] is False
-    assert all(
-        outsider.id not in {card["id"] for item in data["by_name"] for card in item["cards"]}
-        for _ in [0]
-    )
+    by_name_ids = {card["id"] for item in data["by_name"] for card in item["cards"]}
+    assert outsider.id not in by_name_ids
 
 
 def test_merge_moves_all_references_hides_removed_cards_and_undo_is_refused(
@@ -349,6 +383,7 @@ def test_merge_moves_all_references_hides_removed_cards_and_undo_is_refused(
     assert merged_event.snapshot["keep_id"] == keep_uuid
     assert merged_event.snapshot["removed_ids"] == [remove_uuid]
     assert merged_event.snapshot["moved"]["residents"] == 1
+    assert_no_removed_references(db_session, [remove_uuid])
 
     # Группа исчезает, а удалённая карточка не находится ни в списке, ни в поиске.
     assert get_duplicates(client)["by_number"] == []
@@ -410,6 +445,7 @@ def test_merge_fills_empty_fields_and_records_conflict_warnings(
     response = merge(client, empty_keep.id, [first.id, second.id])
 
     assert response.status_code == 200, response.text
+    assert_no_removed_references(db_session, [first.id, second.id])
     db_session.expire_all()
     kept = db_session.get(Employee, empty_keep.id)
     assert kept is not None
@@ -508,4 +544,77 @@ def test_merge_errors_422_404_and_stale_composition_409(
     stale = merge(client, first, [second])
     assert stale.status_code == 409
     assert stale.json() == {"detail": DUPLICATES_CHANGED_DETAIL}
+    assert (
+        db_session.scalar(
+            select(func.count())
+            .select_from(EmployeeMerge)
+            .where(EmployeeMerge.reason == MERGE_REASON)
+        )
+        == 0
+    )
     assert merge(client, first, [second, third]).status_code == 200
+    assert_no_removed_references(db_session, [second, third])
+
+
+def test_merge_refuses_cards_of_different_organizations_with_409(
+    client: TestClient, db_session: Session, operator_token: None
+) -> None:
+    user = sign_in(client, db_session)
+    assert user.active_organization_id is not None
+    first = create_card(client, full_name="Первый", personnel_number="0800")
+    other_org = Organization(name="Другая организация")
+    db_session.add(other_org)
+    db_session.flush()
+    outsider = Employee(
+        organization_id=other_org.id,
+        full_name="Первый",
+        personnel_number="0800",
+        identity_status="confirmed",
+    )
+    db_session.add(outsider)
+    db_session.commit()
+
+    response = merge(client, first, [outsider.id])
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": DUPLICATES_CHANGED_DETAIL}
+    db_session.expire_all()
+    assert db_session.get(Employee, outsider.id).merged_into_id is None  # type: ignore[union-attr]
+    assert (
+        db_session.scalar(
+            select(func.count())
+            .select_from(EmployeeMerge)
+            .where(EmployeeMerge.reason == MERGE_REASON)
+        )
+        == 0
+    )
+
+
+def test_merge_takes_global_then_organization_lock(
+    client: TestClient,
+    db_session: Session,
+    operator_token: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = sign_in(client, db_session)
+    assert user.active_organization_id is not None
+    keep = create_card(client, full_name="Первый", personnel_number="0900")
+    remove = create_card(client, full_name="Второй", personnel_number="0901")
+    db_session.add(
+        EmployeeAlias(employee_id=remove, field="personnel_number", value="0900", raw_value="0900")
+    )
+    db_session.commit()
+    calls: list[object] = []
+    monkeypatch.setattr(
+        personnel_merge_module, "identity_lock", lambda _db: calls.append("identity")
+    )
+    monkeypatch.setattr(
+        personnel_merge_module,
+        "organization_identity_lock",
+        lambda _db, organization: calls.append(("organization", organization)),
+    )
+
+    response = merge(client, keep, [remove])
+
+    assert response.status_code == 200, response.text
+    assert calls == ["identity", ("organization", user.active_organization_id)]
