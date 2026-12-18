@@ -86,6 +86,12 @@ EXEMPT_PATHS = frozenset(
         # неприменимы.
         "/api/platform/solutions",
         "/api/platform/solutions/{solution_id}",
+        # Дубли персонала — ещё один раздел того же платформенного контура (#423):
+        # список групп и слияние карточек. Авторизация тоже заголовком
+        # `X-Operator-Token`, поэтому cookie и guard кабинета клиента к ним
+        # неприменимы.
+        "/api/platform/personnel/duplicates",
+        "/api/platform/personnel/duplicates/merge",
         # Тариф и расширения организации — седьмой раздел того же контура: чтение
         # слотов, правка срока и снятие активности тарифа и права (#189).
         # Авторизация тоже заголовком `X-Operator-Token`, поэтому cookie и guard

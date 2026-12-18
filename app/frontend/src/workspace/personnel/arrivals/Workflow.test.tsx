@@ -313,7 +313,15 @@ it('позволяет добавить человека в освободивш
     .spyOn(personnelApi, 'updateArrival')
     .mockResolvedValue({ ...plan, revision: 6 });
   vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
-    items: [{ id: 'new', full_name: 'Новый человек', personnel_number: 'Т-9', phone: null }],
+    items: [
+      {
+        id: 'new',
+        full_name: 'Новый человек',
+        personnel_number: 'Т-9',
+        phone: null,
+        occupied: null,
+      },
+    ],
   });
   show({ ...plan, count: 0, people: [], names: [], workflow: {} });
   expect(screen.queryByTestId('arrival-person-alex')).not.toBeInTheDocument();

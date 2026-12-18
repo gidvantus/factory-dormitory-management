@@ -234,6 +234,7 @@ export function ArrivalDialog({
       </form>
       {pickerRow !== null && (
         <EmployeePicker
+          dormitoryId={String(draft.dormitory_id)}
           title="Выбрать сотрудника"
           intro={
             <>

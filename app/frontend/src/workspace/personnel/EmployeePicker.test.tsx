@@ -15,11 +15,19 @@ it('вешает на панель класс modal из Personnel.module.css', 
   expect(screen.getByTestId('employee-picker')).toHaveClass(personnelStyles.modal);
 });
 
-const lookup = (id: string, name: string) => ({
+type Occupied = { dormitories: { id: number; name: string }[]; message: string };
+
+const lookup = (id: string, name: string, occupied: Occupied | null = null) => ({
   id,
   full_name: name,
   personnel_number: `T-${id}`,
   phone: null,
+  occupied,
+});
+
+const busy = (id: number, name: string): Occupied => ({
+  dormitories: [{ id, name }],
+  message: `Сотрудник занят: проживает в общежитии «${name}»`,
 });
 
 it('показывает несколько совпадений и добавляет выбранную карточку', async () => {
@@ -94,4 +102,95 @@ it('объясняет обрыв соединения при поиске', asy
   const user = userEvent.setup();
   await user.type(screen.getByTestId('employee-picker-search'), 'Иванов');
   expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось найти сотрудника.');
+  expect(screen.getByTestId('employee-picker-error')).toBeInTheDocument();
+});
+
+it('передаёт целевое общежитие для таблиц размещения и плана заезда', async () => {
+  const search = vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({ items: [] });
+  const { rerender } = render(
+    <EmployeePicker dormitoryId="16" tableKey="inflow" onClose={vi.fn()} onSaved={vi.fn()} />,
+  );
+  const user = userEvent.setup();
+  await user.type(screen.getByTestId('employee-picker-search'), 'Гибадатова');
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith('Гибадатова', '16', expect.any(Object)),
+  );
+
+  rerender(
+    <EmployeePicker dormitoryId="16" tableKey="archive" onClose={vi.fn()} onSaved={vi.fn()} />,
+  );
+  await user.clear(screen.getByTestId('employee-picker-search'));
+  await user.type(screen.getByTestId('employee-picker-search'), 'Гибадатова');
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith('Гибадатова', undefined, expect.any(Object)),
+  );
+
+  rerender(
+    <EmployeePicker dormitoryId="16" onClose={vi.fn()} onSaved={vi.fn()} onSelect={vi.fn()} />,
+  );
+  await user.clear(screen.getByTestId('employee-picker-search'));
+  await user.type(screen.getByTestId('employee-picker-search'), 'Гибадатова');
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith('Гибадатова', '16', expect.any(Object)),
+  );
+});
+
+it('не даёт выбрать и отправить занятого сотрудника', async () => {
+  vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
+    items: [lookup('busy', 'Гибадатова Линария Ласыновна', busy(31, 'Торбеево'))],
+  });
+  const create = vi.spyOn(personnelApi, 'createRow');
+  render(
+    <EmployeePicker dormitoryId="16" tableKey="residents" onClose={vi.fn()} onSaved={vi.fn()} />,
+  );
+  const user = userEvent.setup();
+  await user.type(screen.getByTestId('employee-picker-search'), 'Гибадатова');
+  expect(await screen.findByTestId('employee-picker-busy-busy')).toHaveTextContent(
+    'Сотрудник занят: проживает в общежитии «Торбеево»',
+  );
+  const option = screen.getByTestId('employee-picker-option-busy') as HTMLInputElement;
+  expect(option).toBeDisabled();
+  expect(option.checked).toBe(false);
+  expect(screen.getByTestId('employee-picker-submit')).toBeDisabled();
+  await user.click(option);
+  expect(create).not.toHaveBeenCalled();
+});
+
+it('среди нескольких результатов не даёт выбрать занятого, а свободного выбирает', async () => {
+  vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
+    items: [
+      lookup('busy', 'Гибадатова Линария Ласыновна', busy(31, 'Торбеево')),
+      lookup('free', 'Гибадатова Анна'),
+    ],
+  });
+  render(
+    <EmployeePicker dormitoryId="16" tableKey="residents" onClose={vi.fn()} onSaved={vi.fn()} />,
+  );
+  const user = userEvent.setup();
+  await user.type(screen.getByTestId('employee-picker-search'), 'Гибадатова');
+  expect(await screen.findByTestId('employee-picker-option-busy')).toBeDisabled();
+  expect(screen.getByTestId('employee-picker-option-free')).toBeEnabled();
+  expect(screen.getByTestId('employee-picker-submit')).toBeDisabled();
+  await user.click(screen.getByTestId('employee-picker-option-free'));
+  expect(screen.getByTestId('employee-picker-submit')).toBeEnabled();
+});
+
+it('показывает текст 409 сервера под формой и оставляет пикер открытым', async () => {
+  vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
+    items: [lookup('one', 'Иванова Анна')],
+  });
+  vi.spyOn(personnelApi, 'createRow').mockRejectedValue(
+    new ApiError(409, 'Сотрудник занят: проживает в общежитии «Торбеево»'),
+  );
+  render(
+    <EmployeePicker dormitoryId="16" tableKey="residents" onClose={vi.fn()} onSaved={vi.fn()} />,
+  );
+  const user = userEvent.setup();
+  await user.type(screen.getByTestId('employee-picker-search'), 'Иванова');
+  expect(await screen.findByTestId('employee-picker-option-one')).toBeEnabled();
+  await user.click(screen.getByTestId('employee-picker-submit'));
+  expect(await screen.findByTestId('employee-picker-error')).toHaveTextContent(
+    'Сотрудник занят: проживает в общежитии «Торбеево»',
+  );
+  expect(screen.getByTestId('employee-picker')).toBeInTheDocument();
 });
