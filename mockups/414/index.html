@@ -308,6 +308,9 @@
       }
       .scope-op .field {
         display: grid;
+        /* Подпись, поле и подсказка прижаты к верху: соседнее поле без подсказки
+           не растягивается на высоту поля с подсказкой и не съезжает вниз. */
+        align-content: start;
         gap: 7px;
         min-width: 0;
       }
@@ -1292,6 +1295,11 @@
          ========================================================================== */
       .scope-op .announce-form__grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      @media (max-width: 900px) {
+        .scope-op .announce-form__grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
       }
       .scope-op .announce-table th:nth-child(2) {
         width: 236px;
