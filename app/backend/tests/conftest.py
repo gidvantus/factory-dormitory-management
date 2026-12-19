@@ -19,7 +19,7 @@ os.environ["SMTP_PASSWORD"] = ""
 # не должны ходить в настоящий suggestions.dadata.ru. Подменённый HTTP-клиент
 # для разбора ответа живёт в tests/test_dadata.py.
 os.environ["DADATA_API_KEY"] = ""
-# Уведомления в Telegram в тестах по умолчанию включены: почти все кейсы проверяют
+# Push-уведомления в тестах по умолчанию включены: почти все кейсы проверяют
 # прежнее поведение. Выключенное состояние тест выставляет сам
 # (`TELEGRAM_NOTIFICATIONS_ENABLED=false`), а умолчание настройки проверяется
 # отдельно по её объявлению в `app/config.py`.
@@ -317,8 +317,8 @@ def add_colleague(
     return user
 
 
-# Код решения «уведомления в Telegram»: он же стоит в seed-строке каталога.
-TELEGRAM_NOTIFICATIONS_CODE = "telegram_notifications"
+# Код решения «Push-уведомления»: он же стоит в seed-строке каталога.
+PUSH_NOTIFICATIONS_CODE = "push_notifications"
 
 # Срок «живого» тарифа для `give_tariff`: считается один раз при импорте тестов и
 # заведомо лежит в будущем в пределах прогона.
@@ -331,7 +331,7 @@ JOURNAL_CODE = "journal"
 # в каталоге которого два решения, обязан назвать вторую строку явно: имя по
 # умолчанию подставилось бы одно и то же.
 SOLUTION_NAMES = {
-    TELEGRAM_NOTIFICATIONS_CODE: "Уведомления в Telegram",
+    PUSH_NOTIFICATIONS_CODE: "Push-уведомления",
     JOURNAL_CODE: "Журнал действий",
 }
 
@@ -339,7 +339,7 @@ SOLUTION_NAMES = {
 def add_solution(
     db_session: Session,
     *,
-    code: str = TELEGRAM_NOTIFICATIONS_CODE,
+    code: str = PUSH_NOTIFICATIONS_CODE,
     name: str | None = None,
     description: str | None = "Сообщения о событиях, которые вас касаются",
     amount: str = "500.00",
@@ -428,7 +428,7 @@ def give_solution(
     db_session: Session,
     organization: Organization,
     *,
-    code: str = TELEGRAM_NOTIFICATIONS_CODE,
+    code: str = PUSH_NOTIFICATIONS_CODE,
     period: str = "month",
     expires_at: datetime | None = None,
     invoice_id: int | None = None,

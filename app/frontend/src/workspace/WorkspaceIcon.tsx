@@ -69,6 +69,7 @@ const icons = {
     </>
   ),
   menu: <path d="M4 6h16M4 12h16M4 18h16" />,
+  bell: <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />,
 } satisfies Record<string, ReactNode>;
 
 export type WorkspaceIconName = keyof typeof icons;

@@ -1,19 +1,19 @@
 import { Link } from 'react-router-dom';
 
-import { TelegramNotifications } from './TelegramNotifications';
+import { PushNotifications } from './PushNotifications';
 import { BrowserPushNotifications } from './BrowserPushNotifications';
 import { NotificationRules } from './NotificationRules';
 import { useSession } from '../auth/SessionProvider';
 import { useSolutions } from './SolutionsProvider';
-import { TELEGRAM_NOTIFICATIONS_CODE } from './solutions';
+import { PUSH_NOTIFICATIONS_CODE } from './solutions';
 import styles from './Workspace.module.css';
 
 /**
- * Раздел «Уведомления»: настройки Telegram на отдельной странице.
+ * Раздел «Push-уведомления»: настройки уведомлений на отдельной странице.
  *
  * Раньше карточка жила на «Личных данных» и была доступна всегда. Теперь это
  * платная функция: без действующего права организации на решение
- * `telegram_notifications` страница показывает состояние «решение не
+ * `push_notifications` страница показывает состояние «решение не
  * подключено» со ссылкой в магазин, а не настройки.
  *
  * Доступ только у владельца организации: остальные сотрудники не видят ни
@@ -26,7 +26,7 @@ import styles from './Workspace.module.css';
 export function Notifications(): JSX.Element {
   const { user } = useSession();
   const { status, ownedCodes } = useSolutions();
-  const hasAccess = user?.role === 'owner' && ownedCodes.has(TELEGRAM_NOTIFICATIONS_CODE);
+  const hasAccess = user?.role === 'owner' && ownedCodes.has(PUSH_NOTIFICATIONS_CODE);
 
   return (
     <section aria-labelledby="notifications-title" data-testid="notifications-page">
@@ -34,7 +34,7 @@ export function Notifications(): JSX.Element {
         <div>
           <p className={styles.eyebrow}>Рабочее пространство</p>
           <h1 id="notifications-title" tabIndex={-1}>
-            Уведомления
+            Push-уведомления
           </h1>
           <p className={styles.subtitle}>Сообщения о событиях, которые вас касаются</p>
         </div>
@@ -48,7 +48,7 @@ export function Notifications(): JSX.Element {
 
       {status !== 'loading' && hasAccess && (
         <>
-          <TelegramNotifications />
+          <PushNotifications />
           <BrowserPushNotifications />
           <NotificationRules />
         </>
@@ -57,7 +57,7 @@ export function Notifications(): JSX.Element {
       {status !== 'loading' && !hasAccess && (
         <div className={styles['empty-state']} data-testid="notifications-no-solution">
           <h2>Решение не подключено</h2>
-          <p>Уведомления в Telegram — отдельное решение: подключите его в магазине улучшений.</p>
+          <p>Push-уведомления — отдельное решение: подключите его в магазине улучшений.</p>
           <Link className="btn btn--primary btn--sm" to="/cabinet/shop">
             В магазин улучшений
           </Link>

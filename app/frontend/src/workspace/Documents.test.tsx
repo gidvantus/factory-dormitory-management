@@ -79,13 +79,13 @@ const PAID_INVOICE = {
 const SOLUTION_INVOICE = {
   ...NEW_INVOICE,
   item_kind: 'solution',
-  tariff_name: 'Уведомления в Telegram',
+  tariff_name: 'Push-уведомления',
   amount: '500.00',
   amount_label: '500 ₽ в месяц',
   items: [
     {
       kind: 'solution',
-      name: 'Уведомления в Telegram',
+      name: 'Push-уведомления',
       period: 'month',
       quantity: null,
       unit_amount: '500.00',
@@ -158,8 +158,8 @@ const LEGACY_INVOICE = {
 /** Строка каталога решений: право выдаётся оплатой, но не на этом экране. */
 const SOLUTION = {
   id: 7,
-  code: 'telegram_notifications',
-  name: 'Уведомления в Telegram',
+  code: 'push_notifications',
+  name: 'Push-уведомления',
   description: 'Сообщения о событиях, которые вас касаются',
   amount: '500.00',
   currency: 'RUB',
@@ -237,7 +237,7 @@ describe('раздел «Документы» в кабинете', () => {
 
     await screen.findByTestId('documents-row');
 
-    expect(screen.getByTestId('documents-items')).toHaveTextContent('Уведомления в Telegram');
+    expect(screen.getByTestId('documents-items')).toHaveTextContent('Push-уведомления');
   });
 
   it('не ломается на историческом счёте без позиций', async () => {

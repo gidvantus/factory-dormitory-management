@@ -6,7 +6,7 @@
   заголовке `X-Bot-Token`: бот не человек, cookie сессии у него нет;
 * роуты кабинета (`/status`, `/connect`, `/disconnect`, `/test-message`) закрыты
   cookie сессии и **правом организации на решение
-  `telegram_notifications`** (`app/solutions.py::require_solution`).
+  `push_notifications`** (`app/solutions.py::require_solution`).
 
 Право проверяется после активации кабинета, а не вместо неё, и у отказа три
 причины в контрактном порядке: неактивированный пользователь получает прежний 403
@@ -56,8 +56,8 @@ from app.schemas.telegram import (
 from app.schemas.user import ErrorResponse
 from app.security import ServiceBot
 from app.solutions import (
+    PUSH_NOTIFICATIONS,
     SOLUTION_REQUIRED_RESPONSES,
-    TELEGRAM_NOTIFICATIONS,
     require_owner_solution,
 )
 from app.telegram import render_message
@@ -75,10 +75,10 @@ ChatId = Annotated[str, Query(min_length=1, max_length=32)]
 FeedLimit = Annotated[int, Query(ge=1, le=100)]
 
 # Пользователь кабинета — владелец организации с действующим правом на
-# уведомления в Telegram. Ручки платной функции стоят на этой зависимости, а не
+# Push-уведомления. Ручки платной функции стоят на этой зависимости, а не
 # на `ActiveUser`: без права и роли владельца ни настроек, ни тестового
 # сообщения быть не должно.
-SolutionUser = Annotated[User, Depends(require_owner_solution(TELEGRAM_NOTIFICATIONS))]
+SolutionUser = Annotated[User, Depends(require_owner_solution(PUSH_NOTIFICATIONS))]
 
 # Один и тот же 410 у бота: «код не подошёл». Причины не различаются, иначе по
 # ответу можно было бы узнать, существует ли код.

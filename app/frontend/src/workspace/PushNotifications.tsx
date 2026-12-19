@@ -7,7 +7,7 @@ import styles from './Workspace.module.css';
 /**
  * Как часто переспрашивать статус, пока чат не подключён.
  *
- * Человек в это время уходит в Telegram и отправляет боту код: без опроса
+ * Человек в это время переходит в приложение и отправляет боту код: без опроса
  * карточка осталась бы «не подключено» до перезагрузки страницы. Пять секунд —
  * компромисс между отзывчивостью и лишними запросами; опрос прекращается, как
  * только пришло «подключено», и снимается при уходе со страницы.
@@ -24,11 +24,11 @@ const POLL_INTERVAL_MS = 5000;
 const EXPIRY_TICK_MS = 1000;
 
 /** Общий текст ошибки: технических подробностей пользователю не показываем. */
-export const TELEGRAM_ERROR_TEXT = 'Не удалось подключить Telegram.';
-export const TELEGRAM_DISCONNECT_ERROR_TEXT = 'Не удалось отключить Telegram.';
-export const TELEGRAM_TEST_ERROR_TEXT = 'Не удалось отправить тестовое уведомление.';
-export const TELEGRAM_TEST_SENT_TEXT = 'Тестовое уведомление отправлено.';
-export const TELEGRAM_CODE_EXPIRED_TEXT = 'Код истёк — получите новый.';
+export const PUSH_NOTIFICATIONS_ERROR_TEXT = 'Не удалось подключить Push-уведомления.';
+export const PUSH_NOTIFICATIONS_DISCONNECT_ERROR_TEXT = 'Не удалось отключить Push-уведомления.';
+export const PUSH_NOTIFICATIONS_TEST_ERROR_TEXT = 'Не удалось отправить тестовое уведомление.';
+export const PUSH_NOTIFICATIONS_TEST_SENT_TEXT = 'Тестовое уведомление отправлено.';
+export const PUSH_NOTIFICATIONS_CODE_EXPIRED_TEXT = 'Код истёк — получите новый.';
 
 /**
  * Время окончания кода в локальном часовом поясе: `HH:MM`.
@@ -43,12 +43,12 @@ function formatExpiry(iso: string): string {
 }
 
 /**
- * Карточка «Уведомления в Telegram» на странице «Личные данные».
+ * Карточка «Push-уведомления» на странице настроек.
  *
- * Состояния: подключено, не подключено и «код выдан, ждём `/start` в Telegram».
- * В последнем карточка рассказывает, что сделать в чужом приложении: четыре
- * шага с именем бота из ответа сервера, полоса кода, срок действия и кнопки
- * «Открыть в Telegram» / «Получить новый код».
+ * Состояния: подключено, не подключено и «код выдан, ждём `/start` у бота».
+ * В последнем карточка рассказывает, что сделать в приложении: четыре шага с
+ * именем бота из ответа сервера, полоса кода, срок действия и кнопки
+ * «Открыть в приложении» / «Получить новый код».
  *
  * Имя бота и ссылку собирает сервер — фронт их не знает, поэтому карточка
  * только показывает то, что пришло в ответе. Тексты, которые бот пишет в чате,
@@ -57,7 +57,7 @@ function formatExpiry(iso: string): string {
  * Отдельный компонент, а не часть `PersonalData`: у него своя загрузка, свои
  * ошибки и свой опрос, и всё это не должно влиять на остальную страницу.
  */
-export function TelegramNotifications(): JSX.Element {
+export function PushNotifications(): JSX.Element {
   const [status, setStatus] = useState<TelegramStatus | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [pending, setPending] = useState<TelegramConnectResult | null>(null);
@@ -90,7 +90,7 @@ export function TelegramNotifications(): JSX.Element {
       .catch(() => {
         if (controller.signal.aborted) return;
         setLoaded(true);
-        setError(TELEGRAM_ERROR_TEXT);
+        setError(PUSH_NOTIFICATIONS_ERROR_TEXT);
       });
     return () => controller.abort();
   }, []);
@@ -133,7 +133,7 @@ export function TelegramNotifications(): JSX.Element {
     try {
       setPending(await api.connectTelegram());
     } catch {
-      setError(TELEGRAM_ERROR_TEXT);
+      setError(PUSH_NOTIFICATIONS_ERROR_TEXT);
     } finally {
       setBusy(false);
     }
@@ -149,7 +149,7 @@ export function TelegramNotifications(): JSX.Element {
       setPending(null);
       setStatus(await api.telegramStatus());
     } catch {
-      setError(TELEGRAM_DISCONNECT_ERROR_TEXT);
+      setError(PUSH_NOTIFICATIONS_DISCONNECT_ERROR_TEXT);
     } finally {
       setBusy(false);
     }
@@ -160,9 +160,9 @@ export function TelegramNotifications(): JSX.Element {
     setNotice('');
     try {
       await api.sendTelegramTestMessage();
-      setNotice(TELEGRAM_TEST_SENT_TEXT);
+      setNotice(PUSH_NOTIFICATIONS_TEST_SENT_TEXT);
     } catch {
-      setError(TELEGRAM_TEST_ERROR_TEXT);
+      setError(PUSH_NOTIFICATIONS_TEST_ERROR_TEXT);
     }
   }
 
@@ -178,28 +178,28 @@ export function TelegramNotifications(): JSX.Element {
 
   // Два действия под шагами. Порядок в разметке становится порядком на экране,
   // когда на узком экране `telegram-actions` встаёт в столбик, поэтому главное
-  // действие идёт первым: пока код действует — «Открыть в Telegram», после
+  // действие идёт первым: пока код действует — «Открыть в приложении», после
   // истечения — «Получить новый код» (макет #111, кадр «Код истёк»). Мёртвый код
   // отправить не предлагаем: неактивные «Скопировать код» и ссылку заменил
   // активный выпуск нового.
   const deepLinkAction = pending ? (
     <a
       className={expired ? 'btn btn--ghost' : 'btn btn--primary'}
-      data-testid="telegram-deep-link"
+      data-testid="push-deep-link"
       href={pending.deep_link}
       target="_blank"
       rel="noreferrer"
       aria-disabled={expired ? true : undefined}
       onClick={expired ? (event) => event.preventDefault() : undefined}
     >
-      Открыть в Telegram
+      Открыть в приложении
     </a>
   ) : null;
   const renewAction = (
     <button
       className={expired ? 'btn btn--primary' : 'btn btn--ghost'}
       type="button"
-      data-testid="telegram-renew-button"
+      data-testid="push-renew-button"
       onClick={() => void startConnect()}
       disabled={busy}
     >
@@ -210,26 +210,28 @@ export function TelegramNotifications(): JSX.Element {
   return (
     <section
       className={`${styles['profile-card']} ${styles['telegram-card']}`}
-      aria-labelledby="telegram-card-title"
-      data-testid="telegram-card"
+      aria-labelledby="push-card-title"
+      data-testid="push-card"
     >
       <div className={styles['profile-intro']}>
         <div>
-          <h2 id="telegram-card-title">Уведомления в Telegram</h2>
+          <h2 id="push-card-title" data-testid="push-notifications-name">
+            Push-уведомления
+          </h2>
           <p>Сообщения о событиях, которые вас касаются.</p>
         </div>
       </div>
 
       <div className={styles['telegram-body']}>
         {!loaded && (
-          <p className={styles['view-note']} role="status" data-testid="telegram-loading">
-            Загружаем настройки Telegram…
+          <p className={styles['view-note']} role="status" data-testid="push-loading">
+            Загружаем настройки уведомлений…
           </p>
         )}
 
         {loaded && (
           <>
-            <p className={styles['telegram-status']} data-testid="telegram-status">
+            <p className={styles['telegram-status']} data-testid="push-status">
               {connected
                 ? `Подключено${status?.username ? `: @${status.username}` : ''}`
                 : 'Не подключено'}
@@ -240,29 +242,26 @@ export function TelegramNotifications(): JSX.Element {
                 <button
                   className="btn btn--primary"
                   type="button"
-                  data-testid="telegram-connect-button"
+                  data-testid="push-connect-button"
                   onClick={() => void startConnect()}
                   disabled={busy}
                 >
-                  Подключить Telegram
+                  Подключить уведомления
                 </button>
               </div>
             )}
 
             {!connected && pending && (
               <div className={styles['telegram-pending']}>
-                {/* Шаги — основной путь: человек уходит в Telegram и делает это
+                {/* Шаги — основной путь: человек уходит в приложение и делает это
                     руками. Ссылка ниже только избавляет от ручного ввода. */}
-                <ol className={styles['telegram-steps']} data-testid="telegram-steps">
-                  <li>Откройте Telegram.</li>
+                <ol className={styles['telegram-steps']} data-testid="push-steps">
+                  <li>Откройте приложение для уведомлений.</li>
                   <li>
                     {botUsername ? (
                       <>
                         В строке поиска найдите{' '}
-                        <code
-                          className={styles['telegram-chip']}
-                          data-testid="telegram-bot-username"
-                        >
+                        <code className={styles['telegram-chip']} data-testid="push-bot-username">
                           @{botUsername}
                         </code>{' '}
                         и откройте этого бота.
@@ -284,13 +283,13 @@ export function TelegramNotifications(): JSX.Element {
                   }`}
                 >
                   <div className={styles['telegram-code-row']}>
-                    <code className={styles['telegram-code']} data-testid="telegram-code">
+                    <code className={styles['telegram-code']} data-testid="push-code">
                       {pending.code}
                     </code>
                     <button
                       className="btn btn--ghost btn--compact"
                       type="button"
-                      data-testid="telegram-copy-button"
+                      data-testid="push-copy-button"
                       onClick={() => void copyCode()}
                       disabled={expired}
                     >
@@ -298,9 +297,9 @@ export function TelegramNotifications(): JSX.Element {
                     </button>
                   </div>
                   {hasExpiresAt && (
-                    <p className={styles['telegram-code-note']} data-testid="telegram-code-expiry">
+                    <p className={styles['telegram-code-note']} data-testid="push-code-expiry">
                       {expired ? (
-                        TELEGRAM_CODE_EXPIRED_TEXT
+                        PUSH_NOTIFICATIONS_CODE_EXPIRED_TEXT
                       ) : (
                         <>
                           Код действует до <strong>{formatExpiry(pending.expires_at)}</strong>
@@ -309,11 +308,7 @@ export function TelegramNotifications(): JSX.Element {
                     </p>
                   )}
                   {copied && (
-                    <span
-                      className={styles['view-note']}
-                      role="status"
-                      data-testid="telegram-copied"
-                    >
+                    <span className={styles['view-note']} role="status" data-testid="push-copied">
                       Код скопирован.
                     </span>
                   )}
@@ -344,7 +339,7 @@ export function TelegramNotifications(): JSX.Element {
                 <button
                   className="btn btn--ghost"
                   type="button"
-                  data-testid="telegram-disconnect-button"
+                  data-testid="push-disconnect-button"
                   onClick={() => void disconnect()}
                   disabled={busy}
                 >
@@ -353,7 +348,7 @@ export function TelegramNotifications(): JSX.Element {
                 <button
                   className="btn btn--primary"
                   type="button"
-                  data-testid="telegram-test-button"
+                  data-testid="push-test-button"
                   onClick={() => void sendTestMessage()}
                   disabled={busy}
                 >
@@ -363,12 +358,12 @@ export function TelegramNotifications(): JSX.Element {
             )}
 
             {error && (
-              <p className="alert alert--error" role="alert" data-testid="telegram-error">
+              <p className="alert alert--error" role="alert" data-testid="push-error">
                 {error}
               </p>
             )}
             {notice && (
-              <p className="alert alert--ok" role="status" data-testid="telegram-test-sent">
+              <p className="alert alert--ok" role="status" data-testid="push-test-sent">
                 {notice}
               </p>
             )}

@@ -95,7 +95,7 @@ def cabinet_user(
     with_solution: bool = True,
     with_tariff: bool = True,
 ) -> User:
-    """Пользователь кабинета с правом на решение `telegram_notifications`."""
+    """Пользователь кабинета с правом на решение `push_notifications`."""
     user = sign_in(client, db_session, email=email)
     organization, _ = organizations_for(db_session, user)
     if with_solution:
