@@ -437,20 +437,20 @@ function CabinetShell(): JSX.Element {
             {user?.role === 'owner' &&
               SOLUTION_NAV_ITEMS.filter((item) => ownedCodes.has(item.code)).map((item) => (
                 <li key={item.code}>
-                  {/* Раздел платной функции виден только при действующем праве
+                {/* Раздел платной функции виден только при действующем праве
                     организации. Прямой заход по адресу без права показывает
                     состояние «решение не подключено». */}
-                  <NavLink
-                    className={styles['nav-link']}
-                    to={item.to}
-                    onClick={closeMenu}
-                    data-testid={item.testId}
-                  >
-                    <WorkspaceIcon name={item.icon} />
-                    {item.label}
-                  </NavLink>
-                </li>
-              ))}
+                <NavLink
+                  className={styles['nav-link']}
+                  to={item.to}
+                  onClick={closeMenu}
+                  data-testid={item.testId}
+                >
+                  <WorkspaceIcon name={item.icon} />
+                  {item.label}
+                </NavLink>
+              </li>
+            ))}
           </ul>
         </nav>
         <div className={styles['sidebar-bottom']}>

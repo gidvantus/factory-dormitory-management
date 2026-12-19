@@ -352,6 +352,29 @@ def test_patch_rejects_null_required_fields_and_inverted_period(
     assert inverted.json() == {"detail": PERIOD_INVALID_MESSAGE}
 
 
+def test_patch_deactivate_ignores_unchanged_inverted_period(
+    client: TestClient, db_session: Session
+) -> None:
+    """Снятие с публикации не перепроверяет период, если даты не меняются."""
+    _sign_in(client, db_session, email="pv-legacy@example.com", role="admin")
+    now = datetime.now(UTC)
+    legacy = PlatformAnnouncement(
+        title=TITLE,
+        text=TEXT,
+        published_at=now,
+        expires_at=now - timedelta(hours=1),
+        is_active=True,
+    )
+    db_session.add(legacy)
+    db_session.commit()
+    db_session.refresh(legacy)
+
+    response = client.patch(f"{ANNOUNCEMENTS}/{legacy.id}", json={"is_active": False})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["is_active"] is False
+
+
 def test_patch_requires_operator_role(client: TestClient, db_session: Session) -> None:
     _sign_in(client, db_session, email="po-author@example.com", role="admin")
     created = client.post(ANNOUNCEMENTS, json={"title": TITLE, "text": TEXT})

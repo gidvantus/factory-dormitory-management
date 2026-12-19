@@ -339,10 +339,13 @@ def update_announcement(
         raise HTTPException(status.HTTP_404_NOT_FOUND, ANNOUNCEMENT_NOT_FOUND_DETAIL)
 
     fields = payload.model_fields_set
-    published_at = payload.published_at if "published_at" in fields else announcement.published_at
-    expires_at = payload.expires_at if "expires_at" in fields else announcement.expires_at
-    if not period_is_valid(published_at, expires_at):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, PERIOD_INVALID_MESSAGE)
+    if "published_at" in fields or "expires_at" in fields:
+        published_at = (
+            payload.published_at if "published_at" in fields else announcement.published_at
+        )
+        expires_at = payload.expires_at if "expires_at" in fields else announcement.expires_at
+        if not period_is_valid(published_at, expires_at):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, PERIOD_INVALID_MESSAGE)
 
     for field in fields:
         setattr(announcement, field, getattr(payload, field))
