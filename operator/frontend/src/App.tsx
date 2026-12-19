@@ -11,6 +11,7 @@ import { Organizations } from './pages/Organizations';
 import { PersonnelDuplicates } from './pages/PersonnelDuplicates';
 import { Solutions } from './pages/Solutions';
 import { Tariffs } from './pages/Tariffs';
+import { Announcements } from './pages/Announcements';
 import { UserCard } from './pages/UserCard';
 import { Users } from './pages/Users';
 
@@ -108,6 +109,14 @@ export function App(): JSX.Element {
         element={
           <RequireOperator>
             <UserCard />
+          </RequireOperator>
+        }
+      />
+      <Route
+        path="/announcements"
+        element={
+          <RequireOperator>
+            <Announcements />
           </RequireOperator>
         }
       />

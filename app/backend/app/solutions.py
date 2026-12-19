@@ -289,9 +289,7 @@ def require_owner_solution(code: str) -> Callable[..., User]:
     """
 
     def dependency(user: ActiveUser, db: DbSession) -> User:
-        require_owner_solution_access(
-            db, user.active_organization_id, user.id, code
-        )
+        require_owner_solution_access(db, user.active_organization_id, user.id, code)
         return user
 
     return dependency
