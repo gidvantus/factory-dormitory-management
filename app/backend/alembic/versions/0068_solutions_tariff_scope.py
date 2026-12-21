@@ -33,7 +33,8 @@
 держит его в коде.
 
 **Откат необратим по строкам.** `downgrade` возвращает `month` двум известным
-seed-строкам (`telegram_notifications` и `journal`) — это то состояние, в котором
+seed-строкам (`telegram_notifications` — исторический код, он же
+`push_notifications` после #419, и `journal`) — это то состояние, в котором
 каталог был до задачи. Значения, которые оператор успел выставить через админку,
 восстановить нельзя: ревизия их не сохраняла, а перебирать периоды наугад — хуже,
 чем честно оставить `once`. Поэтому `downgrade` трогает только известные коды.
@@ -59,8 +60,10 @@ depends_on: str | None = None
 NORMALIZE_PERIOD_SQL = sa.text("UPDATE solutions SET period = 'once' WHERE period <> 'once'")
 
 # Коды seed-строк, которые до задачи были месячными. Откат возвращает период
-# только им: значений оператора ревизия не сохраняла.
-SEED_CODES_SQL = "'telegram_notifications', 'journal'"
+# только им: значений оператора ревизия не сохраняла. У первого решения два
+# кода: исторический `telegram_notifications` и `push_notifications` после
+# ребрендинга #419 — откат обязан знать оба.
+SEED_CODES_SQL = "'telegram_notifications', 'push_notifications', 'journal'"
 
 RESTORE_SEED_PERIOD_SQL = sa.text(
     f"UPDATE solutions SET period = 'month' WHERE period = 'once' AND code IN ({SEED_CODES_SQL})"

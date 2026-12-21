@@ -26,7 +26,7 @@
   background: var(--mint-100);
 }
 
-.main[data-telegram='false'] {
+.main[data-push='false'] {
   grid-template-columns: 1fr;
 }
 

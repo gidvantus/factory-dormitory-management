@@ -31,7 +31,7 @@ from app.models.solution import Solution
 from app.models.telegram import NOTIFICATION_RULE_KIND, NotificationDelivery
 from app.models.user import User
 from app.security import create_impersonation_token
-from app.solutions import SOLUTION_REQUIRED_DETAIL, TELEGRAM_NOTIFICATIONS
+from app.solutions import PUSH_NOTIFICATIONS, SOLUTION_REQUIRED_DETAIL
 from app.telegram import render_message
 from tests.conftest import add_colleague, give_solution, give_tariff, login, sign_in
 from tests.test_custom_tabs import create_table, tab
@@ -81,7 +81,7 @@ def grant_telegram_solution(db_session: Session, organization_id: int) -> None:
     `name` уникальны: поэтому чужая организация получает право на **ту же**
     строку каталога, что уже заведена в базе.
     """
-    solution = db_session.scalar(select(Solution).where(Solution.code == TELEGRAM_NOTIFICATIONS))
+    solution = db_session.scalar(select(Solution).where(Solution.code == PUSH_NOTIFICATIONS))
     assert solution is not None
     solutions.grant(db_session, organization_id, solution, invoice_id=None)
     db_session.commit()

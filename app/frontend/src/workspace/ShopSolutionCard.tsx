@@ -1,27 +1,22 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 
 import type { Solution } from '../api/client';
 import { TariffPrice } from '../components/TariffPrice';
 import { ArrowRightIcon, CheckIcon } from '../components/landing/icons';
-import {
-  EXTRA_MEMBER_CODE,
-  MAX_SEATS_PER_PURCHASE,
-  TELEGRAM_NOTIFICATIONS_CODE,
-} from './solutions';
+import { EXTRA_MEMBER_CODE, MAX_SEATS_PER_PURCHASE, PUSH_NOTIFICATIONS_CODE } from './solutions';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import styles from './Shop.module.css';
 
-const TELEGRAM_FEATURES = [
-  'События в привычном мессенджере',
+const PUSH_FEATURES = [
+  'События прямо в браузере',
   'Выбор нужных уведомлений',
-  'Тестовое сообщение для проверки связи',
+  'Тестовое уведомление для проверки связи',
 ];
 
 /** Нижняя граница счётчика мест: контракт `CreateInvoiceRequest.seats` (`gt=0`). */
 const MIN_SEATS = 1;
 
-function TelegramIcon({ bell = false }: { bell?: boolean }): JSX.Element {
+function PushIcon(): JSX.Element {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -32,31 +27,24 @@ function TelegramIcon({ bell = false }: { bell?: boolean }): JSX.Element {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      {bell ? (
-        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
-      ) : (
-        <>
-          <path d="m21 3-6 18-4-8-8-4 18-6Z" />
-          <path d="m11 13 5-5" />
-        </>
-      )}
+      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
     </svg>
   );
 }
 
-/** Иллюстрация решения: показ примера не отправляет сообщения в Telegram. */
-function TelegramExample(): JSX.Element {
+/** Иллюстрация решения: показ примера не отправляет уведомление. */
+function PushExample(): JSX.Element {
   return (
-    <figure className={styles.chat} data-testid="solution-telegram-example">
+    <figure className={styles.chat} data-testid="solution-push-example">
       <div className={styles.chatHead}>
         <span className={styles.botAvatar}>
           <WorkspaceIcon name="house" />
         </span>
         <div>
           <strong>Домовой</strong>
-          <span>Уведомления в Telegram</span>
+          <span>Push-уведомления</span>
         </div>
-        <TelegramIcon bell />
+        <PushIcon />
       </div>
       <figcaption className={styles.exampleCaption}>Пример уведомления</figcaption>
       <div className={styles.chatBody}>
@@ -131,7 +119,7 @@ export function ShopSolutionCard({
   buying: number | null;
   onBuy: (id: number, seats?: number) => void;
 }): JSX.Element {
-  const telegram = solution.code === TELEGRAM_NOTIFICATIONS_CODE;
+  const pushNotifications = solution.code === PUSH_NOTIFICATIONS_CODE;
   const extraSeats = solution.code === EXTRA_MEMBER_CODE;
   const pending = buying === solution.id;
   // Счётчик количества живёт в карточке: мест покупают одно решение, и второй
@@ -161,11 +149,11 @@ export function ShopSolutionCard({
       data-seats={extraSeats || undefined}
       aria-labelledby={`solution-${solution.id}-title`}
     >
-      <div className={styles.main} data-telegram={telegram}>
+      <div className={styles.main} data-push={pushNotifications}>
         <div className={styles.copy}>
           <div className={styles.row}>
             <span className={styles.productIcon}>
-              {telegram ? <TelegramIcon /> : <WorkspaceIcon name="info" />}
+              {pushNotifications ? <PushIcon /> : <WorkspaceIcon name="info" />}
             </span>
             {/* Места — предмет счёта, а не право доступа: «Подключено» и срок
                 у них не выводятся, счётчик мест растёт только оплатой. */}
@@ -193,9 +181,9 @@ export function ShopSolutionCard({
               {solution.description}
             </p>
           )}
-          {telegram && (
+          {pushNotifications && (
             <ul className={styles.benefits}>
-              {TELEGRAM_FEATURES.map((feature) => (
+              {PUSH_FEATURES.map((feature) => (
                 <li key={feature}>
                   <CheckIcon />
                   <span>{feature}</span>
@@ -203,15 +191,10 @@ export function ShopSolutionCard({
               ))}
             </ul>
           )}
-          {telegram && solution.is_owned && (
-            <Link className="btn btn--ghost btn--compact" to="/cabinet/notifications">
-              Настроить уведомления
-            </Link>
-          )}
         </div>
-        {telegram && (
+        {pushNotifications && (
           <div className={styles.scene}>
-            <TelegramExample />
+            <PushExample />
           </div>
         )}
       </div>

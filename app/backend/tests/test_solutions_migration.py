@@ -28,7 +28,7 @@ from alembic.operations import Operations
 
 VERSIONS = Path(__file__).resolve().parents[1] / "alembic/versions"
 
-SEED_CODE = "telegram_notifications"
+SEED_CODE = "push_notifications"
 
 
 def load_migration(module_name: str, filename: str) -> ModuleType:
@@ -105,7 +105,7 @@ def test_migration_adds_the_catalog_and_marks_existing_invoices() -> None:
         rows = list(connection.execute(sa.select(solutions)).mappings())
         assert len(rows) == 1
         assert rows[0]["code"] == SEED_CODE
-        assert rows[0]["name"] == "Уведомления в Telegram"
+        assert rows[0]["name"] == "Push-уведомления"
         assert str(rows[0]["amount"]) == "500.00"
         assert rows[0]["currency"] == "RUB"
         assert rows[0]["period"] == "month"

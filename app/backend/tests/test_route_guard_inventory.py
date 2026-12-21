@@ -14,10 +14,13 @@ from collections.abc import Iterator
 from typing import Any
 
 from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
 
 from app.access import require_own_dormitory
 from app.action_permissions import required_action
+from app.api.platform_announcements import require_platform_operator
 from app.main import app
+from app.security import get_current_user, require_operator_service
 
 # Ручки, у которых `dormitory_id` приходит **телом** запроса: зависимость на путь
 # их не закрывает, принадлежность проверяется внутри обработчика вызовом
@@ -396,3 +399,65 @@ def test_action_rules_match_the_inventory() -> None:
 
     assert not mismatches, "; ".join(mismatches)
     assert not allowed_but_blocked, "; ".join(allowed_but_blocked)
+
+
+# --- Платформенные объявления (#414) --------------------------------------
+#
+# Маршруты объявлений не содержат `{dormitory_id}`, поэтому в инвентарь
+# OwnDormitory не входят. Но у них свой гейт: пользовательские ручки закрыты
+# сессией (`get_current_user`), публикация и снятие — `require_platform_operator`
+# (сервисный токен оператора или роль owner/admin в сессии), реестр оператора —
+# только сервисным токеном. Проверка дерева зависимостей не даёт новой ручке
+# остаться без гейта: забытый `Depends(...)` валит тест, а не прод.
+
+PLATFORM_ANNOUNCEMENTS_PATH = "/api/platform/announcements"
+
+
+def _depends_on(dependant: Any, target: Any) -> bool:
+    """Есть ли в дереве зависимостей маршрута конкретная функция-гейт."""
+    if getattr(dependant, "call", None) is target:
+        return True
+    return any(_depends_on(child, target) for child in getattr(dependant, "dependencies", []))
+
+
+def _routes_by_operation() -> dict[tuple[str, str], APIRoute]:
+    by_operation: dict[tuple[str, str], APIRoute] = {}
+    for path, route in api_routes():
+        for method in route.methods or set():
+            by_operation[(method.lower(), path)] = route
+    return by_operation
+
+
+def test_platform_announcements_every_route_declares_its_gate() -> None:
+    """У каждой ручки объявлений объявлен гейт: сессия, роль или токен оператора."""
+    routes = _routes_by_operation()
+    expected = {
+        ("get", PLATFORM_ANNOUNCEMENTS_PATH): get_current_user,
+        ("post", f"{PLATFORM_ANNOUNCEMENTS_PATH}/{{announcement_id}}/read"): get_current_user,
+        ("post", PLATFORM_ANNOUNCEMENTS_PATH): require_platform_operator,
+        (
+            "patch",
+            f"{PLATFORM_ANNOUNCEMENTS_PATH}/{{announcement_id}}",
+        ): require_platform_operator,
+        ("get", f"{PLATFORM_ANNOUNCEMENTS_PATH}/all"): require_operator_service,
+    }
+    for operation, gate in expected.items():
+        route = routes.get(operation)
+        assert route is not None, f"маршрут не найден: {operation}"
+        assert _depends_on(route.dependant, gate), (
+            f"{operation[0].upper()} {operation[1]} не объявляет гейт {gate.__name__}"
+        )
+
+
+def test_platform_announcements_routes_refuse_anonymous_requests() -> None:
+    """Без сессии и без токена все ручки объявлений отвечают `401`."""
+    client = TestClient(app)
+    for method, path in [
+        ("get", PLATFORM_ANNOUNCEMENTS_PATH),
+        ("get", f"{PLATFORM_ANNOUNCEMENTS_PATH}/all"),
+        ("post", PLATFORM_ANNOUNCEMENTS_PATH),
+        ("patch", f"{PLATFORM_ANNOUNCEMENTS_PATH}/1"),
+        ("post", f"{PLATFORM_ANNOUNCEMENTS_PATH}/1/read"),
+    ]:
+        response = client.request(method, path, json={"title": "Текст", "text": "Текст"})
+        assert response.status_code == 401, f"{method.upper()} {path}: {response.status_code}"

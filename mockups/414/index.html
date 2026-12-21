@@ -1,0 +1,2376 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Макет #414 — Объявления платформы</title>
+    <style>
+      /* ==========================================================================
+         Макет постановки #414: платформенные объявления (вариант А).
+         Статичная страница без сборки, без сети и без внешних шрифтов.
+
+         Два продукта — два набора токенов, как в репозитории:
+         · «scope-op»   — operator/frontend/src/index.css («natural neutral»);
+         · «scope-user» — app/frontend/src/index.css («Домовой»).
+         Новых цветов, шрифтов и радиусов нет. Всё новое для #414 собрано в
+         конце файла в двух блоках: «НОВОЕ (#414) — оператор» и
+         «НОВОЕ (#414) — кабинет пользователя».
+         ========================================================================== */
+
+      /* --- обвязка макета (не входит в продукт) -------------------------------- */
+      html {
+        background: #e7e4dc;
+      }
+      .board {
+        max-width: 1440px;
+        margin: 0 auto;
+        padding: 28px 24px 56px;
+        font-family: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+        color: #262420;
+      }
+      .board__head {
+        margin: 0 0 24px;
+        max-width: 920px;
+      }
+      .board__head h1 {
+        margin: 0 0 8px;
+        font: 600 24px/1.25 'Segoe UI', system-ui, sans-serif;
+        letter-spacing: -0.3px;
+      }
+      .board__head p {
+        margin: 0;
+        font-size: 14px;
+        line-height: 1.55;
+        color: #55534d;
+      }
+      .board__frame {
+        margin: 0 0 36px;
+      }
+      .board__frame-title {
+        margin: 0 0 10px;
+        font: 600 13.5px/1.4 'Segoe UI', system-ui, sans-serif;
+        color: #55534d;
+      }
+      .board__frame-title span {
+        display: inline-block;
+        margin-right: 8px;
+        color: #79726a;
+        font-variant-numeric: tabular-nums;
+      }
+      .board__frame-body {
+        overflow: hidden;
+        border: 1px solid #d6d2c8;
+        border-radius: 12px;
+        background: #fff;
+        box-shadow: 0 8px 24px -18px rgba(38, 36, 32, 0.45);
+      }
+      .board__frame-body--plain {
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        overflow: visible;
+      }
+      .board__note {
+        margin: 10px 2px 0;
+        font-size: 12.5px;
+        line-height: 1.5;
+        color: #6d6960;
+      }
+      @media (max-width: 760px) {
+        .board {
+          padding: 18px 0 40px;
+        }
+        .board__head {
+          padding: 0 16px;
+        }
+        .board__frame-title,
+        .board__note {
+          padding: 0 16px;
+        }
+        .board__frame-body {
+          border-left: 0;
+          border-right: 0;
+          border-radius: 0;
+        }
+      }
+
+      /* ==========================================================================
+         ТОКЕНЫ КАБИНЕТА ОПЕРАТОРА (operator/frontend/src/index.css)
+         ========================================================================== */
+      .scope-op {
+        --n-beige: #e2d9ca;
+        --n-linen: #e8e1d7;
+        --n-sage: #9ca590;
+        --n-sage-dark: #8c9581;
+        --n-grey: #79726a;
+        --n-grey-deep: #3a362f;
+        --n-ink: #262420;
+        --n-brick: #8a4b33;
+        --n-brick-tint: #f3e6df;
+        --n-brick-line: #e2cdc1;
+
+        --color-bg-page: #f0eee8;
+        --color-bg-surface: #ffffff;
+        --color-bg-open: #faf7f0;
+        --color-border: #dedbd3;
+        --color-border-strong: #c9c4b9;
+        --color-text: var(--n-ink);
+        --color-text-body: #55534d;
+        --color-text-muted: #6d6960;
+        --color-text-placeholder: #9a958b;
+        --color-accent: var(--n-sage);
+        --color-accent-hover: var(--n-sage-dark);
+        --color-on-accent: var(--n-ink);
+        --color-focus: var(--n-sage);
+        --color-danger: var(--n-brick);
+
+        --font-display: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+        --font-body: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+        --font-mono: ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, 'Courier New', monospace;
+        --text-sm: 0.9375rem;
+
+        --radius-xs: 6px;
+        --radius-sm: 10px;
+        --radius-md: 14px;
+        --control-h: 44px;
+        --control-h-sm: 36px;
+        --shadow-card: 0 1px 2px rgba(58, 54, 47, 0.04);
+
+        background: var(--color-bg-page);
+        color: var(--color-text);
+        font-family: var(--font-body);
+        font-size: 16px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+      .scope-op *,
+      .scope-op *::before,
+      .scope-op *::after {
+        box-sizing: border-box;
+      }
+      .scope-op :focus-visible {
+        outline: 2px solid var(--color-focus);
+        outline-offset: 2px;
+        border-radius: var(--radius-xs);
+      }
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      .scope-op .screen {
+        display: flex;
+        flex-direction: column;
+        min-height: 100vh;
+        background: var(--color-bg-page);
+        color: var(--color-text);
+        font-family: var(--font-body);
+      }
+      .scope-op .topbar {
+        display: flex;
+        flex: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        height: 68px;
+        padding: 0 40px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg-surface);
+      }
+      .scope-op .brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        width: fit-content;
+        color: var(--color-text);
+        text-decoration: none;
+      }
+      .scope-op .brand__mark {
+        display: block;
+        width: 34px;
+        height: 34px;
+        flex: none;
+      }
+      .scope-op .brand__name {
+        font: 600 19px/1.15 var(--font-display);
+        letter-spacing: -0.2px;
+      }
+      .scope-op .topbar__right {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      .scope-op .account {
+        color: var(--color-text-muted);
+        font-size: 13px;
+      }
+      .scope-op .nav {
+        display: flex;
+        align-items: stretch;
+        gap: 2px;
+        height: 68px;
+        margin-left: 32px;
+        margin-right: auto;
+        margin-bottom: -1px;
+      }
+      .scope-op .nav__link {
+        display: inline-flex;
+        align-items: center;
+        padding: 0 12px;
+        border-bottom: 2px solid transparent;
+        color: var(--color-text-muted);
+        font-size: 13.5px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .scope-op .nav__link:first-child {
+        padding-left: 0;
+      }
+      .scope-op .nav__link[aria-current='page'] {
+        border-bottom-color: var(--color-accent);
+        color: var(--n-ink);
+      }
+      .scope-op .screen__main {
+        flex: 1;
+        padding: 32px 40px 48px;
+      }
+      .scope-op .page {
+        display: grid;
+        gap: 20px;
+        width: 100%;
+        max-width: 1120px;
+      }
+      .scope-op .page--list {
+        max-width: 1240px;
+      }
+      .scope-op .page__head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .scope-op .page__title {
+        margin: 0;
+        font: 600 26px/1.25 var(--font-display);
+        letter-spacing: -0.4px;
+        color: var(--n-ink);
+        overflow-wrap: anywhere;
+      }
+      .scope-op .page__meta {
+        margin: 0;
+        color: var(--color-text-muted);
+        font-size: 13.5px;
+        font-variant-numeric: tabular-nums;
+      }
+      .scope-op .panel {
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-surface);
+        box-shadow: var(--shadow-card);
+        overflow: hidden;
+      }
+      .scope-op .panel__head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 16px 24px;
+        border-bottom: 1px solid var(--color-border);
+      }
+      .scope-op .panel__title {
+        margin: 0;
+        font: 600 15px/1.3 var(--font-display);
+        letter-spacing: -0.1px;
+        color: var(--n-ink);
+      }
+      .scope-op .form {
+        display: grid;
+        gap: 18px;
+      }
+      .scope-op .form--panel {
+        padding: 22px 24px 24px;
+        margin: 0;
+      }
+      .scope-op .form__grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px 18px;
+      }
+      .scope-op .field {
+        display: grid;
+        /* Подпись, поле и подсказка прижаты к верху: соседнее поле без подсказки
+           не растягивается на высоту поля с подсказкой и не съезжает вниз. */
+        align-content: start;
+        gap: 7px;
+        min-width: 0;
+      }
+      .scope-op .field--wide {
+        grid-column: 1 / -1;
+      }
+      .scope-op .field__label {
+        font-weight: 600;
+        font-size: 12.5px;
+        letter-spacing: 0.01em;
+        color: var(--color-text-body);
+      }
+      .scope-op .field__input {
+        width: 100%;
+        min-height: var(--control-h);
+        padding: 11px 14px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--color-bg-surface);
+        color: var(--color-text);
+        font: inherit;
+        font-size: var(--text-sm);
+      }
+      .scope-op .field__input::placeholder {
+        color: var(--color-text-placeholder);
+      }
+      .scope-op .field__input[aria-invalid='true'] {
+        border-color: var(--color-danger);
+        background: #fdf9f7;
+      }
+      .scope-op textarea.field__input {
+        resize: vertical;
+        line-height: 1.5;
+      }
+      .scope-op .field__hint {
+        margin: 0;
+        color: var(--color-text-muted);
+        font-size: 12.5px;
+        line-height: 1.45;
+      }
+      .scope-op .field__error {
+        margin: 0;
+        color: var(--color-danger);
+        font-size: 12.5px;
+        line-height: 1.45;
+      }
+      .scope-op .form__actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .scope-op .alert {
+        margin: 0;
+        padding: 11px 14px;
+        border: 1px solid transparent;
+        border-radius: var(--radius-sm);
+        font-size: 13.5px;
+        font-weight: 500;
+        line-height: 1.45;
+      }
+      .scope-op .alert--error {
+        border-color: var(--n-brick-line);
+        background: var(--n-brick-tint);
+        color: var(--color-danger);
+      }
+      .scope-op .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        min-height: var(--control-h);
+        padding: 10px 18px;
+        border: 1px solid transparent;
+        border-radius: var(--radius-sm);
+        background: none;
+        white-space: nowrap;
+        flex: none;
+        font-family: var(--font-display);
+        font-weight: 600;
+        font-size: 14.5px;
+        letter-spacing: 0.01em;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .scope-op .btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      .scope-op .btn--primary {
+        background: var(--color-accent);
+        color: var(--color-on-accent);
+      }
+      .scope-op .btn--primary:hover:not(:disabled) {
+        background: var(--color-accent-hover);
+      }
+      .scope-op .btn--ghost {
+        background: transparent;
+        border-color: var(--color-border-strong);
+        color: var(--n-grey-deep);
+      }
+      .scope-op .btn--ghost:hover:not(:disabled) {
+        background: #efede7;
+        border-color: var(--n-grey);
+        color: var(--n-ink);
+      }
+      .scope-op .btn--compact {
+        min-height: var(--control-h-sm);
+        padding: 7px 13px;
+        border-radius: var(--radius-xs);
+        font-size: 13px;
+      }
+      .scope-op .btn[aria-busy='true'] {
+        cursor: progress;
+      }
+      .scope-op .btn[aria-busy='true']::after {
+        content: '';
+        width: 0.85em;
+        height: 0.85em;
+        border: 1.5px solid currentcolor;
+        border-top-color: transparent;
+        border-radius: 50%;
+        animation: btn-spin 700ms linear infinite;
+      }
+      @keyframes btn-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .scope-op .list {
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-surface);
+        box-shadow: var(--shadow-card);
+        overflow: hidden;
+      }
+      .scope-op .list__table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+      }
+      .scope-op .list__table th {
+        padding: 11px 20px;
+        border-bottom: 1px solid var(--color-border);
+        color: var(--color-text-muted);
+        font: 600 12.5px/1.4 var(--font-body);
+        letter-spacing: 0.01em;
+        text-align: start;
+      }
+      .scope-op .list__table td {
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--color-border);
+        vertical-align: middle;
+        color: var(--color-text-body);
+      }
+      .scope-op .list__table tbody tr:last-child td {
+        border-bottom: 0;
+      }
+      .scope-op .list__name {
+        color: var(--n-ink);
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      .scope-op .list__action {
+        width: 1%;
+        text-align: end;
+      }
+      .scope-op .cell__label {
+        display: none;
+      }
+      .scope-op .none {
+        color: var(--color-text-muted);
+      }
+      .scope-op .state {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 30px 24px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-surface);
+        color: var(--color-text-muted);
+        font-size: 14px;
+      }
+      .scope-op .spinner {
+        width: 16px;
+        height: 16px;
+        flex: none;
+        border: 1.5px solid var(--color-border-strong);
+        border-top-color: var(--n-sage);
+        border-radius: 50%;
+        animation: btn-spin 800ms linear infinite;
+      }
+      .scope-op .empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 196px;
+        padding: 28px 24px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-surface);
+        text-align: center;
+      }
+      .scope-op .empty__icon {
+        display: grid;
+        place-items: center;
+        margin-bottom: 8px;
+        color: var(--n-grey);
+      }
+      .scope-op .empty__icon svg {
+        width: 26px;
+        height: 26px;
+        stroke-width: 1.4;
+      }
+      .scope-op .empty h2 {
+        margin: 0;
+        font: 600 17px/1.3 var(--font-display);
+        color: var(--n-ink);
+      }
+      .scope-op .empty p {
+        margin: 0;
+        max-width: 46ch;
+        color: var(--color-text-body);
+        font-size: 13.5px;
+        line-height: 1.5;
+      }
+      .scope-op .flag {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        color: var(--color-text-body);
+        font-size: 13.5px;
+        white-space: nowrap;
+      }
+      .scope-op .flag__dot {
+        width: 7px;
+        height: 7px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--color-accent);
+      }
+      .scope-op .flag--off {
+        color: var(--color-text-muted);
+      }
+      .scope-op .flag--off .flag__dot {
+        background: transparent;
+        box-shadow: inset 0 0 0 1.5px var(--color-border-strong);
+      }
+      .scope-op .status {
+        margin: 0;
+        color: var(--color-text-muted);
+        font-size: 14px;
+      }
+      .scope-op .page__head--card {
+        align-items: flex-start;
+        gap: 24px;
+      }
+      .scope-op .page__head-main {
+        display: grid;
+        gap: 5px;
+        min-width: 0;
+      }
+
+      /* --- оператор: адаптив шапки и страницы ------------------------------- */
+      @media (min-width: 761px) and (max-width: 1180px) {
+        .scope-op .topbar--nav {
+          flex-wrap: wrap;
+          height: auto;
+        }
+        .scope-op .topbar--nav .brand,
+        .scope-op .topbar--nav .topbar__right {
+          min-height: 64px;
+        }
+        .scope-op .topbar--nav .nav {
+          order: 3;
+          flex: 1 1 100%;
+          height: 46px;
+          margin-left: 0;
+          margin-right: 0;
+        }
+      }
+      @media (max-width: 900px) {
+        .scope-op .form__grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 760px) {
+        .scope-op .topbar--nav {
+          flex-wrap: wrap;
+          height: auto;
+          padding: 0;
+        }
+        .scope-op .topbar--nav .brand {
+          height: 56px;
+          margin-left: 20px;
+        }
+        .scope-op .topbar--nav .brand__mark {
+          width: 30px;
+          height: 30px;
+        }
+        .scope-op .topbar--nav .brand__name {
+          font-size: 17px;
+        }
+        .scope-op .topbar--nav .topbar__right {
+          height: 56px;
+          margin-left: auto;
+          padding-right: 20px;
+          gap: 10px;
+        }
+        .scope-op .topbar--nav .nav {
+          order: 3;
+          flex: 1 1 100%;
+          flex-wrap: wrap;
+          height: auto;
+          margin: 0;
+          padding: 0 20px;
+          border-top: 1px solid var(--color-border);
+        }
+        .scope-op .topbar--nav .nav__link {
+          flex: 1 1 auto;
+          height: 44px;
+          justify-content: center;
+          padding: 0 10px;
+        }
+        .scope-op .topbar--nav .nav__link:first-child {
+          padding-left: 10px;
+        }
+        .scope-op .screen__main {
+          padding: 24px 20px 32px;
+        }
+        .scope-op .page {
+          gap: 16px;
+        }
+        .scope-op .page--list {
+          max-width: none;
+        }
+        .scope-op .page__head {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 4px;
+        }
+        .scope-op .page__title {
+          font-size: 21px;
+        }
+        .scope-op .form__grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .scope-op .form--panel {
+          padding: 18px 16px 20px;
+        }
+        .scope-op .form__actions .btn {
+          width: 100%;
+        }
+        .scope-op .list__table thead {
+          display: none;
+        }
+        .scope-op .list__table,
+        .scope-op .list__table tbody,
+        .scope-op .list__table tr,
+        .scope-op .list__table td {
+          display: block;
+        }
+        .scope-op .list__table tr {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 3px 10px;
+          padding: 15px 16px;
+          border-bottom: 1px solid var(--color-border);
+        }
+        .scope-op .list__table tbody tr:last-child {
+          border-bottom: 0;
+        }
+        .scope-op .list__table td {
+          padding: 0;
+          border: 0;
+        }
+        .scope-op .cell__label {
+          display: inline;
+          margin-right: 5px;
+          color: var(--color-text-muted);
+          font-size: 12.5px;
+        }
+      }
+
+      /* ==========================================================================
+         ТОКЕНЫ КАБИНЕТА ПОЛЬЗОВАТЕЛЯ (app/frontend/src/index.css)
+         ========================================================================== */
+      .scope-user {
+        --cream-50: #fffdf9;
+        --cream-100: #fbf6ec;
+        --cream-200: #f4ebdc;
+        --cream-300: #e8dcc7;
+
+        --ink-900: #27313d;
+        --ink-700: #3f4c5c;
+        --ink-500: #4a5a6b;
+        --ink-300: #7b8794;
+
+        --mint-100: #dceee4;
+        --mint-200: #a9d6c1;
+        --mint-600: #2f7d62;
+        --mint-700: #26654f;
+
+        --clay-600: #c4623c;
+        --clay-700: #97431f;
+
+        --butter-100: #fcefc7;
+        --butter-200: #f2d793;
+
+        --sky-100: #dce9f7;
+        --blue-600: #34679e;
+
+        --color-bg-page: var(--cream-50);
+        --color-bg-alt: var(--cream-100);
+        --color-bg-surface: #ffffff;
+        --color-bg-tint: var(--cream-200);
+        --color-border: var(--cream-200);
+        --color-border-strong: var(--cream-300);
+        --color-line-ink: var(--ink-900);
+        --color-text: var(--ink-900);
+        --color-text-body: var(--ink-500);
+        --color-text-muted: #5c6a78;
+        --color-text-placeholder: var(--ink-300);
+        --color-text-subtle: #9ba3a9;
+        --color-accent: var(--mint-600);
+        --color-accent-hover: var(--mint-700);
+        --color-on-accent: #ffffff;
+        --color-focus: var(--blue-600);
+        --focus-outline-width: 1px;
+        --color-danger: #9c3d24;
+        --color-status-neutral: #909ba4;
+        --color-status-ok: var(--mint-600);
+        --color-status-missing: #c34d4d;
+
+        --font-display: 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        --font-body: 'Nunito Sans', 'Nunito', 'Segoe UI', system-ui, sans-serif;
+        --text-xs: 0.8125rem;
+
+        --radius-xs: 6px;
+        --radius-4xs: 9px;
+        --radius-sm: 12px;
+        --radius-md: 18px;
+        --radius-pill: 999px;
+        --control-h-sm: 32px;
+        --control-h-md: 39px;
+        --control-px-md: 15px;
+        --shadow-sm: 0 1px 2px rgba(39, 49, 61, 0.05);
+        --shadow-md: 0 10px 24px -14px rgba(39, 49, 61, 0.22);
+
+        --sidebar-step: clamp(0px, calc((100dvh - 540px) / 50), 10px);
+        --sidebar-padding-top: calc(2px + 2.6 * var(--sidebar-step));
+        --sidebar-padding-bottom: calc(2px + 1.6 * var(--sidebar-step));
+        --sidebar-brand-size: calc(32px + var(--sidebar-step));
+        --sidebar-label-top: calc(2px + 3.2 * var(--sidebar-step));
+        --sidebar-label-bottom: calc(1.6 * var(--sidebar-step));
+        --sidebar-row-height: calc(24px + 2.2 * var(--sidebar-step));
+        --sidebar-row-padding: calc(1.1 * var(--sidebar-step));
+        --sidebar-row-gap: calc(0.5 * var(--sidebar-step));
+        --sidebar-bottom-gap: calc(3.2 * var(--sidebar-step));
+
+        background: var(--color-bg-page);
+        color: var(--color-text);
+        font-family: var(--font-body);
+        font-size: 16px;
+        line-height: 1.65;
+        -webkit-font-smoothing: antialiased;
+      }
+      .scope-user *,
+      .scope-user *::before,
+      .scope-user *::after {
+        box-sizing: border-box;
+      }
+      .scope-user :focus-visible {
+        outline: var(--focus-outline-width) solid var(--color-focus);
+        outline-offset: 3px;
+        border-radius: var(--radius-xs);
+      }
+      .scope-user svg {
+        display: block;
+        flex: none;
+      }
+      .scope-user h1,
+      .scope-user h2,
+      .scope-user h3,
+      .scope-user p {
+        margin: 0;
+      }
+      .scope-user h1,
+      .scope-user h2,
+      .scope-user h3 {
+        font-family: var(--font-display);
+      }
+      .scope-user .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        min-height: 48px;
+        padding: 0.75rem 1.5rem;
+        border: 2px solid transparent;
+        border-radius: var(--radius-pill);
+        background: none;
+        white-space: nowrap;
+        flex: none;
+        font-family: var(--font-display);
+        font-weight: 800;
+        font-size: 0.9375rem;
+        text-decoration: none;
+        cursor: pointer;
+        color: var(--color-text);
+      }
+      .scope-user .btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .scope-user .btn--ghost {
+        background: var(--color-bg-surface);
+        border-color: var(--color-border-strong);
+        color: var(--color-text);
+      }
+      .scope-user .btn--ghost:hover:not(:disabled) {
+        background: var(--color-bg-alt);
+        border-color: var(--ink-900);
+        color: var(--color-text);
+      }
+      .scope-user .btn--compact {
+        min-height: var(--control-h-md);
+        padding: 8px var(--control-px-md);
+        border-radius: var(--radius-4xs);
+        font-size: var(--text-xs);
+        line-height: 1.25;
+      }
+      .scope-user .btn[aria-busy='true'] {
+        cursor: progress;
+      }
+      .scope-user .btn[aria-busy='true']::after {
+        content: '';
+        width: 0.85em;
+        height: 0.85em;
+        border: 1.5px solid currentcolor;
+        border-top-color: transparent;
+        border-radius: 50%;
+        animation: user-spin 700ms linear infinite;
+      }
+      @keyframes user-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      /* --- каркас кабинета (Workspace.module.css) --------------------------- */
+      .scope-user .shell {
+        display: grid;
+        grid-template-columns: 248px minmax(0, 1fr);
+        min-height: 100dvh;
+        margin: 0;
+        background: var(--color-bg-surface);
+        color: var(--color-text);
+        font: 15px/1.55 var(--font-body);
+      }
+      .scope-user .sidebar {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-self: start;
+        width: 248px;
+        height: 100dvh;
+        padding: var(--sidebar-padding-top) 18px var(--sidebar-padding-bottom);
+        background: var(--color-bg-alt);
+        border-right: 1px solid var(--color-border);
+      }
+      .scope-user .brand {
+        display: flex;
+        flex-shrink: 0;
+        gap: 11px;
+        align-items: center;
+        padding: 0 12px;
+        width: fit-content;
+        color: var(--color-text);
+        text-decoration: none;
+      }
+      .scope-user .brand-mark {
+        width: var(--sidebar-brand-size);
+        height: var(--sidebar-brand-size);
+      }
+      .scope-user .brand-name {
+        font: 900 24px/1.15 var(--font-display);
+        letter-spacing: -0.6px;
+      }
+      .scope-user .nav-label {
+        margin: var(--sidebar-label-top) 12px var(--sidebar-label-bottom);
+        color: var(--color-text-muted);
+        font-size: 11px;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        font-weight: 700;
+      }
+      .scope-user .nav-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: var(--sidebar-row-gap);
+      }
+      .scope-user .nav-link {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        width: 100%;
+        min-height: var(--sidebar-row-height);
+        padding: var(--sidebar-row-padding) 13px;
+        border-radius: 12px;
+        border: 1px solid transparent;
+        color: var(--color-text-body);
+        text-align: left;
+        text-decoration: none;
+        background: transparent;
+        font: inherit;
+        font-size: 14px;
+      }
+      .scope-user .nav-link[aria-current='page'] {
+        background: var(--color-bg-surface);
+        border-color: var(--color-border);
+        box-shadow: var(--shadow-sm);
+        color: var(--color-text);
+        font-weight: 800;
+      }
+      .scope-user .nav-link[aria-current='page'] .icon {
+        color: var(--mint-700);
+      }
+      .scope-user .icon {
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .scope-user .sidebar-bottom {
+        flex-shrink: 0;
+        margin-top: auto;
+        padding-top: var(--sidebar-bottom-gap);
+      }
+      .scope-user .sidebar-tariff {
+        display: grid;
+        gap: 2px;
+        padding: 10px 12px;
+        border: 1px solid var(--color-border);
+        border-radius: 12px;
+        background: var(--color-bg-surface);
+        margin-bottom: 10px;
+      }
+      .scope-user .sidebar-tariff-overline {
+        font-size: 11px;
+        color: var(--color-text-muted);
+      }
+      .scope-user .sidebar-tariff-name {
+        font: 800 14px/1.25 var(--font-display);
+        color: var(--color-text);
+      }
+      .scope-user .sidebar-tariff-term {
+        font-size: 12px;
+        color: var(--color-text-body);
+      }
+      .scope-user .account {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 6px 12px 0;
+      }
+      .scope-user .account-avatar {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--mint-100);
+        color: var(--mint-700);
+        font: 800 12px/1 var(--font-display);
+      }
+      .scope-user .account-info {
+        min-width: 0;
+      }
+      .scope-user .account-name {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--color-text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .scope-user .account-email {
+        font-size: 11.5px;
+        color: var(--color-text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .scope-user .workspace {
+        min-width: 0;
+        grid-column: 2;
+        display: flex;
+        flex-direction: column;
+      }
+      .scope-user .topbar {
+        height: 76px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 0 40px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg-page);
+      }
+      .scope-user .breadcrumbs {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 13px;
+        color: var(--color-text-muted);
+      }
+      .scope-user .breadcrumbs .icon {
+        width: 14px;
+        height: 14px;
+        color: var(--color-text-subtle);
+      }
+      .scope-user .breadcrumbs strong {
+        color: var(--color-text);
+        font-weight: 700;
+      }
+      .scope-user .menu-toggle {
+        display: none;
+        border: 1px solid var(--color-border);
+        background: var(--color-bg-surface);
+        border-radius: 10px;
+        padding: 9px;
+        color: var(--color-text);
+        cursor: pointer;
+      }
+      .scope-user .shell main {
+        width: 100%;
+        min-width: 0;
+        padding: 36px 40px 48px;
+      }
+      .scope-user .page-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        margin-bottom: 28px;
+      }
+      .scope-user .shell h1 {
+        font-size: clamp(23px, 2.2vw, 30px);
+        font-weight: 800;
+        letter-spacing: -0.6px;
+        line-height: 1.25;
+      }
+      .scope-user .subtitle {
+        margin-top: 7px;
+        color: var(--color-text-body);
+        font-size: 14px;
+      }
+      @media (max-width: 1100px) {
+        .scope-user .shell {
+          grid-template-columns: 220px minmax(0, 1fr);
+        }
+        .scope-user .sidebar {
+          width: 220px;
+        }
+        .scope-user .topbar {
+          padding: 0 28px;
+        }
+        .scope-user .shell main {
+          padding: 28px;
+        }
+      }
+      @media (max-width: 760px) {
+        .scope-user .shell {
+          display: block;
+        }
+        .scope-user .sidebar {
+          display: none;
+        }
+        .scope-user .workspace {
+          display: flex;
+        }
+        .scope-user .topbar {
+          height: 68px;
+          padding: 0 20px;
+        }
+        .scope-user .menu-toggle {
+          display: inline-flex;
+        }
+        .scope-user .shell main {
+          padding: 26px 20px 36px;
+        }
+        .scope-user .page-heading {
+          margin-bottom: 20px;
+        }
+      }
+
+      /* ==========================================================================
+         НОВОЕ (#414) — кабинет пользователя: объявление платформы
+         ========================================================================== */
+      .scope-user .platform-announcements {
+        position: sticky;
+        top: 12px;
+        z-index: 5;
+        display: grid;
+        gap: 8px;
+        margin-bottom: 20px;
+      }
+      .scope-user .platform-announcement {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: start;
+        gap: 12px 14px;
+        padding: 16px 18px 16px 16px;
+        border: 1px solid var(--color-border);
+        border-left: 4px solid var(--color-accent);
+        border-radius: var(--radius-sm);
+        background: var(--color-bg-surface);
+        box-shadow: var(--shadow-md);
+        color: var(--color-text);
+      }
+      .scope-user .platform-announcement__icon {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: var(--mint-100);
+        color: var(--mint-600);
+      }
+      .scope-user .platform-announcement__icon svg {
+        width: 18px;
+        height: 18px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .scope-user .platform-announcement__body {
+        min-width: 0;
+      }
+      .scope-user .platform-announcement__title {
+        font: 800 17px/1.3 var(--font-display);
+        letter-spacing: -0.1px;
+        color: var(--color-text);
+        overflow-wrap: anywhere;
+      }
+      .scope-user .platform-announcement__text {
+        margin-top: 4px;
+        max-width: 68ch;
+        font-size: 14px;
+        line-height: 1.55;
+        color: var(--color-text-body);
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+      }
+      .scope-user .platform-announcement__close {
+        align-self: start;
+      }
+      .scope-user .platform-announcement__error {
+        grid-column: 2 / -1;
+        margin-top: 2px;
+        color: var(--color-danger);
+        font-size: 12.5px;
+        line-height: 1.45;
+      }
+      @media (max-width: 760px) {
+        .scope-user .platform-announcements {
+          position: static;
+          gap: 8px;
+          margin-bottom: 16px;
+        }
+        .scope-user .platform-announcement {
+          grid-template-columns: auto minmax(0, 1fr);
+          gap: 10px;
+          padding: 14px 14px 14px 12px;
+        }
+        .scope-user .platform-announcement__title {
+          font-size: 16px;
+        }
+        .scope-user .platform-announcement__close {
+          grid-column: 1 / -1;
+          width: 100%;
+        }
+        .scope-user .platform-announcement__error {
+          grid-column: 1 / -1;
+        }
+      }
+
+      /* --- тихий фон страницы «Обзор» внутри кадра 03 ----------------------- */
+      .scope-user .overview-tiles {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 16px;
+        margin-bottom: 20px;
+      }
+      .scope-user .overview-tile {
+        display: grid;
+        gap: 2px;
+        padding: 16px 18px;
+        border: 1px solid var(--color-border);
+        border-radius: 14px;
+        background: var(--color-bg-surface);
+      }
+      .scope-user .overview-tile__label {
+        font-size: 12px;
+        color: var(--color-text-muted);
+      }
+      .scope-user .overview-tile__value {
+        font: 800 24px/1.2 var(--font-display);
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.3px;
+        color: var(--color-text);
+      }
+      .scope-user .overview-tile__note {
+        font-size: 12px;
+        color: var(--color-text-body);
+      }
+      .scope-user .overview-panel {
+        border: 1px solid var(--color-border);
+        border-radius: 14px;
+        background: var(--color-bg-surface);
+        overflow: hidden;
+      }
+      .scope-user .overview-panel__head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--color-border);
+        font: 800 15px/1.3 var(--font-display);
+      }
+      .scope-user .overview-panel__meta {
+        font: 400 12px/1.4 var(--font-body);
+        color: var(--color-text-muted);
+      }
+      .scope-user .overview-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 12px 18px;
+        border-bottom: 1px solid var(--color-border);
+        font-size: 13px;
+        color: var(--color-text-body);
+      }
+      .scope-user .overview-row:last-child {
+        border-bottom: 0;
+      }
+      .scope-user .overview-row strong {
+        color: var(--color-text);
+        font-weight: 700;
+      }
+      @media (max-width: 900px) {
+        .scope-user .overview-tiles {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 760px) {
+        .scope-user .overview-tiles {
+          gap: 10px;
+        }
+        .scope-user .overview-tile__value {
+          font-size: 20px;
+        }
+      }
+
+      /* ==========================================================================
+         НОВОЕ (#414) — оператор: форма, предпросмотр, список
+         ========================================================================== */
+      .scope-op .announce-form__grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      @media (max-width: 900px) {
+        .scope-op .announce-form__grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .scope-op .announce-table th:nth-child(2) {
+        width: 236px;
+      }
+      .scope-op .announce-table th:nth-child(3) {
+        width: 172px;
+      }
+      .scope-op .announce-table th:nth-child(4) {
+        width: 1%;
+      }
+      .scope-op .announce__title {
+        color: var(--n-ink);
+        font-weight: 600;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+      }
+      .scope-op .announce__text {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        margin-top: 2px;
+        max-width: 62ch;
+        color: var(--color-text-muted);
+        font-size: 13px;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+      }
+      .scope-op .announce__period {
+        color: var(--color-text-body);
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.45;
+        white-space: nowrap;
+      }
+      .scope-op .announce__period-sep {
+        color: var(--color-text-muted);
+      }
+      .scope-op .announce-preview {
+        padding: 18px 24px 24px;
+        border-top: 1px solid var(--color-border);
+      }
+      .scope-op .announce-preview__head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+      .scope-op .announce-preview__title {
+        margin: 0;
+        font: 600 13.5px/1.35 var(--font-display);
+        color: var(--n-ink);
+      }
+      .scope-op .announce-preview__note {
+        margin: 0;
+        color: var(--color-text-muted);
+        font-size: 12.5px;
+        line-height: 1.45;
+      }
+      .scope-op .announce-preview__canvas {
+        padding: 20px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-sm);
+        background: var(--color-bg-page);
+      }
+      .scope-op .announce-preview__empty {
+        display: grid;
+        place-items: center;
+        min-height: 132px;
+        padding: 20px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-sm);
+        background: var(--color-bg-open);
+        color: var(--color-text-muted);
+        font-size: 13.5px;
+        line-height: 1.5;
+        text-align: center;
+      }
+
+      @media (max-width: 760px) {
+        .scope-op .announce-preview {
+          padding: 16px;
+        }
+        .scope-op .announce-preview__canvas {
+          padding: 12px;
+        }
+        .scope-op .announce-table td {
+          grid-column: 1 / -1;
+        }
+        .scope-op .announce-table .announce__title-cell {
+          grid-column: 1 / -1;
+          grid-row: 1;
+        }
+        .scope-op .announce-table .announce__period-cell {
+          grid-column: 1 / -1;
+          grid-row: 2;
+          margin-top: 2px;
+          white-space: normal;
+        }
+        .scope-op .announce-table .announce__state-cell {
+          grid-column: 1 / -1;
+          grid-row: 3;
+          margin-top: 4px;
+        }
+        .scope-op .announce-table .announce__action-cell {
+          grid-column: 1 / -1;
+          grid-row: 4;
+          margin-top: 10px;
+          text-align: start;
+        }
+        .scope-op .announce-table .announce__action-cell .btn {
+          width: 100%;
+        }
+        .scope-op .announce__text {
+          max-width: none;
+        }
+      }
+
+      /* --- кадр 02: карточки состояний -------------------------------------- */
+      .states-canvas {
+        padding: 22px;
+        background: #f0eee8;
+      }
+      .states-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+        align-items: start;
+      }
+      .state-card {
+        display: grid;
+        gap: 10px;
+        min-width: 0;
+      }
+      .state-card__title {
+        margin: 0;
+        font: 600 12.5px/1.4 'Segoe UI', system-ui, sans-serif;
+        color: #55534d;
+      }
+      .state-card--user {
+        border: 1px solid var(--color-border);
+        border-radius: 12px;
+        background: var(--color-bg-page);
+        padding: 14px;
+      }
+      .state-card--user .state-card__title {
+        color: var(--color-text-muted);
+        font-family: var(--font-body);
+        font-weight: 700;
+      }
+      .scope-op .state-card .panel {
+        width: 100%;
+      }
+      .scope-op .state-card .announce-form__grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .scope-op .states-panel-stack {
+        display: grid;
+        gap: 14px;
+      }
+      .scope-op .states-label-value {
+        margin: 0;
+        color: var(--n-ink);
+        font-weight: 600;
+        font-size: var(--text-sm);
+        line-height: 1.4;
+      }
+      .scope-op .states-list-panel {
+        display: grid;
+      }
+      .scope-op .states-retry-line {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        padding: 16px 24px;
+      }
+      .scope-op .states-retry-line .alert {
+        flex: 1 1 280px;
+      }
+      .scope-op .states-empty {
+        border: 0;
+        border-top: 1px solid var(--color-border);
+        border-radius: 0;
+      }
+      .states-span-2 {
+        grid-column: 1 / -1;
+      }
+      @media (max-width: 900px) {
+        .states-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 760px) {
+        .states-canvas {
+          padding: 14px 16px;
+        }
+      }
+
+      .btn-spin-reduced .spinner,
+      .btn-spin-reduced .btn[aria-busy='true']::after,
+      .btn-spin-reduced .btn[aria-busy='true']::after {
+        animation: none;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .scope-op *,
+        .scope-op *::before,
+        .scope-op *::after,
+        .scope-user *,
+        .scope-user *::before,
+        .scope-user *::after {
+          animation-duration: 0.01ms !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
+    </style>
+  </head>
+  <body class="board">
+    <header class="board__head">
+      <h1>Макет #414 — Объявления платформы (вариант А)</h1>
+      <p>
+        Оператор пишет объявление, видит его глазами пользователя и публикует на период. Пользователь
+        видит объявление поверх рабочего пространства, пока не закроет его сам или не выйдет срок.
+        Кадры: 01 — кабинет оператора; 02 — состояния оператора; 03 — кабинет пользователя; 04 —
+        состояния объявления у пользователя. Описание и разметка — в <code>mockups/414/notes.md</code>.
+      </p>
+    </header>
+
+    <!-- ======================================================================
+         КАДР 01 — КАБИНЕТ ОПЕРАТОРА: РАЗДЕЛ «ОБЪЯВЛЕНИЯ»
+         ====================================================================== -->
+    <section class="board__frame" aria-labelledby="frame-01">
+      <h2 class="board__frame-title" id="frame-01">
+        <span>01</span>Кабинет оператора — раздел «Объявления»: форма, предпросмотр, список
+      </h2>
+      <div class="board__frame-body">
+        <div class="scope-op">
+          <div class="screen">
+            <header class="topbar topbar--nav">
+              <span class="brand" aria-label="Домовой — кабинет оператора">
+                <svg class="brand__mark" viewBox="0 0 40 40" aria-hidden="true">
+                  <rect width="40" height="40" rx="12" fill="#E8E1D7" />
+                  <g
+                    fill="none"
+                    stroke="#3A362F"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                  </g>
+                </svg>
+                <span class="brand__name">Домовой</span>
+              </span>
+              <nav class="nav" aria-label="Разделы кабинета">
+                <a class="nav__link" href="#" data-testid="operator-nav-organizations">Организации</a>
+                <a class="nav__link" href="#" data-testid="operator-nav-invoices">Счета</a>
+                <a class="nav__link" href="#" data-testid="operator-nav-tariffs">Тарифы</a>
+                <a class="nav__link" href="#" data-testid="operator-nav-solutions">Решения</a>
+                <a class="nav__link" href="#" data-testid="operator-nav-users">Пользователи</a>
+                <a
+                  class="nav__link"
+                  href="#"
+                  aria-current="page"
+                  data-testid="operator-nav-announcements"
+                  >Объявления</a
+                >
+                <a class="nav__link" href="#" data-testid="operator-nav-access-rights"
+                  >Права доступа</a
+                >
+                <a class="nav__link" href="#" data-testid="operator-nav-journal">Журнал</a>
+                <a class="nav__link" href="#" data-testid="operator-nav-company">Реквизиты</a>
+              </nav>
+              <div class="topbar__right">
+                <span class="account">operator</span>
+                <button class="btn btn--ghost btn--compact" type="button" data-testid="operator-logout">
+                  Выйти
+                </button>
+              </div>
+            </header>
+
+            <main class="screen__main">
+              <div class="page page--list" data-testid="operator-announcements">
+                <div class="page__head">
+                  <h1 class="page__title">Объявления</h1>
+                  <p class="page__meta" data-testid="operator-announcements-count">
+                    4 объявления · 1 опубликовано
+                  </p>
+                </div>
+
+                <section class="panel" aria-labelledby="new-announcement-title">
+                  <div class="panel__head">
+                    <h2 class="panel__title" id="new-announcement-title">Новое объявление</h2>
+                  </div>
+                  <form class="form form--panel" novalidate>
+                    <div class="form__grid announce-form__grid">
+                      <div class="field field--wide">
+                        <label class="field__label" for="ann-title">Заголовок</label>
+                        <input
+                          class="field__input"
+                          id="ann-title"
+                          type="text"
+                          value="Поддержка в новогодние праздники"
+                          data-testid="operator-announcement-title-input"
+                        />
+                      </div>
+                      <div class="field field--wide">
+                        <label class="field__label" for="ann-text">Текст объявления</label>
+                        <textarea
+                          class="field__input"
+                          id="ann-text"
+                          rows="3"
+                          data-testid="operator-announcement-text-input"
+                        >С 31 декабря по 8 января отвечаем только на аварийные заявки: пишите на support@domovoy.example. Обычные обращения разберём 9 января.</textarea
+                        >
+                        <p class="field__hint">
+                          Обычный текст: переносы строк сохраняются, разметка и ссылки не
+                          поддерживаются.
+                        </p>
+                      </div>
+                      <div class="field">
+                        <label class="field__label" for="ann-starts">Начало показа</label>
+                        <input
+                          class="field__input"
+                          id="ann-starts"
+                          type="text"
+                          inputmode="numeric"
+                          value="24.12.2026 10:00"
+                          data-testid="operator-announcement-starts-input"
+                        />
+                      </div>
+                      <div class="field">
+                        <label class="field__label" for="ann-expires">Конец показа</label>
+                        <input
+                          class="field__input"
+                          id="ann-expires"
+                          type="text"
+                          inputmode="numeric"
+                          value="09.01.2027 10:00"
+                          aria-describedby="ann-expires-hint"
+                          data-testid="operator-announcement-expires-input"
+                        />
+                        <p class="field__hint" id="ann-expires-hint">
+                          После этого времени объявление исчезнет у всех, кто его не закрыл.
+                        </p>
+                      </div>
+                    </div>
+                    <div class="form__actions">
+                      <button
+                        class="btn btn--primary"
+                        type="submit"
+                        data-testid="operator-announcement-publish"
+                      >
+                        Опубликовать
+                      </button>
+                    </div>
+                  </form>
+
+                  <div class="announce-preview" data-testid="operator-announcement-preview">
+                    <div class="announce-preview__head">
+                      <h3 class="announce-preview__title">Предпросмотр у пользователя</h3>
+                      <p class="announce-preview__note">
+                        Так объявление увидят в кабинете; кнопка в предпросмотре неактивна.
+                      </p>
+                    </div>
+                    <div class="announce-preview__canvas scope-user">
+                      <article
+                        class="platform-announcement"
+                        aria-labelledby="preview-announcement-title"
+                        data-testid="platform-announcement"
+                      >
+                        <span class="platform-announcement__icon" aria-hidden="true">
+                          <svg viewBox="0 0 24 24">
+                            <circle cx="12" cy="12" r="9" />
+                            <path d="M12 11v6M12 7h.01" />
+                          </svg>
+                        </span>
+                        <div class="platform-announcement__body">
+                          <h2
+                            class="platform-announcement__title"
+                            id="preview-announcement-title"
+                            data-testid="platform-announcement-title"
+                          >
+                            Поддержка в новогодние праздники
+                          </h2>
+                          <p
+                            class="platform-announcement__text"
+                            data-testid="platform-announcement-text"
+                          >
+                            С 31 декабря по 8 января отвечаем только на аварийные заявки: пишите на
+                            support@domovoy.example. Обычные обращения разберём 9 января.
+                          </p>
+                        </div>
+                        <button
+                          class="btn btn--ghost btn--compact platform-announcement__close"
+                          type="button"
+                          disabled
+                          data-testid="platform-announcement-close"
+                        >
+                          Закрыть
+                        </button>
+                      </article>
+                    </div>
+                  </div>
+                </section>
+
+                <div class="list" data-testid="operator-announcements-list">
+                  <table class="list__table announce-table">
+                    <caption class="visually-hidden">
+                      Объявления платформы: заголовок и текст, период показа, состояние, действие
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Объявление</th>
+                        <th scope="col">Показ</th>
+                        <th scope="col">Состояние</th>
+                        <th scope="col">
+                          <span class="visually-hidden">Действие</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr data-testid="operator-announcement-row">
+                        <td class="announce__title-cell">
+                          <p class="announce__title" data-testid="operator-announcement-row-title">
+                            Плановые работы 18 декабря
+                          </p>
+                          <p class="announce__text" data-testid="operator-announcement-row-text">
+                            В ночь с 18 на 19 декабря с 01:00 до 05:00 кабинет будет недоступен —
+                            обновляем базу. Данные и сотрудники сохранятся, после работ вход останется
+                            прежним.
+                          </p>
+                        </td>
+                        <td class="announce__period-cell">
+                          <span class="cell__label">Показ:</span>
+                          <span class="announce__period" data-testid="operator-announcement-row-period"
+                            >16.12.2026 12:00 <span class="announce__period-sep">—</span> 19.12.2026
+                            09:00</span
+                          >
+                        </td>
+                        <td class="announce__state-cell">
+                          <span class="flag" data-testid="operator-announcement-row-state">
+                            <span class="flag__dot" aria-hidden="true"></span>
+                            Опубликовано
+                          </span>
+                        </td>
+                        <td class="announce__action-cell list__action">
+                          <button
+                            class="btn btn--ghost btn--compact"
+                            type="button"
+                            data-testid="operator-announcement-unpublish"
+                          >
+                            Снять с публикации
+                          </button>
+                        </td>
+                      </tr>
+                      <tr data-testid="operator-announcement-row">
+                        <td class="announce__title-cell">
+                          <p class="announce__title" data-testid="operator-announcement-row-title">
+                            Тарифы с 1 января
+                          </p>
+                          <p class="announce__text" data-testid="operator-announcement-row-text">
+                            С 1 января 2027 года минимальный тариф для общежитий до 100 мест — 3 900 ₽
+                            в месяц. Оплаченные периоды не меняются.
+                          </p>
+                        </td>
+                        <td class="announce__period-cell">
+                          <span class="cell__label">Показ:</span>
+                          <span class="announce__period" data-testid="operator-announcement-row-period"
+                            >28.12.2026 09:00 <span class="announce__period-sep">—</span> 15.01.2027
+                            00:00</span
+                          >
+                        </td>
+                        <td class="announce__state-cell">
+                          <span
+                            class="flag flag--off"
+                            data-testid="operator-announcement-row-state"
+                          >
+                            <span class="flag__dot" aria-hidden="true"></span>
+                            Запланировано
+                          </span>
+                        </td>
+                        <td class="announce__action-cell list__action">
+                          <button
+                            class="btn btn--ghost btn--compact"
+                            type="button"
+                            data-testid="operator-announcement-unpublish"
+                          >
+                            Снять с публикации
+                          </button>
+                        </td>
+                      </tr>
+                      <tr data-testid="operator-announcement-row">
+                        <td class="announce__title-cell">
+                          <p class="announce__title" data-testid="operator-announcement-row-title">
+                            Выгрузка сотрудников в Excel
+                          </p>
+                          <p class="announce__text" data-testid="operator-announcement-row-text">
+                            В разделе «Персонал» появилась выгрузка выбранных сотрудников в Excel:
+                            кнопка «Выгрузить» рядом с выбором строк.
+                          </p>
+                        </td>
+                        <td class="announce__period-cell">
+                          <span class="cell__label">Показ:</span>
+                          <span class="announce__period" data-testid="operator-announcement-row-period"
+                            >10.12.2026 10:00 <span class="announce__period-sep">—</span> 20.12.2026
+                            10:00</span
+                          >
+                        </td>
+                        <td class="announce__state-cell">
+                          <span
+                            class="flag flag--off"
+                            data-testid="operator-announcement-row-state"
+                          >
+                            <span class="flag__dot" aria-hidden="true"></span>
+                            Снято с публикации
+                          </span>
+                        </td>
+                        <td class="announce__action-cell list__action">
+                          <button
+                            class="btn btn--ghost btn--compact"
+                            type="button"
+                            data-testid="operator-announcement-republish"
+                          >
+                            Опубликовать
+                          </button>
+                        </td>
+                      </tr>
+                      <tr data-testid="operator-announcement-row">
+                        <td class="announce__title-cell">
+                          <p class="announce__title" data-testid="operator-announcement-row-title">
+                            Регламентные работы 9 декабря
+                          </p>
+                          <p class="announce__text" data-testid="operator-announcement-row-text">
+                            9 декабря с 02:00 до 04:00 может быть недоступна загрузка документов.
+                          </p>
+                        </td>
+                        <td class="announce__period-cell">
+                          <span class="cell__label">Показ:</span>
+                          <span class="announce__period" data-testid="operator-announcement-row-period"
+                            >05.12.2026 09:00 <span class="announce__period-sep">—</span> 09.12.2026
+                            18:00</span
+                          >
+                        </td>
+                        <td class="announce__state-cell">
+                          <span
+                            class="flag flag--off"
+                            data-testid="operator-announcement-row-state"
+                          >
+                            <span class="flag__dot" aria-hidden="true"></span>
+                            Срок истёк
+                          </span>
+                        </td>
+                        <td class="announce__action-cell list__action">
+                          <span class="none" aria-label="Действий нет">—</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </main>
+          </div>
+        </div>
+      </div>
+      <p class="board__note">
+        Список идёт после формы: сначала оператор пишет и проверяет превью, под ним — то, что уже
+        выходило к пользователям. Состояния строк: «Опубликовано» (идёт показ), «Запланировано»
+        (дата начала ещё не наступила), «Снято с публикации» (is_active = false), «Срок истёк»
+        (expires_at в прошлом; действий нет).
+      </p>
+    </section>
+
+    <!-- ======================================================================
+         КАДР 02 — СОСТОЯНИЯ ОПЕРАТОРА
+         ====================================================================== -->
+    <section class="board__frame" aria-labelledby="frame-02">
+      <h2 class="board__frame-title" id="frame-02">
+        <span>02</span>Кабинет оператора — состояния формы, предпросмотра и списка
+      </h2>
+      <div class="board__frame-body">
+        <div class="states-canvas">
+          <div class="states-grid scope-op">
+            <div class="state-card">
+              <p class="state-card__title">Форма — ошибки полей</p>
+              <section class="panel" aria-label="Новое объявление: ошибки полей">
+                <form class="form form--panel" novalidate>
+                  <div class="form__grid announce-form__grid">
+                    <div class="field field--wide">
+                      <label class="field__label" for="err-title">Заголовок</label>
+                      <input
+                        class="field__input"
+                        id="err-title"
+                        type="text"
+                        value=""
+                        placeholder="Например: Плановые работы 18 декабря"
+                        aria-invalid="true"
+                        aria-describedby="err-title-msg"
+                        data-testid="operator-announcement-title-input"
+                      />
+                      <p class="field__error" id="err-title-msg" data-testid="operator-announcement-title-error">
+                        Укажите заголовок
+                      </p>
+                    </div>
+                    <div class="field field--wide">
+                      <label class="field__label" for="err-text">Текст объявления</label>
+                      <textarea
+                        class="field__input"
+                        id="err-text"
+                        rows="2"
+                        placeholder="Что случилось и что делать пользователю. Обычный текст, без ссылок и разметки."
+                        aria-invalid="true"
+                        aria-describedby="err-text-msg"
+                        data-testid="operator-announcement-text-input"
+                      ></textarea>
+                      <p class="field__error" id="err-text-msg" data-testid="operator-announcement-text-error">
+                        Напишите текст объявления
+                      </p>
+                    </div>
+                    <div class="field">
+                      <label class="field__label" for="err-starts">Начало показа</label>
+                      <input
+                        class="field__input"
+                        id="err-starts"
+                        type="text"
+                        value="16.12.2026 12:00"
+                        data-testid="operator-announcement-starts-input"
+                      />
+                    </div>
+                    <div class="field">
+                      <label class="field__label" for="err-expires">Конец показа</label>
+                      <input
+                        class="field__input"
+                        id="err-expires"
+                        type="text"
+                        value="15.12.2026 09:00"
+                        aria-invalid="true"
+                        aria-describedby="err-expires-msg"
+                        data-testid="operator-announcement-expires-input"
+                      />
+                      <p class="field__error" id="err-expires-msg" data-testid="operator-announcement-expires-error">
+                        Конец показа должен быть позже начала
+                      </p>
+                    </div>
+                  </div>
+                  <div class="form__actions">
+                    <button class="btn btn--primary" type="submit" data-testid="operator-announcement-publish">
+                      Опубликовать
+                    </button>
+                  </div>
+                </form>
+                <div class="announce-preview" data-testid="operator-announcement-preview">
+                  <div class="announce-preview__empty">
+                    Заполните заголовок и текст — здесь появится объявление в том виде, в каком его
+                    увидят пользователи.
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <div class="state-card">
+              <p class="state-card__title">Публикация — запрос идёт</p>
+              <section class="panel" aria-label="Публикация объявления: запрос идёт">
+                <div class="form--panel states-panel-stack">
+                  <div class="field">
+                    <span class="field__label">Заголовок</span>
+                    <p class="states-label-value">Плановые работы 18 декабря</p>
+                  </div>
+                  <div class="form__actions">
+                    <button
+                      class="btn btn--primary"
+                      type="button"
+                      disabled
+                      aria-busy="true"
+                      data-testid="operator-announcement-publish"
+                    >
+                      Публикуем…
+                    </button>
+                  </div>
+                </div>
+              </section>
+              <section class="panel" aria-label="Отказ публикации">
+                <div class="form--panel states-panel-stack">
+                  <p class="alert alert--error" role="alert" data-testid="operator-announcement-form-error">
+                    Не удалось опубликовать объявление. Проверьте соединение и попробуйте ещё раз.
+                  </p>
+                  <div class="form__actions">
+                    <button class="btn btn--primary" type="button" data-testid="operator-announcement-publish">
+                      Опубликовать
+                    </button>
+                  </div>
+                </div>
+              </section>
+              <p class="state-card__title">
+                Отказ сервера или сети — над формой; введённые значения не сбрасываются.
+              </p>
+            </div>
+
+            <div class="state-card states-span-2">
+              <p class="state-card__title">Список — загрузка, ошибка, пусто</p>
+              <section class="panel states-list-panel" aria-label="Список объявлений: состояния">
+                <div class="state" role="status" data-testid="operator-announcements-loading">
+                  <span class="spinner" aria-hidden="true"></span>
+                  Загружаем объявления…
+                </div>
+                <div class="states-retry-line">
+                  <p class="alert alert--error" role="alert" data-testid="operator-announcements-error">
+                    Не удалось загрузить объявления
+                  </p>
+                  <button class="btn btn--ghost btn--compact" type="button" data-testid="operator-announcements-retry">
+                    Повторить
+                  </button>
+                </div>
+                <div class="empty states-empty" data-testid="operator-announcements-empty">
+                  <span class="empty__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M4 7h16v12H4zM8 7V5h8v2M9 12h6M9 16h4" />
+                    </svg>
+                  </span>
+                  <h2>Объявлений пока нет</h2>
+                  <p>
+                    Опубликуйте первое объявление в форме выше — оно появится у пользователей в
+                    кабинете и в этом списке.
+                  </p>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         КАДР 03 — КАБИНЕТ ПОЛЬЗОВАТЕЛЯ С ОБЪЯВЛЕНИЕМ
+         ====================================================================== -->
+    <section class="board__frame" aria-labelledby="frame-03">
+      <h2 class="board__frame-title" id="frame-03">
+        <span>03</span>Кабинет пользователя — опубликованное объявление поверх «Обзора»
+      </h2>
+      <div class="board__frame-body">
+        <div class="scope-user">
+          <div class="shell">
+            <aside class="sidebar" aria-label="Боковая панель">
+              <a class="brand" href="#" aria-label="Домовой — главная">
+                <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+                  <rect width="40" height="40" rx="12" fill="#DCEEE4" />
+                  <g
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                  </g>
+                </svg>
+                <span class="brand-name">Домовой</span>
+              </a>
+              <nav aria-label="Основные разделы">
+                <p class="nav-label">Рабочее пространство</p>
+                <ul class="nav-list">
+                  <li>
+                    <a class="nav-link" href="#" aria-current="page">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="3" y="3" width="8" height="8" rx="2" />
+                        <rect x="13" y="3" width="8" height="5" rx="2" />
+                        <rect x="13" y="10" width="8" height="11" rx="2" />
+                        <rect x="3" y="13" width="8" height="8" rx="2" />
+                      </svg>
+                      Обзор
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+                      </svg>
+                      Общежития
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M6 3h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+                        <path d="M14 3v5h5M9 13h6M9 17h6" />
+                      </svg>
+                      Документы
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                      </svg>
+                      Персонал
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3 3v18h18" />
+                        <rect x="6" y="12" width="3.2" height="6" rx="1" />
+                        <rect x="11" y="8" width="3.2" height="10" rx="1" />
+                        <rect x="16" y="14" width="3.2" height="4" rx="1" />
+                      </svg>
+                      Статистика
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M12 11v6M12 7h.01" />
+                      </svg>
+                      Магазин улучшений
+                    </a>
+                  </li>
+                </ul>
+              </nav>
+              <div class="sidebar-bottom">
+                <div class="sidebar-tariff">
+                  <span class="sidebar-tariff-overline">Тариф</span>
+                  <span class="sidebar-tariff-name">Расширенный</span>
+                  <span class="sidebar-tariff-term">оплачен до 02.12.2026</span>
+                </div>
+                <div class="account">
+                  <span class="account-avatar" aria-hidden="true">АС</span>
+                  <div class="account-info">
+                    <p class="account-name">Анна Соколова</p>
+                    <p class="account-email">anna@example.org</p>
+                  </div>
+                </div>
+              </div>
+            </aside>
+
+            <div class="workspace">
+              <header class="topbar">
+                <button class="menu-toggle" type="button" aria-label="Открыть меню">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 6h16M4 12h16M4 18h16" />
+                  </svg>
+                </button>
+                <div class="breadcrumbs">
+                  <span>Рабочее пространство</span>
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m9 5 7 7-7 7" />
+                  </svg>
+                  <strong>Обзор</strong>
+                </div>
+              </header>
+
+              <main>
+                <section
+                  class="platform-announcements"
+                  aria-label="Объявления платформы"
+                  data-testid="platform-announcement-bar"
+                >
+                  <article
+                    class="platform-announcement"
+                    aria-labelledby="live-announcement-title"
+                    data-testid="platform-announcement"
+                  >
+                    <span class="platform-announcement__icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24">
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M12 11v6M12 7h.01" />
+                      </svg>
+                    </span>
+                    <div class="platform-announcement__body">
+                      <h2
+                        class="platform-announcement__title"
+                        id="live-announcement-title"
+                        data-testid="platform-announcement-title"
+                      >
+                        Плановые работы 18 декабря
+                      </h2>
+                      <p class="platform-announcement__text" data-testid="platform-announcement-text">
+                        В ночь с 18 на 19 декабря с 01:00 до 05:00 кабинет будет недоступен —
+                        обновляем базу. Данные и сотрудники сохранятся, после работ вход останется
+                        прежним.
+                      </p>
+                    </div>
+                    <button
+                      class="btn btn--ghost btn--compact platform-announcement__close"
+                      type="button"
+                      data-testid="platform-announcement-close"
+                    >
+                      Закрыть
+                    </button>
+                  </article>
+                </section>
+
+                <div class="page-heading">
+                  <div>
+                    <h1>Обзор</h1>
+                    <p class="subtitle">Общежитие «Сосновая, 12» · 16 декабря 2026</p>
+                  </div>
+                </div>
+
+                <div class="overview-tiles" aria-hidden="true">
+                  <div class="overview-tile">
+                    <span class="overview-tile__label">Проживают</span>
+                    <span class="overview-tile__value">412</span>
+                    <span class="overview-tile__note">из 460 мест</span>
+                  </div>
+                  <div class="overview-tile">
+                    <span class="overview-tile__label">Заезд сегодня</span>
+                    <span class="overview-tile__value">7</span>
+                    <span class="overview-tile__note">по плану 9</span>
+                  </div>
+                  <div class="overview-tile">
+                    <span class="overview-tile__label">Выезд сегодня</span>
+                    <span class="overview-tile__value">3</span>
+                    <span class="overview-tile__note">до 12:00</span>
+                  </div>
+                  <div class="overview-tile">
+                    <span class="overview-tile__label">Заполненность</span>
+                    <span class="overview-tile__value">90%</span>
+                    <span class="overview-tile__note">за неделю +2%</span>
+                  </div>
+                </div>
+
+                <div class="overview-panel" aria-hidden="true">
+                  <div class="overview-panel__head">
+                    Общежития
+                    <span class="overview-panel__meta">2 общежития</span>
+                  </div>
+                  <div class="overview-row">
+                    <strong>Сосновая, 12</strong>
+                    <span>412 из 460 мест · 7 заездов</span>
+                  </div>
+                  <div class="overview-row">
+                    <strong>Лесная, 4</strong>
+                    <span>268 из 300 мест · 2 заезда</span>
+                  </div>
+                </div>
+              </main>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="board__note">
+        Объявление стоит в потоке рабочего поля первым блоком и «прилипает» к верху окна при прокрутке
+        (<code>position: sticky</code>), пока пользователь его не закроет: оно не модальное, не
+        забирает фокус и не мешает работать. На ширине до 760 px кнопка «Закрыть» уходит на всю
+        ширину карточки.
+      </p>
+    </section>
+
+    <!-- ======================================================================
+         КАДР 04 — СОСТОЯНИЯ ОБЪЯВЛЕНИЯ У ПОЛЬЗОВАТЕЛЯ
+         ====================================================================== -->
+    <section class="board__frame" aria-labelledby="frame-04">
+      <h2 class="board__frame-title" id="frame-04">
+        <span>04</span>Кабинет пользователя — несколько объявлений и состояния закрытия
+      </h2>
+      <div class="board__frame-body">
+        <div class="states-canvas">
+          <div class="states-grid">
+            <div class="state-card state-card--user scope-user states-span-2">
+              <p class="state-card__title">Два непрочитанных объявления — стопка, у каждого своя кнопка</p>
+              <section class="platform-announcements" aria-label="Объявления платформы" data-testid="platform-announcement-bar">
+                <article class="platform-announcement" aria-labelledby="multi-announcement-1" data-testid="platform-announcement">
+                  <span class="platform-announcement__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M12 11v6M12 7h.01" />
+                    </svg>
+                  </span>
+                  <div class="platform-announcement__body">
+                    <h2 class="platform-announcement__title" id="multi-announcement-1" data-testid="platform-announcement-title">
+                      Плановые работы 18 декабря
+                    </h2>
+                    <p class="platform-announcement__text" data-testid="platform-announcement-text">
+                      В ночь с 18 на 19 декабря с 01:00 до 05:00 кабинет будет недоступен —
+                      обновляем базу. Данные и сотрудники сохранятся, после работ вход останется
+                      прежним.
+                    </p>
+                  </div>
+                  <button class="btn btn--ghost btn--compact platform-announcement__close" type="button" data-testid="platform-announcement-close">
+                    Закрыть
+                  </button>
+                </article>
+                <article class="platform-announcement" aria-labelledby="multi-announcement-2" data-testid="platform-announcement">
+                  <span class="platform-announcement__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M12 11v6M12 7h.01" />
+                    </svg>
+                  </span>
+                  <div class="platform-announcement__body">
+                    <h2 class="platform-announcement__title" id="multi-announcement-2" data-testid="platform-announcement-title">
+                      Поддержка в новогодние праздники
+                    </h2>
+                    <p class="platform-announcement__text" data-testid="platform-announcement-text">
+                      С 31 декабря по 8 января отвечаем только на аварийные заявки: пишите на
+                      support@domovoy.example. Обычные обращения разберём 9 января.
+                    </p>
+                  </div>
+                  <button class="btn btn--ghost btn--compact platform-announcement__close" type="button" data-testid="platform-announcement-close">
+                    Закрыть
+                  </button>
+                </article>
+              </section>
+            </div>
+
+            <div class="state-card state-card--user scope-user">
+              <p class="state-card__title">Закрытие — запрос идёт</p>
+              <section class="platform-announcements" aria-label="Объявление платформы" data-testid="platform-announcement-bar">
+                <article class="platform-announcement" aria-labelledby="closing-announcement" data-testid="platform-announcement">
+                  <span class="platform-announcement__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M12 11v6M12 7h.01" />
+                    </svg>
+                  </span>
+                  <div class="platform-announcement__body">
+                    <h2 class="platform-announcement__title" id="closing-announcement" data-testid="platform-announcement-title">
+                      Плановые работы 18 декабря
+                    </h2>
+                    <p class="platform-announcement__text" data-testid="platform-announcement-text">
+                      В ночь с 18 на 19 декабря с 01:00 до 05:00 кабинет будет недоступен.
+                    </p>
+                  </div>
+                  <button class="btn btn--ghost btn--compact platform-announcement__close" type="button" disabled aria-busy="true" data-testid="platform-announcement-close">
+                    Закрываем…
+                  </button>
+                </article>
+              </section>
+            </div>
+
+            <div class="state-card state-card--user scope-user">
+              <p class="state-card__title">Закрытие не сохранилось — объявление остаётся, с пояснением</p>
+              <section class="platform-announcements" aria-label="Объявление платформы" data-testid="platform-announcement-bar">
+                <article class="platform-announcement" aria-labelledby="failed-announcement" data-testid="platform-announcement">
+                  <span class="platform-announcement__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M12 11v6M12 7h.01" />
+                    </svg>
+                  </span>
+                  <div class="platform-announcement__body">
+                    <h2 class="platform-announcement__title" id="failed-announcement" data-testid="platform-announcement-title">
+                      Плановые работы 18 декабря
+                    </h2>
+                    <p class="platform-announcement__text" data-testid="platform-announcement-text">
+                      В ночь с 18 на 19 декабря с 01:00 до 05:00 кабинет будет недоступен.
+                    </p>
+                  </div>
+                  <button class="btn btn--ghost btn--compact platform-announcement__close" type="button" data-testid="platform-announcement-close">
+                    Закрыть
+                  </button>
+                  <p class="platform-announcement__error" role="alert" data-testid="platform-announcement-error">
+                    Не удалось закрыть объявление. Проверьте соединение и попробуйте ещё раз.
+                  </p>
+                </article>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="board__note">
+        Пока запрос <code>POST /api/platform/announcements/{id}/read</code> не ответил, кнопка
+        неактивна и говорит «Закрываем…». Отказ — объявление не исчезает, под ним строка ошибки,
+        кнопка снова активна. Если активных непрочитанных объявлений нет, контейнер не рендерится
+        вовсе — пустого отступа на странице не остаётся.
+      </p>
+    </section>
+  </body>
+</html>

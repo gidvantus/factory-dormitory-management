@@ -2,7 +2,7 @@
 
 Все ручки живут под `/api/dormitories/{dormitory_id}/telegram-rules` и закрыты
 двумя зависимостями: `SolutionUser` — право организации на решение
-`telegram_notifications` (`403` с текстом магазина улучшений) и `OwnDormitory` —
+`push_notifications` (`403` с текстом магазина улучшений) и `OwnDormitory` —
 принадлежность общежития организации из сессии (`404`, как у несуществующего).
 
 `dormitory_id` берётся **только из пути**: в теле его нет, поэтому инвентарный
@@ -47,8 +47,8 @@ from app.schemas.notification_rule import (
 )
 from app.schemas.user import ErrorResponse
 from app.solutions import (
+    PUSH_NOTIFICATIONS,
     SOLUTION_REQUIRED_RESPONSES,
-    TELEGRAM_NOTIFICATIONS,
     require_owner_solution,
 )
 
@@ -56,10 +56,10 @@ DbSession = Annotated[Session, Depends(get_db)]
 DormitoryId = Annotated[int, Path(ge=1, le=2147483647)]
 RuleId = Annotated[int, Path(ge=1, le=2147483647)]
 
-# Владелец организации с действующим правом на уведомления в Telegram: то же
+# Владелец организации с действующим правом на Push-уведомления: то же
 # право, что у карточки подключения (`app/api/telegram.py`). Настройки только
 # персональные, поэтому общей настройки организации здесь нет.
-SolutionUser = Annotated[User, Depends(require_owner_solution(TELEGRAM_NOTIFICATIONS))]
+SolutionUser = Annotated[User, Depends(require_owner_solution(PUSH_NOTIFICATIONS))]
 
 # Отказы 404: общежитие чужое или удалено, правило чужое или удалено.
 NOT_FOUND_RESPONSES: dict[int | str, dict[str, object]] = {

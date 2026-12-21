@@ -93,13 +93,15 @@ describe('Карточка браузерных пушей', () => {
       return { status: 404, body: { detail: 'не найдено' } };
     });
 
-    expect(await screen.findByTestId('push-card')).toBeInTheDocument();
-    expect(await screen.findByTestId('push-status')).toHaveTextContent('Не подписано');
+    expect(await screen.findByTestId('browser-push-card')).toBeInTheDocument();
+    expect(await screen.findByTestId('browser-push-status')).toHaveTextContent('Не подписано');
     // До первого запроса разрешение «default»: кнопка обязана быть активной,
     // иначе пользователь никогда не сможет запросить разрешение браузера.
-    expect(screen.getByTestId('push-subscribe-button')).toBeEnabled();
-    expect(screen.getByTestId('push-subscribe-button')).toHaveTextContent('Разрешить уведомления');
-    expect(screen.queryByTestId('push-test-button')).not.toBeInTheDocument();
+    expect(screen.getByTestId('browser-push-subscribe-button')).toBeEnabled();
+    expect(screen.getByTestId('browser-push-subscribe-button')).toHaveTextContent(
+      'Разрешить уведомления',
+    );
+    expect(screen.queryByTestId('browser-push-test-button')).not.toBeInTheDocument();
   });
 
   it('подписывает: спрашивает разрешение, вызывает PushManager и отправляет ключи на сервер', async () => {
@@ -112,7 +114,7 @@ describe('Карточка браузерных пушей', () => {
     });
     const user = userEvent.setup();
 
-    await user.click(await screen.findByTestId('push-subscribe-button'));
+    await user.click(await screen.findByTestId('browser-push-subscribe-button'));
 
     expect(browser.requestPermission).toHaveBeenCalledTimes(1);
     expect(browser.subscribe).toHaveBeenCalledTimes(1);
@@ -132,9 +134,9 @@ describe('Карточка браузерных пушей', () => {
       p256dh: bytesToBase64(new Uint8Array([1, 2, 3])),
       auth: bytesToBase64(new Uint8Array([4, 5])),
     });
-    expect(await screen.findByTestId('push-status')).toHaveTextContent('Подписано');
-    expect(screen.getByTestId('push-unsubscribe-button')).toBeInTheDocument();
-    expect(screen.getByTestId('push-test-button')).toBeInTheDocument();
+    expect(await screen.findByTestId('browser-push-status')).toHaveTextContent('Подписано');
+    expect(screen.getByTestId('browser-push-unsubscribe-button')).toBeInTheDocument();
+    expect(screen.getByTestId('browser-push-test-button')).toBeInTheDocument();
   });
 
   it('показывает отказ браузера в разрешении и не подписывает', async () => {
@@ -146,13 +148,13 @@ describe('Карточка браузерных пушей', () => {
     });
     const user = userEvent.setup();
 
-    await user.click(await screen.findByTestId('push-subscribe-button'));
+    await user.click(await screen.findByTestId('browser-push-subscribe-button'));
 
-    expect(await screen.findByTestId('push-error')).toHaveTextContent(
+    expect(await screen.findByTestId('browser-push-error')).toHaveTextContent(
       'Разрешение на уведомления не получено.',
     );
     expect(browser.subscribe).not.toHaveBeenCalled();
-    expect(await screen.findByTestId('push-status')).toHaveTextContent('Не подписано');
+    expect(await screen.findByTestId('browser-push-status')).toHaveTextContent('Не подписано');
   });
 
   it('отписывает и возвращает кнопку подписки', async () => {
@@ -166,17 +168,17 @@ describe('Карточка браузерных пушей', () => {
     });
     const user = userEvent.setup();
 
-    await screen.findByTestId('push-unsubscribe-button');
-    await user.click(screen.getByTestId('push-unsubscribe-button'));
+    await screen.findByTestId('browser-push-unsubscribe-button');
+    await user.click(screen.getByTestId('browser-push-unsubscribe-button'));
 
     expect(
       fetchMock.mock.calls.some((call) => String(call[0]).endsWith('/api/push/unsubscribe')),
     ).toBe(true);
     // Подписка в браузере тоже снимается, иначе после перезагрузки она остаётся живой.
     expect(browser.existingSubscription?.unsubscribe).toHaveBeenCalledTimes(1);
-    expect(await screen.findByTestId('push-status')).toHaveTextContent('Не подписано');
-    expect(screen.getByTestId('push-subscribe-button')).toBeInTheDocument();
-    expect(screen.queryByTestId('push-test-button')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('browser-push-status')).toHaveTextContent('Не подписано');
+    expect(screen.getByTestId('browser-push-subscribe-button')).toBeInTheDocument();
+    expect(screen.queryByTestId('browser-push-test-button')).not.toBeInTheDocument();
   });
 
   it('ошибка отписки показывает сообщение и оставляет статус подписанным', async () => {
@@ -190,11 +192,13 @@ describe('Карточка браузерных пушей', () => {
     });
     const user = userEvent.setup();
 
-    await screen.findByTestId('push-unsubscribe-button');
-    await user.click(screen.getByTestId('push-unsubscribe-button'));
+    await screen.findByTestId('browser-push-unsubscribe-button');
+    await user.click(screen.getByTestId('browser-push-unsubscribe-button'));
 
-    expect(await screen.findByTestId('push-error')).toHaveTextContent(PUSH_UNSUBSCRIBE_ERROR_TEXT);
-    expect(screen.getByTestId('push-status')).toHaveTextContent('Подписано');
+    expect(await screen.findByTestId('browser-push-error')).toHaveTextContent(
+      PUSH_UNSUBSCRIBE_ERROR_TEXT,
+    );
+    expect(screen.getByTestId('browser-push-status')).toHaveTextContent('Подписано');
   });
 
   it('отправляет тестовый пуш и показывает подтверждение', async () => {
@@ -208,10 +212,12 @@ describe('Карточка браузерных пушей', () => {
     });
     const user = userEvent.setup();
 
-    await screen.findByTestId('push-test-button');
-    await user.click(screen.getByTestId('push-test-button'));
+    await screen.findByTestId('browser-push-test-button');
+    await user.click(screen.getByTestId('browser-push-test-button'));
 
-    expect(await screen.findByTestId('push-test-sent')).toHaveTextContent(PUSH_TEST_SENT_TEXT);
+    expect(await screen.findByTestId('browser-push-test-sent')).toHaveTextContent(
+      PUSH_TEST_SENT_TEXT,
+    );
     expect(
       fetchMock.mock.calls.some((call) => String(call[0]).endsWith('/api/push/test-message')),
     ).toBe(true);
@@ -228,10 +234,10 @@ describe('Карточка браузерных пушей', () => {
     });
     const user = userEvent.setup();
 
-    await screen.findByTestId('push-test-button');
-    await user.click(screen.getByTestId('push-test-button'));
+    await screen.findByTestId('browser-push-test-button');
+    await user.click(screen.getByTestId('browser-push-test-button'));
 
-    expect(await screen.findByTestId('push-error')).toHaveTextContent(PUSH_TEST_ERROR_TEXT);
+    expect(await screen.findByTestId('browser-push-error')).toHaveTextContent(PUSH_TEST_ERROR_TEXT);
   });
 
   it('показывает ошибку загрузки статуса', async () => {
@@ -241,8 +247,8 @@ describe('Карточка браузерных пушей', () => {
       return { status: 404, body: { detail: 'не найдено' } };
     });
 
-    expect(await screen.findByTestId('push-error')).toHaveTextContent(PUSH_ERROR_TEXT);
-    expect(screen.getByTestId('push-status')).toHaveTextContent('Не подписано');
+    expect(await screen.findByTestId('browser-push-error')).toHaveTextContent(PUSH_ERROR_TEXT);
+    expect(screen.getByTestId('browser-push-status')).toHaveTextContent('Не подписано');
   });
 
   it('предупреждает, если браузер не поддерживает пуши', async () => {
@@ -253,10 +259,10 @@ describe('Карточка браузерных пушей', () => {
       return { status: 404, body: { detail: 'не найдено' } };
     });
 
-    expect(await screen.findByTestId('push-not-supported')).toHaveTextContent(
+    expect(await screen.findByTestId('browser-push-not-supported')).toHaveTextContent(
       PUSH_NOT_SUPPORTED_TEXT,
     );
-    expect(screen.queryByTestId('push-subscribe-button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('browser-push-subscribe-button')).not.toBeInTheDocument();
   });
 
   it('не рендерит лишние действия, пока статус загружается', () => {
@@ -264,7 +270,7 @@ describe('Карточка браузерных пушей', () => {
     mockFetch(() => ({ status: 200, body: { subscribed: false } }));
     render(<BrowserPushNotifications />);
 
-    expect(screen.getByTestId('push-loading')).toBeInTheDocument();
-    expect(screen.queryByTestId('push-status')).not.toBeInTheDocument();
+    expect(screen.getByTestId('browser-push-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('browser-push-status')).not.toBeInTheDocument();
   });
 });

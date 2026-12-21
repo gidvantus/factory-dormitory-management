@@ -18,8 +18,8 @@ import { SolutionsProvider } from './SolutionsProvider';
  */
 const SOLUTION = {
   id: 7,
-  code: 'telegram_notifications',
-  name: 'Уведомления в Telegram',
+  code: 'push_notifications',
+  name: 'Push-уведомления',
   description: 'Сообщения о событиях, которые вас касаются',
   amount: '500.00',
   currency: 'RUB',
@@ -41,7 +41,7 @@ const INVOICE: MockResponse = {
     amount: '500.00',
     currency: 'RUB',
     amount_label: '500 ₽ разово',
-    tariff_name: 'Уведомления в Telegram',
+    tariff_name: 'Push-уведомления',
     tariff_period: 'once',
     buyer_name: 'ООО «Домовой»',
     buyer_inn: '7701234567',
@@ -140,7 +140,7 @@ describe('магазин улучшений', () => {
     renderShop(shopRoutes({ status: 200, body: { items: [SOLUTION] } }));
 
     const card = await screen.findByTestId('solution-card');
-    expect(within(card).getByTestId('solution-name')).toHaveTextContent('Уведомления в Telegram');
+    expect(within(card).getByTestId('solution-name')).toHaveTextContent('Push-уведомления');
     // Цену собирает сервер: страница показывает `price_label` как есть.
     expect(within(card).getByTestId('solution-price')).toHaveTextContent('500 ₽ разово');
     // Подпись над ценой говорит, в каком сроке живёт решение (#195).
@@ -149,7 +149,7 @@ describe('магазин улучшений', () => {
       'Сообщения о событиях, которые вас касаются',
     );
     expect(within(card).getByTestId('solution-buy')).toBeInTheDocument();
-    expect(within(card).getByTestId('solution-telegram-example')).toHaveTextContent(
+    expect(within(card).getByTestId('solution-push-example')).toHaveTextContent(
       'Пример уведомления',
     );
     expect(
@@ -280,23 +280,23 @@ describe('магазин улучшений', () => {
     expect(expiry).not.toHaveTextContent('до');
   });
 
-  it('открывает настройки подключённого Telegram без покупки и отправки сообщений', async () => {
-    const user = userEvent.setup();
-    const fetchMock = renderShop(
+  it('у подключённого решения нет ссылки «Настроить уведомления»', async () => {
+    renderShop(
       shopRoutes({
         status: 200,
         body: { items: [{ ...SOLUTION, is_owned: true }] },
       }),
     );
-    const link = await screen.findByRole('link', { name: 'Настроить уведомления' });
-    expect(link).toHaveAttribute('href', '/cabinet/notifications');
-    await user.click(link);
-    expect(await screen.findByText('Настройки уведомлений')).toBeInTheDocument();
-    expect(callsTo(fetchMock, '/api/billing/invoices')).toHaveLength(0);
-    expect(fetchMock.mock.calls.every((call) => !(call[1] as RequestInit)?.method)).toBe(true);
+
+    const card = await screen.findByTestId('solution-card');
+    expect(within(card).getByTestId('solution-owned')).toHaveTextContent('Подключено');
+    expect(
+      within(card).queryByRole('link', { name: 'Настроить уведомления' }),
+    ).not.toBeInTheDocument();
+    expect(within(card).queryByRole('link')).not.toBeInTheDocument();
   });
 
-  it('показывает другие решения с их ценой и ID без чужих возможностей Telegram', async () => {
+  it('показывает другие решения с их ценой и ID без чужих возможностей Push-уведомлений', async () => {
     const other = {
       ...SOLUTION,
       id: 91,
@@ -313,7 +313,7 @@ describe('магазин улучшений', () => {
     expect(second.getByTestId('solution-name')).toHaveTextContent(other.name);
     expect(second.getByTestId('solution-description')).toHaveTextContent(other.description);
     expect(second.getByTestId('solution-price')).toHaveTextContent(other.price_label);
-    expect(second.queryByTestId('solution-telegram-example')).not.toBeInTheDocument();
+    expect(second.queryByTestId('solution-push-example')).not.toBeInTheDocument();
     expect(second.queryByText('Выбор нужных уведомлений')).not.toBeInTheDocument();
     expect(second.queryByRole('link')).not.toBeInTheDocument();
     await user.click(second.getByTestId('solution-buy'));

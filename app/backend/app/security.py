@@ -413,6 +413,19 @@ OPERATOR_TOKEN_HEADER = "X-Operator-Token"
 INVALID_OPERATOR_TOKEN_DETAIL = "Неверный сервисный токен"
 
 
+def operator_service_token_matches(request: Request) -> bool:
+    """Совпадает ли заголовок кабинета оператора с настроенным секретом.
+
+    Отдельный помощник нужен ручкам с двумя входами (объявления #414): по нему
+    они отличают «пришёл кабинет оператора» от «пришёл пользователь». Пустой
+    настроенный секрет не совпадает ни с чем — как и в `require_operator_service`.
+    """
+    settings = get_settings()
+    expected = settings.operator_service_token
+    provided = request.headers.get(OPERATOR_TOKEN_HEADER, "")
+    return bool(expected and provided and _secret_matches(provided, expected))
+
+
 def require_operator_service(request: Request) -> None:
     """Пропустить только кабинет оператора: заголовок сверяется с секретом.
 
@@ -426,10 +439,7 @@ def require_operator_service(request: Request) -> None:
     `500`: сравнение идёт байтами (`_secret_matches`), поэтому обещанное «три
     отказа побайтово одинаковы» держится и для такого заголовка.
     """
-    settings = get_settings()
-    expected = settings.operator_service_token
-    provided = request.headers.get(OPERATOR_TOKEN_HEADER, "")
-    if not expected or not provided or not _secret_matches(provided, expected):
+    if not operator_service_token_matches(request):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=INVALID_OPERATOR_TOKEN_DETAIL,

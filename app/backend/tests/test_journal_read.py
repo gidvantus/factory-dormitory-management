@@ -49,7 +49,7 @@ from app.solutions import SOLUTION_REQUIRED_DETAIL
 from app.trial import TRIAL_EXPIRED_DETAIL
 from tests.conftest import (
     JOURNAL_CODE,
-    TELEGRAM_NOTIFICATIONS_CODE,
+    PUSH_NOTIFICATIONS_CODE,
     create_user,
     give_solution,
     give_tariff,
@@ -303,7 +303,7 @@ def test_right_to_another_solution_does_not_open_the_journal(
 ) -> None:
     """Оплаченные «Уведомления» — не право на журнал: решения продаются отдельно."""
     _owner_id, organization = owner_with_organization(client, db_session, with_journal=False)
-    give_solution(db_session, organization, code=TELEGRAM_NOTIFICATIONS_CODE)
+    give_solution(db_session, organization, code=PUSH_NOTIFICATIONS_CODE)
 
     response = journal(client)
 

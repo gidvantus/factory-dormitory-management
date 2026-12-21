@@ -12,8 +12,8 @@ import type { MockStep } from '../test/mockFetch';
 function solution(overrides: Record<string, unknown>): Record<string, unknown> {
   return {
     id: 1,
-    code: 'telegram_notifications',
-    name: 'Уведомления в Telegram',
+    code: 'push_notifications',
+    name: 'Push-уведомления',
     description: 'Сообщения о событиях, которые вас касаются',
     amount: '500.00',
     currency: 'RUB',
@@ -52,9 +52,9 @@ const EXTRA_MEMBER = solution({
   updated_at: '2026-11-02T10:00:00',
 });
 
-const TELEGRAM = solution({});
+const MAIN_SOLUTION = solution({});
 
-const CATALOG = [TELEGRAM, HIDDEN, EXTRA_MEMBER];
+const CATALOG = [MAIN_SOLUTION, HIDDEN, EXTRA_MEMBER];
 
 /** Раздел в настоящем роутере: навигация и переходы — часть проверки. */
 function renderSolutions(steps: MockStep[]) {
@@ -116,21 +116,21 @@ describe('раздел «Решения» кабинета оператора', 
     expect(screen.queryByTestId('operator-solution-period')).not.toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Период' })).not.toBeInTheDocument();
 
-    const telegram = rowByName('Уведомления в Telegram');
-    expect(within(telegram).getByTestId('operator-solution-position')).toHaveTextContent('10');
+    const pushRow = rowByName('Push-уведомления');
+    expect(within(pushRow).getByTestId('operator-solution-position')).toHaveTextContent('10');
     // Код — гейт функции: показан целиком, включая подчёркивание.
-    expect(within(telegram).getByTestId('operator-solution-code')).toHaveTextContent(
-      'telegram_notifications',
+    expect(within(pushRow).getByTestId('operator-solution-code')).toHaveTextContent(
+      'push_notifications',
     );
-    expect(within(telegram).getByTestId('operator-solution-state')).toHaveTextContent('В каталоге');
+    expect(within(pushRow).getByTestId('operator-solution-state')).toHaveTextContent('В каталоге');
     // Цену печатает сервер готовым `price_label`: экран её не собирает.
-    expect(within(telegram).getByTestId('operator-solution-price')).toHaveTextContent(
+    expect(within(pushRow).getByTestId('operator-solution-price')).toHaveTextContent(
       '500 ₽ разово',
     );
-    expect(within(telegram).getByTestId('operator-solution-created')).toHaveTextContent(
+    expect(within(pushRow).getByTestId('operator-solution-created')).toHaveTextContent(
       '14.02.2026',
     );
-    expect(within(telegram).getByTestId('operator-solution-updated')).toHaveTextContent(
+    expect(within(pushRow).getByTestId('operator-solution-updated')).toHaveTextContent(
       '02.11.2026',
     );
 
@@ -250,9 +250,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    await user.click(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-edit'),
-    );
+    await user.click(within(rowByName('Push-уведомления')).getByTestId('operator-solution-edit'));
     await user.click(screen.getByTestId('operator-solution-cancel'));
 
     expect(screen.queryByTestId('operator-solution-name-input')).not.toBeInTheDocument();
@@ -262,7 +260,7 @@ describe('раздел «Решения» кабинета оператора', 
   it('«Сохранить» отправляет все редактируемые поля и обновляет строку', async () => {
     const updated = solution({
       id: 1,
-      name: 'Уведомления в Telegram · новая цена',
+      name: 'Push-уведомления · новая цена',
       amount: '5000.00',
       position: 0,
       price_label: '5 000 ₽ разово',
@@ -277,13 +275,11 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    await user.click(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-edit'),
-    );
+    await user.click(within(rowByName('Push-уведомления')).getByTestId('operator-solution-edit'));
 
     const name = screen.getByTestId('operator-solution-name-input');
     await user.clear(name);
-    await user.type(name, 'Уведомления в Telegram · новая цена');
+    await user.type(name, 'Push-уведомления · новая цена');
     const position = screen.getByTestId('operator-solution-position-input');
     await user.clear(position);
     await user.type(position, '0');
@@ -293,10 +289,10 @@ describe('раздел «Решения» кабинета оператора', 
 
     await user.click(screen.getByTestId('operator-solution-save'));
 
-    expect(await screen.findByText('Уведомления в Telegram · новая цена')).toBeInTheDocument();
+    expect(await screen.findByText('Push-уведомления · новая цена')).toBeInTheDocument();
     expect(screen.queryByTestId('operator-solution-name-input')).not.toBeInTheDocument();
 
-    const row = rowByName('Уведомления в Telegram · новая цена');
+    const row = rowByName('Push-уведомления · новая цена');
     // Цену после правки приносит ответ сервера, а не пересчёт на клиенте.
     expect(within(row).getByTestId('operator-solution-price')).toHaveTextContent('5 000 ₽ разово');
     expect(within(row).getByTestId('operator-solution-position')).toHaveTextContent('0');
@@ -307,7 +303,7 @@ describe('раздел «Решения» кабинета оператора', 
     expect(network.calls[1].url).toBe('/api/solutions/1');
     // Периода в теле нет: контракт правки его не принимает (#195).
     expect(JSON.parse(patches[0])).toEqual({
-      name: 'Уведомления в Telegram · новая цена',
+      name: 'Push-уведомления · новая цена',
       description: 'Сообщения о событиях, которые вас касаются',
       amount: '5000.00',
       currency: 'RUB',
@@ -326,13 +322,13 @@ describe('раздел «Решения» кабинета оператора', 
     const network = renderSolutions([
       { status: 200, body: CATALOG },
       { status: 200, body: moved },
-      { status: 200, body: [moved, TELEGRAM, HIDDEN] },
+      { status: 200, body: [moved, MAIN_SOLUTION, HIDDEN] },
     ]);
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
     expect(renderedNames()).toEqual([
-      'Уведомления в Telegram',
+      'Push-уведомления',
       'Журнал действий',
       'Дополнительные сотрудники',
     ]);
@@ -349,7 +345,7 @@ describe('раздел «Решения» кабинета оператора', 
     await waitFor(() =>
       expect(renderedNames()).toEqual([
         'Дополнительные сотрудники',
-        'Уведомления в Telegram',
+        'Push-уведомления',
         'Журнал действий',
       ]),
     );
@@ -368,15 +364,13 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    await user.click(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-edit'),
-    );
+    await user.click(within(rowByName('Push-уведомления')).getByTestId('operator-solution-edit'));
     await user.clear(screen.getByTestId('operator-solution-description-input'));
     await user.click(screen.getByTestId('operator-solution-save'));
 
     await waitFor(() => expect(bodies(network, 'PATCH')).toHaveLength(1));
     expect(JSON.parse(bodies(network, 'PATCH')[0])).toEqual({
-      name: 'Уведомления в Telegram',
+      name: 'Push-уведомления',
       description: null,
       amount: '500.00',
       currency: 'RUB',
@@ -385,14 +379,14 @@ describe('раздел «Решения» кабинета оператора', 
     });
     await waitFor(() =>
       expect(
-        within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-description'),
+        within(rowByName('Push-уведомления')).getByTestId('operator-solution-description'),
       ).toHaveTextContent('—'),
     );
   });
 
   it('если каталог после правки не перечитался, строка остаётся из ответа PATCH', async () => {
     // Сеть упала на втором GET: правка уже сохранена, и терять её на экране нельзя.
-    const updated = solution({ id: 1, name: 'Уведомления в Telegram · год' });
+    const updated = solution({ id: 1, name: 'Push-уведомления · год' });
     const network = renderSolutions([
       { status: 200, body: CATALOG },
       { status: 200, body: updated },
@@ -401,15 +395,13 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    await user.click(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-edit'),
-    );
+    await user.click(within(rowByName('Push-уведомления')).getByTestId('operator-solution-edit'));
     const name = screen.getByTestId('operator-solution-name-input');
     await user.clear(name);
-    await user.type(name, 'Уведомления в Telegram · год');
+    await user.type(name, 'Push-уведомления · год');
     await user.click(screen.getByTestId('operator-solution-save'));
 
-    expect(await screen.findByText('Уведомления в Telegram · год')).toBeInTheDocument();
+    expect(await screen.findByText('Push-уведомления · год')).toBeInTheDocument();
     expect(network.calls).toHaveLength(3);
     // Экран не показывает отказ загрузки: каталог на месте, обновилось только имя.
     expect(screen.queryByTestId('operator-solutions-error')).not.toBeInTheDocument();
@@ -420,9 +412,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    await user.click(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-edit'),
-    );
+    await user.click(within(rowByName('Push-уведомления')).getByTestId('operator-solution-edit'));
     const position = screen.getByTestId('operator-solution-position-input');
     await user.clear(position);
     await user.type(position, 'первым');
@@ -440,7 +430,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    const row = rowByName('Уведомления в Telegram');
+    const row = rowByName('Push-уведомления');
     await user.click(within(row).getByTestId('operator-solution-delete'));
 
     // Запроса ещё нет: первый шаг только спрашивает подтверждение.
@@ -453,7 +443,7 @@ describe('раздел «Решения» кабинета оператора', 
     // Строка остаётся на месте и становится «Не в каталоге»: DELETE ничего не удаляет.
     await waitFor(() =>
       expect(
-        within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-state'),
+        within(rowByName('Push-уведомления')).getByTestId('operator-solution-state'),
       ).toHaveTextContent('Не в каталоге'),
     );
     expect(screen.getAllByTestId('operator-solution-row')).toHaveLength(3);
@@ -463,10 +453,10 @@ describe('раздел «Решения» кабинета оператора', 
 
     // На месте «Удалить» — «Опубликовать», а «Удалить» больше нет.
     expect(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-publish'),
+      within(rowByName('Push-уведомления')).getByTestId('operator-solution-publish'),
     ).toBeInTheDocument();
     expect(
-      within(rowByName('Уведомления в Telegram')).queryByTestId('operator-solution-delete'),
+      within(rowByName('Push-уведомления')).queryByTestId('operator-solution-delete'),
     ).not.toBeInTheDocument();
 
     const deletes = network.calls.filter((call) => call.init.method === 'DELETE');
@@ -481,7 +471,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    const row = rowByName('Уведомления в Telegram');
+    const row = rowByName('Push-уведомления');
     await user.click(within(row).getByTestId('operator-solution-delete'));
     await user.click(within(row).getByTestId('operator-solution-delete-decline'));
 
@@ -526,12 +516,10 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    await user.click(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-edit'),
-    );
+    await user.click(within(rowByName('Push-уведомления')).getByTestId('operator-solution-edit'));
     const name = screen.getByTestId('operator-solution-name-input');
     await user.clear(name);
-    await user.type(name, 'Уведомления в Telegram · новое');
+    await user.type(name, 'Push-уведомления · новое');
     await user.click(screen.getByTestId('operator-solution-save'));
 
     const save = screen.getByTestId('operator-solution-save');
@@ -541,7 +529,7 @@ describe('раздел «Решения» кабинета оператора', 
     expect(screen.getByTestId('operator-solution-cancel')).toBeDisabled();
     // Введённое остаётся на месте, пока идёт запрос.
     expect(screen.getByTestId('operator-solution-name-input')).toHaveValue(
-      'Уведомления в Telegram · новое',
+      'Push-уведомления · новое',
     );
   });
 
@@ -556,15 +544,13 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    await user.click(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-edit'),
-    );
+    await user.click(within(rowByName('Push-уведомления')).getByTestId('operator-solution-edit'));
     await user.click(screen.getByTestId('operator-solution-save'));
 
     // Кнопка раскрытия формы остаётся доступной, «Удалить» на время запроса заперта.
     await waitFor(() =>
       expect(
-        within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-delete'),
+        within(rowByName('Push-уведомления')).getByTestId('operator-solution-delete'),
       ).toBeDisabled(),
     );
   });
@@ -577,9 +563,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    await user.click(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-edit'),
-    );
+    await user.click(within(rowByName('Push-уведомления')).getByTestId('operator-solution-edit'));
     const name = screen.getByTestId('operator-solution-name-input');
     await user.clear(name);
     await user.type(name, 'ЖУРНАЛ ДЕЙСТВИЙ');
@@ -621,9 +605,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    await user.click(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-edit'),
-    );
+    await user.click(within(rowByName('Push-уведомления')).getByTestId('operator-solution-edit'));
     const currency = screen.getByTestId('operator-solution-currency-input');
     await user.clear(currency);
     await user.type(currency, 'руб');
@@ -656,9 +638,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    await user.click(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-edit'),
-    );
+    await user.click(within(rowByName('Push-уведомления')).getByTestId('operator-solution-edit'));
     const position = screen.getByTestId('operator-solution-position-input');
     await user.clear(position);
     await user.type(position, '-5');
@@ -679,7 +659,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    const row = rowByName('Уведомления в Telegram');
+    const row = rowByName('Push-уведомления');
     await user.click(within(row).getByTestId('operator-solution-delete'));
     await user.click(within(row).getByTestId('operator-solution-delete-confirm'));
 
@@ -695,7 +675,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    const row = rowByName('Уведомления в Telegram');
+    const row = rowByName('Push-уведомления');
     await user.click(within(row).getByTestId('operator-solution-delete'));
     await user.click(within(row).getByTestId('operator-solution-delete-confirm'));
 
@@ -709,7 +689,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    const row = rowByName('Уведомления в Telegram');
+    const row = rowByName('Push-уведомления');
     await user.click(within(row).getByTestId('operator-solution-delete'));
     await user.click(within(row).getByTestId('operator-solution-delete-decline'));
 
@@ -724,7 +704,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    const row = rowByName('Уведомления в Telegram');
+    const row = rowByName('Push-уведомления');
     await user.click(within(row).getByTestId('operator-solution-edit'));
     await user.click(screen.getByTestId('operator-solution-cancel'));
 
@@ -756,9 +736,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    await user.click(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-edit'),
-    );
+    await user.click(within(rowByName('Push-уведомления')).getByTestId('operator-solution-edit'));
     await user.click(screen.getByTestId('operator-solution-save'));
 
     expect(await screen.findByTestId('operator-solution-error')).toHaveTextContent(
@@ -775,9 +753,7 @@ describe('раздел «Решения» кабинета оператора', 
     const user = userEvent.setup();
 
     await screen.findByTestId('operator-solutions');
-    await user.click(
-      within(rowByName('Уведомления в Telegram')).getByTestId('operator-solution-edit'),
-    );
+    await user.click(within(rowByName('Push-уведомления')).getByTestId('operator-solution-edit'));
 
     for (const id of [
       'operator-solution-name-input',
