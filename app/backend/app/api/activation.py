@@ -159,6 +159,9 @@ def activate(payload: ActivateRequest, response: Response, db: DbSession) -> Use
     # него уже есть, он входит в организацию приглашающего, и второй организации
     # ему заводить нельзя. Проверка на отсутствие членства делает повторную
     # активацию безопасной: второй организации не появится ни у кого.
+    # Смотрим строки членства, а не `users.active_organization_id`: приглашённый
+    # получает членство ещё до активации, а ссылка в `users` без строки членства
+    # не должна считаться «уже в организации».
     membership = db.scalar(select(OrganizationMember).where(OrganizationMember.user_id == user.id))
     if membership is None:
         create_organization_for_user(db, user)

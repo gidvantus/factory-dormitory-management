@@ -140,6 +140,11 @@ def db_engine(monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
         "SessionLocal",
         sessionmaker(bind=engine, autoflush=False, expire_on_commit=False),
     )
+    # `lifespan` решает о запуске фоновых воркеров по движкам приложения:
+    # подменяем и их, чтобы тестовый прогон не поднимал воркеры к PostgreSQL
+    # из `DATABASE_URL` и не делил SQLite-сессию теста с чужим потоком.
+    monkeypatch.setattr(db_module, "engine", engine)
+    monkeypatch.setattr(main_module, "engine", engine)
     try:
         yield engine
     finally:

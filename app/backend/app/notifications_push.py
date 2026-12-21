@@ -174,7 +174,7 @@ def send_pending_pushes(
 
     Берёт порцию pending-доставок с привязанной подпиской и без будущего
     `scheduled_at`, шлёт каждую через `app/push.send_push` и помечает `sent`
-    или `failed`. Возвращает `(отправлено, неудачно)`. Коммитит вызывающий.
+    или `failed`. Возвращает `(отправлено, неудачно)`. Коммитит внутри себя.
     """
     settings = get_settings()
     if not settings.push_notifications_enabled:

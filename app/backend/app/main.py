@@ -18,6 +18,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import ClientDisconnect
 
 from app import audit, dormitory_history, metrics, push_events, sql_diagnostics
+from app import db as db_module
 from app.api import (
     activation,
     arrival_plans,
@@ -281,7 +282,11 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     log_storage_mode()
     if audit.month_guard():
         audit.refresh_audit_storage()
-    if engine.dialect.name != "postgresql":
+    # Воркеры поднимаются только на PostgreSQL. Проверяем и движок приложения,
+    # и фабрику сессий, которой воркеры пользуются: тесты подменяют
+    # `db.SessionLocal` на SQLite, а `main.engine` остаётся движком из
+    # `DATABASE_URL`, и воркер в чужом потоке читал бы базу теста (#429, Б1).
+    if engine.dialect.name != "postgresql" or db_module.session_dialect_name() != "postgresql":
         yield
         return
     stop = asyncio.Event()

@@ -5,13 +5,16 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from app import db as db_module
+from app import main as main_module
 from app import notifications_push, push_events
 from app import report_readiness as report_readiness_module
 from app.api import inflow as inflow_api
 from app.config import get_settings
+from app.main import app
 from app.models.activation import ActivationToken
 from app.models.arrival_plan import ArrivalPlan, ArrivalVisit
 from app.models.dormitory import Dormitory
@@ -547,6 +550,41 @@ def test_worker_tick_processes_due_events_and_sends_them(
     assert rows[0].kind == push_events.OWNER_SUBSCRIPTION_EXPIRING
     assert rows[0].status == "sent"
     assert calls and calls[0]["title"] == "Пробный период или тариф заканчивается"
+
+
+def test_lifespan_does_not_start_workers_with_non_postgres_session_factory(
+    db_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Фоновые воркеры не стартуют, если фабрика сессий не PostgreSQL (#429, Б1).
+
+    В контейнере `main.engine` смотрит в PostgreSQL из `DATABASE_URL`, а тесты
+    подменяют `db.SessionLocal` на SQLite. Воркер, поднятый по одному только
+    `main.engine`, читал бы SQLite-сессию теста из чужого потока.
+    """
+    started: list[str] = []
+
+    async def fake_worker(_stop: object) -> None:
+        started.append("worker")
+
+    monkeypatch.setattr(main_module, "process_import_queue", fake_worker)
+    monkeypatch.setattr(main_module, "process_personnel_import_queue", fake_worker)
+    monkeypatch.setattr(push_events, "process_push_worker", fake_worker)
+    monkeypatch.setattr(main_module, "cancel_unfinished_imports", lambda: started.append("cancel"))
+
+    class PostgresDialect:
+        name = "postgresql"
+
+    class PostgresEngine:
+        dialect = PostgresDialect()
+
+    assert db_engine.dialect.name == "sqlite"
+    assert db_module.session_dialect_name() == "sqlite"
+    monkeypatch.setattr(main_module, "engine", PostgresEngine())
+
+    with TestClient(app):
+        pass
+
+    assert started == []
 
 
 # --- Хуки основных ручек ---------------------------------------------------
