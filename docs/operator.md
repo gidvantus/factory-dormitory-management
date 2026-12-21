@@ -94,6 +94,9 @@ docker compose up -d --build
 | `PATCH` | `/api/solutions/{id}` | `200` — та же строка целиком, с пересчитанным `price_label`. Тело: только присланные поля из `name`, `description` (`null` — описания нет), `amount` (строка `"500.00"`), `currency` (три заглавные латинские буквы), `position` (целое ≥ 0), `is_visible`. Поля `code` в теле нет, и `period` тоже нет: присланное отсекает `422` |
 | `DELETE` | `/api/solutions/{id}` | `204` без тела: `is_visible = false`, строка **не удаляется** (на неё ссылаются `invoices.solution_id` и `organization_solutions`); повторный вызов — тоже `204` |
 | `GET` | `/api/journal?kind=&date_from=&date_to=&limit=&cursor=` | `200 {"items": [{"id", "created_at", "organization_id", "organization_name", "actor_id", "actor_name", "method", "path", "action", "action_title", "kind", "status", "duration_ms", "ip", "user_agent", "request_id", "path_params", "request_body", "changes"}], "next_cursor": string\|null, "total": int\|null}`; под сессией кабинета, наверх — `GET /api/platform/journal` основного API с `X-Operator-Token`. Параметры, которых клиент не передал, наверх не уходят: период по умолчанию (7 дней по Москве), правила `422` и курсор решает основной API. `kind` — `security`\|`data`\|`noise`; `limit` 1..200 (по умолчанию 50); `total` — за период по всей ленте, у страниц по курсору `null`. Строки без организации (`organization_id = null`) — «Платформа», `organization_name = null`. Отказы `422` (период, курсор, вид), `502` и `503` — тексты основного API дословно |
+| `GET` | `/api/announcements?limit=50&offset=0` | `200 {"items": [{"id", "title", "text", "published_at", "expires_at", "is_active", "author_id", "organization_id", "created_at", "updated_at"}], "total": N}` — весь реестр объявлений платформы, включая снятые и истёкшие; свежие сверху; `limit` 1..100, `offset` ≥ 0 |
+| `POST` | `/api/announcements` | `200` — созданное объявление (у оператора `author_id = null`). Тело: `title`, `text`, необязательные `published_at`, `expires_at` (ISO), `is_active`, `organization_id` |
+| `PATCH` | `/api/announcements/{id}` | `200` — строка целиком; меняются только присланные поля. `{"is_active": false}` снимает с публикации, `{"is_active": true}` публикует снова |
 | `GET` | `/api/personnel-duplicates` | `200 {"by_number": [{"key", "value", "organization_id", "cards": [{"id", "full_name", "personnel_number", "alias_numbers", "phone", "identity_status", "is_archived", "sources": {"residents", "inflow", "outflow", "archive", "custom", "payments"}, "created_at"}]}], "by_name": [...]}`; под сессией кабинета, наверх — `GET /api/platform/personnel/duplicates` основного API с `X-Operator-Token`. Группы внутри организации; `404/409/422` основного API передаются тем же кодом и тем же `detail` |
 | `POST` | `/api/personnel-duplicates/merge` | `200 {"ok": true, "kept_id", "removed_ids", "moved": {"residents", "inflow", "outflow", "archive", "custom", "payments", "events", "aliases", "notes", "plans", "arrivals"}}`; тело `{"keep_id", "remove_ids"}` передаётся в `POST /api/platform/personnel/duplicates/merge`. Отказы `404` «Карточка сотрудника не найдена», `409` «Состав дублей изменился. Обновите страницу», `422` «Выберите карточку для сохранения и карточки для объединения» приходят дословно. Слияние необратимо: `undo` для него — `409` «Отмена объединения из операторки не поддерживается» |
 
@@ -222,6 +225,39 @@ Email — это логин: после сохранения вход работ
 | `operator-user-edit` / `operator-user-save` / `operator-user-cancel` | действия правки |
 | `operator-user-error` | общий отказ сохранения, в том числе `422` по ФИО |
 | `operator-user-back` | «К списку» |
+
+### Объявления платформы (issue #414)
+
+Раздел `/announcements` — баннеры для всех пользователей кабинета. Оператор
+создаёт объявление (заголовок, обычный текст, начало и конец показа), видит
+предпросмотр тем же компонентом и теми же `data-testid`, что у пользователя, и
+снимает объявление с публикации. Ручки проксируются в основной API:
+`GET /api/platform/announcements/all`, `POST /api/platform/announcements`,
+`PATCH /api/platform/announcements/{id}` с `X-Operator-Token`. Пользовательская
+ручка `GET /api/platform/announcements` отдаёт только активные непрочитанные
+объявления и оператору не проксируется. Публикация и снятие пишутся в журнал
+действий (`post_platform_announcements`, `patch_platform_announcements`).
+
+| Код | `detail` | Когда |
+| --- | --- | --- |
+| `404` | `Объявление не найдено` | неизвестный `id` |
+| `422` | `Укажите заголовок`, `Напишите текст объявления`, `Конец показа должен быть позже начала` или стандартный текст `pydantic` | пустые заголовок/текст, неверный период, лишнее поле; фронт снимает приставку `Value error, ` |
+| `502` | `Основной API не принял сервисный токен` / `Основной API недоступен` | как у остальных разделов |
+| `503` | `Кабинет не настроен: не задан OPERATOR_SERVICE_TOKEN` | пустой секрет; в сеть запрос не уходит |
+
+| `data-testid` | Что |
+| --- | --- |
+| `operator-announcements` | корень страницы |
+| `operator-announcements-count` | мета «N объявлений · M опубликовано» |
+| `operator-announcements-loading` / `operator-announcements-error` / `operator-announcements-retry` / `operator-announcements-empty` | загрузка / отказ загрузки с «Повторить» / пусто |
+| `operator-announcements-list` | реестр объявлений |
+| `operator-announcement-title-input` / `operator-announcement-text-input` / `operator-announcement-starts-input` / `operator-announcement-expires-input` | поля формы |
+| `operator-announcement-title-error` / `operator-announcement-text-error` / `operator-announcement-expires-error` | ошибки полей |
+| `operator-announcement-form-error` / `operator-announcement-publish` | отказ публикации / кнопка «Опубликовать» («Публикуем…») |
+| `operator-announcement-preview` | блок предпросмотра; внутри — те же `platform-announcement*`, что у пользователя |
+| `operator-announcement-row` / `operator-announcement-row-title` / `operator-announcement-row-text` / `operator-announcement-row-period` / `operator-announcement-row-state` | строка реестра и её поля |
+| `operator-announcement-unpublish` / `operator-announcement-republish` | снять с публикации / опубликовать снова |
+| `operator-announcement-error` | отказ действия строки над списком |
 
 ### Реквизиты поставщика (issue #179)
 

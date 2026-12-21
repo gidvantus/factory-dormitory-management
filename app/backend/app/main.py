@@ -42,6 +42,7 @@ from app.api import (
     personnel_builder,
     personnel_card_columns,
     platform_access_rights,
+    platform_announcements,
     platform_company,
     platform_invoices,
     platform_journal,
@@ -416,6 +417,11 @@ def create_app() -> FastAPI:
     # Пользователи платформы — второй раздел того же контура: тот же заголовок
     # `X-Operator-Token` и та же зависимость на роутере.
     application.include_router(platform_users.router, prefix=API_PREFIX)
+    # Баннеры-объявления платформы: чтение по сессии пользователя (`crm_session`),
+    # публикация и снятие — тому же пользователю с проверкой роли администратора
+    # или владельца (`require_platform_operator`). Разные ручки — разные зависимости,
+    # поэтому роутер подключается отдельно, без зависимости на всём роутере.
+    application.include_router(platform_announcements.router, prefix=API_PREFIX)
     # Счета платформы — третий раздел того же контура: тот же заголовок
     # `X-Operator-Token` и та же зависимость на роутере. Именно здесь оператор
     # вносит оплату: в кабинете клиента кнопки «Оплатить» нет намеренно (#120).

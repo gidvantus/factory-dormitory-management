@@ -18,6 +18,7 @@ import { Link, useLocation } from 'react-router-dom';
 export function OperatorNav(): JSX.Element {
   const { pathname } = useLocation();
   const onUsers = pathname === '/users' || pathname.startsWith('/users/');
+  const onAnnouncements = pathname === '/announcements' || pathname.startsWith('/announcements/');
   const onTariffs = pathname === '/tariffs' || pathname.startsWith('/tariffs/');
   const onSolutions = pathname === '/solutions' || pathname.startsWith('/solutions/');
   const onInvoices = pathname === '/invoices' || pathname.startsWith('/invoices/');
@@ -69,6 +70,14 @@ export function OperatorNav(): JSX.Element {
         data-testid="operator-nav-users"
       >
         Пользователи
+      </Link>
+      <Link
+        className="nav__link"
+        to="/announcements"
+        aria-current={onAnnouncements ? 'page' : undefined}
+        data-testid="operator-nav-announcements"
+      >
+        Объявления
       </Link>
       <Link
         className="nav__link"
