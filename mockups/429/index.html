@@ -1,0 +1,2488 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Макет #429 — Push-уведомления: события по ролям, время отправки и настройка за сотрудников</title>
+    <style>
+      /* ==========================================================================
+         Макет постановки #429. Статичная страница: без сборки, без сети, без
+         внешних шрифтов. Токены и правила взяты из app/frontend/src/index.css
+         и app/frontend/src/workspace/Workspace.module.css — новых цветов,
+         шрифтов, радиусов и иконок нет.
+
+         Что здесь новое и обсуждается: блок .push-* (карточка выбранного
+         сотрудника, список событий его роли, состояния строки и загрузки),
+         .states-* (витрина состояний). Остальное — обвязка макета и
+         существующие компоненты кабинета «Домовой».
+         ========================================================================== */
+
+      /* --- обвязка макета (не входит в продукт) -------------------------------- */
+      body {
+        margin: 0;
+        background: #e7e4dc;
+        color: #262420;
+        font-family: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+      }
+      .board {
+        max-width: 1440px;
+        margin: 0 auto;
+        padding: 28px 24px 56px;
+      }
+      .board__head {
+        margin: 0 0 24px;
+        max-width: 920px;
+      }
+      .board__head h1 {
+        margin: 0 0 8px;
+        font: 600 24px/1.25 'Segoe UI', system-ui, sans-serif;
+        letter-spacing: -0.3px;
+        color: #262420;
+      }
+      .board__head p {
+        margin: 0;
+        font-size: 14px;
+        line-height: 1.55;
+        color: #55534d;
+      }
+      .board__frame {
+        margin: 0 0 36px;
+      }
+      .board__frame-title {
+        margin: 0 0 10px;
+        font: 600 13.5px/1.4 'Segoe UI', system-ui, sans-serif;
+        color: #55534d;
+      }
+      .board__frame-title span {
+        display: inline-block;
+        margin-right: 8px;
+        color: #79726a;
+        font-variant-numeric: tabular-nums;
+      }
+      .frame {
+        overflow: hidden;
+        border: 1px solid #d6d2c8;
+        border-radius: 12px;
+        background: #fff;
+        box-shadow: 0 8px 24px -18px rgba(38, 36, 32, 0.45);
+      }
+      .board__note {
+        margin: 10px 2px 0;
+        font-size: 12.5px;
+        line-height: 1.5;
+        color: #6d6960;
+      }
+      @media (max-width: 760px) {
+        .board {
+          padding: 18px 0 40px;
+        }
+        .board__head {
+          padding: 0 16px;
+        }
+        .board__frame-title,
+        .board__note {
+          padding: 0 16px;
+        }
+        .frame {
+          border-left: 0;
+          border-right: 0;
+          border-radius: 0;
+        }
+      }
+
+      /* ==========================================================================
+         ТОКЕНЫ КАБИНЕТА «ДОМОВОЙ» (app/frontend/src/index.css)
+         ========================================================================== */
+      :root {
+        --cream-50: #fffdf9;
+        --cream-100: #fbf6ec;
+        --cream-200: #f4ebdc;
+        --cream-300: #e8dcc7;
+
+        --ink-900: #27313d;
+        --ink-700: #3f4c5c;
+        --ink-500: #4a5a6b;
+        --ink-300: #7b8794;
+
+        --mint-100: #dceee4;
+        --mint-200: #a9d6c1;
+        --mint-600: #2f7d62;
+        --mint-700: #26654f;
+
+        --peach-100: #fbe0d2;
+        --peach-200: #f5c0a4;
+        --clay-600: #c4623c;
+        --clay-700: #97431f;
+
+        --butter-100: #fcefc7;
+        --butter-200: #f2d793;
+        --butter-700: #7a5c0d;
+
+        --sky-100: #dce9f7;
+        --sky-200: #b7d3ec;
+        --blue-600: #34679e;
+
+        --lilac-100: #e6e1f5;
+        --violet-600: #5b4b9e;
+
+        --color-bg-page: var(--cream-50);
+        --color-bg-alt: var(--cream-100);
+        --color-bg-surface: #ffffff;
+        --color-bg-tint: var(--cream-200);
+        --color-border: var(--cream-200);
+        --color-border-strong: var(--cream-300);
+
+        --color-text: var(--ink-900);
+        --color-text-body: var(--ink-500);
+        --color-text-muted: #5c6a78;
+        --color-text-placeholder: var(--ink-300);
+        --color-text-subtle: #9ba3a9;
+
+        --color-accent: var(--mint-600);
+        --color-accent-hover: var(--mint-700);
+        --color-on-accent: #ffffff;
+        --color-on-ink: var(--cream-50);
+        --color-focus: var(--blue-600);
+        --focus-outline-width: 1px;
+        --color-danger: #9c3d24;
+
+        --color-status-neutral: #909ba4;
+        --color-status-ok: var(--mint-600);
+        --color-status-missing: #c34d4d;
+
+        --font-display: 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        --font-body: 'Nunito Sans', 'Nunito', 'Segoe UI', system-ui, sans-serif;
+        --font-mono: ui-monospace, 'Cascadia Code', 'Segoe UI Mono', monospace;
+
+        --text-sm: 0.9375rem;
+        --text-xs: 0.8125rem;
+        --leading-snug: 1.25;
+
+        --radius-xs: 6px;
+        --radius-2xs: 7px;
+        --radius-3xs: 8px;
+        --radius-4xs: 9px;
+        --radius-5xs: 10px;
+        --radius-sm: 12px;
+        --radius-md: 18px;
+        --radius-lg: 26px;
+        --radius-pill: 999px;
+
+        --control-h-sm: 32px;
+        --control-h-md: 39px;
+        --control-h-lg: 48px;
+        --control-px-sm: 13px;
+        --control-px-md: 15px;
+
+        --shadow-sm: 0 1px 2px rgba(39, 49, 61, 0.05);
+        --shadow-md: 0 10px 24px -14px rgba(39, 49, 61, 0.22);
+
+        --gap-4: 4px;
+        --gap-6: 6px;
+        --gap-8: 8px;
+        --gap-10: 10px;
+        --gap-12: 12px;
+        --gap-14: 14px;
+        --gap-16: 16px;
+        --gap-18: 18px;
+        --gap-20: 20px;
+        --gap-24: 24px;
+        --gap-28: 28px;
+
+        color-scheme: light;
+      }
+
+      /* ==========================================================================
+         ОБЩИЕ ЭЛЕМЕНТЫ ПРОДУКТА (index.css / Workspace.module.css)
+         ========================================================================== */
+      .shell,
+      .canvas {
+        box-sizing: border-box;
+        font: 15px/1.55 var(--font-body);
+        color: var(--color-text);
+        -webkit-font-smoothing: antialiased;
+      }
+      .shell *,
+      .shell *::before,
+      .shell *::after,
+      .canvas *,
+      .canvas *::before,
+      .canvas *::after {
+        box-sizing: border-box;
+      }
+      .shell h1,
+      .shell h2,
+      .shell h3,
+      .canvas h2 {
+        margin: 0;
+        font-family: var(--font-display);
+      }
+      .shell p,
+      .canvas p {
+        margin: 0;
+      }
+      .icon {
+        display: block;
+        flex: none;
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      /* --- кнопки: глобальный слой стартует с токенов -------------------------- */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        min-height: 48px;
+        padding: 0.75rem 1.5rem;
+        border-radius: var(--radius-pill);
+        white-space: nowrap;
+        flex: none;
+        border: 2px solid transparent;
+        background: none;
+        font-family: var(--font-display);
+        font-weight: 800;
+        font-size: var(--text-sm);
+        text-decoration: none;
+        cursor: pointer;
+        transition:
+          background-color 180ms ease,
+          color 180ms ease,
+          border-color 180ms ease,
+          transform 180ms ease,
+          box-shadow 180ms ease;
+      }
+      .btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .btn--primary {
+        background: var(--color-accent);
+        color: var(--color-on-accent);
+        box-shadow: var(--shadow-md);
+      }
+      .btn--primary:hover:not(:disabled) {
+        background: var(--color-accent-hover);
+        color: var(--color-on-accent);
+        transform: translateY(-2px);
+      }
+      .btn--ghost {
+        background: var(--color-bg-surface);
+        border-color: var(--color-border-strong);
+        color: var(--color-text);
+      }
+      .btn--ghost:hover:not(:disabled) {
+        background: var(--color-bg-alt);
+        border-color: var(--ink-900);
+        color: var(--color-text);
+      }
+      .btn--outline {
+        background: transparent;
+        border-color: var(--color-border-strong);
+        color: var(--color-text);
+      }
+      .btn--outline:hover:not(:disabled) {
+        background: var(--color-bg-surface);
+        border-color: var(--ink-900);
+        color: var(--color-text);
+      }
+      .btn--compact {
+        min-height: var(--control-h-md);
+        padding: 8px var(--control-px-md);
+        border-radius: var(--radius-4xs);
+        font-size: var(--text-xs);
+        line-height: var(--leading-snug);
+      }
+      .btn--block {
+        width: 100%;
+      }
+      .btn:focus-visible {
+        outline: var(--focus-outline-width) solid var(--color-focus);
+        outline-offset: 3px;
+      }
+      .btn:active:not(:disabled) {
+        transform: translateY(0);
+      }
+
+      /* --- плашки, заметки, пустое состояние ----------------------------------- */
+      .alert {
+        padding: var(--gap-12) var(--gap-16);
+        border-radius: var(--radius-sm);
+        font-size: var(--text-sm);
+        font-weight: 700;
+        line-height: 1.45;
+      }
+      .alert--error {
+        background: var(--peach-100);
+        color: var(--color-danger);
+      }
+      .alert--ok {
+        background: var(--mint-100);
+        color: var(--mint-700);
+      }
+      .view-note {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin-top: 17px;
+        color: var(--color-text-muted);
+        font-size: 12px;
+      }
+      .view-note .icon {
+        width: 15px;
+        height: 15px;
+      }
+      .empty-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        min-height: 240px;
+        padding: 32px 24px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-page);
+        text-align: center;
+      }
+      .empty-state-icon {
+        display: grid;
+        place-items: center;
+        width: 48px;
+        height: 48px;
+        margin-bottom: 6px;
+        border-radius: 14px;
+        background: var(--mint-100);
+        color: var(--mint-700);
+      }
+      .empty-state h2 {
+        font-size: 18px;
+        font-weight: 800;
+      }
+      .empty-state p {
+        color: var(--color-text-muted);
+        font-size: 13px;
+        max-width: 46ch;
+      }
+      .empty-state .btn {
+        margin-top: 6px;
+      }
+
+      /* --- карточка-профиль (общая рамка карточек кабинета) -------------------- */
+      .profile-card {
+        width: 100%;
+        overflow: hidden;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-surface);
+      }
+      .profile-intro {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 26px 28px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg-alt);
+      }
+      .profile-intro > div {
+        min-width: 0;
+      }
+      .profile-intro h2 {
+        font-size: 19px;
+        font-weight: 800;
+        overflow-wrap: anywhere;
+      }
+      .profile-intro p {
+        color: var(--color-text-muted);
+        font-size: 13px;
+        margin-top: 3px;
+      }
+      .profile-avatar {
+        display: grid;
+        place-items: center;
+        width: 58px;
+        height: 58px;
+        flex: none;
+        border-radius: 18px;
+        background: var(--mint-100);
+        color: var(--mint-700);
+        font: 900 21px var(--font-display);
+      }
+      .profile-details {
+        margin: 0;
+        padding: 8px 28px;
+      }
+      .profile-row {
+        display: grid;
+        grid-template-columns: 145px minmax(0, 1fr);
+        gap: 18px;
+        align-items: baseline;
+        padding: 23px 0;
+        border-bottom: 1px solid var(--color-border);
+      }
+      .profile-row:last-child {
+        border-bottom: 0;
+      }
+      .profile-row dt {
+        color: var(--color-text-muted);
+        font-size: 13px;
+      }
+      .profile-row dd {
+        margin: 0;
+        font-weight: 700;
+        font-size: 15px;
+        overflow-wrap: anywhere;
+      }
+      .profile-security {
+        display: flex;
+        gap: 12px;
+        margin: 4px 28px 28px;
+        padding: 19px 22px;
+        border: 1px solid var(--color-border);
+        border-radius: 12px;
+        background: var(--color-bg-page);
+      }
+      .profile-security .icon {
+        color: var(--mint-700);
+        margin-top: 2px;
+      }
+      .profile-security p {
+        color: var(--color-text-body);
+        font-size: 13px;
+        max-width: 550px;
+      }
+      .profile-security strong {
+        display: block;
+        margin-bottom: 4px;
+        color: var(--color-text);
+        font-size: 13px;
+      }
+      .push-intro-action {
+        margin-left: auto;
+      }
+      .telegram-body {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 14px;
+        padding: 22px 28px 26px;
+      }
+      .telegram-status {
+        font-weight: 700;
+        font-size: 15px;
+      }
+      .telegram-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+      }
+      .telegram-actions .alert {
+        width: 100%;
+      }
+
+      /* ==========================================================================
+         КАРКАС КАБИНЕТА (Workspace.module.css, статичный вариант без fixed)
+         ========================================================================== */
+      .shell {
+        display: grid;
+        grid-template-columns: 248px minmax(0, 1fr);
+        background: var(--color-bg-surface);
+      }
+      .shell .sidebar {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        padding: 14px 18px 12px;
+        background: var(--color-bg-alt);
+        border-right: 1px solid var(--color-border);
+      }
+      .shell .brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        width: fit-content;
+        padding: 0 12px;
+        text-decoration: none;
+        color: var(--color-text);
+      }
+      .shell .brand-mark {
+        width: 32px;
+        height: 32px;
+        flex: none;
+      }
+      .shell .brand-name {
+        font: 900 24px/1.15 var(--font-display);
+        letter-spacing: -0.6px;
+      }
+      .shell .nav-label {
+        margin: 14px 12px 10px;
+        color: var(--color-text-muted);
+        font-size: 11px;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        font-weight: 700;
+      }
+      .shell .nav-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 1px;
+      }
+      .shell .nav-link {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        width: 100%;
+        min-height: 34px;
+        padding: 6px 13px;
+        border-radius: 12px;
+        border: 1px solid transparent;
+        color: var(--color-text-body);
+        text-align: left;
+        text-decoration: none;
+        background: transparent;
+        font-size: 14px;
+      }
+      .shell .nav-link:hover {
+        background: rgb(255 255 255 / 65%);
+      }
+      .shell .nav-link[aria-current='page'] {
+        background: var(--color-bg-surface);
+        border-color: var(--color-border);
+        box-shadow: var(--shadow-sm);
+        color: var(--color-text);
+        font-weight: 800;
+      }
+      .shell .nav-link[aria-current='page'] .icon {
+        color: var(--mint-700);
+      }
+      .shell .sidebar > nav {
+        flex: 1 0 auto;
+      }
+      .shell .sidebar-bottom {
+        flex-shrink: 0;
+        margin-top: auto;
+        padding-top: 14px;
+      }
+      .shell .sidebar-tariff {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        margin-bottom: 14px;
+        padding: 9px 10px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--color-bg-surface);
+        color: var(--color-text);
+        font-size: 13px;
+        line-height: 1.4;
+      }
+      .shell .sidebar-tariff-overline {
+        font: 700 11px/1.2 var(--font-body);
+        color: var(--color-text-muted);
+      }
+      .shell .sidebar-tariff-name {
+        margin-top: 5px;
+        min-width: 0;
+        font: 900 16px/1.2 var(--font-display);
+        color: var(--color-text);
+        overflow-wrap: anywhere;
+      }
+      .shell .sidebar-tariff-term {
+        display: grid;
+        gap: 2px;
+        min-width: 0;
+        margin-top: 6px;
+      }
+      .shell .sidebar-tariff-date {
+        min-width: 0;
+        font: 900 13px/1.3 var(--font-display);
+        color: var(--mint-700);
+        overflow-wrap: anywhere;
+      }
+      .shell .sidebar-tariff-rest {
+        min-width: 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--color-text-muted);
+        overflow-wrap: anywhere;
+      }
+      .shell .sidebar-tariff-action {
+        padding-top: 8px;
+      }
+      .shell .account-nav {
+        padding-top: 10px;
+        border-top: 1px solid var(--color-border-strong);
+      }
+      .shell .account {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        line-height: 1.3;
+        margin-top: 12px;
+        padding: 14px 10px 2px;
+        border-top: 1px solid var(--color-border);
+      }
+      .shell .account-avatar {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--mint-100);
+        color: var(--mint-700);
+        font: 900 13px var(--font-display);
+      }
+      .shell .account-info {
+        min-width: 0;
+        flex: 1;
+      }
+      .shell .account-name {
+        font-weight: 700;
+        font-size: 13px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .shell .account-email {
+        font-size: 11px;
+        color: var(--color-text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .shell .logout {
+        display: grid;
+        place-items: center;
+        padding: 5px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--color-text-muted);
+        cursor: pointer;
+      }
+      .shell .logout:hover {
+        background: var(--mint-100);
+        color: var(--mint-700);
+      }
+      .shell .workspace {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .shell .topbar {
+        height: 76px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 0 40px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg-page);
+      }
+      .shell .breadcrumbs {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 13px;
+        color: var(--color-text-muted);
+      }
+      .shell .breadcrumbs .icon {
+        width: 14px;
+        height: 14px;
+        color: var(--color-text-subtle);
+      }
+      .shell .breadcrumbs strong {
+        color: var(--color-text);
+        font-weight: 700;
+      }
+      .shell .menu-toggle {
+        display: none;
+        border: 1px solid var(--color-border);
+        background: var(--color-bg-surface);
+        border-radius: 10px;
+        padding: 9px;
+        cursor: pointer;
+      }
+      .shell main {
+        width: 100%;
+        min-width: 0;
+        padding: 36px 40px 48px;
+      }
+      .shell .page-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        margin-bottom: 28px;
+      }
+      .shell .eyebrow {
+        margin-bottom: 6px;
+        font-size: 12px;
+        color: var(--color-text-muted);
+      }
+      .shell h1 {
+        font-size: clamp(23px, 2.2vw, 30px);
+        font-weight: 800;
+        letter-spacing: -0.6px;
+        line-height: 1.25;
+        margin: 0;
+      }
+      .shell .subtitle {
+        margin-top: 7px;
+        color: var(--color-text-body);
+        font-size: 14px;
+      }
+
+      /* ==========================================================================
+         НОВОЕ (#429): настройка push-событий сотрудника
+         ========================================================================== */
+      .push-card {
+        margin-top: 18px;
+      }
+      .push-settings-card {
+        margin-top: 0;
+      }
+      .push-person {
+        display: grid;
+        grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
+        align-items: end;
+        gap: 16px 28px;
+        padding: 22px 28px 24px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg-alt);
+      }
+      .push-field {
+        display: grid;
+        gap: 6px;
+        min-width: 0;
+      }
+      .push-field__label {
+        font: 700 12px/1.3 var(--font-body);
+        color: var(--color-text);
+      }
+      .push-select {
+        width: 100%;
+        min-height: var(--control-h-md);
+        padding: 8px 36px 8px 12px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-4xs);
+        background-color: var(--color-bg-surface);
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%234a5a6b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 12px center;
+        color: var(--color-text);
+        font: 600 13px/1.3 var(--font-body);
+        cursor: pointer;
+        appearance: none;
+        -webkit-appearance: none;
+      }
+      .push-select:hover:not(:disabled) {
+        border-color: var(--ink-900);
+      }
+      .push-select:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .push-person__meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px 14px;
+        min-width: 0;
+      }
+      .push-person__who {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+      }
+      .push-person__avatar {
+        display: grid;
+        place-items: center;
+        width: 40px;
+        height: 40px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--mint-100);
+        color: var(--mint-700);
+        font: 900 14px var(--font-display);
+      }
+      .push-person__role {
+        font: 700 13px/1.35 var(--font-body);
+        color: var(--color-text);
+      }
+      .push-person__email {
+        font-size: 12px;
+        line-height: 1.4;
+        color: var(--color-text-muted);
+        overflow-wrap: anywhere;
+      }
+      .push-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        flex: none;
+        border-radius: var(--radius-pill);
+        padding: 5px 11px;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.4;
+        white-space: nowrap;
+      }
+      .push-status::before {
+        content: '';
+        width: 7px;
+        height: 7px;
+        flex: none;
+        border-radius: 50%;
+      }
+      .push-status--on {
+        background: var(--mint-100);
+        color: var(--mint-700);
+      }
+      .push-status--on::before {
+        background: var(--mint-600);
+      }
+      .push-status--off {
+        background: var(--color-bg-tint);
+        color: var(--color-text-body);
+      }
+      .push-status--off::before {
+        background: var(--color-status-neutral);
+      }
+      .push-subscribe-hint {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
+        color: var(--color-text-body);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .push-subscribe-hint .icon {
+        width: 15px;
+        height: 15px;
+        margin-top: 2px;
+        color: var(--color-text-muted);
+      }
+      .push-events {
+        min-width: 0;
+      }
+      .push-events-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 6px 24px;
+        padding: 20px 28px 12px;
+      }
+      .push-events-head h2 {
+        font-size: 16px;
+        font-weight: 800;
+      }
+      .push-events-note {
+        max-width: 64ch;
+        color: var(--color-text-muted);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .push-events-cols,
+      .push-event {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 116px 112px;
+        align-items: center;
+        gap: 16px;
+        padding: 14px 28px;
+      }
+      .push-events-cols {
+        padding-block: 11px;
+        border-top: 1px solid var(--color-border);
+        border-bottom: 1px solid var(--color-border);
+        color: var(--color-text-body);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.065em;
+        text-transform: uppercase;
+      }
+      .push-events-list {
+        display: grid;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .push-event {
+        border-bottom: 1px solid var(--color-border);
+      }
+      .push-event:last-child {
+        border-bottom: 0;
+      }
+      .push-event:hover,
+      .push-event[aria-busy='true'] {
+        background: var(--color-bg-page);
+      }
+      .push-event__main {
+        min-width: 0;
+      }
+      .push-event__title {
+        font: 700 14px/1.4 var(--font-body);
+        color: var(--color-text);
+        overflow-wrap: anywhere;
+      }
+      .push-event__desc {
+        margin-top: 3px;
+        max-width: 68ch;
+        color: var(--color-text-muted);
+        font-size: 12px;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+      }
+      .push-event__error {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        margin-top: 7px;
+        color: var(--color-danger);
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.45;
+      }
+      .push-event__error .icon {
+        width: 14px;
+        height: 14px;
+        margin-top: 2px;
+      }
+      .push-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        justify-self: start;
+        color: var(--color-text-body);
+        font-size: 12px;
+        line-height: 1.3;
+        cursor: pointer;
+      }
+      .push-toggle input {
+        width: 16px;
+        height: 16px;
+        margin: 0;
+        flex: none;
+        accent-color: var(--mint-600);
+        cursor: pointer;
+      }
+      .push-toggle input:disabled {
+        cursor: not-allowed;
+        opacity: 0.55;
+      }
+      .push-time {
+        width: 100%;
+        min-height: var(--control-h-md);
+        padding: 0 10px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-4xs);
+        background: var(--color-bg-surface);
+        color: var(--color-text);
+        font: 600 13px/1.3 var(--font-body);
+        font-variant-numeric: tabular-nums;
+      }
+      .push-time:hover:not(:disabled) {
+        border-color: var(--ink-900);
+      }
+      .push-time:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .push-saving {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin-top: 7px;
+        color: var(--color-text-muted);
+        font-size: 11px;
+        line-height: 1.4;
+      }
+      .push-saving::before {
+        content: '';
+        width: 12px;
+        height: 12px;
+        flex: none;
+        border: 2px solid var(--color-border-strong);
+        border-top-color: var(--color-accent);
+        border-radius: 50%;
+        animation: push-spin 700ms linear infinite;
+      }
+      @keyframes push-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .push-state {
+        display: grid;
+        gap: 12px;
+        padding: 22px 28px 24px;
+      }
+      .push-state .view-note {
+        margin: 0;
+      }
+      .push-state__actions {
+        display: flex;
+      }
+
+      /* ==========================================================================
+         ВИТРИНА СОСТОЯНИЙ (обвязка макета)
+         ========================================================================== */
+      .canvas {
+        background: var(--color-bg-page);
+        padding: 28px 40px 36px;
+      }
+      .states-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 22px 24px;
+        align-items: start;
+      }
+      .state-cell {
+        display: grid;
+        gap: 9px;
+        min-width: 0;
+      }
+      .state-cell--wide {
+        grid-column: 1 / -1;
+      }
+      .state-caption {
+        color: var(--color-text-muted);
+        font: 700 12px/1.4 var(--font-body);
+      }
+      .state-canvas {
+        display: grid;
+        gap: 12px;
+        align-content: start;
+        min-width: 0;
+      }
+      .state-canvas .view-note {
+        margin: 0;
+      }
+      .canvas .profile-card {
+        background: var(--color-bg-surface);
+      }
+      .canvas h2 {
+        margin: 0;
+      }
+      /* В половинных карточках витрины шапка в одну колонку: иначе почта
+         сотрудника ломается на три строки. */
+      .state-canvas .push-person {
+        grid-template-columns: minmax(0, 1fr);
+        align-items: start;
+        gap: 12px;
+        padding: 18px 20px;
+      }
+      .state-canvas .push-person__meta {
+        justify-content: flex-start;
+      }
+
+      /* ==========================================================================
+         АДАПТИВ КАБИНЕТА: 1100 / 760, плюс строки матрицы на узком экране
+         ========================================================================== */
+      @media (max-width: 1100px) {
+        .shell {
+          grid-template-columns: 220px minmax(0, 1fr);
+        }
+        .shell .sidebar {
+          padding-inline: 12px;
+        }
+        .shell .brand-name {
+          font-size: 22px;
+        }
+        .shell .topbar {
+          padding-inline: 28px;
+        }
+        .shell main {
+          padding: 28px;
+        }
+        .shell .push-person {
+          padding-inline: 22px;
+        }
+        .shell .push-events-head,
+        .list-narrow .push-events-cols,
+        .list-narrow .push-event {
+          padding-inline: 22px;
+        }
+        .push-events-cols,
+        .push-event {
+          grid-template-columns: minmax(0, 1fr) 104px 104px;
+          gap: 12px;
+        }
+        .canvas {
+          padding: 24px 28px 30px;
+        }
+      }
+      @media (max-width: 900px) {
+        .states-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .state-cell--wide {
+          grid-column: auto;
+        }
+      }
+      @media (max-width: 760px) {
+        .shell {
+          display: block;
+        }
+        .shell .sidebar {
+          display: none;
+        }
+        .shell .menu-toggle {
+          display: grid;
+        }
+        .shell .topbar {
+          height: 68px;
+          padding-inline: 20px;
+          gap: 12px;
+        }
+        .shell .breadcrumbs {
+          gap: 7px;
+        }
+        .shell .breadcrumbs > span,
+        .shell .breadcrumbs > .icon {
+          display: none;
+        }
+        .shell main {
+          padding: 26px 20px 36px;
+        }
+        .shell .page-heading {
+          align-items: flex-start;
+          flex-wrap: wrap;
+          gap: 14px;
+          margin-bottom: 23px;
+        }
+        .shell h1 {
+          font-size: 25px;
+        }
+        .shell .subtitle {
+          font-size: 13px;
+        }
+        .shell .profile-intro {
+          padding: 22px 20px;
+        }
+        .shell .profile-details {
+          padding: 0 20px;
+        }
+        .shell .profile-row {
+          grid-template-columns: 1fr;
+          gap: 6px;
+          padding: 20px 0;
+        }
+        .shell .profile-security {
+          margin: 4px 20px 20px;
+          padding: 16px;
+        }
+        .telegram-body {
+          padding: 20px 20px 24px;
+          gap: 15px;
+        }
+        .push-person {
+          grid-template-columns: minmax(0, 1fr);
+          align-items: start;
+          gap: 14px;
+          padding: 20px;
+        }
+        .push-person__meta {
+          justify-content: flex-start;
+        }
+        .push-events-head {
+          padding: 18px 20px 12px;
+        }
+        .push-events-cols {
+          display: none;
+        }
+        .push-event {
+          grid-template-columns: minmax(0, 1fr) auto;
+          grid-template-areas:
+            'main main'
+            'toggle time';
+          gap: 10px 12px;
+          padding: 14px 20px;
+        }
+        .push-event__main {
+          grid-area: main;
+        }
+        .push-toggle {
+          grid-area: toggle;
+          align-self: center;
+        }
+        .push-time {
+          grid-area: time;
+          justify-self: end;
+          width: 104px;
+        }
+        .push-state {
+          padding: 20px;
+        }
+        .canvas {
+          padding: 20px 20px 26px;
+        }
+        .empty-state {
+          min-height: 220px;
+          padding: 28px 18px;
+        }
+        .profile-intro {
+          flex-wrap: wrap;
+        }
+        .push-intro-action {
+          margin-left: 0;
+        }
+        .telegram-actions {
+          width: 100%;
+          flex-direction: column;
+          align-items: stretch;
+        }
+        .telegram-actions .btn {
+          width: 100%;
+          white-space: normal;
+        }
+      }
+      @media (max-width: 420px) {
+        .shell .breadcrumbs strong {
+          font-size: 12px;
+        }
+        .push-person__meta {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+        .push-event {
+          grid-template-columns: auto minmax(0, 1fr);
+          grid-template-areas:
+            'main main'
+            'time toggle';
+        }
+        .push-time {
+          justify-self: start;
+        }
+        .push-toggle {
+          justify-self: end;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .shell *,
+        .shell *::before,
+        .shell *::after,
+        .canvas *,
+        .canvas *::before,
+        .canvas *::after {
+          transition: none !important;
+          animation: none !important;
+          scroll-behavior: auto !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Иконки WorkspaceIcon.tsx: те же контуры, что в продукте -->
+    <svg aria-hidden="true" style="position: absolute; width: 0; height: 0; overflow: hidden">
+      <symbol id="i-overview" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="8" height="8" rx="2" />
+        <rect x="13" y="3" width="8" height="5" rx="2" />
+        <rect x="13" y="10" width="8" height="11" rx="2" />
+        <rect x="3" y="13" width="8" height="8" rx="2" />
+      </symbol>
+      <symbol id="i-people" viewBox="0 0 24 24">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      </symbol>
+      <symbol id="i-house" viewBox="0 0 24 24">
+        <path d="M3 21h18M5 21V8l7-5 7 5v13M10 21v-5h4v5M9 11h.01M15 11h.01" />
+      </symbol>
+      <symbol id="i-building" viewBox="0 0 24 24">
+        <path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h3a1 1 0 0 1 1 1v11M2 21h20" />
+        <path d="M8 7h1M8 11h1M8 15h1M12 7h1M12 11h1M12 15h1" />
+      </symbol>
+      <symbol id="i-door" viewBox="0 0 24 24">
+        <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3" />
+      </symbol>
+      <symbol id="i-chart" viewBox="0 0 24 24">
+        <path d="M3 3v18h18" />
+        <rect x="6" y="12" width="3.2" height="6" rx="1" />
+        <rect x="11" y="8" width="3.2" height="10" rx="1" />
+        <rect x="16" y="14" width="3.2" height="4" rx="1" />
+      </symbol>
+      <symbol id="i-document" viewBox="0 0 24 24">
+        <path d="M6 3h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+        <path d="M14 3v5h5M9 13h6M9 17h6" />
+      </symbol>
+      <symbol id="i-journal" viewBox="0 0 24 24">
+        <path d="M5 4h14a1 1 0 0 1 1 1v15l-3-2-3 2-3-2-3 2V5a1 1 0 0 1 1-1Z" />
+        <path d="M9 9h6M9 13h4" />
+      </symbol>
+      <symbol id="i-profile" viewBox="0 0 24 24">
+        <circle cx="12" cy="8" r="4" />
+        <path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2" />
+      </symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24">
+        <path d="m9 5 7 7-7 7" />
+      </symbol>
+      <symbol id="i-info" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 11v6M12 7h.01" />
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24">
+        <rect x="4" y="10" width="16" height="11" rx="3" />
+        <path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2" />
+      </symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24">
+        <path d="M4 6h16M4 12h16M4 18h16" />
+      </symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24">
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+      </symbol>
+    </svg>
+
+    <div class="board">
+      <header class="board__head">
+        <h1>Push-уведомления: события по ролям и время отправки</h1>
+        <p>
+          Макет к задаче #429. Владелец на <code>/cabinet/notifications</code> выбирает сотрудника
+          своей организации и настраивает события его роли и время отправки; сотрудник подписывает
+          браузер в «Личных данных». Все кадры — на токенах кабинета «Домовой».
+        </p>
+      </header>
+
+      <!-- ======================================================================
+           КАДР 01. /cabinet/notifications — сотрудник подписан
+           ====================================================================== -->
+      <section class="board__frame">
+        <p class="board__frame-title">
+          <span>01</span> /cabinet/notifications — выбран менеджер, браузер подписан
+        </p>
+        <div class="frame">
+          <div class="shell" data-testid="cabinet-page">
+            <aside class="sidebar" aria-label="Боковая панель">
+              <a class="brand" href="#" aria-label="Домовой — главная">
+                <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+                  <rect width="40" height="40" rx="12" fill="#DCEEE4" />
+                  <g
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                  </g>
+                </svg>
+                <span class="brand-name">Домовой</span>
+              </a>
+              <nav aria-label="Основные разделы">
+                <p class="nav-label">Рабочее пространство</p>
+                <ul class="nav-list">
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-overview"></use></svg
+                      >Обзор</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-house"></use></svg
+                      >Общежития</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-document"></use></svg
+                      >Документы</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-people"></use></svg
+                      >Персонал</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-chart"></use></svg
+                      >Статистика</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-journal"></use></svg
+                      >Журнал</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg
+                      >Магазин улучшений</a
+                    >
+                  </li>
+                  <li>
+                    <a
+                      class="nav-link"
+                      href="#"
+                      aria-current="page"
+                      data-testid="workspace-nav-notifications"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-bell"></use></svg
+                      >Push-уведомления</a
+                    >
+                  </li>
+                </ul>
+              </nav>
+              <div class="sidebar-bottom">
+                <section class="sidebar-tariff" aria-label="Текущий тариф">
+                  <p class="sidebar-tariff-overline">Текущий тариф</p>
+                  <h2 class="sidebar-tariff-name">Расширенный</h2>
+                  <p class="sidebar-tariff-term">
+                    <strong class="sidebar-tariff-date">Оплачен до 31.03.2027</strong>
+                    <span class="sidebar-tariff-rest">осталось 100 дней</span>
+                  </p>
+                  <div class="sidebar-tariff-action">
+                    <a class="btn btn--primary btn--compact btn--block" href="#">О тарифе</a>
+                  </div>
+                </section>
+                <nav class="account-nav" aria-label="Учётная запись">
+                  <ul class="nav-list">
+                    <li>
+                      <a class="nav-link" href="#"
+                        ><svg class="icon" aria-hidden="true"><use href="#i-building"></use></svg
+                        >Организация</a
+                      >
+                    </li>
+                    <li>
+                      <a class="nav-link" href="#"
+                        ><svg class="icon" aria-hidden="true"><use href="#i-people"></use></svg
+                        >Сотрудники</a
+                      >
+                    </li>
+                    <li>
+                      <a class="nav-link" href="#"
+                        ><svg class="icon" aria-hidden="true"><use href="#i-profile"></use></svg
+                        >Личные данные</a
+                      >
+                    </li>
+                  </ul>
+                </nav>
+                <div class="account">
+                  <span class="account-avatar" aria-hidden="true">КА</span>
+                  <div class="account-info">
+                    <p class="account-name" title="Кузнецов Антон Вячеславович">
+                      Кузнецов Антон Вячеславович
+                    </p>
+                    <p class="account-email" title="a.kuznetsov@domovoy-service.ru">
+                      a.kuznetsov@domovoy-service.ru
+                    </p>
+                  </div>
+                  <button class="logout" type="button" title="Выйти" aria-label="Выйти">
+                    <svg class="icon" aria-hidden="true"><use href="#i-door"></use></svg>
+                  </button>
+                </div>
+              </div>
+            </aside>
+
+            <div class="workspace">
+              <header class="topbar">
+                <button class="menu-toggle" type="button" aria-label="Открыть меню">
+                  <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+                </button>
+                <div class="breadcrumbs">
+                  <span>Рабочее пространство</span>
+                  <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+                  <strong>Push-уведомления</strong>
+                </div>
+              </header>
+              <main>
+                <section aria-labelledby="notifications-title" data-testid="notifications-page">
+                  <div class="page-heading">
+                    <div>
+                      <p class="eyebrow">Рабочее пространство</p>
+                      <h1 id="notifications-title">Push-уведомления</h1>
+                      <p class="subtitle">Какие события и в какое время получает каждый сотрудник</p>
+                    </div>
+                  </div>
+
+                  <section
+                    class="profile-card push-settings-card"
+                    aria-labelledby="push-person-title"
+                  >
+                    <header class="push-person">
+                      <div class="push-field">
+                        <label class="push-field__label" for="push-employee-select-1"
+                          >Сотрудник</label
+                        >
+                        <select
+                          class="push-select"
+                          id="push-employee-select-1"
+                          data-testid="push-employee-select"
+                        >
+                          <option selected>Гибадатова Линария Ласыновна</option>
+                          <option>Ковалёв Сергей Петрович</option>
+                          <option>Кузнецов Антон Вячеславович</option>
+                          <option>Мельникова Ольга Павловна</option>
+                          <option>Соколов Дмитрий Игоревич</option>
+                        </select>
+                      </div>
+                      <div class="push-person__meta">
+                        <div class="push-person__who">
+                          <span class="push-person__avatar" aria-hidden="true">ГЛ</span>
+                          <div>
+                            <p class="push-person__role" id="push-person-title">Менеджер</p>
+                            <p class="push-person__email">l.gibadatova@domovoy-service.ru</p>
+                          </div>
+                        </div>
+                        <span
+                          class="push-status push-status--on"
+                          data-testid="push-employee-subscribed"
+                          >Подписан</span
+                        >
+                      </div>
+                    </header>
+
+                    <div class="push-events">
+                      <div class="push-events-head">
+                        <h2>События для роли «Менеджер»</h2>
+                        <p class="push-events-note">
+                          Время — по Москве. Ежедневные события приходят раз в день в указанный час,
+                          мгновенные — сразу, если час уже прошёл.
+                        </p>
+                      </div>
+                      <div class="push-events-cols" aria-hidden="true">
+                        <div>Событие</div>
+                        <div>Включено</div>
+                        <div>Время</div>
+                      </div>
+                      <ul class="push-events-list" data-testid="push-events-list">
+                        <li
+                          class="push-event"
+                          data-testid="push-event-row-admin_manager_reports_ready"
+                        >
+                          <div class="push-event__main">
+                            <p class="push-event__title">Все отчёты готовы</p>
+                            <p class="push-event__desc">Все отчёты за сегодня подтверждены</p>
+                          </div>
+                          <label class="push-toggle">
+                            <input
+                              type="checkbox"
+                              checked
+                              aria-label="Включить событие «Все отчёты готовы»"
+                              data-testid="push-event-toggle-admin_manager_reports_ready"
+                            />
+                            <span>Вкл</span>
+                          </label>
+                          <input
+                            class="push-time"
+                            type="time"
+                            value="09:00"
+                            aria-label="Время отправки: «Все отчёты готовы»"
+                            data-testid="push-event-time-admin_manager_reports_ready"
+                          />
+                        </li>
+                        <li
+                          class="push-event"
+                          data-testid="push-event-row-manager_commandant_arrival_plan"
+                        >
+                          <div class="push-event__main">
+                            <p class="push-event__title">План заездов на сегодня и завтра</p>
+                            <p class="push-event__desc">
+                              В плане заездов есть сотрудник на сегодня или завтра
+                            </p>
+                          </div>
+                          <label class="push-toggle">
+                            <input
+                              type="checkbox"
+                              aria-label="Включить событие «План заездов на сегодня и завтра»"
+                              data-testid="push-event-toggle-manager_commandant_arrival_plan"
+                            />
+                            <span>Выкл</span>
+                          </label>
+                          <input
+                            class="push-time"
+                            type="time"
+                            value="08:00"
+                            aria-label="Время отправки: «План заездов на сегодня и завтра»"
+                            data-testid="push-event-time-manager_commandant_arrival_plan"
+                          />
+                        </li>
+                      </ul>
+                    </div>
+                  </section>
+                </section>
+              </main>
+            </div>
+          </div>
+        </div>
+        <p class="board__note">
+          Выбор сотрудника — первый элемент карточки: смена сотрудника меняет роль, статус подписки
+          и весь список событий. Время и переключатель стоят в той же строке, что и событие,
+          отдельного окна редактирования нет.
+        </p>
+      </section>
+
+      <!-- ======================================================================
+           КАДР 02. /cabinet/notifications — комендант без подписки
+           ====================================================================== -->
+      <section class="board__frame">
+        <p class="board__frame-title">
+          <span>02</span> /cabinet/notifications — выбран комендант, браузер не подписан
+        </p>
+        <div class="frame">
+          <div class="shell" data-testid="cabinet-page">
+            <aside class="sidebar" aria-label="Боковая панель">
+              <a class="brand" href="#" aria-label="Домовой — главная">
+                <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+                  <rect width="40" height="40" rx="12" fill="#DCEEE4" />
+                  <g
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                  </g>
+                </svg>
+                <span class="brand-name">Домовой</span>
+              </a>
+              <nav aria-label="Основные разделы">
+                <p class="nav-label">Рабочее пространство</p>
+                <ul class="nav-list">
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-overview"></use></svg
+                      >Обзор</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-house"></use></svg
+                      >Общежития</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-document"></use></svg
+                      >Документы</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-people"></use></svg
+                      >Персонал</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-chart"></use></svg
+                      >Статистика</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-journal"></use></svg
+                      >Журнал</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg
+                      >Магазин улучшений</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#" aria-current="page"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-bell"></use></svg
+                      >Push-уведомления</a
+                    >
+                  </li>
+                </ul>
+              </nav>
+              <div class="sidebar-bottom">
+                <section class="sidebar-tariff" aria-label="Текущий тариф">
+                  <p class="sidebar-tariff-overline">Текущий тариф</p>
+                  <h2 class="sidebar-tariff-name">Расширенный</h2>
+                  <p class="sidebar-tariff-term">
+                    <strong class="sidebar-tariff-date">Оплачен до 31.03.2027</strong>
+                    <span class="sidebar-tariff-rest">осталось 100 дней</span>
+                  </p>
+                  <div class="sidebar-tariff-action">
+                    <a class="btn btn--primary btn--compact btn--block" href="#">О тарифе</a>
+                  </div>
+                </section>
+                <nav class="account-nav" aria-label="Учётная запись">
+                  <ul class="nav-list">
+                    <li>
+                      <a class="nav-link" href="#"
+                        ><svg class="icon" aria-hidden="true"><use href="#i-building"></use></svg
+                        >Организация</a
+                      >
+                    </li>
+                    <li>
+                      <a class="nav-link" href="#"
+                        ><svg class="icon" aria-hidden="true"><use href="#i-people"></use></svg
+                        >Сотрудники</a
+                      >
+                    </li>
+                    <li>
+                      <a class="nav-link" href="#"
+                        ><svg class="icon" aria-hidden="true"><use href="#i-profile"></use></svg
+                        >Личные данные</a
+                      >
+                    </li>
+                  </ul>
+                </nav>
+                <div class="account">
+                  <span class="account-avatar" aria-hidden="true">КА</span>
+                  <div class="account-info">
+                    <p class="account-name" title="Кузнецов Антон Вячеславович">
+                      Кузнецов Антон Вячеславович
+                    </p>
+                    <p class="account-email" title="a.kuznetsov@domovoy-service.ru">
+                      a.kuznetsov@domovoy-service.ru
+                    </p>
+                  </div>
+                  <button class="logout" type="button" title="Выйти" aria-label="Выйти">
+                    <svg class="icon" aria-hidden="true"><use href="#i-door"></use></svg>
+                  </button>
+                </div>
+              </div>
+            </aside>
+
+            <div class="workspace">
+              <header class="topbar">
+                <button class="menu-toggle" type="button" aria-label="Открыть меню">
+                  <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+                </button>
+                <div class="breadcrumbs">
+                  <span>Рабочее пространство</span>
+                  <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+                  <strong>Push-уведомления</strong>
+                </div>
+              </header>
+              <main>
+                <section aria-labelledby="notifications-title-2" data-testid="notifications-page">
+                  <div class="page-heading">
+                    <div>
+                      <p class="eyebrow">Рабочее пространство</p>
+                      <h1 id="notifications-title-2">Push-уведомления</h1>
+                      <p class="subtitle">Какие события и в какое время получает каждый сотрудник</p>
+                    </div>
+                  </div>
+
+                  <section class="profile-card push-settings-card" aria-label="Настройки сотрудника">
+                    <header class="push-person">
+                      <div class="push-field">
+                        <label class="push-field__label" for="push-employee-select-2"
+                          >Сотрудник</label
+                        >
+                        <select
+                          class="push-select"
+                          id="push-employee-select-2"
+                          data-testid="push-employee-select"
+                        >
+                          <option>Гибадатова Линария Ласыновна</option>
+                          <option selected>Ковалёв Сергей Петрович</option>
+                          <option>Кузнецов Антон Вячеславович</option>
+                          <option>Мельникова Ольга Павловна</option>
+                          <option>Соколов Дмитрий Игоревич</option>
+                        </select>
+                      </div>
+                      <div class="push-person__meta">
+                        <div class="push-person__who">
+                          <span class="push-person__avatar" aria-hidden="true">КС</span>
+                          <div>
+                            <p class="push-person__role">Комендант</p>
+                            <p class="push-person__email">s.kovalev@domovoy-service.ru</p>
+                          </div>
+                        </div>
+                        <span
+                          class="push-status push-status--off"
+                          data-testid="push-employee-subscribed"
+                          >Не подписан</span
+                        >
+                      </div>
+                      <p class="push-subscribe-hint">
+                        <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+                        <span>
+                          Браузер сотрудника не подписан на пуши — уведомления не придут, пока он не
+                          включит их в «Личных данных».
+                        </span>
+                      </p>
+                    </header>
+
+                    <div class="push-events">
+                      <div class="push-events-head">
+                        <h2>События для роли «Комендант»</h2>
+                        <p class="push-events-note">
+                          Время — по Москве. Ежедневные события приходят раз в день в указанный час,
+                          мгновенные — сразу, если час уже прошёл.
+                        </p>
+                      </div>
+                      <div class="push-events-cols" aria-hidden="true">
+                        <div>Событие</div>
+                        <div>Включено</div>
+                        <div>Время</div>
+                      </div>
+                      <ul class="push-events-list" data-testid="push-events-list">
+                        <li
+                          class="push-event"
+                          data-testid="push-event-row-manager_commandant_arrival_plan"
+                        >
+                          <div class="push-event__main">
+                            <p class="push-event__title">План заездов на сегодня и завтра</p>
+                            <p class="push-event__desc">
+                              В плане заездов есть сотрудник на сегодня или завтра
+                            </p>
+                          </div>
+                          <label class="push-toggle">
+                            <input
+                              type="checkbox"
+                              checked
+                              aria-label="Включить событие «План заездов на сегодня и завтра»"
+                              data-testid="push-event-toggle-manager_commandant_arrival_plan"
+                            />
+                            <span>Вкл</span>
+                          </label>
+                          <input
+                            class="push-time"
+                            type="time"
+                            value="08:00"
+                            aria-label="Время отправки: «План заездов на сегодня и завтра»"
+                            data-testid="push-event-time-manager_commandant_arrival_plan"
+                          />
+                        </li>
+                        <li class="push-event" data-testid="push-event-row-commandant_appointed">
+                          <div class="push-event__main">
+                            <p class="push-event__title">Назначение комендантом</p>
+                            <p class="push-event__desc">Вы назначены комендантом общежития</p>
+                          </div>
+                          <label class="push-toggle">
+                            <input
+                              type="checkbox"
+                              checked
+                              aria-label="Включить событие «Назначение комендантом»"
+                              data-testid="push-event-toggle-commandant_appointed"
+                            />
+                            <span>Вкл</span>
+                          </label>
+                          <input
+                            class="push-time"
+                            type="time"
+                            value="09:00"
+                            aria-label="Время отправки: «Назначение комендантом»"
+                            data-testid="push-event-time-commandant_appointed"
+                          />
+                        </li>
+                        <li
+                          class="push-event"
+                          data-testid="push-event-row-commandant_inflow_from_other_dormitory"
+                        >
+                          <div class="push-event__main">
+                            <p class="push-event__title">
+                              Сотрудник из другого общежития в притоке
+                            </p>
+                            <p class="push-event__desc">
+                              В приток добавлен сотрудник из другого общежития
+                            </p>
+                          </div>
+                          <label class="push-toggle">
+                            <input
+                              type="checkbox"
+                              aria-label="Включить событие «Сотрудник из другого общежития в притоке»"
+                              data-testid="push-event-toggle-commandant_inflow_from_other_dormitory"
+                            />
+                            <span>Выкл</span>
+                          </label>
+                          <input
+                            class="push-time"
+                            type="time"
+                            value="09:00"
+                            aria-label="Время отправки: «Сотрудник из другого общежития в притоке»"
+                            data-testid="push-event-time-commandant_inflow_from_other_dormitory"
+                          />
+                        </li>
+                      </ul>
+                    </div>
+                  </section>
+                </section>
+              </main>
+            </div>
+          </div>
+        </div>
+        <p class="board__note">
+          Событий три, потому что роль коменданта даёт «план заездов», «назначение комендантом» и
+          «приток из другого общежития». Статус «Не подписан» — единственное место, где экран
+          заранее предупреждает, что доставка не сработает.
+        </p>
+      </section>
+
+      <!-- ======================================================================
+           КАДР 03. Состояния экрана настроек
+           ====================================================================== -->
+      <section class="board__frame">
+        <p class="board__frame-title">
+          <span>03</span> Состояния экрана: загрузка, ошибки с «Повторить», пустой список, сохранение
+          строки
+        </p>
+        <div class="frame">
+          <div class="canvas">
+            <div class="states-grid">
+              <section class="state-cell">
+                <p class="state-caption">Загрузка сотрудников</p>
+                <div class="state-canvas">
+                  <p class="view-note" role="status" data-testid="push-employees-loading">
+                    Загружаем сотрудников…
+                  </p>
+                </div>
+              </section>
+
+              <section class="state-cell">
+                <p class="state-caption">Ошибка загрузки сотрудников</p>
+                <div class="state-canvas">
+                  <p class="alert alert--error" role="alert" data-testid="push-employees-error">
+                    Не удалось загрузить сотрудников. Проверьте соединение и попробуйте ещё раз.
+                  </p>
+                  <div class="push-state__actions">
+                    <button
+                      class="btn btn--ghost btn--compact"
+                      type="button"
+                      data-testid="push-employees-retry"
+                    >
+                      Повторить
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <section class="state-cell state-cell--wide">
+                <p class="state-caption">Пустой список сотрудников</p>
+                <div class="state-canvas">
+                  <div class="empty-state" data-testid="push-employees-empty">
+                    <span class="empty-state-icon">
+                      <svg class="icon" aria-hidden="true"><use href="#i-people"></use></svg>
+                    </span>
+                    <h2>В организации нет активных сотрудников</h2>
+                    <p>
+                      Пригласите сотрудников и дождитесь активации — они появятся в списке, и им
+                      можно будет настроить события.
+                    </p>
+                    <a class="btn btn--primary btn--compact" href="#">Пригласить сотрудников</a>
+                  </div>
+                </div>
+              </section>
+
+              <section class="state-cell">
+                <p class="state-caption">Загрузка настроек выбранного сотрудника</p>
+                <div class="state-canvas">
+                  <div class="profile-card">
+                    <header class="push-person">
+                      <div class="push-field">
+                        <label class="push-field__label" for="push-employee-select-3"
+                          >Сотрудник</label
+                        >
+                        <select
+                          class="push-select"
+                          id="push-employee-select-3"
+                          data-testid="push-employee-select"
+                        >
+                          <option selected>Гибадатова Линария Ласыновна</option>
+                        </select>
+                      </div>
+                      <div class="push-person__meta">
+                        <div class="push-person__who">
+                          <span class="push-person__avatar" aria-hidden="true">ГЛ</span>
+                          <div>
+                            <p class="push-person__role">Менеджер</p>
+                            <p class="push-person__email">l.gibadatova@domovoy-service.ru</p>
+                          </div>
+                        </div>
+                        <span
+                          class="push-status push-status--on"
+                          data-testid="push-employee-subscribed"
+                          >Подписан</span
+                        >
+                      </div>
+                    </header>
+                    <div class="push-state">
+                      <p class="view-note" role="status" data-testid="push-settings-loading">
+                        Загружаем настройки…
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="state-cell">
+                <p class="state-caption">Ошибка загрузки настроек</p>
+                <div class="state-canvas">
+                  <div class="profile-card">
+                    <header class="push-person">
+                      <div class="push-field">
+                        <label class="push-field__label" for="push-employee-select-4"
+                          >Сотрудник</label
+                        >
+                        <select
+                          class="push-select"
+                          id="push-employee-select-4"
+                          data-testid="push-employee-select"
+                        >
+                          <option selected>Гибадатова Линария Ласыновна</option>
+                        </select>
+                      </div>
+                      <div class="push-person__meta">
+                        <div class="push-person__who">
+                          <span class="push-person__avatar" aria-hidden="true">ГЛ</span>
+                          <div>
+                            <p class="push-person__role">Менеджер</p>
+                            <p class="push-person__email">l.gibadatova@domovoy-service.ru</p>
+                          </div>
+                        </div>
+                        <span
+                          class="push-status push-status--on"
+                          data-testid="push-employee-subscribed"
+                          >Подписан</span
+                        >
+                      </div>
+                    </header>
+                    <div class="push-state">
+                      <p class="alert alert--error" role="alert" data-testid="push-settings-error">
+                        Не удалось загрузить настройки. Проверьте соединение и попробуйте ещё раз.
+                      </p>
+                      <div class="push-state__actions">
+                        <button
+                          class="btn btn--ghost btn--compact"
+                          type="button"
+                          data-testid="push-settings-retry"
+                        >
+                          Повторить
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="state-cell state-cell--wide">
+                <p class="state-caption">
+                  Сохранение строки и ошибка сохранения: строка с запросом неактивна; после отказа
+                  контролы вернулись к прежним значениям, текст detail показан дословно
+                </p>
+                <div class="state-canvas">
+                  <div class="profile-card">
+                    <div class="push-events">
+                      <ul class="push-events-list" data-testid="push-events-list">
+                        <li
+                          class="push-event"
+                          aria-busy="true"
+                          data-testid="push-event-row-admin_manager_reports_ready"
+                        >
+                          <div class="push-event__main">
+                            <p class="push-event__title">Все отчёты готовы</p>
+                            <p class="push-event__desc">Все отчёты за сегодня подтверждены</p>
+                            <p class="push-saving" role="status">Сохраняем…</p>
+                          </div>
+                          <label class="push-toggle">
+                            <input
+                              type="checkbox"
+                              checked
+                              disabled
+                              aria-label="Включить событие «Все отчёты готовы»"
+                              data-testid="push-event-toggle-admin_manager_reports_ready"
+                            />
+                            <span>Вкл</span>
+                          </label>
+                          <input
+                            class="push-time"
+                            type="time"
+                            value="09:00"
+                            disabled
+                            aria-label="Время отправки: «Все отчёты готовы»"
+                            data-testid="push-event-time-admin_manager_reports_ready"
+                          />
+                        </li>
+                        <li
+                          class="push-event"
+                          data-testid="push-event-row-manager_commandant_arrival_plan"
+                        >
+                          <div class="push-event__main">
+                            <p class="push-event__title">План заездов на сегодня и завтра</p>
+                            <p class="push-event__desc">
+                              В плане заездов есть сотрудник на сегодня или завтра
+                            </p>
+                            <p
+                              class="push-event__error"
+                              role="alert"
+                              data-testid="push-event-error-manager_commandant_arrival_plan"
+                            >
+                              <svg class="icon" aria-hidden="true">
+                                <use href="#i-info"></use>
+                              </svg>
+                              Укажите время в формате ЧЧ:ММ
+                            </p>
+                          </div>
+                          <label class="push-toggle">
+                            <input
+                              type="checkbox"
+                              checked
+                              aria-label="Включить событие «План заездов на сегодня и завтра»"
+                              data-testid="push-event-toggle-manager_commandant_arrival_plan"
+                            />
+                            <span>Вкл</span>
+                          </label>
+                          <input
+                            class="push-time"
+                            type="time"
+                            value="08:00"
+                            aria-label="Время отправки: «План заездов на сегодня и завтра»"
+                            data-testid="push-event-time-manager_commandant_arrival_plan"
+                          />
+                        </li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+        <p class="board__note">
+          Ошибка строки не открывает модалку и не сбрасывает список: текст <code>detail</code> с
+          бэкенда («Укажите время в формате ЧЧ:ММ» и т. п.) печатается под описанием события, а
+          чекбокс и время возвращаются к тому, что было до запроса. Пока запрос идёт, оба контрола
+          строки неактивны.
+        </p>
+      </section>
+
+      <!-- ======================================================================
+           КАДР 04. /cabinet/profile — карточка «Браузерные пуши», не подписан
+           ====================================================================== -->
+      <section class="board__frame">
+        <p class="board__frame-title">
+          <span>04</span> /cabinet/profile — сотрудник видит «Браузерные пуши», не подписан
+        </p>
+        <div class="frame">
+          <div class="shell" data-testid="cabinet-page">
+            <aside class="sidebar" aria-label="Боковая панель">
+              <a class="brand" href="#" aria-label="Домовой — главная">
+                <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+                  <rect width="40" height="40" rx="12" fill="#DCEEE4" />
+                  <g
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                  </g>
+                </svg>
+                <span class="brand-name">Домовой</span>
+              </a>
+              <nav aria-label="Основные разделы">
+                <p class="nav-label">Рабочее пространство</p>
+                <ul class="nav-list">
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-overview"></use></svg
+                      >Обзор</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-house"></use></svg
+                      >Общежития</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-document"></use></svg
+                      >Документы</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-people"></use></svg
+                      >Персонал</a
+                    >
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg
+                      >Магазин улучшений</a
+                    >
+                  </li>
+                </ul>
+              </nav>
+              <div class="sidebar-bottom">
+                <section class="sidebar-tariff" aria-label="Текущий тариф">
+                  <p class="sidebar-tariff-overline">Текущий тариф</p>
+                  <h2 class="sidebar-tariff-name">Расширенный</h2>
+                  <p class="sidebar-tariff-term">
+                    <strong class="sidebar-tariff-date">Оплачен до 31.03.2027</strong>
+                    <span class="sidebar-tariff-rest">осталось 100 дней</span>
+                  </p>
+                  <div class="sidebar-tariff-action">
+                    <a class="btn btn--primary btn--compact btn--block" href="#">О тарифе</a>
+                  </div>
+                </section>
+                <nav class="account-nav" aria-label="Учётная запись">
+                  <ul class="nav-list">
+                    <li>
+                      <a class="nav-link" href="#" aria-current="page"
+                        ><svg class="icon" aria-hidden="true"><use href="#i-profile"></use></svg
+                        >Личные данные</a
+                      >
+                    </li>
+                  </ul>
+                </nav>
+                <div class="account">
+                  <span class="account-avatar" aria-hidden="true">КС</span>
+                  <div class="account-info">
+                    <p class="account-name" title="Ковалёв Сергей Петрович">
+                      Ковалёв Сергей Петрович
+                    </p>
+                    <p class="account-email" title="s.kovalev@domovoy-service.ru">
+                      s.kovalev@domovoy-service.ru
+                    </p>
+                  </div>
+                  <button class="logout" type="button" title="Выйти" aria-label="Выйти">
+                    <svg class="icon" aria-hidden="true"><use href="#i-door"></use></svg>
+                  </button>
+                </div>
+              </div>
+            </aside>
+
+            <div class="workspace">
+              <header class="topbar">
+                <button class="menu-toggle" type="button" aria-label="Открыть меню">
+                  <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+                </button>
+                <div class="breadcrumbs">
+                  <span>Рабочее пространство</span>
+                  <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+                  <strong>Личные данные</strong>
+                </div>
+              </header>
+              <main>
+                <section aria-labelledby="profile-title" data-testid="personal-data-page">
+                  <div class="page-heading">
+                    <div>
+                      <p class="eyebrow">Учётная запись</p>
+                      <h1 id="profile-title">Личные данные</h1>
+                      <p class="subtitle">Данные, указанные при регистрации</p>
+                    </div>
+                  </div>
+
+                  <section class="profile-card" aria-labelledby="profile-card-title">
+                    <div class="profile-intro">
+                      <span class="profile-avatar" aria-hidden="true">КС</span>
+                      <div>
+                        <h2 id="profile-card-title">Ковалёв Сергей Петрович</h2>
+                        <p>Ваша учётная запись</p>
+                      </div>
+                      <button
+                        class="btn btn--outline btn--compact push-intro-action"
+                        type="button"
+                        data-testid="profile-edit-button"
+                      >
+                        Редактировать
+                      </button>
+                    </div>
+                    <dl class="profile-details">
+                      <div class="profile-row">
+                        <dt>ФИО</dt>
+                        <dd>Ковалёв Сергей Петрович</dd>
+                      </div>
+                      <div class="profile-row">
+                        <dt>Email</dt>
+                        <dd>s.kovalev@domovoy-service.ru</dd>
+                      </div>
+                    </dl>
+                    <div class="profile-security">
+                      <svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+                      <p>
+                        <strong>Пароль вашей учётной записи</strong>Пароль выдан при регистрации. В
+                        открытом виде он не хранится и повторно не показывается.
+                      </p>
+                    </div>
+                  </section>
+
+                  <section
+                    class="profile-card push-card"
+                    aria-labelledby="browser-push-card-title"
+                    data-testid="browser-push-card"
+                  >
+                    <div class="profile-intro">
+                      <div>
+                        <h2 id="browser-push-card-title">Браузерные пуши</h2>
+                        <p>Сообщения о событиях, которые вас касаются, прямо в браузере.</p>
+                      </div>
+                    </div>
+                    <div class="telegram-body">
+                      <p class="telegram-status" data-testid="browser-push-status">
+                        Не подписано
+                      </p>
+                      <div class="telegram-actions">
+                        <button
+                          class="btn btn--primary"
+                          type="button"
+                          data-testid="browser-push-subscribe-button"
+                        >
+                          Разрешить уведомления
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                </section>
+              </main>
+            </div>
+          </div>
+        </div>
+        <p class="board__note">
+          Карточка показывается в «Личных данных» всем сотрудникам, если у организации действует
+          право на решение <code>push_notifications</code>. На <code>/cabinet/notifications</code>
+          её нет: владелец видит только статус подписки выбранного сотрудника.
+        </p>
+      </section>
+
+      <!-- ======================================================================
+           КАДР 05. Карточка «Браузерные пуши»: подписан и тестовое уведомление
+           ====================================================================== -->
+      <section class="board__frame">
+        <p class="board__frame-title">
+          <span>05</span> Карточка «Браузерные пуши»: подписан, тестовое уведомление, браузер без
+          поддержки
+        </p>
+        <div class="frame">
+          <div class="canvas">
+            <div class="states-grid">
+              <section class="state-cell">
+                <p class="state-caption">Подписано, тестовое уведомление отправлено</p>
+                <div class="profile-card" data-testid="browser-push-card">
+                  <div class="profile-intro">
+                    <div>
+                      <h2>Браузерные пуши</h2>
+                      <p>Сообщения о событиях, которые вас касаются, прямо в браузере.</p>
+                    </div>
+                  </div>
+                  <div class="telegram-body">
+                    <p class="telegram-status" data-testid="browser-push-status">Подписано</p>
+                    <div class="telegram-actions">
+                      <button
+                        class="btn btn--ghost"
+                        type="button"
+                        data-testid="browser-push-unsubscribe-button"
+                      >
+                        Отписаться
+                      </button>
+                      <button
+                        class="btn btn--primary"
+                        type="button"
+                        data-testid="browser-push-test-button"
+                      >
+                        Прислать тестовое уведомление
+                      </button>
+                    </div>
+                    <p
+                      class="alert alert--ok"
+                      role="status"
+                      data-testid="browser-push-test-sent"
+                    >
+                      Тестовое пуш-уведомление отправлено.
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              <section class="state-cell">
+                <p class="state-caption">Подписано, тестовое уведомление не отправилось</p>
+                <div class="profile-card" data-testid="browser-push-card">
+                  <div class="profile-intro">
+                    <div>
+                      <h2>Браузерные пуши</h2>
+                      <p>Сообщения о событиях, которые вас касаются, прямо в браузере.</p>
+                    </div>
+                  </div>
+                  <div class="telegram-body">
+                    <p class="telegram-status" data-testid="browser-push-status">Подписано</p>
+                    <div class="telegram-actions">
+                      <button
+                        class="btn btn--ghost"
+                        type="button"
+                        data-testid="browser-push-unsubscribe-button"
+                      >
+                        Отписаться
+                      </button>
+                      <button
+                        class="btn btn--primary"
+                        type="button"
+                        data-testid="browser-push-test-button"
+                      >
+                        Прислать тестовое уведомление
+                      </button>
+                    </div>
+                    <p
+                      class="alert alert--error"
+                      role="alert"
+                      data-testid="browser-push-error"
+                    >
+                      Не удалось отправить тестовое пуш-уведомление.
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              <section class="state-cell state-cell--wide">
+                <p class="state-caption">Браузер не поддерживает пуши</p>
+                <div class="profile-card" data-testid="browser-push-card">
+                  <div class="profile-intro">
+                    <div>
+                      <h2>Браузерные пуши</h2>
+                      <p>Сообщения о событиях, которые вас касаются, прямо в браузере.</p>
+                    </div>
+                  </div>
+                  <div class="telegram-body">
+                    <p class="telegram-status" data-testid="browser-push-status">
+                      Не подписано
+                    </p>
+                    <p
+                      class="alert alert--error"
+                      role="alert"
+                      data-testid="browser-push-not-supported"
+                    >
+                      Ваш браузер не поддерживает браузерные пуши.
+                    </p>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+        <p class="board__note">
+          Тексты статусов и ошибок — существующие константы <code>BrowserPushNotifications</code>;
+          разметка карточки и <code>data-testid="browser-push-*"</code> сохраняются как есть.
+        </p>
+      </section>
+    </div>
+  </body>
+</html>
