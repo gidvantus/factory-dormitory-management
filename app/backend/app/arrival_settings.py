@@ -10,12 +10,18 @@ from fastapi import HTTPException
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app.employee_names import employee_names
 from app.models.arrival_plan import ArrivalPlan, ArrivalSettings
 from app.models.dormitory import Dormitory
 from app.models.organization import Organization
+from app.models.user import User
 from app.schemas.arrival_settings import ArrivalField, ArrivalSettingsInput
-from app.schemas.personnel import ArrivalInput
+from app.schemas.personnel import ArrivalInput, ArrivalUpdate
+from app.system_identity import name_key
+
+CARD_FIELDS = {
+    "personnel_number": ("Т/н", {"тн", "табельныйномер", "табномер"}),
+    "phone": ("Номер телефона", {"телефон", "номертелефона", "номертелефонасотрудника"}),
+}
 
 
 def defaults() -> dict[str, Any]:
@@ -26,7 +32,7 @@ def defaults() -> dict[str, Any]:
         ("transport", "Транспорт", "select", "arrival", ["Автобус", "Поезд", "Самостоятельно"]),
         ("comment", "Комментарий", "textarea", "arrival", []),
     ]
-    return {
+    settings = {
         "fields": [
             {
                 "id": id,
@@ -48,6 +54,57 @@ def defaults() -> dict[str, Any]:
             "namesLimit": 10000,
         },
     }
+    return with_card_fields(settings, set())
+
+
+def with_card_fields(settings: dict[str, Any], retired: set[str]) -> dict[str, Any]:
+    """Сохраняем ID прежних личных столбцов, в том числе в связях и старых заездах."""
+    fields = [dict(field) for field in settings["fields"]]
+    display = dict(settings["display"])
+    display.setdefault("namesInForm", True)
+    order = list(display["order"])
+    visible = list(display["visible"])
+    taken = retired | {field["id"] for field in fields}
+    for role, (label, aliases) in CARD_FIELDS.items():
+        existing = [field for field in fields if field.get("employeeField") == role]
+        if not existing:
+            existing = [
+                field
+                for field in fields
+                if field["scope"] == "person"
+                and field["type"] in ("text", "number")
+                and field["id"] != "shifts"
+                and not field.get("employeeField")
+                and name_key(field["label"]) in aliases
+            ][:1]
+        if not existing:
+            field_id = role
+            index = 0
+            while field_id in taken:
+                index += 1
+                field_id = f"{role}_{index}"
+            labels = {field["label"].casefold() for field in fields}
+            title = label
+            index = 0
+            while title.casefold() in labels:
+                index += 1
+                title = f"{label} из карточки" if index == 1 else f"{label} из карточки {index}"
+            existing = [{"id": field_id, "label": title, "inForm": True}]
+            fields.extend(existing)
+            order.append(field_id)
+            visible.append(field_id)
+        for field in existing:
+            field.update(
+                employeeField=role, type="text", scope="person", required=False, options=[]
+            )
+    display.update(order=order, visible=visible)
+    return {"fields": fields, "display": display}
+
+
+def configuration_for(row: ArrivalSettings | None) -> dict[str, Any]:
+    if row is None:
+        return defaults()
+    return with_card_fields(row.settings, set(row.retired_fields or {}))
 
 
 def filled(value: Any) -> bool:
@@ -56,18 +113,21 @@ def filled(value: Any) -> bool:
 
 def effective_people(plan: ArrivalPlan) -> list[dict[str, Any]]:
     result = []
+    # У старых заселений ссылка на карточку могла храниться только в отметке.
+    visit_cards = {v.person_id: v.employee_id for v in plan.visits if v.employee_id}
     for index in range(plan.count):
         if plan.people is not None and index < len(plan.people):
-            result.append(plan.people[index])
+            person = plan.people[index]
         else:
             name = plan.names[index] if plan.people is None and index < len(plan.names) else ""
-            result.append(
-                {
-                    "id": str(uuid5(NAMESPACE_URL, f"arrival:{plan.id}:{index}")),
-                    "full_name": name,
-                    "custom_values": {},
-                }
-            )
+            person = {
+                "id": str(uuid5(NAMESPACE_URL, f"arrival:{plan.id}:{index}")),
+                "full_name": name,
+                "custom_values": {},
+            }
+        if not person.get("employee_id") and person["id"] in visit_cards:
+            person = {**person, "employee_id": visit_cards[person["id"]]}
+        result.append(person)
     return result
 
 
@@ -174,7 +234,7 @@ def settings_response(db: Session, organization_id: int) -> dict[str, Any]:
     row = db.get(ArrivalSettings, organization_id)
     return {
         "revision": row.revision if row else 0,
-        **(row.settings if row else defaults()),
+        **configuration_for(row),
         "archived_fields": list((row.retired_fields or {}).values()) if row else [],
         "used_fields": sorted(organization_used_values(db, organization_id)),
     }
@@ -197,12 +257,33 @@ def save_settings(
     row = lock_configuration(db, organization_id)
     if payload.revision != (row.revision if row else 0):
         raise HTTPException(409, "Настройки уже изменены. Закройте окно и обновите страницу.")
-    previous = row.settings if row else defaults()
+    previous = configuration_for(row)
     retired = dict(row.retired_fields or {}) if row else {}
     old_fields = {**retired, **{field["id"]: field for field in previous["fields"]}}
+    protected = {field["id"]: field for field in previous["fields"] if field.get("employeeField")}
+    submitted = {field.id: field for field in payload.fields if field.employeeField}
+    if submitted.keys() != protected.keys() or any(
+        field.model_dump(exclude={"inForm"})
+        != {k: v for k, v in protected[key].items() if k != "inForm"}
+        for key, field in submitted.items()
+    ):
+        raise HTTPException(422, "Поля карточки сотрудника можно только скрывать и показывать.")
     used = organization_used_values(db, organization_id)
     for field in payload.fields:
         old = old_fields.get(field.id)
+        if (
+            field.scope == "person"
+            and field.label.casefold() == "менеджер"
+            and (not old or old["label"].casefold() != "менеджер" or old["scope"] != "person")
+        ):
+            raise HTTPException(422, "Столбец «Менеджер» уже есть в форме заезда.")
+        if (
+            not field.employeeField
+            and field.scope == "person"
+            and any(name_key(field.label) in aliases for _, aliases in CARD_FIELDS.values())
+            and (not old or old["label"] != field.label or old["scope"] != "person")
+        ):
+            raise HTTPException(422, "Табельный номер и телефон уже есть в полях карточки.")
         if not old or field.id not in used:
             continue
         if old["type"] != field.type or old["scope"] != field.scope:
@@ -224,7 +305,7 @@ def save_settings(
     if row is None:
         row = ArrivalSettings(organization_id=organization_id, revision=0)
         db.add(row)
-    row.settings = payload.model_dump(mode="json", exclude={"revision"})
+    row.settings = payload.model_dump(mode="json", exclude={"revision"}, exclude_none=True)
     row.retired_fields = retired
     row.revision += 1
     db.commit()
@@ -286,18 +367,24 @@ def validate_plan_volume(people: list[dict[str, Any]], values: dict[str, Any]) -
         raise HTTPException(422, "Слишком большой объём дополнительных сведений заезда.")
 
 
+def manager_snapshot(user: User) -> dict[str, int | str]:
+    """ФИО на момент добавления человека, даже если аккаунт позднее изменят."""
+    return {"id": user.id, "full_name": user.full_name}
+
+
 def plan_values(
-    db: Session, payload: ArrivalInput, plan: ArrivalPlan, config: ArrivalSettings | None
+    payload: ArrivalInput, plan: ArrivalPlan, config: ArrivalSettings | None, user: User
 ) -> dict[str, Any]:
     revision = config.revision if config else 0
     if payload.people is not None and payload.settings_revision != revision:
         raise HTTPException(409, "Поля заезда уже изменены. Закройте окно и обновите страницу.")
-    configuration = config.settings if config else defaults()
+    configuration = configuration_for(config)
     retired = config.retired_fields or {} if config else {}
     fields = {
         field["id"]: ArrivalField.model_validate(field)
         for field in [*retired.values(), *configuration["fields"]]
     }
+    employee_field_ids = {field.id for field in fields.values() if field.employeeField}
     people: list[dict[str, Any]]
     if payload.people is None:
         if used_values([plan]):
@@ -321,42 +408,44 @@ def plan_values(
                 dumped["employee_id"] = str(item.employee_id)
             people.append(dumped)
     validate_values(payload.custom_values, fields, "arrival")
-    previous = effective_people(plan) if plan.people is not None else []
+    previous = effective_people(plan) if isinstance(payload, ArrivalUpdate) else []
     previous_ids = {person["id"]: person for person in previous}
-    prepared: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
-    linked_ids: list[str] = []
     for index, person in enumerate(people):
+        old = previous_ids.get(person["id"])
+        if payload.people is None and index < len(previous):
+            old = previous[index]
+        if old and not person.get("employee_id"):
+            person["id"] = old["id"]
+            person["full_name"] = old["full_name"]
+            if old.get("employee_id"):
+                person["employee_id"] = old["employee_id"]
+        employee_id = person.get("employee_id")
+        values = {
+            key: value
+            for key, value in person["custom_values"].items()
+            if key not in employee_field_ids
+        }
         try:
-            validate_values(person["custom_values"], fields, "person")
+            validate_values(values, fields, "person")
         except HTTPException as exc:
             raise HTTPException(exc.status_code, f"Человек № {index + 1}: {exc.detail}") from exc
-        old = previous_ids.get(person["id"])
-        if payload.people is None and index < len(previous) and previous[index].get("employee_id"):
-            old = previous[index]
-        if old and old.get("employee_id") and not person.get("employee_id"):
-            person["id"] = old["id"]
-            person["employee_id"] = old["employee_id"]
-        if person.get("employee_id"):
-            if old and old.get("employee_id") == person["employee_id"]:
-                person["id"] = old["id"]
-            linked_ids.append(str(person["employee_id"]))
-        prepared.append((person, old))
-    names = employee_names(db, linked_ids)
-    for person, old in prepared:
-        employee_id = person.get("employee_id")
-        if not employee_id:
-            continue
-        resolved = names.get(str(employee_id))
-        if resolved:
-            person["full_name"] = resolved
-        elif old and old.get("employee_id") == employee_id:
-            person["full_name"] = old["full_name"]
-    validate_plan_volume(people, payload.custom_values)
+        if old and old.get("employee_id") == employee_id:
+            # У старых строк автор неизвестен. Редактор не становится их автором.
+            if "manager" in old:
+                person["manager"] = old["manager"]
+            # Снимки старых строк сохраняются, но новые номера из формы не принимаются.
+            values.update(
+                (id, value)
+                for id, value in old.get("custom_values", {}).items()
+                if id in employee_field_ids
+            )
+        else:
+            person["manager"] = manager_snapshot(user)
+        person["custom_values"] = values
     return {
         "dormitory_id": payload.dormitory_id,
         "date": payload.date,
         "count": payload.count,
-        "names": [person["full_name"] for person in people if person["full_name"]],
         "people": people,
         "custom_values": payload.custom_values,
     }

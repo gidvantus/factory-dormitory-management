@@ -1,0 +1,79 @@
+.mapping {
+  display: grid;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.mapping > label {
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.mapping select {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+@container (min-width: 370px) {
+  .mapping > label {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}
+
+.system {
+  display: block;
+  margin-top: 3px;
+}
+
+.actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.actions button {
+  white-space: nowrap;
+  min-height: 32px;
+  font-size: 12px;
+  padding: 5px 10px;
+}
+
+.status {
+  display: inline-block;
+  padding: 5px 9px;
+  border-radius: 8px;
+  white-space: nowrap;
+  font-weight: 700;
+  background: #e4effb;
+  color: #295781;
+}
+
+.status[data-state='arrived'] {
+  background: var(--mint-100);
+  color: var(--mint-800, #175c45);
+}
+
+.status[data-state='no_show'] {
+  background: #fae9e3;
+  color: #8b3c23;
+}
+
+.hint {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.feedback {
+  font-size: 14px;
+  color: var(--mint-800, #175c45);
+}
+
+.mappingNote {
+  margin-bottom: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}

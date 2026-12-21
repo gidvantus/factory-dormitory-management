@@ -11,6 +11,7 @@ export const FIELD_TYPES = {
 } as const;
 export type FieldType = keyof typeof FIELD_TYPES;
 export type Value = string | boolean;
+export type EmployeeField = 'personnel_number' | 'phone';
 export type Field = {
   id: string;
   label: string;
@@ -19,8 +20,10 @@ export type Field = {
   inForm: boolean;
   scope: 'arrival' | 'person';
   options: string[];
+  employeeField?: EmployeeField | null;
 };
 export type Display = {
+  namesInForm?: boolean;
   order: string[];
   visible: string[];
   summary: boolean;
@@ -33,6 +36,8 @@ export type Person = {
   id: string;
   name: string;
   employeeId?: string;
+  // При возврате исходного сотрудника в черновике восстанавливаем и его автора.
+  savedRow?: { employeeId?: string; managerName?: string };
   values: Record<string, Value>;
 };
 export type Arrival = {
@@ -92,16 +97,61 @@ export function initialSettings(): Settings {
         scope: 'arrival',
         options: [],
       },
+      {
+        id: 'personnel_number',
+        employeeField: 'personnel_number',
+        label: 'Т/н',
+        type: 'text',
+        required: false,
+        inForm: true,
+        scope: 'person',
+        options: [],
+      },
+      {
+        id: 'phone',
+        employeeField: 'phone',
+        label: 'Номер телефона',
+        type: 'text',
+        required: false,
+        inForm: true,
+        scope: 'person',
+        options: [],
+      },
     ],
     display: {
-      order: ['transfer', 'transport', 'names', 'shifts', 'workdate', 'comment'],
-      visible: ['shifts', 'transfer', 'transport', 'names', 'workdate'],
+      namesInForm: true,
+      order: [
+        'transfer',
+        'transport',
+        'names',
+        'shifts',
+        'workdate',
+        'comment',
+        'personnel_number',
+        'phone',
+      ],
+      visible: [
+        'shifts',
+        'transfer',
+        'transport',
+        'names',
+        'workdate',
+        'personnel_number',
+        'phone',
+      ],
       summary: true,
       hideEmpty: true,
       compact: false,
       namesLimit: 10000,
     },
   };
+}
+
+export function cardFields(fields: Field[]): Field[] {
+  return [
+    ...fields.filter((field) => field.employeeField === 'personnel_number'),
+    ...fields.filter((field) => field.employeeField === 'phone'),
+  ];
 }
 
 export function namesOf(arrival: Arrival): string[] {
@@ -112,10 +162,11 @@ export function namesOf(arrival: Arrival): string[] {
 }
 
 export const PEOPLE_PAGE_SIZE = 25;
+export const MAX_PEOPLE = 10000;
 
 export function personCount(value: string): number {
   const count = Number(value);
-  return Number.isInteger(count) && count >= 1 && count <= 10000 ? count : 0;
+  return Number.isInteger(count) && count >= 1 && count <= MAX_PEOPLE ? count : 0;
 }
 
 export function peopleAtCount(people: Person[], count: number): Person[] {

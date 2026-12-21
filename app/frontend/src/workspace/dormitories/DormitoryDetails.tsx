@@ -486,7 +486,9 @@ export function DormitoryDetails(): JSX.Element {
                         dormitoryId={dormitoryId}
                         range={periodRange}
                         tab={
-                          customReadOnly
+                          customReadOnly ||
+                          (dormitory.is_archived &&
+                            selectedCustomTab.options?.data_source === 'arrival_plan')
                             ? { ...selectedCustomTab, is_active: false }
                             : selectedCustomTab
                         }

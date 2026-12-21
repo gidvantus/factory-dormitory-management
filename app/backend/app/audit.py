@@ -126,6 +126,7 @@ FREE_TEXT_KEYS = frozenset(
         "personal_values",
         "arrival_values",
         "names",
+        "manager_names",
     }
 )
 MASKED_KEYS = NAME_KEYS | PHONE_KEYS | EMAIL_KEYS | FREE_TEXT_KEYS
@@ -637,6 +638,7 @@ def _masked_field(name: str, value: Any) -> Any:
         "custom_values",
         "fill_copies",
         "names",
+        "manager_names",
         "personal_values",
         "arrival_values",
     } and isinstance(value, (dict, list)):

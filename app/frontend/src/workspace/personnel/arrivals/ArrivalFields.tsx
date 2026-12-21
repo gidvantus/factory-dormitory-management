@@ -1,11 +1,10 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { ResizableTable } from '../../../components/ResizableTable';
-import type { Arrival, Field, Settings, Value } from './data';
+import type { Arrival, Field, Person, Settings, Value } from './data';
 import { isEmpty, namesOf, personCount, printable } from './data';
 import s from './Arrivals.module.css';
 import type { ArrivalVisit } from '../../../api/personnel';
 import { WorkflowPeople } from './WorkflowPeople';
-import type { WorkflowActionHandler } from './WorkflowPeople';
 
 export function FieldControl({
   field,
@@ -21,6 +20,13 @@ export function FieldControl({
   accessibleLabel?: string;
 }): JSX.Element {
   const id = useId();
+  if (field.employeeField) {
+    return (
+      <span className={s.cardValue} title="Изменить можно только в карточке сотрудника">
+        {value || '—'}
+      </span>
+    );
+  }
   const label = (
     <>
       {field.label}
@@ -77,51 +83,24 @@ export function FieldControl({
   );
 }
 
-export function ArrivalCard({
-  arrival,
-  settings,
-  onEdit,
-  onOpen,
-  editLabel,
-  workflow,
-  onPersonAction,
-  busy,
-  resizeKey,
-}: {
+type ArrivalCardProps = {
   arrival: Arrival;
   settings: Settings;
   onEdit?: () => void;
   onOpen?: () => void;
   editLabel?: string;
   workflow?: Record<string, ArrivalVisit>;
-  onPersonAction?: WorkflowActionHandler;
+  onOpenPerson?: (person: Person) => void;
   busy?: boolean;
   resizeKey?: string;
-}): JSX.Element {
-  const { fields, display } = settings;
-  const names = namesOf(arrival);
-  const personalFields = display.order
-    .map((id) => fields.find((item) => item.id === id))
-    .filter(
-      (field): field is Field =>
-        !!field &&
-        field.scope === 'person' &&
-        display.visible.includes(field.id) &&
-        (!display.hideEmpty ||
-          arrival.people
-            .slice(0, personCount(arrival.count))
-            .some((person) => !isEmpty(person.values[field.id]))),
-    );
-  const showNames = display.visible.includes('names');
-  const people = arrival.people
-    .slice(0, personCount(arrival.count))
-    .map((person, index) => ({ person, index }))
-    .filter(
-      ({ person }) =>
-        !display.hideEmpty ||
-        (showNames && !!person.name.trim()) ||
-        personalFields.some((field) => !isEmpty(person.values[field.id])),
-    );
+};
+
+export function ArrivalCard(props: ArrivalCardProps): JSX.Element {
+  const {
+    arrival,
+    settings: { display },
+    onOpen,
+  } = props;
   return (
     <article
       className={s.arrivalCard}
@@ -147,6 +126,49 @@ export function ArrivalCard({
         <h4>{arrival.dorm}</h4>
         <b>{arrival.count} чел.</b>
       </div>
+      <ArrivalCardContents {...props} />
+    </article>
+  );
+}
+
+export function ArrivalCardContents({
+  arrival,
+  settings,
+  onEdit,
+  onOpen,
+  editLabel,
+  workflow,
+  onOpenPerson,
+  busy,
+  resizeKey,
+}: ArrivalCardProps): JSX.Element {
+  const { fields, display } = settings;
+  const [showAll, setShowAll] = useState(false);
+  const names = namesOf(arrival);
+  const personalFields = display.order
+    .map((id) => fields.find((item) => item.id === id))
+    .filter(
+      (field): field is Field =>
+        !!field &&
+        field.scope === 'person' &&
+        display.visible.includes(field.id) &&
+        (!display.hideEmpty ||
+          arrival.people
+            .slice(0, personCount(arrival.count))
+            .some((person) => !isEmpty(person.values[field.id]))),
+    );
+  const showNames = display.visible.includes('names');
+  const people = arrival.people
+    .slice(0, personCount(arrival.count))
+    .map((person, index) => ({ person, index }))
+    .filter(
+      ({ person }) =>
+        !display.hideEmpty ||
+        (showNames && !!person.name.trim()) ||
+        personalFields.some((field) => !isEmpty(person.values[field.id])),
+    );
+  return (
+    <>
       {display.order.map((id) => {
         if (id === 'names') {
           if ((!showNames && !personalFields.length) || (!people.length && display.hideEmpty))
@@ -156,12 +178,14 @@ export function ArrivalCard({
               <span>Приезжающие{personalFields.length ? ' и личные сведения' : ''}</span>
               {people.length ? (
                 <>
-                  {onPersonAction ? (
+                  {onOpenPerson ? (
                     <WorkflowPeople
-                      people={people.slice(0, display.namesLimit).map((item) => item.person)}
+                      people={(showAll ? people : people.slice(0, display.namesLimit)).map(
+                        (item) => item.person,
+                      )}
                       fields={personalFields}
                       workflow={workflow ?? {}}
-                      onAction={onPersonAction}
+                      onOpenPerson={onOpenPerson}
                       busy={busy}
                       showNames={showNames}
                       hideEmpty={display.hideEmpty}
@@ -209,9 +233,18 @@ export function ArrivalCard({
                       </ResizableTable>
                     </div>
                   )}
-                  {people.length > display.namesLimit && (
-                    <small>Ещё {people.length - display.namesLimit} — в записи заезда</small>
-                  )}
+                  {people.length > display.namesLimit &&
+                    (onOpenPerson ? (
+                      <button
+                        className="link-button"
+                        type="button"
+                        onClick={() => setShowAll(!showAll)}
+                      >
+                        {showAll ? 'Свернуть список' : `Показать всех (${people.length})`}
+                      </button>
+                    ) : (
+                      <small>Ещё {people.length - display.namesLimit} — в записи заезда</small>
+                    ))}
                   {Number(arrival.count) > names.length && (
                     <small>Без ФИО: {Number(arrival.count) - names.length} чел.</small>
                   )}
@@ -269,6 +302,6 @@ export function ArrivalCard({
           )}
         </div>
       )}
-    </article>
+    </>
   );
 }

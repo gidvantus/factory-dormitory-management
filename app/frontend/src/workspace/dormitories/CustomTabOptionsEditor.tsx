@@ -13,6 +13,7 @@ export function CustomTabOptionsEditor({
   onDateColumnName,
   disabled = false,
   dormitoryId,
+  onOpenTransfer,
 }: {
   value: CustomTabOptions;
   onChange: (value: CustomTabOptions) => void;
@@ -21,6 +22,7 @@ export function CustomTabOptionsEditor({
   onDateColumnName?: (name: string | null) => void;
   disabled?: boolean;
   dormitoryId?: string;
+  onOpenTransfer?: () => void;
 }): JSX.Element {
   const organized = useOrganizedEditor();
   function patch(next: Partial<CustomTabOptions>): void {
@@ -39,34 +41,27 @@ export function CustomTabOptionsEditor({
         data-editor-options={organized || undefined}
       >
         <legend>Возможности вкладки</legend>
-        <SourceChoice value={value} onChange={onChange} columns={columns} />
-        <ArrivalSourceEditor
-          dormitoryId={dormitoryId}
-          value={value}
-          onChange={onChange}
-          columns={columns}
-        />
-        <EditorSection
-          title="Даты и период"
-          description="Период отбирает людей по дате заезда из персонала."
-        >
-          <div className={styles.selects}>
-            <label>
-              Выбор периода
-              <select
-                aria-label="Выбор периода"
-                value={value.period_mode}
-                onChange={(event) =>
-                  patch({ period_mode: event.target.value as CustomTabOptions['period_mode'] })
-                }
-              >
-                <option value="none">Ближайшие заезды — год вперёд</option>
-                <option value="range">Диапазон дат</option>
-                <option value="month">Переключение месяцев</option>
-              </select>
-            </label>
-          </div>
-        </EditorSection>
+        <div className={styles.arrivalOptions}>
+          <SourceChoice value={value} onChange={onChange} />
+          <EditorSection title="Даты и период">
+            <div className={styles.selects}>
+              <label>
+                Выбор периода
+                <select
+                  aria-label="Выбор периода"
+                  value={value.period_mode}
+                  onChange={(event) =>
+                    patch({ period_mode: event.target.value as CustomTabOptions['period_mode'] })
+                  }
+                >
+                  <option value="none">Ближайшие заезды — год вперёд</option>
+                  <option value="range">Диапазон дат</option>
+                  <option value="month">Переключение месяцев</option>
+                </select>
+              </label>
+            </div>
+          </EditorSection>
+        </div>
         <div className={styles.checks}>
           <label>
             <input
@@ -77,6 +72,9 @@ export function CustomTabOptionsEditor({
             Экспорт данных в Excel
           </label>
         </div>
+        {dormitoryId && (
+          <ArrivalSourceEditor dormitoryId={dormitoryId} onOpenTransfer={onOpenTransfer} />
+        )}
       </fieldset>
     );
   return (
@@ -86,7 +84,7 @@ export function CustomTabOptionsEditor({
       data-editor-options={organized || undefined}
     >
       <legend>Возможности вкладки</legend>
-      <SourceChoice value={value} onChange={onChange} columns={columns} />
+      <SourceChoice value={value} onChange={onChange} />
       <div className={styles.selects}>
         <EditorSection
           title="Вид таблицы"

@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.arrival_settings import defaults
+from app.arrival_settings import configuration_for
 from app.employee_card_columns import card_field_conflicts
 from app.models.arrival_plan import ArrivalSettings
 from app.models.custom_tab import CustomTab, CustomTabEntry
@@ -178,5 +178,5 @@ def load_profile(
             {"id": d.id, "name": d.name, "client_name": d.client_name, "is_archived": d.is_archived}
             for d in sorted(dormitories, key=lambda item: (item.name, item.id))
         ],
-        "arrival_settings": {"fields": (settings.settings if settings else defaults())["fields"]},
+        "arrival_settings": {"fields": configuration_for(settings)["fields"]},
     }

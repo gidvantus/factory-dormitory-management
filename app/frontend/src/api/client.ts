@@ -1219,6 +1219,7 @@ export interface ExchangeOptions {
 export interface CustomTabOptions extends ExchangeOptions {
   data_source?: 'manual' | 'arrival_plan';
   arrival_columns?: Record<string, string>;
+  arrival_schema_revision?: number | null;
   table_format: 'list' | 'calendar';
   period_mode: 'none' | 'range' | 'month';
   date_column_id: number | null;
@@ -1437,8 +1438,27 @@ export interface TablePageOptions {
 export type DormitoryArrivalRow = {
   id: string;
   date: string;
+  plan_id?: string;
+  person_id?: string;
+  revision?: number;
+  status?: 'expected' | 'arrived' | 'no_show';
+  has_name?: boolean;
   employee_id?: string | null;
+  employee_columns?: string[];
   custom_values: Record<string, CellValue>;
+};
+
+export type ArrivalDecision = 'arrived' | 'no_show';
+export type ArrivalInflowMap = {
+  revision: string;
+  fields: {
+    id: string;
+    label: string;
+    kind: string;
+    system: string | null;
+    target_id: number | null;
+    targets: { id: number; name: string; kind: string }[];
+  }[];
 };
 
 function tableQuery(filters: Record<string, string> = {}, options?: TablePageOptions): string {
@@ -1455,6 +1475,38 @@ function tableQuery(filters: Record<string, string> = {}, options?: TablePageOpt
 }
 
 export const api = {
+  arrivalInflowMap(id: string, tabId: number, signal: AbortSignal): Promise<ArrivalInflowMap> {
+    return request(`/dormitories/${encodeURIComponent(id)}/tabs/${tabId}/arrival-inflow`, {
+      signal,
+    });
+  },
+  saveArrivalInflowMap(
+    id: string,
+    tabId: number,
+    revision: string,
+    mappings: Record<string, number | null>,
+  ): Promise<void> {
+    return request(`/dormitories/${encodeURIComponent(id)}/tabs/${tabId}/arrival-inflow`, {
+      method: 'PUT',
+      body: JSON.stringify({ revision, mappings }),
+    });
+  },
+  markDormitoryArrival(
+    id: string,
+    tabId: number,
+    row: DormitoryArrivalRow,
+    status: ArrivalDecision,
+  ): Promise<void> {
+    return request(`/dormitories/${encodeURIComponent(id)}/tabs/${tabId}/arrival-status`, {
+      method: 'POST',
+      body: JSON.stringify({
+        plan_id: row.plan_id,
+        person_id: row.person_id,
+        revision: row.revision,
+        status,
+      }),
+    });
+  },
   arrivalSourceFields(
     id: string,
     signal?: AbortSignal,
@@ -1467,7 +1519,11 @@ export const api = {
     signal?: AbortSignal,
     range?: { from: string; to: string },
     paging?: TablePageOptions,
-  ): Promise<TablePage<DormitoryArrivalRow> | DormitoryArrivalRow[]> {
+  ): Promise<
+    | (TablePage<DormitoryArrivalRow> &
+        Pick<CustomTabOptions, 'arrival_columns' | 'arrival_schema_revision'>)
+    | DormitoryArrivalRow[]
+  > {
     const query = tableQuery(range, paging);
     return request(`/dormitories/${encodeURIComponent(id)}/tabs/${tabId}/arrival-rows${query}`, {
       signal,

@@ -909,7 +909,12 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
             </>
           )}
           {view === 'planning' && canEdit && (
-            <ArrivalPlanningBoard data={data} dormitory={dormitory} mutate={mutate} />
+            <ArrivalPlanningBoard
+              data={data}
+              dormitory={dormitory}
+              mutate={mutate}
+              currentManager={user?.full_name}
+            />
           )}
           {view === 'list' && (
             <section className={`${s.board} ${f.employeeBoard}`} data-testid="personnel-list">

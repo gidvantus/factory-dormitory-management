@@ -10,13 +10,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import arrival_workflow as workflow
-from app.access import SUBSCRIBED_USER_RESPONSES, SubscribedUser, own_dormitory, scoped_dormitories
+from app.access import (
+    SUBSCRIBED_USER_RESPONSES,
+    SubscribedUser,
+    own_dormitory,
+    role_dormitories,
+    scoped_dormitories,
+)
 from app.api.organization import Membership
 from app.arrival_plans import active_arrivals, employee_is_planned, plans_response
 from app.arrival_settings import (
     active_people,
     effective_people,
     lock_configuration,
+    manager_snapshot,
     plan_values,
     save_settings,
     settings_response,
@@ -39,7 +46,6 @@ from app.personnel import (
     today,
 )
 from app.schemas.arrival_settings import ArrivalSettingsInput
-from app.schemas.arrival_workflow import VisitMark, VisitMove, VisitVersion
 from app.schemas.personnel import ArrivalInput, ArrivalUpdate, EmployeeArrivalInput
 from app.table_data import lock_dormitory
 
@@ -64,9 +70,7 @@ def list_arrivals(
         raise HTTPException(422, "Выберите период не длиннее года")
     if dormitory_id is not None:
         own_dormitory(db, dormitory_id, membership)
-    dormitories = [
-        dorm for dorm in scoped_dormitories(db, membership.organization_id) if not dorm.is_archived
-    ]
+    dormitories = [dorm for dorm in role_dormitories(db, membership) if not dorm.is_archived]
     ids = [dorm.id for dorm in dormitories if dormitory_id is None or dorm.id == dormitory_id]
     return {
         "today": today(),
@@ -124,8 +128,12 @@ def employee_root(employees: dict[str, Employee], employee_id: str) -> Employee:
     return current
 
 
-def apply_employee_cards(db: Session, membership: Membership, people: list[dict[str, Any]]) -> None:
-    """Проверить карточки выбранных людей и взять ФИО из карточки, а не из тела.
+def apply_employee_cards(
+    db: Session,
+    membership: Membership,
+    people: list[dict[str, Any]],
+) -> None:
+    """Проверить карточки и сохранить снимок ФИО для истории заезда.
 
     Повтор одного сотрудника (с учётом группы слияния) в заезде запрещён.
     Строки без `employee_id` остаются ручными и проверяются как раньше.
@@ -168,7 +176,7 @@ def apply_employee_cards(db: Session, membership: Membership, people: list[dict[
                 if members[member_id].organization_id is not None
             }
             organization_id = membership.organization_id
-            if known and organization_id not in known:
+            if known - {organization_id}:
                 ok = False
             elif organization_id in known:
                 ok = True
@@ -232,7 +240,7 @@ def update_arrival_settings(
 
 @router.post("", status_code=201)
 def create_arrival(
-    payload: ArrivalInput, _user: SubscribedUser, membership: Membership, db: DbSession
+    payload: ArrivalInput, user: SubscribedUser, membership: Membership, db: DbSession
 ) -> dict[str, Any]:
     config = lock_configuration(db, membership.organization_id)
     writable_dormitory(db, payload.dormitory_id, membership)
@@ -252,8 +260,9 @@ def create_arrival(
         names=[],
         custom_values={},
     )
-    values = plan_values(db, payload, plan, config)
+    values = plan_values(payload, plan, config, user)
     apply_employee_cards(db, membership, values["people"])
+    validate_plan_volume(values["people"], values["custom_values"])
     ensure_people_free(db, values["people"], payload.dormitory_id)
     values["names"] = [person["full_name"] for person in values["people"] if person["full_name"]]
     for field, value in values.items():
@@ -304,6 +313,7 @@ def add_employee_to_arrival(
         "id": str(uuid4()),
         "employee_id": employee.id,
         "full_name": full_name,
+        "manager": manager_snapshot(user),
         "custom_values": personal,
     }
     people = [*effective_people(plan), person] if plan else [person]
@@ -336,7 +346,7 @@ def add_employee_to_arrival(
 def update_arrival(
     plan_id: UUID,
     payload: ArrivalUpdate,
-    _user: SubscribedUser,
+    user: SubscribedUser,
     membership: Membership,
     db: DbSession,
 ) -> dict[str, Any]:
@@ -347,13 +357,25 @@ def update_arrival(
     db.refresh(plan, with_for_update=True)
     if plan.revision != payload.revision:
         raise HTTPException(409, "План уже изменён. Закройте окно и откройте запись заново.")
-    values = plan_values(db, payload, plan, config)
-    # Сначала сверяем с прежним снимком, потом канонизируем ФИО из карточек:
-    # иначе переименование в карточке выглядело бы заменой человека с отметками.
+    values = plan_values(payload, plan, config, user)
+    # Сначала проверяем историю заезда, затем обновляем данные из карточек.
     workflow.guard_edit(plan, values)
     apply_employee_cards(db, membership, values["people"])
-    ensure_people_free(db, values["people"], payload.dormitory_id, exclude_plan_id=plan.id)
-    # Скрытые исходные строки нужны только для истории и повтора запроса переноса.
+    validate_plan_volume(values["people"], values["custom_values"])
+    # У отмеченного человека нельзя поменять карточку (guard_edit). Его дальнейшее
+    # проживание в другом месте не мешает дописать новых людей в исходный заезд.
+    completed = {
+        visit.person_id
+        for visit in plan.visits
+        if visit.status in ("arrived", "no_show", "settled")
+    }
+    ensure_people_free(
+        db,
+        [person for person in values["people"] if person["id"] not in completed],
+        payload.dormitory_id,
+        exclude_plan_id=plan.id,
+    )
+    # Сохраняем исходные строки исторических переносов.
     moved_ids = {visit.person_id for visit in plan.visits if visit.status == "moved"}
     values["people"].extend(
         person for person in effective_people(plan) if person["id"] in moved_ids
@@ -399,66 +421,9 @@ def read_arrival(
     )
     if plan is None:
         raise HTTPException(404, "Запись плана не найдена")
-    dorm = db.get(Dormitory, plan.dormitory_id)
-    assert dorm is not None
+    dorm = own_dormitory(db, plan.dormitory_id, membership)
     return {
         **plans_response(db, [plan])[0],
         "dormitory_name": dorm.name,
         "is_archived": dorm.is_archived,
-    }
-
-
-def workflow_plan(db: Session, plan_id: UUID, membership: Membership) -> ArrivalPlan:
-    lock_configuration(db, membership.organization_id)
-    plan = get_plan(db, plan_id, membership)
-    writable_dormitory(db, plan.dormitory_id, membership)
-    return plan
-
-
-@router.post("/{plan_id}/people/{person_id}/status")
-def mark_person(
-    plan_id: UUID,
-    person_id: UUID,
-    payload: VisitMark,
-    user: SubscribedUser,
-    membership: Membership,
-    db: DbSession,
-) -> dict[str, Any]:
-    plan = workflow_plan(db, plan_id, membership)
-    workflow.mark(plan, str(person_id), payload.status, payload.revision, user.id)
-    db.commit()
-    return {"plans": plans_response(db, [plan]), "deleted_plan_ids": []}
-
-
-@router.post("/{plan_id}/people/{person_id}/move")
-def move_person(
-    plan_id: UUID,
-    person_id: UUID,
-    payload: VisitMove,
-    user: SubscribedUser,
-    membership: Membership,
-    db: DbSession,
-) -> dict[str, Any]:
-    plan = workflow_plan(db, plan_id, membership)
-    target = workflow.move(db, plan, str(person_id), payload.date, payload.revision, user.id)
-    db.commit()
-    return {"plans": plans_response(db, [plan, target]), "deleted_plan_ids": []}
-
-
-@router.post("/{plan_id}/people/{person_id}/undo-move")
-def undo_person_move(
-    plan_id: UUID,
-    person_id: UUID,
-    payload: VisitVersion,
-    user: SubscribedUser,
-    membership: Membership,
-    db: DbSession,
-) -> dict[str, Any]:
-    plan = workflow_plan(db, plan_id, membership)
-    target, deleted = workflow.undo_move(db, plan, str(person_id), payload.revision, user.id)
-    target_id = target.id
-    db.commit()
-    return {
-        "plans": plans_response(db, [plan] if deleted else [plan, target]),
-        "deleted_plan_ids": [target_id] if deleted else [],
     }

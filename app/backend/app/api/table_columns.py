@@ -128,7 +128,7 @@ def create_column(
     _dormitory: OwnDormitory,
 ) -> TableColumn:
     columns = ensure_columns(db, dormitory_id, table_key)
-    require_writable_table(db, dormitory_id, table_key)
+    require_writable_table(db, dormitory_id, table_key, data=True)
     if payload.kind in ("action", "hostel"):
         raise HTTPException(422, "Выберите тип данных нового столбца")
     check_name(columns, payload.name)
@@ -166,7 +166,7 @@ def update_column(
 ) -> TableColumn:
     lock_dormitory(db, dormitory_id)
     columns = ensure_columns(db, dormitory_id, table_key)
-    require_writable_table(db, dormitory_id, table_key)
+    require_writable_table(db, dormitory_id, table_key, data=True)
     column = get_column(db, dormitory_id, table_key, column_id)
     if column.archived:
         raise HTTPException(409, "Сначала покажите столбец")
@@ -193,7 +193,7 @@ def delete_column(
     _dormitory: OwnDormitory,
 ) -> None:
     lock_dormitory(db, dormitory_id)
-    require_writable_table(db, dormitory_id, table_key)
+    require_writable_table(db, dormitory_id, table_key, data=True)
     column = get_column(db, dormitory_id, table_key, column_id)
     if names := column_dependencies(db, column):
         raise HTTPException(
@@ -220,7 +220,7 @@ def restore_column(
     _dormitory: OwnDormitory,
 ) -> TableColumn:
     columns = ensure_columns(db, dormitory_id, table_key)
-    require_writable_table(db, dormitory_id, table_key)
+    require_writable_table(db, dormitory_id, table_key, data=True)
     column = get_column(db, dormitory_id, table_key, column_id)
     check_name(columns, column.name, column.id)
     column.archived = False

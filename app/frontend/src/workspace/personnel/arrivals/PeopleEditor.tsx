@@ -1,40 +1,60 @@
+import { useEffect, useRef } from 'react';
 import { EmployeeCardLink } from '../EmployeeCardLink';
+import type { Employee } from '../../../api/personnel';
 import { WorkingTable } from '../../../components/WorkingTable';
 import { FieldControl } from './ArrivalFields';
 import type { Field, Person } from './data';
-import { PEOPLE_PAGE_SIZE } from './data';
+import { MAX_PEOPLE, PEOPLE_PAGE_SIZE } from './data';
 import s from './Arrivals.module.css';
 
 export function PeopleEditor({
   people,
   count,
   fields,
+  showNames = true,
+  currentManager,
+  focusRow,
+  onAddRow,
   page,
   onPage,
   onChange,
   onPick,
+  onEmployeeChange,
   zoomKey,
 }: {
   people: Person[];
   count: number;
   fields: Field[];
+  showNames?: boolean;
+  currentManager?: string;
+  focusRow?: number;
+  onAddRow?: () => void;
   page: number;
   onPage: (page: number) => void;
   onChange: (index: number, person: Person) => void;
   onPick?: (index: number) => void;
+  onEmployeeChange?: (employee: Employee) => void;
   zoomKey?: string;
 }): JSX.Element {
   const pages = Math.max(1, Math.ceil(count / PEOPLE_PAGE_SIZE));
   const currentPage = Math.min(page, pages - 1);
   const offset = currentPage * PEOPLE_PAGE_SIZE;
   const end = Math.min(count, offset + PEOPLE_PAGE_SIZE);
+  const nameLabel = showNames ? 'ФИО' : 'Сотрудник';
+  const pickButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focusRow === undefined) return;
+    const frame = requestAnimationFrame(() => pickButton.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [focusRow]);
   return (
     <section className={s.peopleEditor} aria-label="Приезжающие">
       <div className={s.sectionHeading}>
         <div>
           <h3>Приезжающие</h3>
           <p className={s.muted}>
-            Отдельная строка на человека. Сотрудник выбирается из карточек раздела «Персонал».
+            Выберите сотрудника для каждой строки. ФИО, Т/н и телефон можно изменить только в
+            карточке сотрудника.
           </p>
         </div>
         <span className={s.peopleCount}>Строк: {count}</span>
@@ -52,32 +72,47 @@ export function PeopleEditor({
             pasteCells
             columns={[
               { id: 'number', label: '№' },
-              { id: 'name', label: 'ФИО', minWidth: 224 },
+              { id: 'name', label: nameLabel, minWidth: 224 },
               ...fields.map((field) => ({
                 id: field.id,
                 label: field.label,
                 kind: field.type,
-                minWidth: field.type === 'date' ? 164 : undefined,
+                minWidth:
+                  field.type === 'date' || field.employeeField === 'phone' ? 164 : undefined,
               })),
+              {
+                id: 'system:manager',
+                label: 'Менеджер',
+                kind: 'text',
+                minWidth: 180,
+                fixedEnd: true,
+              },
             ]}
           >
             <thead>
               <tr>
                 <th scope="col">№</th>
-                <th scope="col">ФИО</th>
+                <th scope="col">{nameLabel}</th>
                 {fields.map((field) => (
                   <th scope="col" key={field.id}>
                     {field.label}
                     {field.required && <span className={s.required}> *</span>}
                   </th>
                 ))}
+                <th scope="col">Менеджер</th>
               </tr>
             </thead>
             <tbody>
               {people.slice(offset, end).map((person, index) => {
                 const number = offset + index;
-                const name = person.name.trim();
-                const selected = Boolean(name || person.employeeId);
+                const selected = Boolean(person.name.trim() || person.employeeId);
+                const manager =
+                  person.savedRow && person.savedRow.employeeId === person.employeeId
+                    ? person.savedRow.managerName
+                    : currentManager;
+                const name = showNames
+                  ? person.name.trim() || 'ФИО не указано'
+                  : 'Сотрудник выбран';
                 return (
                   <tr
                     key={person.id}
@@ -90,7 +125,8 @@ export function PeopleEditor({
                         {person.employeeId ? (
                           <EmployeeCardLink
                             employeeId={person.employeeId}
-                            name={name || 'ФИО не указано'}
+                            name={showNames ? name : 'Карточка'}
+                            onEmployeeChange={onEmployeeChange}
                             linkTestId={`arrival-person-link-${number}`}
                             textTestId={`arrival-person-name-${number}`}
                             className={s.personSlotName}
@@ -98,9 +134,9 @@ export function PeopleEditor({
                         ) : (
                           <span
                             className={selected ? s.personSlotName : s.personSlotEmpty}
-                            title={name || undefined}
+                            title={selected ? name : undefined}
                           >
-                            {selected ? name || 'ФИО не указано' : 'Сотрудник не выбран'}
+                            {selected ? name : 'Сотрудник не выбран'}
                           </span>
                         )}
                         <button
@@ -111,6 +147,7 @@ export function PeopleEditor({
                               : `btn btn--ghost btn--compact ${s.personSlotAction}`
                           }
                           data-testid={`arrival-person-pick-${number}`}
+                          ref={focusRow === number ? pickButton : undefined}
                           disabled={!onPick}
                           onClick={() => onPick?.(number)}
                         >
@@ -134,6 +171,7 @@ export function PeopleEditor({
                         />
                       </td>
                     ))}
+                    <td className={s.managerName}>{manager || '—'}</td>
                   </tr>
                 );
               })}
@@ -143,27 +181,42 @@ export function PeopleEditor({
       ) : (
         <p className={s.empty}>Укажите целое количество человек от 1 до 10 000.</p>
       )}
-      {pages > 1 && (
-        <div className={s.peoplePagination}>
-          <button
-            type="button"
-            className="btn btn--ghost btn--compact"
-            disabled={currentPage === 0}
-            onClick={() => onPage(currentPage - 1)}
-          >
-            Назад
-          </button>
-          <span>
-            Строки {offset + 1}–{end} из {count}
-          </span>
-          <button
-            type="button"
-            className="btn btn--ghost btn--compact"
-            disabled={currentPage === pages - 1}
-            onClick={() => onPage(currentPage + 1)}
-          >
-            Далее
-          </button>
+      {(onAddRow || pages > 1) && (
+        <div className={s.peopleFooter}>
+          {onAddRow && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--compact"
+              onClick={onAddRow}
+              disabled={!count || count >= MAX_PEOPLE}
+              aria-label="Добавить строку"
+            >
+              + Добавить строку
+            </button>
+          )}
+          {pages > 1 && (
+            <div className={s.peoplePagination}>
+              <button
+                type="button"
+                className="btn btn--ghost btn--compact"
+                disabled={currentPage === 0}
+                onClick={() => onPage(currentPage - 1)}
+              >
+                Назад
+              </button>
+              <span>
+                Строки {offset + 1}–{end} из {count}
+              </span>
+              <button
+                type="button"
+                className="btn btn--ghost btn--compact"
+                disabled={currentPage === pages - 1}
+                onClick={() => onPage(currentPage + 1)}
+              >
+                Далее
+              </button>
+            </div>
+          )}
         </div>
       )}
       {!fields.length && (
