@@ -64,7 +64,7 @@ def save_options(client: TestClient, dorm: int, tab: dict[str, Any], **patch: An
     )
 
 
-def test_arrival_plan_requires_single_text_full_name_column(
+def test_arrival_columns_are_defined_by_plan_and_ignore_manual_bindings(
     client: TestClient, db_session: Session
 ) -> None:
     sign_in(client, db_session)
@@ -74,29 +74,21 @@ def test_arrival_plan_requires_single_text_full_name_column(
     full_name_key = next(key for key, value in mapping.items() if value == "full_name")
     without_name = {key: value for key, value in mapping.items() if key != full_name_key}
     missing = save_options(client, dorm, tab, arrival_columns=without_name)
-    assert missing.status_code == 422, missing.text
-    assert "ФИО" in missing.json()["detail"]
+    assert missing.status_code == 200, missing.text
+    assert missing.json()["tabs"][0]["options"]["arrival_columns"] == mapping
 
     other = client.post(
         f"/api/dormitories/{dorm}/tables/{tab['table_key']}/columns",
         json={"name": "Второе ФИО", "kind": "text"},
     )
-    assert other.status_code == 201, other.text
-    duplicate = save_options(
-        client,
-        dorm,
-        tab,
-        arrival_columns={**mapping, str(other.json()["id"]): "full_name"},
-    )
-    assert duplicate.status_code == 422, duplicate.text
-    assert "ФИО" in duplicate.json()["detail"] and "одному" in duplicate.json()["detail"]
+    assert other.status_code == 409, other.text
 
     date_key = next(key for key, value in mapping.items() if value == "date")
     non_text = {key: value for key, value in mapping.items() if key != full_name_key}
     non_text[date_key] = "full_name"
     wrong_kind = save_options(client, dorm, tab, arrival_columns=non_text)
-    assert wrong_kind.status_code == 422, wrong_kind.text
-    assert "текстовому" in wrong_kind.json()["detail"]
+    assert wrong_kind.status_code == 200, wrong_kind.text
+    assert wrong_kind.json()["tabs"][0]["options"]["arrival_columns"] == mapping
 
     saved = save_options(client, dorm, tab, arrival_columns=mapping)
     assert saved.status_code == 200, saved.text

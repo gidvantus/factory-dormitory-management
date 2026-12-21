@@ -71,6 +71,10 @@ def test_openapi_documents_the_contract(client: TestClient) -> None:
         "/api/personnel-duplicates/merge",
         "/api/access-rights",
         "/api/access-rights/{role}",
+        # Объявления платформы (#414): прокси в основной API — список, создание
+        # и снятие с публикации.
+        "/api/announcements",
+        "/api/announcements/{announcement_id}",
     }
     login = schema["paths"]["/api/auth/login"]["post"]
     assert login["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
@@ -251,6 +255,29 @@ def test_openapi_documents_the_solutions_contour(client: TestClient) -> None:
     # `DELETE` отвечает пустым телом: 204 объявлен, а 200 у него нет.
     assert "204" in delete["responses"]
     assert "200" not in delete["responses"]
+
+
+def test_openapi_documents_the_announcements_contour(client: TestClient) -> None:
+    """Объявления: список — страница, создание `200` (общий `call` не знает `201`)."""
+    schema = client.get("/openapi.json").json()
+    listing = schema["paths"]["/api/announcements"]["get"]
+    create = schema["paths"]["/api/announcements"]["post"]
+    update = schema["paths"]["/api/announcements/{announcement_id}"]["patch"]
+
+    assert listing["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "PlatformAnnouncementPage"
+    )
+    assert create["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "PlatformAnnouncement"
+    )
+    assert "201" not in create["responses"]
+    for operation in (listing, create, update):
+        assert operation["responses"]["401"]["description"] == UNAUTHORIZED_DETAIL
+        assert operation["responses"]["502"] is not None
+        assert operation["responses"]["503"] is not None
+    assert create["responses"]["422"] is not None
+    assert update["responses"]["404"] is not None
+    assert update["responses"]["422"] is not None
 
 
 def test_openapi_documents_the_company_contour(client: TestClient) -> None:

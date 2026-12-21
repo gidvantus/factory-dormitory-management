@@ -18,8 +18,7 @@ from app.models.personnel import Employee
 from app.models.role_permission import RolePermission
 from tests.conftest import sign_in
 from tests.test_arrival_fields import API, body
-from tests.test_arrival_workflow import marked, url
-from tests.test_custom_tab_options import configure, create
+from tests.test_custom_tab_options import create
 from tests.test_personnel import create as create_employee
 from tests.test_personnel import legacy_merge
 from tests.test_reports import create_dormitory
@@ -43,33 +42,30 @@ def test_live_tab_follows_status_date_and_extra_fields_without_copying(
     plan = client.post(API, json=plan_body).json()
     assert "id" in plan, plan
     assert client.post(API, json={**body(other), "date": "2026-11-11"}).status_code == 201
-    # Настройка дополнительных столбцов через существующий конструктор.
-    column = client.post(
-        f"/api/dormitories/{dorm}/tables/{tab['table_key']}/columns",
-        json={"name": "Смены", "kind": "number"},
-    ).json()
-    configured = configure(
-        client, dorm, tab, arrival_columns={**mapping, str(column["id"]): "person:shifts"}
-    )
-    assert configured is not None
+    shifts = next(key for key, value in mapping.items() if value == "person:shifts")
     rows = client.get(base + "/arrival-rows" + query).json()
     assert len(rows) == 2
     assert rows[1]["custom_values"][names] == "Иванов Иван"
-    assert rows[1]["custom_values"][str(column["id"])] == "30"
+    assert rows[1]["custom_values"][shifts] == "30"
     assert rows[0]["custom_values"][status] == "Ожидается"
-    plan = marked(client, plan, "no_show")
-    assert (
-        client.get(base + "/arrival-rows" + query).json()[0]["custom_values"][status]
-        == "Не приехал"
+    person = plan["people"][0]["id"]
+    marked = client.post(
+        base + "/arrival-status",
+        json={
+            "plan_id": plan["id"],
+            "person_id": person,
+            "revision": plan["revision"],
+            "status": "no_show",
+        },
     )
-    moved = client.post(
-        url(plan, action="move"), json={"revision": plan["revision"], "date": "2026-11-12"}
-    )
-    assert moved.status_code == 200, moved.text
+    assert marked.status_code == 204, marked.text
     rows = client.get(base + "/arrival-rows" + query).json()
     assert len(rows) == 2
-    assert [row["date"] for row in rows] == ["2026-11-12", "2026-11-15"]
-    assert rows[0]["custom_values"][status] == "Ожидается"
+    assert [row["date"] for row in rows] == ["2026-11-15", "2026-11-15"]
+    assert rows[0]["custom_values"][status] == "Не приехал"
+    assert rows[1]["custom_values"][status] == "Ожидается"
+    updated = client.get(f"{API}/{plan['id']}").json()
+    assert updated["workflow"][person]["status"] == "no_show"
     assert client.get(base + "/arrival-rows?from=2026-12-01&to=2026-12-31").json() == []
     assert db_session.scalar(select(func.count()).select_from(CustomTabEntry)) == 0
     assert client.post(base + "/rows").status_code == 409
@@ -325,6 +321,7 @@ def test_arrival_rows_and_plan_response_resolve_merged_card_name(
     )
     assert resolved["names"] == ["Семёнов Иван"]
     assert resolved["people"][0]["full_name"] == "Семёнов Иван"
+    assert plan.people is not None
     assert resolved["employee_ids"] == {plan.people[0]["id"]: source}
 
 

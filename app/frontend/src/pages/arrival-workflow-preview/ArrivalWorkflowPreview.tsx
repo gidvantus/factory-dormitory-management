@@ -15,22 +15,16 @@ import {
   counts,
   DORMITORIES,
   initialWorkflow,
-  markVisit,
-  moveVisit,
   TODAY,
   validDate,
   workflowSettings,
 } from './model';
 import type { PlannedArrival, PlannedPerson } from './model';
 import { FilledFields, PersonRow } from './PersonRow';
-import type { OnPersonAction } from './PersonRow';
-import { MoveDialog } from './WorkflowDialogs';
 import s from './ArrivalWorkflowPreview.module.css';
 
 type Dialog =
-  | { kind: 'move'; arrivalId: string; personId: string }
-  | { kind: 'details'; arrivalId: string }
-  | { kind: 'settings'; tab: 'fields' | 'display' };
+  { kind: 'details'; arrivalId: string } | { kind: 'settings'; tab: 'fields' | 'display' };
 const navigation: { icon: WorkspaceIconName; label: string }[] = [
   { icon: 'overview', label: 'Обзор' },
   { icon: 'house', label: 'Общежития' },
@@ -40,7 +34,7 @@ const navigation: { icon: WorkspaceIconName; label: string }[] = [
 ];
 
 export function ArrivalWorkflowPreview(): JSX.Element {
-  const [state, setState] = useState(initialWorkflow);
+  const [state] = useState(initialWorkflow);
   const [settings, setSettings] = useState(workflowSettings);
   const [retiredFields, setRetiredFields] = useState<Field[]>([]);
   const [dorm, setDorm] = useState('Северное');
@@ -48,8 +42,6 @@ export function ArrivalWorkflowPreview(): JSX.Element {
   const [selectedDate, setSelectedDate] = useState(TODAY);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
-  const [highlight, setHighlight] = useState('');
   const days = Array.from({ length: 7 }, (_, index) => addDays(start, index));
   const activeDay = days.includes(selectedDate) ? selectedDate : start;
   const matching = state.arrivals.filter((arrival) => dorm === 'all' || arrival.dorm === dorm);
@@ -73,11 +65,6 @@ export function ArrivalWorkflowPreview(): JSX.Element {
     dialog && 'arrivalId' in dialog
       ? state.arrivals.find((arrival) => arrival.id === dialog.arrivalId)
       : undefined;
-  const currentPerson =
-    currentArrival && dialog && 'personId' in dialog
-      ? currentArrival.people.find((person) => person.id === dialog.personId)
-      : undefined;
-
   useEffect(() => {
     const old = document.title;
     document.title = 'Отметки заезда — тестовая страница — Домовой';
@@ -93,44 +80,6 @@ export function ArrivalWorkflowPreview(): JSX.Element {
       document.body.style.overflow = old;
     };
   }, [dialog]);
-  useEffect(() => {
-    if (highlight && !dialog)
-      document
-        .getElementById(`visit-${highlight}`)
-        ?.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
-  }, [highlight, dialog, activeDay]);
-
-  function tell(message: string): void {
-    setNotice(message);
-    setError('');
-  }
-  const onAction: OnPersonAction = (action, arrival, person) => {
-    setError('');
-    try {
-      if (action === 'details') {
-        setDialog({ kind: 'details', arrivalId: arrival.id });
-        return;
-      }
-      if (action === 'move') {
-        setDialog({ kind: action, arrivalId: arrival.id, personId: person.id });
-        return;
-      }
-      if (action === 'arrive' || action === 'no_show' || action === 'restore') {
-        const status =
-          action === 'arrive' ? 'arrived' : action === 'no_show' ? 'no_show' : 'expected';
-        setState(markVisit(state, arrival.id, person.id, status));
-        tell(
-          action === 'arrive'
-            ? `${person.name}: прибытие отмечено.`
-            : action === 'no_show'
-              ? `${person.name}: не приехал. Можно вернуть в ожидаемые или перенести на другой день.`
-              : `${person.name} снова ожидается.`,
-        );
-      }
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Не удалось выполнить действие.');
-    }
-  };
   function saveSettings(next: Settings): void {
     setRetiredFields((old) => [
       ...old,
@@ -138,18 +87,16 @@ export function ArrivalWorkflowPreview(): JSX.Element {
     ]);
     setSettings(structuredClone(next));
     setDialog(null);
-    tell('Отображение обновлено. Все заполненные поля доступны в полной информации.');
+    setNotice('Отображение обновлено. Все заполненные поля доступны в полной информации.');
   }
   function reset(): void {
-    setState(initialWorkflow());
     setSettings(workflowSettings());
     setRetiredFields([]);
     setDorm('Северное');
     setStart(TODAY);
     setSelectedDate(TODAY);
     setDialog(null);
-    setHighlight('');
-    tell('Пример сброшен. Все люди снова ожидаются.');
+    setNotice('Пример сброшен.');
   }
   function cardClick(event: MouseEvent<HTMLElement>, arrival: PlannedArrival): void {
     if ((event.target as HTMLElement).closest('button,a,input,select,summary')) return;
@@ -159,13 +106,11 @@ export function ArrivalWorkflowPreview(): JSX.Element {
     return (
       <PersonRow
         key={person.id}
-        arrival={arrival}
         person={person}
         fields={full ? allFields : personalFields}
         full={full}
-        onAction={onAction}
+        onDetails={() => setDialog({ kind: 'details', arrivalId: arrival.id })}
         hideEmpty={full || settings.display.hideEmpty}
-        highlighted={!full && highlight === person.id}
       />
     );
   }
@@ -174,10 +119,9 @@ export function ArrivalWorkflowPreview(): JSX.Element {
     <div className={base.page}>
       <div className={base.demoBar}>
         <span>
-          <strong>Тестовая страница · этап 2</strong>
+          <strong>Тестовая страница · План заездов</strong>
           <span className={base.demoDetail}>
-            Прибытие, неявка или перенос на другую дату. Данные учебные, изменения действуют до
-            обновления страницы.
+            Данные учебные. Настройки действуют до обновления страницы.
           </span>
         </span>
         <button type="button" className="btn btn--ghost btn--compact" onClick={reset}>
@@ -230,7 +174,7 @@ export function ArrivalWorkflowPreview(): JSX.Element {
           <div className={base.sectionHeading}>
             <div>
               <h2>План заездов</h2>
-              <p className={base.muted}>Отмечайте прибытие, неявку или перенос каждого человека.</p>
+              <p className={base.muted}>Приезд или неявку отмечает комендант в общежитии.</p>
             </div>
             <button
               type="button"
@@ -244,11 +188,6 @@ export function ArrivalWorkflowPreview(): JSX.Element {
           {notice && (
             <p className={base.notice} role="status" aria-live="polite">
               {notice}
-            </p>
-          )}
-          {error && (
-            <p className={s.error} role="alert">
-              {error}
             </p>
           )}
           <>
@@ -309,10 +248,7 @@ export function ArrivalWorkflowPreview(): JSX.Element {
                       className={`btn btn--ghost btn--compact ${base.dayChoice}`}
                       aria-pressed={day === activeDay}
                       aria-label={`${dateLabel(day, true)}: ожидаются ${totals.expected}`}
-                      onClick={() => {
-                        setSelectedDate(day);
-                        setHighlight('');
-                      }}
+                      onClick={() => setSelectedDate(day)}
                     >
                       <span className={base.dateTile}>
                         <b>{Number(day.slice(-2))}</b>
@@ -333,7 +269,7 @@ export function ArrivalWorkflowPreview(): JSX.Element {
                         </strong>
                         <small>
                           {items.length
-                            ? `${items.map((item) => item.dorm).join(' · ')}${totals.arrived ? ` · прибыли ${totals.arrived}` : ''}`
+                            ? `${items.map((item) => item.dorm).join(' · ')}${totals.arrived ? ` · приехали ${totals.arrived}` : ''}`
                             : 'Заезды не запланированы'}
                         </small>
                       </span>
@@ -345,17 +281,8 @@ export function ArrivalWorkflowPreview(): JSX.Element {
                   );
                 })}
                 <p className={base.footnote}>
-                  В счётчике — только ожидаемые приезды. Перенесённый человек учитывается в новой
-                  дате.
+                  В счётчике остаются только те, кого ещё ждут в общежитии.
                 </p>
-                <div className={s.guide}>
-                  <strong>Как попробовать</strong>
-                  <ol>
-                    <li>Отметьте «Прибыл» у любого человека.</li>
-                    <li>Нажмите «Изменить статус», чтобы снова выбрать один из трёх вариантов.</li>
-                    <li>Другого человека перенесите на 29 октября — там уже есть заезд.</li>
-                  </ol>
-                </div>
               </section>
               <aside className={base.dayPanel} aria-label="Заезды на выбранную дату">
                 <div className={base.panelHeading}>
@@ -385,7 +312,7 @@ export function ArrivalWorkflowPreview(): JSX.Element {
                       <dd>{dayCounts.expected}</dd>
                     </div>
                     <div data-tone="arrived">
-                      <dt>Прибыли</dt>
+                      <dt>Приехали</dt>
                       <dd>{dayCounts.arrived}</dd>
                     </div>
                     <div>
@@ -395,9 +322,7 @@ export function ArrivalWorkflowPreview(): JSX.Element {
                   </dl>
                 )}
                 {dayPlans.length === 0 && (
-                  <div className={base.emptyArrival}>
-                    На этот день заездов нет. Перенесите сюда человека из другой даты.
-                  </div>
+                  <div className={base.emptyArrival}>На этот день заездов нет.</div>
                 )}
                 {dayPlans.map((arrival) => (
                   <article
@@ -440,8 +365,7 @@ export function ArrivalWorkflowPreview(): JSX.Element {
                       </>
                     ) : (
                       <p className={s.subtle}>
-                        ФИО скрыты в настройках. Откройте полную информацию, чтобы поставить
-                        отметки.
+                        ФИО и отметки доступны в полной информации о заезде.
                       </p>
                     )}
                   </article>
@@ -454,20 +378,6 @@ export function ArrivalWorkflowPreview(): JSX.Element {
           </>
         </main>
       </div>
-      {dialog?.kind === 'move' && currentArrival && currentPerson && (
-        <MoveDialog
-          arrival={currentArrival}
-          person={currentPerson}
-          onClose={() => setDialog(null)}
-          onSave={(date) => {
-            const next = moveVisit(state, currentArrival.id, currentPerson.id, date);
-            setState(next);
-            setDialog(null);
-            setHighlight('');
-            setNotice('');
-          }}
-        />
-      )}
       {dialog?.kind === 'details' && currentArrival && (
         <Modal
           title={`Заезд · ${currentArrival.dorm} · ${dateLabel(currentArrival.date, true)}`}

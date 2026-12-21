@@ -1,15 +1,14 @@
 """Общие данные плана заездов и источника общего отчёта."""
 
-from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.arrival_settings import active_people
-from app.employee_names import employee_names
-from app.models.arrival_plan import ArrivalPlan, ArrivalVisit
+from app.arrival_settings import active_people, configuration_for
+from app.employee_names import arrival_identities
+from app.models.arrival_plan import ArrivalPlan, ArrivalSettings, ArrivalVisit
 from app.models.dormitory import Dormitory
 
 
@@ -25,24 +24,33 @@ def employee_is_planned(plan: ArrivalPlan, member_ids: list[str]) -> bool:
 
 def plan_response(
     plan: ArrivalPlan,
-    db: Session | None = None,
-    names: Mapping[str, str] | None = None,
+    cards: dict[str, dict[str, Any]],
+    card_fields: dict[str, str],
 ) -> dict[str, Any]:
     people = active_people(plan)
     person_ids = {person["id"] for person in people}
-    resolved = dict(names or {})
-    if names is None and db is not None:
-        resolved = employee_names(db, [person.get("employee_id") for person in people])
     exposed = []
-    employee_ids: dict[str, Any] = {}
+    employee_ids: dict[str, str] = {}
+    manager_names: dict[str, str] = {}
     for person in people:
-        item = {key: value for key, value in person.items() if key != "employee_id"}
-        employee_id = person.get("employee_id")
-        # Ссылку на карточку отдаём только для найденной записи: отсутствующая
-        # карточка оставляет строку текстом-снимком.
-        if employee_id and str(employee_id) in resolved:
-            if resolved[str(employee_id)]:
-                item["full_name"] = resolved[str(employee_id)]
+        item = dict(person)
+        if manager := item.pop("manager", None):
+            manager_names[person["id"]] = manager["full_name"]
+        employee_id = item.pop("employee_id", None)
+        if employee_id and employee_id in cards:
+            card = cards[employee_id]
+            name = " ".join((card["full_name"] or "").split())
+            item["full_name"] = name or person["full_name"]
+            # Не меняем сохранённый снимок. Очищенное в карточке значение
+            # больше не должно показываться из старого столбца заезда.
+            values = dict(person.get("custom_values") or {})
+            for field_id, source in card_fields.items():
+                value = (card[source] or "").strip()
+                if value:
+                    values[field_id] = value
+                else:
+                    values.pop(field_id, None)
+            item["custom_values"] = values
             employee_ids[person["id"]] = employee_id
         exposed.append(item)
     return {
@@ -53,6 +61,7 @@ def plan_response(
         "names": [person["full_name"] for person in exposed if person["full_name"]],
         "people": exposed,
         "employee_ids": employee_ids,
+        "manager_names": manager_names,
         "custom_values": plan.custom_values or {},
         "revision": plan.revision,
         "workflow": {
@@ -75,15 +84,38 @@ def plan_response(
     }
 
 
-def plans_response(db: Session, plans: list[ArrivalPlan]) -> list[dict[str, Any]]:
-    employee_ids = [
-        person.get("employee_id")
+def plan_cards(
+    db: Session, plans: list[ArrivalPlan], *, include_fields: bool = False
+) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    employee_ids = {
+        person["employee_id"]
         for plan in plans
-        for person in active_people(plan)
+        for person in plan.people or []
         if person.get("employee_id")
-    ]
-    names = employee_names(db, employee_ids)
-    return [plan_response(plan, names=names) for plan in plans]
+    }
+    employee_ids.update(
+        visit.employee_id for plan in plans for visit in plan.visits if visit.employee_id
+    )
+    if not plans or (not employee_ids and not include_fields):
+        return {}, {}
+    # Все выдачи плана ограничены общежитиями одной организации.
+    organization_id = db.scalars(
+        select(Dormitory.organization_id)
+        .where(Dormitory.id.in_({plan.dormitory_id for plan in plans}))
+        .distinct()
+    ).one()
+    settings = configuration_for(db.get(ArrivalSettings, organization_id))
+    fields = {
+        field["id"]: field["employeeField"]
+        for field in settings["fields"]
+        if field.get("employeeField")
+    }
+    return arrival_identities(db, employee_ids, organization_id), fields
+
+
+def plans_response(db: Session, plans: list[ArrivalPlan]) -> list[dict[str, Any]]:
+    cards, fields = plan_cards(db, plans)
+    return [plan_response(plan, cards, fields) for plan in plans]
 
 
 def active_arrivals(

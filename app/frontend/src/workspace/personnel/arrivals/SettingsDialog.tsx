@@ -4,7 +4,7 @@ import { EditorSection } from '../../../components/EditorSection';
 import { PersonnelBlockIcon as Icon } from '../PersonnelBlockIcon';
 import { ArrivalCard, FieldControl } from './ArrivalFields';
 import type { Arrival, Field, FieldType, Settings } from './data';
-import { FIELD_TYPES, reconfigureArrival, sampleValue } from './data';
+import { cardFields, FIELD_TYPES, reconfigureArrival, sampleValue } from './data';
 import { message } from '../helpers';
 import s from './Arrivals.module.css';
 
@@ -38,10 +38,13 @@ export function SettingsDialog({
     structuredClone({ fields: settings.fields, display: settings.display }),
   );
   const [tab, setTab] = useState(initialTab);
-  const [selected, setSelected] = useState(settings.fields[0]?.id ?? '');
+  const [selected, setSelected] = useState(
+    settings.fields.find((item) => !item.employeeField)?.id ?? '',
+  );
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const field = draft.fields.find((item) => item.id === selected);
+  const additional = draft.fields.filter((item) => !item.employeeField);
+  const field = additional.find((item) => item.id === selected);
   const display = draft.display;
   const previewArrival = reconfigureArrival(sample, settings, draft);
   for (const item of draft.fields) {
@@ -54,12 +57,20 @@ export function SettingsDialog({
       });
   }
 
-  function updateField(values: Partial<Field>): void {
+  function updateField(values: Partial<Field>, id = selected): void {
     setDraft((old) => ({
       ...old,
-      fields: old.fields.map((item) => (item.id === selected ? { ...item, ...values } : item)),
+      fields: old.fields.map((item) => (item.id === id ? { ...item, ...values } : item)),
     }));
     setError('');
+  }
+  function moveAdditional(index: number, step: number): void {
+    const reordered = move(additional, index, step);
+    let position = 0;
+    setDraft({
+      ...draft,
+      fields: draft.fields.map((item) => (item.employeeField ? item : reordered[position++])),
+    });
   }
   function updateDisplay(values: Partial<Settings['display']>): void {
     setDraft((old) => ({ ...old, display: { ...old.display, ...values } }));
@@ -105,7 +116,7 @@ export function SettingsDialog({
         visible: display.visible.filter((id) => id !== selected),
       },
     });
-    setSelected(next[0]?.id ?? '');
+    setSelected(next.find((item) => !item.employeeField)?.id ?? '');
     setError('');
   }
   async function save(): Promise<void> {
@@ -185,19 +196,42 @@ export function SettingsDialog({
           <div role="tabpanel" id={`settings-${tab}-panel`} aria-labelledby={`settings-${tab}-tab`}>
             {tab === 'fields' ? (
               <>
-                <div className={s.fixedFields}>
-                  <strong>Основные поля</strong>
-                  <span>Общежитие · Дата заезда · Количество человек · ФИО</span>
-                  <small>
-                    Общежитие, дата и количество обязательны. Для каждого человека — отдельная
-                    ячейка ФИО.
-                  </small>
+                <div
+                  className={s.fixedFields}
+                  role="group"
+                  aria-label="Данные из карточки сотрудника"
+                >
+                  <strong>Данные из карточки сотрудника</strong>
+                  <span>
+                    Отметьте, что показывать в форме заезда. Изменить данные можно только в карточке
+                    сотрудника.
+                  </span>
+                  <div className={s.identityOptions}>
+                    <label className={s.checkField}>
+                      <input
+                        type="checkbox"
+                        checked={display.namesInForm !== false}
+                        onChange={(e) => updateDisplay({ namesInForm: e.target.checked })}
+                      />
+                      ФИО
+                    </label>
+                    {cardFields(draft.fields).map((item) => (
+                      <label key={item.id} className={s.checkField}>
+                        <input
+                          type="checkbox"
+                          checked={item.inForm}
+                          onChange={(e) => updateField({ inForm: e.target.checked }, item.id)}
+                        />
+                        {item.label}
+                      </label>
+                    ))}
+                  </div>
                 </div>
                 <div className={s.sectionHeading}>
                   <h3>Дополнительные поля</h3>
                   <button
                     className="btn btn--ghost btn--compact"
-                    disabled={draft.fields.length >= 40}
+                    disabled={additional.length >= 40}
                     onClick={addField}
                   >
                     <Icon name="plus" />
@@ -206,7 +240,7 @@ export function SettingsDialog({
                 </div>
                 <div className={s.fieldWorkspace}>
                   <div className={s.fieldList} aria-label="Дополнительные поля">
-                    {draft.fields.map((item, index) => (
+                    {additional.map((item, index) => (
                       <div
                         key={item.id}
                         className={s.fieldListRow}
@@ -232,26 +266,22 @@ export function SettingsDialog({
                             className="btn btn--ghost btn--compact"
                             aria-label={`Поднять поле ${item.label}`}
                             disabled={index === 0}
-                            onClick={() =>
-                              setDraft((old) => ({ ...old, fields: move(old.fields, index, -1) }))
-                            }
+                            onClick={() => moveAdditional(index, -1)}
                           >
                             <Icon name="up" />
                           </button>
                           <button
                             className="btn btn--ghost btn--compact"
                             aria-label={`Опустить поле ${item.label}`}
-                            disabled={index === draft.fields.length - 1}
-                            onClick={() =>
-                              setDraft((old) => ({ ...old, fields: move(old.fields, index, 1) }))
-                            }
+                            disabled={index === additional.length - 1}
+                            onClick={() => moveAdditional(index, 1)}
                           >
                             <Icon name="down" />
                           </button>
                         </div>
                       </div>
                     ))}
-                    {!draft.fields.length && (
+                    {!additional.length && (
                       <p className={s.empty}>Добавьте первое поле, например «Кол-во смен».</p>
                     )}
                   </div>
@@ -502,15 +532,17 @@ export function SettingsDialog({
                 <fieldset className={s.controlPreview} disabled>
                   {field.scope === 'person' ? (
                     <div className={s.personFieldPreview}>
-                      <span>ФИО</span>
+                      <span>{display.namesInForm === false ? 'Сотрудник' : 'ФИО'}</span>
                       <span>{field.label}</span>
                       {[0, 1].map((index) => (
                         <div key={index} className={s.personPreviewRow}>
                           <input
                             aria-label={`Пример ФИО ${index + 1}`}
                             value={
-                              sample.people[index]?.name ||
-                              (index ? 'Михаил Соколов' : 'Александр Волков')
+                              display.namesInForm === false
+                                ? `Человек ${index + 1}`
+                                : sample.people[index]?.name ||
+                                  (index ? 'Михаил Соколов' : 'Александр Волков')
                             }
                             readOnly
                           />

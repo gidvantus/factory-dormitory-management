@@ -18,6 +18,9 @@ from app.access import (
 )
 from app.api.organization import Membership
 from app.api.table_columns import prepare_options
+from app.arrival_columns import ensure_arrival_columns
+from app.arrival_inflow import ArrivalInflowMapping, confirm_arrival
+from app.arrival_settings import lock_configuration
 from app.cell_fill import (
     FillResolver,
     assign_fill,
@@ -34,6 +37,7 @@ from app.models.dormitory import Dormitory
 from app.models.table_column import TableColumn
 from app.personnel import record_changed
 from app.personnel_builder_dependencies import builder_dependencies
+from app.schemas.arrival_workflow import ArrivalMappingInput, VisitMark
 from app.schemas.custom_tab import (
     CalendarCellRequest,
     CreateTabRequest,
@@ -44,7 +48,13 @@ from app.schemas.custom_tab import (
     TabTemplateResponse,
     UpdateTabRequest,
 )
-from app.section_state import SECTIONS, require_section_writable, section_parents, section_status
+from app.section_state import (
+    SECTIONS,
+    locked_dormitory,
+    require_section_writable,
+    section_parents,
+    section_status,
+)
 from app.tab_catalog import normalized_name
 from app.tab_tree import all_tabs, copy_columns, delete_tabs, descendants
 from app.table_data import get_column, get_custom_tab, get_record, lock_dormitory
@@ -163,6 +173,8 @@ def list_tabs(
             select(CustomTab).where(CustomTab.dormitory_id == dormitory_id).order_by(CustomTab.id)
         )
     )
+    if ensure_arrival_columns(db, tabs, _dormitory):
+        db.commit()
     return tab_responses(db, dormitory_id, tabs, lock=False)
 
 
@@ -407,6 +419,57 @@ def arrival_source_fields(
     return source_fields(db, dormitory.organization_id)
 
 
+def check_arrival_tab(db: Session, dormitory: Dormitory, tab_id: int) -> None:
+    locked_dormitory(db, dormitory.id)
+    if dormitory.is_archived:
+        raise HTTPException(409, "Архивное общежитие доступно только для просмотра.")
+    tab = get_custom_tab(db, dormitory.id, tab_id, require_active=True, require_table=True)
+    if options_for(tab).data_source != "arrival_plan":
+        raise HTTPException(409, "Во вкладке не включена связь с планом заездов.")
+
+
+@router.get(TAB_PATH + "/{tab_id}/arrival-inflow")
+def arrival_inflow_settings(
+    tab_id: EntityId, _user: SubscribedUser, db: DbSession, dormitory: OwnDormitory
+) -> dict[str, Any]:
+    check_arrival_tab(db, dormitory, tab_id)
+    result = ArrivalInflowMapping(db, dormitory).response()
+    db.commit()
+    return result
+
+
+@router.put(TAB_PATH + "/{tab_id}/arrival-inflow", status_code=204)
+def save_arrival_inflow_settings(
+    tab_id: EntityId,
+    payload: ArrivalMappingInput,
+    _user: SubscribedUser,
+    db: DbSession,
+    dormitory: OwnDormitory,
+) -> None:
+    lock_configuration(db, dormitory.organization_id)
+    check_arrival_tab(db, dormitory, tab_id)
+    ArrivalInflowMapping(db, dormitory).save(payload)
+    db.commit()
+
+
+@router.post(TAB_PATH + "/{tab_id}/arrival-status", status_code=204)
+def mark_dormitory_arrival(
+    tab_id: EntityId,
+    payload: VisitMark,
+    user: SubscribedUser,
+    db: DbSession,
+    dormitory: OwnDormitory,
+) -> None:
+    lock_configuration(db, dormitory.organization_id)
+    check_arrival_tab(db, dormitory, tab_id)
+    row = confirm_arrival(db, dormitory, payload, user.id)
+    db.commit()
+    if row:
+        notification_rules.notify_row_written(
+            db, dormitory_id=dormitory.id, table_key="inflow", row_id=row.id, actor_id=user.id
+        )
+
+
 @router.get(TAB_PATH + "/{tab_id}/arrival-rows")
 def list_arrival_rows(
     dormitory_id: EntityId,
@@ -422,6 +485,9 @@ def list_arrival_rows(
     options = options_for(tab)
     if options.data_source != "arrival_plan":
         raise HTTPException(409, "Во вкладке не включена связь с планом заездов")
+    if ensure_arrival_columns(db, [tab], dormitory):
+        db.commit()
+        options = options_for(tab)
     validate_period(from_date, to_date)
     rows = arrival_rows(db, dormitory_id, options.arrival_columns, from_date, to_date)
     if paging.page is None:
@@ -437,7 +503,13 @@ def list_arrival_rows(
         search=lambda row: row["custom_values"].values(),
         order=(lambda row: row["custom_values"].get(sort_key)) if sort_key else None,
     )
-    return {"rows": result.rows, "total": result.total, "page": result.page}
+    return {
+        "rows": result.rows,
+        "total": result.total,
+        "page": result.page,
+        "arrival_schema_revision": options.arrival_schema_revision,
+        "arrival_columns": options.arrival_columns,
+    }
 
 
 @router.get(

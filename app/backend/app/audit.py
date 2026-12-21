@@ -126,6 +126,7 @@ FREE_TEXT_KEYS = frozenset(
         "personal_values",
         "arrival_values",
         "names",
+        "manager_names",
     }
 )
 MASKED_KEYS = NAME_KEYS | PHONE_KEYS | EMAIL_KEYS | FREE_TEXT_KEYS
@@ -259,6 +260,9 @@ ACTION_TITLES: dict[str, str] = {
     "patch_platform_organizations_subscription": "Изменить срок действия тарифа организации",
     "post_platform_organizations_subscription_deactivate": "Снять активность тарифа организации",
     "post_platform_organizations_solutions_deactivate": "Снять активность расширения организации",
+    "post_platform_announcements": "Опубликовать объявление платформы",
+    "patch_platform_announcements": "Изменить объявление платформы",
+    "post_platform_announcements_read": "Отметить объявление платформы прочитанным",
     "post_platform_personnel_duplicates_merge": "Объединить дубли карточек сотрудников",
     "post_report_templates": "Сохранить структуру отчёта как шаблон",
     "delete_report_templates": "Удалить шаблон отчёта",
@@ -637,6 +641,7 @@ def _masked_field(name: str, value: Any) -> Any:
         "custom_values",
         "fill_copies",
         "names",
+        "manager_names",
         "personal_values",
         "arrival_values",
     } and isinstance(value, (dict, list)):

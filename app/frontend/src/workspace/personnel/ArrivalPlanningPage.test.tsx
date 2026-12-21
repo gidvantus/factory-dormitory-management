@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
@@ -49,6 +49,70 @@ it('загружает только выбранную неделю и обще�
     ),
   );
   expect(workspace).not.toHaveBeenCalled();
+});
+
+it('при возврате на вкладку получает отметку из общежития и сохраняет черновик', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(session, 'useSession').mockReturnValue({
+    status: 'authenticated',
+    user: null,
+    setUser: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
+  });
+  const plan = {
+    id: 'source',
+    dormitory_id: 1,
+    date: '2026-10-27',
+    count: 1,
+    names: ['Иван Смирнов'],
+    people: [{ id: 'person', full_name: 'Иван Смирнов', custom_values: {} }],
+    revision: 1,
+  };
+  const week = {
+    from: '2026-10-27',
+    to: '2026-11-02',
+    today: '2026-10-27',
+    dormitories: [{ id: 1, name: 'Северное', client_name: 'Клиент', is_archived: false }],
+  };
+  const arrivals = vi
+    .spyOn(personnelApi, 'arrivals')
+    .mockResolvedValueOnce({ ...week, arrival_plans: [plan] })
+    .mockResolvedValue({
+      ...week,
+      arrival_plans: [
+        {
+          ...plan,
+          revision: 2,
+          workflow: {
+            person: {
+              status: 'arrived',
+              arrived_on: plan.date,
+              origin: null,
+              destination: null,
+              resident: null,
+              settlement: null,
+              employee_id: null,
+              history: [],
+            },
+          },
+        },
+      ],
+    });
+  render(
+    <MemoryRouter initialEntries={['/cabinet/personnel?view=planning&dormitory=1']}>
+      <Personnel />
+    </MemoryRouter>,
+  );
+  await user.click(await screen.findByRole('button', { name: /Северное/, expanded: false }));
+  expect(screen.getByText('Ожидается')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /Добавить заезд: Северное/ }));
+  const dialog = within(screen.getByTestId('arrival-dialog'));
+  await user.type(dialog.getByLabelText('Кол-во смен, человек 2'), '12');
+  fireEvent.focus(window);
+  expect(await screen.findByText('Приехал')).toBeInTheDocument();
+  expect(arrivals).toHaveBeenCalledTimes(2);
+  expect(dialog.getByLabelText('Кол-во смен, человек 2')).toHaveValue(12);
 });
 
 it('открывает исходный заезд по ссылке из проживания, включая архивное общежитие', async () => {
@@ -102,6 +166,7 @@ it('открывает исходный заезд по ссылке из про
   expect(source).toHaveBeenCalledWith('source', expect.any(AbortSignal));
   expect(within(dialog).getByText('Архивное')).toBeInTheDocument();
   expect(within(dialog).getByText(/Общежитие в архиве/)).toBeInTheDocument();
-  expect(within(dialog).getByRole('button', { name: 'Изменить статус' })).toBeDisabled();
+  expect(within(dialog).getByText('Приехал')).toBeInTheDocument();
+  expect(within(dialog).queryByRole('button', { name: 'Изменить статус' })).not.toBeInTheDocument();
   expect(within(dialog).queryByRole('button', { name: 'Изменить заезд' })).not.toBeInTheDocument();
 });

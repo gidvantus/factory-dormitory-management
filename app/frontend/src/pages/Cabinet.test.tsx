@@ -198,15 +198,15 @@ describe('пункты меню учётной записи', () => {
   });
 });
 
-describe('пункт меню «Уведомления»', () => {
+describe('пункт меню «Push-уведомления»', () => {
   const ACTIVE = { ...INACTIVE, is_active: true, role: 'owner' };
 
   /** Каталог решений: одна строка, право — по параметру. */
   function solution(isOwned: boolean): Record<string, unknown> {
     return {
       id: 7,
-      code: 'telegram_notifications',
-      name: 'Уведомления в Telegram',
+      code: 'push_notifications',
+      name: 'Push-уведомления',
       description: 'Сообщения о событиях, которые вас касаются',
       amount: '500.00',
       currency: 'RUB',
@@ -247,7 +247,7 @@ describe('пункт меню «Уведомления»', () => {
     renderWithSolutions(true);
 
     const notifications = await screen.findByTestId('workspace-nav-notifications');
-    expect(notifications).toHaveTextContent('Уведомления');
+    expect(notifications).toHaveTextContent('Push-уведомления');
     expect(notifications).toHaveAttribute('href', '/cabinet/notifications');
 
     await user.click(notifications);
@@ -533,7 +533,7 @@ describe('закрытый кабинет и пробный период', () =>
 
   it('возвращает на обзор с платных разделов: без тарифа они не работают', async () => {
     // С #195 у решений нет своего срока: право действует по тарифу, поэтому
-    // прямой заход в «Журнал» и «Уведомления» закрыт вместе с рабочими разделами.
+    // прямой заход в «Журнал» и «Push-уведомления» закрыт вместе с рабочими разделами.
     for (const route of ['/cabinet/journal', '/cabinet/notifications']) {
       const view = renderLocked(route);
       expect(await screen.findByText('Обзор кабинета')).toBeInTheDocument();
@@ -547,5 +547,88 @@ describe('закрытый кабинет и пробный период', () =>
 
     await user.click(await screen.findByTestId('workspace-nav-organization'));
     expect(await screen.findByText('Страница организации')).toBeInTheDocument();
+  });
+});
+
+describe('платформенное объявление в кабинете', () => {
+  const ANNOUNCEMENT = {
+    id: 7,
+    title: 'Плановые работы 18 декабря',
+    text: 'В ночь с 18 на 19 декабря с 01:00 до 05:00 кабинет будет недоступен.',
+    published_at: '2026-12-16T12:00:00Z',
+    expires_at: '2026-12-19T09:00:00Z',
+    is_active: true,
+    author_id: null,
+    organization_id: null,
+    created_at: '2026-12-16T10:00:00Z',
+    updated_at: '2026-12-16T10:00:00Z',
+  };
+
+  function renderWithAnnouncements(items: (typeof ANNOUNCEMENT)[]): ReturnType<typeof render> {
+    mockFetch((url, init) => {
+      const shell = shellRoutes(url);
+      if (shell) return shell;
+      if (url.endsWith('/api/me')) return { status: 200, body: { ...INACTIVE, is_active: true } };
+      if (url.endsWith('/api/platform/announcements')) return { status: 200, body: items };
+      if (url.endsWith('/read') && init?.method === 'POST') return { status: 204 };
+      return { status: 404, body: { detail: 'Не найдено' } };
+    });
+    return render(
+      <MemoryRouter initialEntries={['/cabinet']}>
+        <SessionProvider>
+          <Routes>
+            <Route path="/cabinet" element={<Cabinet />} />
+          </Routes>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  function announcementCalls() {
+    return vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/platform/announcements');
+  }
+
+  it('загружает объявления при открытии и показывает баннер', async () => {
+    renderWithAnnouncements([ANNOUNCEMENT]);
+
+    expect(await screen.findByTestId('platform-announcement')).toBeInTheDocument();
+    expect(screen.getByTestId('platform-announcement-title')).toHaveTextContent(
+      'Плановые работы 18 декабря',
+    );
+    expect(announcementCalls()).toHaveLength(1);
+    expect(announcementCalls()[0][1]).toMatchObject({ credentials: 'include' });
+  });
+
+  it('перезапрашивает объявления при возврате на вкладку и молчит на скрытой', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      renderWithAnnouncements([ANNOUNCEMENT]);
+      expect(await screen.findByTestId('cabinet-page')).toBeInTheDocument();
+      expect(announcementCalls()).toHaveLength(0);
+
+      visibility.mockReturnValue('visible');
+      fireEvent(document, new Event('visibilitychange'));
+      await waitFor(() => expect(announcementCalls()).toHaveLength(1));
+
+      fireEvent(document, new Event('visibilitychange'));
+      await waitFor(() => expect(announcementCalls()).toHaveLength(2));
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it('закрытие отправляет POST /read и убирает баннер', async () => {
+    renderWithAnnouncements([ANNOUNCEMENT]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByTestId('platform-announcement-close'));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('platform-announcement')).not.toBeInTheDocument(),
+    );
+    const read = vi
+      .mocked(fetch)
+      .mock.calls.find(([url]) => url === '/api/platform/announcements/7/read');
+    expect(read?.[1]).toMatchObject({ method: 'POST', credentials: 'include' });
   });
 });

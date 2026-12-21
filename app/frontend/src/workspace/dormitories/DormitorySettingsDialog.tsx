@@ -289,6 +289,12 @@ export function DormitorySettingsDialog({
     return chain;
   }
   const blocked = !!node && ancestors(node).some((item) => item.status !== 'active');
+  const isArrival = node?.options?.data_source === 'arrival_plan';
+  const arrivalTab = snapshot?.tabs.find((tab) => {
+    if (!tab.table_created || tab.options?.data_source !== 'arrival_plan') return false;
+    const item = nodes.find((entry) => entry.key === tab.table_key);
+    return item && ancestors(item).every((entry) => entry.status === 'active');
+  });
   const periodColumns = tables[selected] ?? [];
   const periodFilter =
     node?.periodFilter && availablePeriodFilter(node.periodFilter, periodColumns);
@@ -368,7 +374,10 @@ export function DormitorySettingsDialog({
   }
   async function save(): Promise<void> {
     if (!snapshot || busy) return;
-    for (const key of changedTables) {
+    const manualTables = changedTables.filter(
+      (key) => nodes.find((item) => item.key === key)?.options?.data_source !== 'arrival_plan',
+    );
+    for (const key of manualTables) {
       const active = tables[key].filter((column) => !column.archived);
       const invalid = active.find(
         (column) =>
@@ -449,7 +458,7 @@ export function DormitorySettingsDialog({
             .map((item) => [item.key, item.exchange ?? {}]),
         ),
         revision: snapshot.revision,
-        tables: changedTables
+        tables: manualTables
           .filter((key) => {
             const item = nodes.find((entry) => entry.key === key);
             return item && !ancestors(item).some((entry) => entry.status === 'deleted');
@@ -491,7 +500,8 @@ export function DormitorySettingsDialog({
             parent_key: item.parent,
             is_active: item.status === 'active',
             options: item.options,
-            date_column_name: item.dateColumnName,
+            date_column_name:
+              item.options?.data_source === 'arrival_plan' ? null : item.dateColumnName,
           })),
         sections: Object.fromEntries(
           nodes
@@ -594,7 +604,9 @@ export function DormitorySettingsDialog({
                       ? 'Скрыта'
                       : item.status === 'deleted'
                         ? 'Удалена'
-                        : `${(tables[item.key] ?? []).filter((column) => !column.archived && column.kind !== 'action').length || '—'}`}
+                        : item.options?.data_source === 'arrival_plan'
+                          ? 'Из плана'
+                          : `${(tables[item.key] ?? []).filter((column) => !column.archived && column.kind !== 'action').length || '—'}`}
                   </small>
                 </button>,
               ]
@@ -710,15 +722,20 @@ export function DormitorySettingsDialog({
                     <div className={styles.editorHeading}>
                       <div>
                         <h3>{node.name}</h3>
-                        {selected !== 'places' && (
-                          <p>
-                            {
-                              columns.filter(
-                                (column) => !column.archived && column.kind !== 'action',
-                              ).length
-                            }{' '}
-                            столбцов данных · {node.custom ? 'Своя вкладка' : 'Стандартная вкладка'}
-                          </p>
+                        {isArrival ? (
+                          <p>План заездов этого общежития</p>
+                        ) : (
+                          selected !== 'places' && (
+                            <p>
+                              {
+                                columns.filter(
+                                  (column) => !column.archived && column.kind !== 'action',
+                                ).length
+                              }{' '}
+                              столбцов данных ·{' '}
+                              {node.custom ? 'Своя вкладка' : 'Стандартная вкладка'}
+                            </p>
+                          )
                         )}
                       </div>
                       <button
@@ -820,6 +837,9 @@ export function DormitorySettingsDialog({
                         columns={columns}
                         dateColumnName={node.dateColumnName}
                         onDateColumnName={(dateColumnName) => updateNode({ dateColumnName })}
+                        onOpenTransfer={
+                          arrivalTab && !dirty ? () => setPage('transfers') : undefined
+                        }
                         disabled={blocked || busy}
                       />
                     )}
@@ -929,7 +949,7 @@ export function DormitorySettingsDialog({
                           до и после изменения.
                         </p>
                       </EditorSection>
-                    ) : selected !== 'places' && selected in tables ? (
+                    ) : isArrival ? null : selected !== 'places' && selected in tables ? (
                       <EditorSection
                         title="Столбцы и порядок"
                         description="Настройте данные таблицы. Убранные столбцы можно восстановить вместе со значениями."
@@ -1269,6 +1289,8 @@ export function DormitorySettingsDialog({
               ) : (
                 <TransferColumnSettings
                   dormitoryId={dormitoryId}
+                  arrivalTabId={arrivalTab?.id}
+                  initialArrival={isArrival && !blocked}
                   disabled={busy}
                   onBusy={setMappingBusy}
                 />

@@ -23,8 +23,8 @@ REVISION = "0068_solutions_tariff_scope.py"
 # Строки каталога до шага: две seed-строки (месячные) и правка оператора.
 SEED_ROWS = (
     {
-        "code": "telegram_notifications",
-        "name": "Уведомления в Telegram",
+        "code": "push_notifications",
+        "name": "Push-уведомления",
         "period": "month",
         "amount": "500.00",
         "currency": "RUB",
@@ -94,7 +94,7 @@ def test_migration_normalizes_every_catalog_row() -> None:
 
         rows = catalog(connection)
         assert {code: row["period"] for code, row in rows.items()} == {
-            "telegram_notifications": "once",
+            "push_notifications": "once",
             "journal": "once",
             "extra_member": "once",
         }
@@ -109,7 +109,7 @@ def test_migration_normalizes_every_catalog_row() -> None:
         # Откат знает только про две seed-строки: значение оператора (`year`) он
         # не восстановит — так и записано в докстринге ревизии.
         assert {code: row["period"] for code, row in rows.items()} == {
-            "telegram_notifications": "month",
+            "push_notifications": "month",
             "journal": "month",
             "extra_member": "once",
         }

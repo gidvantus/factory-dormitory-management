@@ -2,12 +2,11 @@ import { useState } from 'react';
 import { Modal, ModalCancelButton } from '../../../components/Modal';
 import { ResizableTable } from '../../../components/ResizableTable';
 import { dateLabel } from '../helpers';
-import type { Arrival, Field, Value } from './data';
+import type { Arrival, Field, Person, Value } from './data';
 import { PEOPLE_PAGE_SIZE, isEmpty, namesOf, personCount, printable } from './data';
 import s from './Arrivals.module.css';
 import type { ArrivalVisit } from '../../../api/personnel';
 import { WorkflowPeople } from './WorkflowPeople';
-import type { WorkflowActionHandler } from './WorkflowPeople';
 
 function isFilled(value: Value | undefined): boolean {
   return !isEmpty(value) && (typeof value !== 'string' || !!value.trim());
@@ -19,7 +18,7 @@ export function ArrivalDetailsDialog({
   onClose,
   onEdit,
   workflow,
-  onPersonAction,
+  onOpenPerson,
   busy,
   error,
   readOnly = false,
@@ -30,7 +29,7 @@ export function ArrivalDetailsDialog({
   onClose: () => void;
   onEdit: () => void;
   workflow?: Record<string, ArrivalVisit>;
-  onPersonAction?: WorkflowActionHandler;
+  onOpenPerson?: (person: Person) => void;
   busy?: boolean;
   error?: string;
   readOnly?: boolean;
@@ -114,14 +113,13 @@ export function ArrivalDetailsDialog({
           </span>
         </div>
         {people.length ? (
-          onPersonAction ? (
+          onOpenPerson ? (
             <WorkflowPeople
               people={people.slice(offset, end).map((item) => item.person)}
               fields={personalFields}
               workflow={workflow ?? {}}
-              onAction={onPersonAction}
+              onOpenPerson={onOpenPerson}
               busy={busy}
-              readOnly={readOnly}
               full
             />
           ) : (

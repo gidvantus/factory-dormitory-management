@@ -179,31 +179,35 @@ export function BrowserPushNotifications(): JSX.Element {
   return (
     <section
       className={`${styles['profile-card']} ${styles['telegram-card']}`}
-      aria-labelledby="push-card-title"
-      data-testid="push-card"
+      aria-labelledby="browser-push-card-title"
+      data-testid="browser-push-card"
     >
       <div className={styles['profile-intro']}>
         <div>
-          <h2 id="push-card-title">Браузерные пуши</h2>
+          <h2 id="browser-push-card-title">Браузерные пуши</h2>
           <p>Сообщения о событиях, которые вас касаются, прямо в браузере.</p>
         </div>
       </div>
 
       <div className={styles['telegram-body']}>
         {!loaded && (
-          <p className={styles['view-note']} role="status" data-testid="push-loading">
+          <p className={styles['view-note']} role="status" data-testid="browser-push-loading">
             Загружаем настройки пушей…
           </p>
         )}
 
         {loaded && (
           <>
-            <p className={styles['telegram-status']} data-testid="push-status">
+            <p className={styles['telegram-status']} data-testid="browser-push-status">
               {subscribed ? 'Подписано' : 'Не подписано'}
             </p>
 
             {!supported && (
-              <p className="alert alert--error" role="alert" data-testid="push-not-supported">
+              <p
+                className="alert alert--error"
+                role="alert"
+                data-testid="browser-push-not-supported"
+              >
                 {PUSH_NOT_SUPPORTED_TEXT}
               </p>
             )}
@@ -213,7 +217,7 @@ export function BrowserPushNotifications(): JSX.Element {
                 <button
                   className="btn btn--primary"
                   type="button"
-                  data-testid="push-subscribe-button"
+                  data-testid="browser-push-subscribe-button"
                   onClick={() => void subscribe()}
                   disabled={busy || permission === 'denied'}
                 >
@@ -231,7 +235,7 @@ export function BrowserPushNotifications(): JSX.Element {
                 <button
                   className="btn btn--ghost"
                   type="button"
-                  data-testid="push-unsubscribe-button"
+                  data-testid="browser-push-unsubscribe-button"
                   onClick={() => void unsubscribe()}
                   disabled={busy}
                 >
@@ -240,7 +244,7 @@ export function BrowserPushNotifications(): JSX.Element {
                 <button
                   className="btn btn--primary"
                   type="button"
-                  data-testid="push-test-button"
+                  data-testid="browser-push-test-button"
                   onClick={() => void sendTestPush()}
                   disabled={busy}
                 >
@@ -250,12 +254,12 @@ export function BrowserPushNotifications(): JSX.Element {
             )}
 
             {error && (
-              <p className="alert alert--error" role="alert" data-testid="push-error">
+              <p className="alert alert--error" role="alert" data-testid="browser-push-error">
                 {error}
               </p>
             )}
             {notice && (
-              <p className="alert alert--ok" role="status" data-testid="push-test-sent">
+              <p className="alert alert--ok" role="status" data-testid="browser-push-test-sent">
                 {notice}
               </p>
             )}

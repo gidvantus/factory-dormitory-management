@@ -1,6 +1,7 @@
 """Общие настройки организации, личные значения и защита сохранённых заездов."""
 
 from copy import deepcopy
+from datetime import date
 from typing import Any
 from uuid import uuid4
 
@@ -9,7 +10,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.audit import mask
-from app.models.arrival_plan import ArrivalPlan
+from app.dormitory_arrivals import arrival_rows, source_fields
+from app.models.arrival_plan import ArrivalPlan, ArrivalSettings, ArrivalVisit
+from app.models.personnel import Employee
 from app.models.resident import Resident
 from tests.conftest import add_colleague, login, sign_in
 from tests.test_personnel import create as create_employee
@@ -66,10 +69,6 @@ def test_employee_appends_to_existing_arrival_and_keeps_link_after_edit(
     settings = config(client)
     assert settings["display"]["namesLimit"] == 10000
     settings["display"]["namesLimit"] = 3
-    settings["fields"].append(
-        {"id": "phone", "label": "Телефон", "type": "text", "scope": "person"}
-    )
-    settings["display"]["order"].append("phone")
     assert save_config(client, settings).status_code == 200
     assert config(client)["display"]["namesLimit"] == 3
     payload = body(destination)
@@ -80,7 +79,7 @@ def test_employee_appends_to_existing_arrival_and_keeps_link_after_edit(
 
     url = f"{API}/from-employee/{employee}"
     action: dict[str, Any] = {"dormitory_id": destination, "date": payload["date"]}
-    expected_values = {"phone": "+7 912 000 00 01"}
+    expected_values = {"personnel_number": "Т-10", "phone": "+7 912 000 00 01"}
     if shifts is not None:
         action["values"] = {"shifts": shifts}
         expected_values["shifts"] = shifts
@@ -102,29 +101,6 @@ def test_employee_appends_to_existing_arrival_and_keeps_link_after_edit(
     edited = client.put(f"{API}/{plan['id']}", json=update)
     assert edited.status_code == 200, edited.text
     assert client.post(url, json=action).json() == {"created": False, "plan": edited.json()}
-
-
-def test_moved_employee_stays_linked_without_duplicate_on_either_date(
-    client: TestClient, db_session: Session
-) -> None:
-    sign_in(client, db_session)
-    dorm = create_dormitory(client)
-    employee = create_employee(client, dorm)["employee_id"]
-    url = f"{API}/from-employee/{employee}"
-    original = {"dormitory_id": dorm, "date": "2026-11-24"}
-    destination = {**original, "date": "2026-11-25"}
-    plan = client.post(url, json=original).json()["plan"]
-    person_url = f"{API}/{plan['id']}/people/{plan['people'][0]['id']}"
-    moved = client.post(f"{person_url}/move", json={"date": destination["date"], "revision": 0})
-    assert moved.status_code == 200, moved.text
-    target = moved.json()["plans"][1]
-    assert client.post(url, json=destination).json() == {"created": False, "plan": target}
-    added_again = client.post(url, json=original).json()
-    assert added_again["created"] is True and added_again["plan"]["count"] == 1
-    undo = client.post(
-        f"{person_url}/undo-move", json={"revision": added_again["plan"]["revision"]}
-    )
-    assert undo.status_code == 409
 
 
 def test_employee_arrival_requests_unavailable_required_field_and_checks_access(
@@ -176,7 +152,7 @@ def test_employee_arrival_requires_manual_value_for_configured_shift_count(
     assert invalid.status_code == 422
     saved = client.post(url, json={**payload, "values": {"scheduled_shifts": "0"}})
     assert saved.status_code == 200, saved.text
-    assert saved.json()["plan"]["people"][0]["custom_values"] == {"scheduled_shifts": "0"}
+    assert saved.json()["plan"]["people"][0]["custom_values"]["scheduled_shifts"] == "0"
 
 
 def test_saves_independent_person_fields_and_keeps_blank_identity_position(
@@ -287,6 +263,196 @@ def test_removing_field_keeps_metadata_and_values_and_used_types_cannot_change(
     response = client.put(f"{API}/{saved['id']}", json=payload)
     assert response.status_code == 200, response.text
     assert response.json()["people"][0]["custom_values"]["shifts"] == "15"
+
+
+def test_card_fields_are_permanent_and_only_visibility_is_configurable(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    settings = config(client)
+    fields = {field["id"]: field for field in settings["fields"] if field.get("employeeField")}
+    assert set(fields) == {"personnel_number", "phone"}
+    assert settings["display"]["namesInForm"]
+    for field in fields.values():
+        assert field["inForm"] and field["id"] in settings["display"]["visible"]
+        assert field["scope"] == "person" and field["type"] == "text"
+        field["inForm"] = False
+    settings["display"].update(namesInForm=False, visible=["shifts"])
+    saved = save_config(client, settings)
+    assert saved.status_code == 200, saved.text
+    settings = config(client)
+    assert settings["display"]["namesInForm"] is False
+    assert settings["display"]["visible"] == ["shifts"]
+    assert [f["inForm"] for f in settings["fields"] if f.get("employeeField")] == [False, False]
+
+    for change in (
+        {"label": "Контакт"},
+        {"employeeField": None},
+        {"employeeField": "personnel_number"},
+    ):
+        invalid = deepcopy(settings)
+        next(f for f in invalid["fields"] if f["id"] == "phone").update(change)
+        assert save_config(client, invalid).status_code == 422
+    invalid = deepcopy(settings)
+    invalid["fields"] = [f for f in invalid["fields"] if f["id"] != "phone"]
+    invalid["display"]["order"].remove("phone")
+    assert save_config(client, invalid).status_code == 422
+    settings["fields"].append({"id": "copy", "label": "Т. Н.", "type": "text", "scope": "person"})
+    settings["display"]["order"].append("copy")
+    assert save_config(client, settings).status_code == 422
+
+
+def test_card_fields_are_live_on_create_edit_and_employee_replacement(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    first = client.post(
+        "/api/personnel/employees",
+        json={
+            "full_name": "Первый сотрудник",
+            "personnel_number": "00-42",
+            "phone": "+7 912 001 00 01",
+        },
+    ).json()["employee_id"]
+    second = client.post(
+        "/api/personnel/employees",
+        json={"full_name": "Второй сотрудник", "personnel_number": "007"},
+    ).json()["employee_id"]
+    payload = body(dorm)
+    row, manual = payload["people"]
+    forged = {"personnel_number": "подмена", "phone": "123"}
+    row.update(employee_id=first, full_name="Чужое имя", custom_values={**forged, "shifts": "24"})
+    manual["custom_values"] = forged
+    created = client.post(API, json=payload)
+    assert created.status_code == 201, created.text
+    plan = created.json()
+    assert plan["people"][0]["full_name"] == "Первый сотрудник"
+    assert plan["people"][0]["custom_values"] == {
+        "personnel_number": "00-42",
+        "phone": "+7 912 001 00 01",
+        "shifts": "24",
+    }
+    assert plan["people"][1]["custom_values"] == {}
+    url = f"{API}/{plan['id']}"
+    updated = client.patch(
+        f"/api/personnel/employees/{first}", json={"phone": None, "personnel_number": "0044"}
+    )
+    assert updated.status_code == 200, updated.text
+    current = client.get(url).json()
+    assert current["people"][0]["custom_values"] == {"personnel_number": "0044", "shifts": "24"}
+    row.update(employee_id=second, custom_values=plan["people"][0]["custom_values"])
+    changed = client.put(url, json={**payload, "revision": plan["revision"]})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["people"][0]["custom_values"] == {
+        "personnel_number": "007",
+        "shifts": "24",
+    }
+    stored = db_session.get(ArrivalPlan, plan["id"])
+    assert stored and stored.people and stored.people[0]["custom_values"] == {"shifts": "24"}
+
+    from_card = client.post(
+        f"{API}/from-employee/{second}",
+        json={"dormitory_id": dorm, "date": "2026-10-28", "values": forged},
+    )
+    assert from_card.status_code == 200, from_card.text
+    assert from_card.json()["plan"]["people"][0]["custom_values"] == {"personnel_number": "007"}
+
+
+def test_legacy_number_columns_keep_ids_and_manual_history_without_overriding_card(
+    client: TestClient, db_session: Session
+) -> None:
+    owner = sign_in(client, db_session)
+    organization_id = owner.active_organization_id
+    assert organization_id is not None
+    dorm = create_dormitory(client)
+    person = client.post(
+        "/api/personnel/employees", json={"full_name": "Сотрудник", "personnel_number": "00-67"}
+    ).json()["employee_id"]
+    settings = config(client)
+    fields = [f for f in settings["fields"] if not f.get("employeeField")]
+    display = settings["display"]
+    display.pop("namesInForm")
+    for role, key, label in (
+        ("personnel_number", "old_tn", "Т/Н"),
+        ("phone", "old_phone", "Номер телефона"),
+    ):
+        fields.append(
+            {
+                "id": key,
+                "label": label,
+                "type": "number",
+                "scope": "person",
+                "required": True,
+                "inForm": True,
+            }
+        )
+        for prop in ("order", "visible"):
+            display[prop][display[prop].index(role)] = key
+    db_session.add(
+        ArrivalSettings(
+            organization_id=organization_id,
+            settings={"fields": fields, "display": display},
+            revision=4,
+        )
+    )
+    payload = body(dorm)
+    old_values = {"old_tn": "123", "old_phone": "456"}
+    payload["people"][0].update(employee_id=person, full_name="Сотрудник", custom_values=old_values)
+    payload["people"][1]["custom_values"] = old_values
+    day = date.fromisoformat(payload["date"])
+    plan = ArrivalPlan(
+        dormitory_id=dorm,
+        date=day,
+        count=2,
+        people=payload["people"],
+        names=["Сотрудник", "Иванов Иван"],
+    )
+    db_session.add(plan)
+    db_session.commit()
+    current = config(client)
+    assert {f["id"]: f["employeeField"] for f in current["fields"] if f.get("employeeField")} == {
+        "old_tn": "personnel_number",
+        "old_phone": "phone",
+    }
+    assert current["display"]["order"] == display["order"]
+    assert save_config(client, current).status_code == 200
+    assert {
+        field["id"]: field["kind"]
+        for field in source_fields(db_session, organization_id)
+        if field["id"].startswith("person:old")
+    } == {"person:old_tn": "text", "person:old_phone": "text"}
+    mapping = {"number": "person:old_tn", "phone": "person:old_phone"}
+    rows = arrival_rows(db_session, dorm, mapping, day, day)
+    assert rows[0]["employee_columns"] == ["number", "phone"]
+    assert rows[0]["custom_values"] == {"number": "00-67", "phone": None}
+    assert rows[1]["custom_values"] == {"number": "123", "phone": "456"}
+    payload.update(revision=plan.revision, settings_revision=5)
+    payload["people"][1].update(full_name="Подмена", custom_values={"old_tn": "987"})
+    edited = client.put(f"{API}/{plan.id}", json=payload)
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["people"][0]["custom_values"] == {"old_tn": "00-67"}
+    assert edited.json()["people"][1]["custom_values"] == old_values
+    assert edited.json()["people"][1]["full_name"] == "Иванов Иван"
+
+
+def test_legacy_card_without_numbers_cannot_be_filled_from_plan(
+    client: TestClient, db_session: Session
+) -> None:
+    owner = sign_in(client, db_session)
+    dorm = create_dormitory(client)
+    card = Employee(organization_id=owner.active_organization_id, full_name="Без номера")
+    db_session.add(card)
+    db_session.commit()
+    payload = body(dorm)
+    payload["people"][0].update(
+        employee_id=card.id, custom_values={"personnel_number": "012", "phone": "345"}
+    )
+    saved = client.post(API, json=payload)
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["people"][0]["custom_values"] == {}
+    db_session.refresh(card)
+    assert card.personnel_number is None and card.phone is None
 
 
 def test_settings_are_shared_with_colleagues_and_isolated_between_organizations(
@@ -437,6 +603,31 @@ def test_selected_employee_uses_card_full_name_link_and_rejects_errors(
     assert merged_json["employee_ids"] == {merged_json["people"][0]["id"]: target}
 
 
+def legacy_arrived(client: TestClient, db: Session, plan: dict[str, Any]) -> dict[str, Any]:
+    """Прежняя отметка прибытия до появления автоматического притока."""
+    record = db.get(ArrivalPlan, plan["id"])
+    assert record is not None
+    person_id = plan["people"][0]["id"]
+    record.visits.append(
+        ArrivalVisit(
+            person_id=person_id,
+            lineage_id=str(uuid4()),
+            employee_id=plan["employee_ids"].get(person_id),
+            status="arrived",
+            arrived_on=record.date,
+            history=[
+                {"action": "arrived", "date": plan["date"], "at": plan["date"] + "T09:00:00Z"}
+            ],
+        )
+    )
+    record.revision += 1
+    db.commit()
+    saved = client.get(f"{API}/{record.id}")
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["workflow"][person_id]["status"] == "arrived"
+    return saved.json()
+
+
 def test_renamed_card_keeps_marked_person_editable(client: TestClient, db_session: Session) -> None:
     sign_in(client, db_session)
     dorm = create_dormitory(client)
@@ -460,12 +651,7 @@ def test_renamed_card_keeps_marked_person_editable(client: TestClient, db_sessio
     plan = created.json()
     person = plan["people"][0]
     assert person["full_name"] == "Иванов Иван"
-    marked = client.post(
-        f"{API}/{plan['id']}/people/{person['id']}/status",
-        json={"revision": plan["revision"], "status": "arrived"},
-    )
-    assert marked.status_code == 200, marked.text
-    marked_plan = marked.json()["plans"][0]
+    marked_plan = legacy_arrived(client, db_session, plan)
     renamed = client.patch(
         f"/api/personnel/employees/{employee}", json={"full_name": "Иванов Иван Петрович"}
     )
@@ -482,7 +668,7 @@ def test_renamed_card_keeps_marked_person_editable(client: TestClient, db_sessio
     saved = edited.json()
     assert saved["people"][0]["full_name"] == "Иванов Иван Петрович"
     assert saved["employee_ids"] == {person["id"]: employee}
-    assert saved["people"][0]["custom_values"] == {"shifts": "18"}
+    assert saved["people"][0]["custom_values"] == {"shifts": "18", "personnel_number": "Т-403-Р"}
 
 
 def test_replacing_marked_employee_with_same_name_is_rejected(
@@ -512,12 +698,7 @@ def test_replacing_marked_employee_with_same_name_is_rejected(
     ]
     plan = client.post(API, json=payload).json()
     person = plan["people"][0]
-    marked = client.post(
-        f"{API}/{plan['id']}/people/{person['id']}/status",
-        json={"revision": plan["revision"], "status": "arrived"},
-    )
-    assert marked.status_code == 200, marked.text
-    marked_plan = marked.json()["plans"][0]
+    marked_plan = legacy_arrived(client, db_session, plan)
 
     update = {
         **payload,
@@ -577,7 +758,7 @@ def test_bound_person_keeps_employee_id_when_full_name_edited(
     assert saved["employee_ids"] == {person["id"]: employee}
     assert saved["people"][0]["full_name"] == "Иванов Иван"
     assert saved["names"] == ["Иванов Иван"]
-    assert saved["people"][0]["custom_values"] == {"shifts": "18"}
+    assert saved["people"][0]["custom_values"] == {"shifts": "18", "personnel_number": "Т-406-А"}
 
     assert (
         client.patch(
@@ -596,8 +777,9 @@ def test_bound_person_keeps_employee_id_when_full_name_edited(
     assert result["names"] == ["Иванов Иван Петрович"]
 
 
+@pytest.mark.parametrize("visit_only", [True, False])
 def test_bound_person_with_legacy_settlement_saves_after_card_rename(
-    client: TestClient, db_session: Session
+    client: TestClient, db_session: Session, visit_only: bool
 ) -> None:
     sign_in(client, db_session)
     dorm = create_dormitory(client)
@@ -620,18 +802,16 @@ def test_bound_person_with_legacy_settlement_saves_after_card_rename(
     assert created.status_code == 201, created.text
     plan = created.json()
     person = plan["people"][0]
-    marked = client.post(
-        f"{API}/{plan['id']}/people/{person['id']}/status",
-        json={"revision": plan["revision"], "status": "arrived"},
-    )
-    assert marked.status_code == 200, marked.text
-    saved = marked.json()["plans"][0]
+    saved = legacy_arrived(client, db_session, plan)
     resident = Resident(dormitory_id=dorm, full_name="Иванов Иван", notes="Ранее заселён")
     db_session.add(resident)
     db_session.flush()
     row = db_session.get(ArrivalPlan, plan["id"])
     assert row
     visit = row.visits[0]
+    if visit_only:
+        assert row.people and visit.employee_id == employee
+        row.people = [{k: v for k, v in row.people[0].items() if k != "employee_id"}]
     visit.status = "settled"
     visit.resident = resident
     visit.settlement = {"settlement_date": "2026-10-27", "arrival_values": plan["custom_values"]}
@@ -685,8 +865,6 @@ def test_audit_masks_arrival_names_and_arbitrary_custom_values() -> None:
 def test_legacy_names_get_stable_rows_and_are_preserved_on_first_new_save(
     client: TestClient, db_session: Session
 ) -> None:
-    from datetime import date
-
     sign_in(client, db_session)
     dorm = create_dormitory(client)
     legacy = ArrivalPlan(

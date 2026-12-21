@@ -32,8 +32,8 @@ PLATFORM_PATH = "/api/platform/solutions"
 
 SOLUTION = {
     "id": 3,
-    "code": "telegram_notifications",
-    "name": "Уведомления в Telegram",
+    "code": "push_notifications",
+    "name": "Push-уведомления",
     "description": "Сообщения о событиях, которые вас касаются",
     "amount": "500.00",
     "currency": "RUB",
@@ -106,7 +106,7 @@ def test_list_keeps_hidden_rows_and_the_price_label(client: TestClient, main_api
     assert body[0]["price_label"] == "500 ₽ разово"
     assert "period" not in body[0]
     # `code` — машинное имя решения, в кабинете только показ.
-    assert body[0]["code"] == "telegram_notifications"
+    assert body[0]["code"] == "push_notifications"
     assert body[1]["description"] is None
 
 

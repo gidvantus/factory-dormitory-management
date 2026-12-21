@@ -40,9 +40,10 @@ from app.security import ACTIVATION_REQUIRED_DETAIL, ActiveUser
 from app.subscription import subscription_state
 from app.trial import TRIAL_EXPIRED_DETAIL
 
-# Код решения «уведомления в Telegram»: по нему кабинет спрашивает право, и он
-# же стоит в seed-строке каталога (`0035_solutions`).
-TELEGRAM_NOTIFICATIONS = "telegram_notifications"
+# Код решения «Push-уведомления»: по нему кабинет спрашивает право, и он
+# же стоит в seed-строке каталога (`0035_solutions`; строки уже развёрнутых баз
+# переименовывает миграция `0100_rename_push_solution`).
+PUSH_NOTIFICATIONS = "push_notifications"
 
 # Код решения «журнал действий»: тот же код держит seed-строка каталога
 # (`0049_solution_journal`). Кабинет сверяет его с правом организации, чтобы
@@ -289,9 +290,7 @@ def require_owner_solution(code: str) -> Callable[..., User]:
     """
 
     def dependency(user: ActiveUser, db: DbSession) -> User:
-        require_owner_solution_access(
-            db, user.active_organization_id, user.id, code
-        )
+        require_owner_solution_access(db, user.active_organization_id, user.id, code)
         return user
 
     return dependency

@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
-import { api } from '../api/client';
+import { api, type PlatformAnnouncement as PlatformAnnouncementDTO } from '../api/client';
 import { useSession } from '../auth/SessionProvider';
 import { hasSectionAccess, sectionForPath } from '../auth/sectionPermissions';
 import { SubscriptionProvider } from '../auth/SubscriptionProvider';
 import { TrialProvider, useTrial } from '../auth/TrialProvider';
 import { subscribeToTrialExpired } from '../auth/trial';
+import { PlatformAnnouncement } from '../components/PlatformAnnouncement';
 import { TableHorizontalScrollbar } from '../components/TableHorizontalScrollbar';
 import { NewYearSnow } from '../seasonal/NewYearSnow';
 import { isSnowEnabled } from '../seasonal/snowConfig';
 import { SidebarTariff } from '../workspace/SidebarTariff';
 import { SolutionsProvider, useSolutions } from '../workspace/SolutionsProvider';
-import { JOURNAL_CODE, TELEGRAM_NOTIFICATIONS_CODE } from '../workspace/solutions';
+import { JOURNAL_CODE, PUSH_NOTIFICATIONS_CODE } from '../workspace/solutions';
 import { userInitials } from '../workspace/userInitials';
 import { WorkspaceIcon } from '../workspace/WorkspaceIcon';
 import type { WorkspaceIconName } from '../workspace/WorkspaceIcon';
@@ -22,7 +23,7 @@ const sectionTitles: Record<string, string> = {
   '/cabinet': 'Обзор',
   '/cabinet/dormitories': 'Общежития',
   '/cabinet/shop': 'Магазин улучшений',
-  '/cabinet/notifications': 'Уведомления',
+  '/cabinet/notifications': 'Push-уведомления',
   '/cabinet/documents': 'Документы',
   '/cabinet/organization': 'Организация',
   '/cabinet/organization/members': 'Сотрудники',
@@ -40,7 +41,7 @@ const sectionTitles: Record<string, string> = {
  * и новый рабочий раздел должен появиться здесь осознанно, а не закрыться
  * случайно.
  *
- * «Журнал» и «Уведомления» стоят здесь с #195: своего срока у решений больше нет,
+ * «Журнал» и «Push-уведомления» стоят здесь с #195: своего срока у решений больше нет,
  * право действует, пока действует тариф, поэтому без тарифа эти разделы не
  * работают — платные ручки отвечают `403`, и увести на обзор честнее, чем открыть
  * экран, который всё равно откажет. Открывает их оплата тарифа, а не покупка
@@ -77,11 +78,11 @@ interface SolutionNavItem {
  */
 const SOLUTION_NAV_ITEMS: readonly SolutionNavItem[] = [
   {
-    code: TELEGRAM_NOTIFICATIONS_CODE,
+    code: PUSH_NOTIFICATIONS_CODE,
     to: '/cabinet/notifications',
     testId: 'workspace-nav-notifications',
-    label: 'Уведомления',
-    icon: 'people',
+    label: 'Push-уведомления',
+    icon: 'bell',
   },
 ];
 
@@ -123,6 +124,7 @@ function CabinetShell(): JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState('');
+  const [announcements, setAnnouncements] = useState<PlatformAnnouncementDTO[]>([]);
   // Новогоднее оформление (#330) — декоративный слой кабинета. Атрибут на корне
   // включает снежные шапки в `snow.css`; при выключенном конфиге, вне сезона и
   // при `prefers-reduced-motion` его нет, и кабинет выглядит как обычно.
@@ -216,6 +218,33 @@ function CabinetShell(): JSX.Element {
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [menuOpen]);
+
+  useEffect(() => {
+    // Объявления подгружаются при открытии кабинета и при возврате на вкладку
+    // (visibilitychange). Ошибка фонового опроса не выводится — по макету #414
+    // шума в кабинете не должно; прежние объявления остаются на экране.
+    let request: AbortController | undefined;
+
+    function loadAnnouncements(): void {
+      if (document.visibilityState === 'hidden') return;
+      request?.abort();
+      request = new AbortController();
+      const signal = request.signal;
+      void api.getAnnouncements(signal).then(
+        (items) => {
+          if (!signal.aborted) setAnnouncements(items);
+        },
+        () => undefined,
+      );
+    }
+
+    loadAnnouncements();
+    document.addEventListener('visibilitychange', loadAnnouncements);
+    return () => {
+      document.removeEventListener('visibilitychange', loadAnnouncements);
+      request?.abort();
+    };
+  }, []);
 
   function closeMenu(): void {
     setMenuOpen(false);
@@ -408,20 +437,20 @@ function CabinetShell(): JSX.Element {
             {user?.role === 'owner' &&
               SOLUTION_NAV_ITEMS.filter((item) => ownedCodes.has(item.code)).map((item) => (
                 <li key={item.code}>
-                {/* Раздел платной функции виден только при действующем праве
+                  {/* Раздел платной функции виден только при действующем праве
                     организации. Прямой заход по адресу без права показывает
                     состояние «решение не подключено». */}
-                <NavLink
-                  className={styles['nav-link']}
-                  to={item.to}
-                  onClick={closeMenu}
-                  data-testid={item.testId}
-                >
-                  <WorkspaceIcon name={item.icon} />
-                  {item.label}
-                </NavLink>
-              </li>
-            ))}
+                  <NavLink
+                    className={styles['nav-link']}
+                    to={item.to}
+                    onClick={closeMenu}
+                    data-testid={item.testId}
+                  >
+                    <WorkspaceIcon name={item.icon} />
+                    {item.label}
+                  </NavLink>
+                </li>
+              ))}
           </ul>
         </nav>
         <div className={styles['sidebar-bottom']}>
@@ -517,6 +546,7 @@ function CabinetShell(): JSX.Element {
           </div>
         </header>
         <main ref={mainRef}>
+          <PlatformAnnouncement announcements={announcements} />
           {user?.is_active === false && (
             <p className={styles['activation-banner']} data-testid="activation-banner" role="alert">
               Кабинет не активирован: мы отправили письмо со ссылкой. Откройте её или{' '}

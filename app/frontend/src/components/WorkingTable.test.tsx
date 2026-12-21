@@ -531,6 +531,68 @@ it('сохраняет цвет на сервере и восстанавлив�
   await waitFor(() => expect(document.state.column_colors).toEqual({}));
 });
 
+it('оставляет менеджера последним при загрузке и перестановке, сохраняя настройку ширины', async () => {
+  const user = userEvent.setup();
+  const view = emptyTableView();
+  view.state.columns = ['manager', 'shifts', 'name'];
+  const writes = vi.fn();
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url.includes('/table-column-widths?')) return Response.json({ widths: {} });
+    if (url.endsWith('/zoom')) return Response.json({ percent: 100 });
+    if (init?.method === 'PUT') {
+      view.state = JSON.parse(String(init.body)).state;
+      writes(view.state.columns);
+    }
+    return Response.json(view);
+  });
+  render(
+    <WorkingTable
+      viewKey="personnel/table-views/example"
+      columns={[
+        { id: 'name', label: 'ФИО' },
+        { id: 'shifts', label: 'Смены' },
+        { id: 'manager', label: 'Менеджер', fixedEnd: true },
+      ]}
+    >
+      <thead>
+        <tr>
+          <th>ФИО</th>
+          <th>Смены</th>
+          <th>Менеджер</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Иванов</td>
+          <td>15</td>
+          <td>Петров</td>
+        </tr>
+      </tbody>
+    </WorkingTable>,
+  );
+  const headings = (): (string | null)[] =>
+    screen.getAllByRole('columnheader').map((cell) => cell.textContent);
+  await waitFor(() => expect(headings()).toEqual(['Смены', 'ФИО', 'Менеджер']));
+  const last = screen.getByRole('columnheader', { name: 'Менеджер' });
+  expect(within(last).queryByRole('button')).not.toBeInTheDocument();
+  expect(
+    within(last).getByRole('separator', { name: 'Ширина столбца Менеджер' }),
+  ).toBeInTheDocument();
+  const dataTransfer = { effectAllowed: '', setData: vi.fn() };
+  const grip = screen.getByRole('button', { name: 'Столбец: ФИО. Цвет и порядок' });
+  fireEvent.dragStart(grip, { dataTransfer });
+  fireEvent.drop(last, { dataTransfer });
+  fireEvent.dragEnd(grip, { dataTransfer });
+  expect(writes).not.toHaveBeenCalled();
+  await user.click(grip);
+  expect(screen.getByRole('button', { name: 'Правее' })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Левее' }));
+  await waitFor(() => expect(writes).toHaveBeenCalledWith(['name', 'shifts', 'manager']));
+  await user.click(screen.getByRole('button', { name: 'Закрыть окно' }));
+  expect(headings()).toEqual(['ФИО', 'Смены', 'Менеджер']);
+  expect(screen.getAllByRole('cell').at(-1)).toHaveTextContent('Петров');
+});
+
 it('перетаскивание заголовка меняет порядок всей колонки', async () => {
   render(<Example />);
   const dataTransfer = { effectAllowed: '', setData: vi.fn() };

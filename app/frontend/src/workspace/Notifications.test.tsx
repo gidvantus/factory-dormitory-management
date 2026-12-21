@@ -22,8 +22,8 @@ const OWNER_PROFILE = {
  */
 const SOLUTION = {
   id: 7,
-  code: 'telegram_notifications',
-  name: 'Уведомления в Telegram',
+  code: 'push_notifications',
+  name: 'Push-уведомления',
   description: 'Сообщения о событиях, которые вас касаются',
   amount: '500.00',
   currency: 'RUB',
@@ -75,13 +75,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('раздел «Уведомления»', () => {
-  it('показывает карточку Telegram при действующем праве', async () => {
+describe('раздел «Push-уведомления»', () => {
+  it('показывает карточку Push-уведомлений при действующем праве', async () => {
     renderNotifications(pageRoutes({ status: 200, body: { items: [SOLUTION] } }));
 
     expect(await screen.findByTestId('notifications-page')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: 'Уведомления' })).toBeInTheDocument();
-    expect(await screen.findByTestId('telegram-card')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Push-уведомления' })).toBeInTheDocument();
+    expect(await screen.findByTestId('push-card')).toBeInTheDocument();
+    expect(screen.getByTestId('push-notifications-name')).toHaveTextContent('Push-уведомления');
     expect(screen.queryByTestId('notifications-no-solution')).not.toBeInTheDocument();
   });
 
@@ -99,7 +100,7 @@ describe('раздел «Уведомления»', () => {
     const link = screen.getByRole('link', { name: 'В магазин улучшений' });
     expect(link).toHaveAttribute('href', '/cabinet/shop');
     // Настройки платной функции без права не показываются вовсе.
-    expect(screen.queryByTestId('telegram-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('push-card')).not.toBeInTheDocument();
   });
 
   it('сбой загрузки каталога читается как «права нет», а не как падение страницы', async () => {

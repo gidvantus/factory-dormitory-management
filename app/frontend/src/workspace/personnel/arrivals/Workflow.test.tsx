@@ -26,7 +26,6 @@ const plan: ArrivalPlan = {
   custom_values: { comment: 'Встреча в 09:00' },
   revision: 4,
 };
-const ref = { plan_id: 'target', person_id: 'moved-alex', date: '2026-11-10', dormitory_id: 1 };
 const state = (status: ArrivalVisit['status']): ArrivalVisit => ({
   status,
   arrived_on: '2026-10-27',
@@ -40,7 +39,7 @@ const state = (status: ArrivalVisit['status']): ArrivalVisit => ({
 const mutate = async (action: () => Promise<unknown>): Promise<void> => {
   await action();
 };
-function show(arrival = plan, onPeriodChange?: (date: string) => void): void {
+function show(arrival = plan): void {
   render(
     <MemoryRouter>
       <ArrivalPlanningBoard
@@ -52,10 +51,11 @@ function show(arrival = plan, onPeriodChange?: (date: string) => void): void {
         }}
         dormitory={1}
         mutate={mutate}
-        onPeriodChange={onPeriodChange}
       />
     </MemoryRouter>,
   );
+  if (arrival.count)
+    fireEvent.click(screen.getByRole('button', { name: /Северное/, expanded: false }));
 }
 
 it('показывает всех по умолчанию и открывает карточку по ФИО в плане и полной информации', async () => {
@@ -117,154 +117,45 @@ it('показывает всех по умолчанию и открывает 
   expect(detail).not.toHaveBeenCalled();
 });
 
-it('сохраняет отметку одного человека с ревизией, при ошибке оставляет ожидаемым', async () => {
-  const user = userEvent.setup();
-  const marked = { ...plan, revision: 5, workflow: { alex: state('arrived') } };
-  const mark = vi
-    .spyOn(personnelApi, 'markArrival')
-    .mockRejectedValueOnce(new ApiError(409, 'План уже изменён.'))
-    .mockResolvedValueOnce({ plans: [marked], deleted_plan_ids: [] });
-  show();
-  const alex = screen.getByTestId('arrival-person-alex');
-  await user.click(within(alex).getByRole('button', { name: 'Прибыл' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('План уже изменён.');
-  expect(alex).toHaveAttribute('data-status', 'expected');
-  await user.click(within(alex).getByRole('button', { name: 'Прибыл' }));
-  await waitFor(() => expect(alex).toHaveAttribute('data-status', 'arrived'));
-  expect(mark).toHaveBeenLastCalledWith('plan', 'alex', 'arrived', 4);
-  expect(screen.getByTestId('arrival-person-mikhail')).toHaveAttribute('data-status', 'expected');
-  expect(screen.getByText('Ожидается за период: 1 чел.')).toBeInTheDocument();
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-});
-
-it.each(['2026-10-29', '2026-11-10'])(
-  'после переноса на %s сохраняет выбранный день и текущую неделю',
-  async (moveDate) => {
+it.each([
+  ['expected', 'Ожидается'],
+  ['arrived', 'Приехал'],
+  ['no_show', 'Не приехал'],
+] as const)(
+  'показывает «%s» без кнопок подтверждения и переноса в обоих представлениях',
+  async (status, label) => {
     const user = userEvent.setup();
-    const changed = {
+    show({
       ...plan,
-      count: 1,
-      people: [plan.people![1]],
-      names: ['Михаил Соколов'],
-      revision: 5,
-      workflow: {},
-    };
-    const target = {
-      ...plan,
-      id: 'target',
-      date: moveDate,
-      count: 1,
-      people: [{ ...plan.people![0], id: 'moved-alex' }],
-      revision: 0,
       workflow: {
-        'moved-alex': {
-          ...state('expected'),
-          origin: { ...ref, plan_id: 'plan', person_id: 'alex', date: plan.date },
+        alex: {
+          ...state(status),
+          history: [{ action: status, at: '2026-10-27T09:00:00Z', date: plan.date }],
         },
       },
+    });
+    const assertReadOnly = (row: HTMLElement) => {
+      expect(row).toHaveAttribute('data-status', status);
+      expect(within(row).getByText(label)).toBeInTheDocument();
+      expect(
+        within(row)
+          .getAllByRole('button')
+          .map((button) => button.textContent),
+      ).toEqual(['Александр Волков']);
     };
-    const move = vi
-      .spyOn(personnelApi, 'moveArrival')
-      .mockResolvedValue({ plans: [changed, target], deleted_plan_ids: [] });
-    const period = vi.fn();
-    show(plan, period);
-    await user.click(
-      within(screen.getByTestId('arrival-person-alex')).getByRole('button', { name: 'Перенести' }),
-    );
-    const dialog = screen.getByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Новая дата заезда'), {
-      target: { value: moveDate },
-    });
-    await user.click(within(dialog).getByRole('button', { name: 'Перенести заезд' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(move).toHaveBeenCalledWith('plan', 'alex', moveDate, 4);
-    expect(screen.getByLabelText('Начало периода плана')).toHaveValue(plan.date);
-    expect(screen.getByRole('button', { name: `Выбрать дату: ${plan.date}` })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect(screen.getByTestId('arrival-person-mikhail')).toBeInTheDocument();
-    expect(screen.queryByTestId('arrival-person-alex')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('arrival-person-moved-alex')).not.toBeInTheDocument();
-    expect(period).toHaveBeenCalledTimes(1);
-    expect(period).toHaveBeenLastCalledWith(plan.date);
-    fireEvent.change(screen.getByLabelText('Начало периода плана'), {
-      target: { value: moveDate },
-    });
-    const person = screen.getByTestId('arrival-person-moved-alex');
-    expect(person).toHaveAttribute('data-status', 'expected');
-    expect(within(person).getByText('15')).toBeInTheDocument();
-    for (const label of ['Прибыл', 'Не приехал', 'Перенести']) {
-      expect(within(person).getByRole('button', { name: label })).toBeEnabled();
-    }
-    expect(period).toHaveBeenLastCalledWith(moveDate);
-    expect(screen.queryByTestId('arrival-person-alex')).not.toBeInTheDocument();
-    const note = within(person).getByText(/Перенесён с/);
-    expect(note.tagName).toBe('SMALL');
-    expect(note.closest('button,a')).toBeNull();
+    const card = within(screen.getByTestId('arrival-card-plan'));
+    assertReadOnly(card.getByTestId('arrival-person-alex'));
     expect(
-      within(person).queryByRole('button', { name: /Отменить перенос|Открыть|Перенесён с/ }),
-    ).not.toBeInTheDocument();
+      screen.getByText(`Ожидается за период: ${status === 'expected' ? 2 : 1} чел.`),
+    ).toBeInTheDocument();
+    await user.click(card.getByRole('button', { name: /Полная информация/ }));
+    const dialog = within(screen.getByTestId('arrival-details-dialog'));
+    assertReadOnly(dialog.getByTestId('arrival-person-alex'));
+    await user.click(dialog.getByText('История отметок · 1'));
+    expect(dialog.getByText(new RegExp(`^${label} · 27 окт`))).toBeVisible();
+    expect(dialog.getByRole('button', { name: 'Изменить заезд' })).toBeEnabled();
   },
 );
-
-it.each(['arrived', 'no_show'] as const)(
-  'для статуса %s оставляет только «Изменить статус» и возвращает три выбора',
-  async (status) => {
-    const user = userEvent.setup();
-    const chosen = { ...plan, workflow: { alex: state(status) } };
-    const other = status === 'arrived' ? 'no_show' : 'arrived';
-    const mark = vi
-      .spyOn(personnelApi, 'markArrival')
-      .mockResolvedValueOnce({
-        plans: [{ ...plan, revision: 5, workflow: { alex: state('expected') } }],
-        deleted_plan_ids: [],
-      })
-      .mockResolvedValueOnce({
-        plans: [{ ...plan, revision: 6, workflow: { alex: state(other) } }],
-        deleted_plan_ids: [],
-      });
-    show(chosen);
-    const alex = screen.getByTestId('arrival-person-alex');
-    expect(
-      within(alex)
-        .getAllByRole('button')
-        .map((button) => button.textContent),
-    ).toEqual(['Александр Волков', 'Изменить статус']);
-    expect(screen.queryByRole('button', { name: 'Заселить' })).not.toBeInTheDocument();
-    await user.click(within(alex).getByRole('button', { name: 'Изменить статус' }));
-    await waitFor(() => expect(alex).toHaveAttribute('data-status', 'expected'));
-    for (const label of ['Прибыл', 'Не приехал', 'Перенести']) {
-      expect(within(alex).getByRole('button', { name: label })).toBeEnabled();
-    }
-    expect(mark).toHaveBeenNthCalledWith(1, 'plan', 'alex', 'expected', 4);
-    await user.click(
-      within(alex).getByRole('button', { name: other === 'arrived' ? 'Прибыл' : 'Не приехал' }),
-    );
-    await waitFor(() => expect(alex).toHaveAttribute('data-status', other));
-    expect(mark).toHaveBeenNthCalledWith(2, 'plan', 'alex', other, 5);
-    expect(within(alex).getByRole('button', { name: 'Изменить статус' })).toBeEnabled();
-    expect(within(alex).queryByRole('button', { name: 'Перенести' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  },
-);
-
-it('при ошибке смены решения сохраняет выбранный статус и даёт повторить', async () => {
-  const user = userEvent.setup();
-  vi.spyOn(personnelApi, 'markArrival')
-    .mockRejectedValueOnce(new ApiError(409, 'План уже изменён.'))
-    .mockResolvedValueOnce({
-      plans: [{ ...plan, revision: 5, workflow: { alex: state('expected') } }],
-      deleted_plan_ids: [],
-    });
-  show({ ...plan, workflow: { alex: state('arrived') } });
-  const alex = screen.getByTestId('arrival-person-alex');
-  await user.click(within(alex).getByRole('button', { name: 'Изменить статус' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('План уже изменён.');
-  expect(alex).toHaveAttribute('data-status', 'arrived');
-  await user.click(within(alex).getByRole('button', { name: 'Изменить статус' }));
-  await waitFor(() => expect(alex).toHaveAttribute('data-status', 'expected'));
-});
 
 it('показывает прежнюю отметку заселения как прибытие без переходов в проживающие', () => {
   show({
@@ -273,9 +164,9 @@ it('показывает прежнюю отметку заселения как
   });
   const alex = screen.getByTestId('arrival-person-alex');
   expect(alex).toHaveAttribute('data-status', 'arrived');
-  expect(within(alex).getByText('Прибыл')).toBeInTheDocument();
+  expect(within(alex).getByText('Приехал')).toBeInTheDocument();
   expect(within(alex).queryByRole('link')).not.toBeInTheDocument();
-  expect(within(alex).getByRole('button', { name: 'Изменить статус' })).toBeEnabled();
+  expect(within(alex).queryByRole('button', { name: 'Изменить статус' })).not.toBeInTheDocument();
 });
 
 it('Escape в пикере закрывает только пикер, форму заезда не трогает', async () => {

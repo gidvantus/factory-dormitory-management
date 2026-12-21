@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { Dormitory, TransferColumnChoice, TransferColumnRoute } from '../../api/client';
 import { EditorSection } from '../../components/EditorSection';
+import { ArrivalInflowSettings } from './ArrivalInflowSettings';
 import { TransferColumnFields } from './TransferColumnFields';
 import styles from './TransferResidentDialog.module.css';
 
@@ -16,14 +17,18 @@ const routes = [
 
 export function TransferColumnSettings({
   dormitoryId,
+  arrivalTabId,
+  initialArrival,
   disabled,
   onBusy,
 }: {
   dormitoryId: string;
+  arrivalTabId?: number;
+  initialArrival?: boolean;
   disabled: boolean;
   onBusy: (busy: boolean) => void;
 }): JSX.Element {
-  const [direction, setDirection] = useState('');
+  const [direction, setDirection] = useState(initialArrival && arrivalTabId ? 'arrival_plan' : '');
   const [destination, setDestination] = useState('');
   const [dormitories, setDormitories] = useState<Dormitory[]>([]);
   const [choices, setChoices] = useState<TransferColumnChoice[] | null>(null);
@@ -31,13 +36,18 @@ export function TransferColumnSettings({
   const [notice, setNotice] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
-  const current = direction ? routes[Number(direction)] : undefined;
+  const current = direction && direction !== 'arrival_plan' ? routes[Number(direction)] : undefined;
   const source = current?.source;
   const target = current?.target;
   const crossDormitory = target === 'residents' && source === 'residents';
   const targetDormitoryId = crossDormitory && destination ? Number(destination) : undefined;
   const ready = !!source && !!target && (!crossDormitory || !!targetDormitoryId);
   const route: TransferColumnRoute | null = ready ? { source, target, targetDormitoryId } : null;
+
+  function setBusy(busy: boolean): void {
+    setSaving(busy);
+    onBusy(busy);
+  }
 
   useEffect(() => {
     if (!crossDormitory) return;
@@ -94,6 +104,9 @@ export function TransferColumnSettings({
             }}
           >
             <option value="">Выберите направление</option>
+            {arrivalTabId !== undefined && (
+              <option value="arrival_plan">План заездов → Приток</option>
+            )}
             {routes.map(({ label }, index) => (
               <option key={label} value={index}>
                 {label}
@@ -101,6 +114,9 @@ export function TransferColumnSettings({
             ))}
           </select>
         </label>
+        {direction === 'arrival_plan' && arrivalTabId !== undefined && (
+          <ArrivalInflowSettings dormitoryId={dormitoryId} tabId={arrivalTabId} onBusy={setBusy} />
+        )}
         {crossDormitory && (
           <label className={styles.field}>
             Общежитие назначения
@@ -135,10 +151,7 @@ export function TransferColumnSettings({
             choices={choices}
             settings
             disabled={disabled}
-            onBusy={(busy) => {
-              setSaving(busy);
-              onBusy(busy);
-            }}
+            onBusy={setBusy}
             onSaved={() => {
               setNotice('Соответствия сохранены.');
               setAttempt((value) => value + 1);

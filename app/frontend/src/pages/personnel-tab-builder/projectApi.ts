@@ -1,5 +1,5 @@
 import { personnelApi } from '../../api/personnel';
-import type { ArrivalPlan, ArrivalVisit, EmployeeDetail, PersonnelData } from '../../api/personnel';
+import type { ArrivalPlan, EmployeeDetail, PersonnelData } from '../../api/personnel';
 import { personnelCardColumnsApi } from '../../api/personnelCardColumns';
 import { addDays } from '../../workspace/personnel/helpers';
 import { defaultConfiguration } from '../../workspace/personnel/arrivals/adapter';
@@ -77,16 +77,6 @@ export function installProjectPersonnelApis(
       })
     );
   };
-  const emptyVisit = (): ArrivalVisit => ({
-    status: 'expected',
-    arrived_on: null,
-    origin: null,
-    destination: null,
-    resident: null,
-    employee_id: null,
-    history: [],
-    settlement: null,
-  });
   const handlers: Partial<typeof personnelApi> = {
     arrivals: async (range, dormitory) => {
       const from = range?.from ?? store.personnel.today,
@@ -148,83 +138,6 @@ export function installProjectPersonnelApis(
         (item) => item.id !== id,
       );
       store.changed();
-    },
-    markArrival: async (id, personId, status, value) => {
-      const item = plan(id);
-      revision(item, value);
-      if (!item.people?.some((person) => person.id === personId)) fail('Человек не найден.');
-      const visit = item.workflow?.[personId] ?? emptyVisit();
-      item.workflow = {
-        ...item.workflow,
-        [personId]: {
-          ...visit,
-          status,
-          arrived_on: status === 'arrived' ? store.personnel.today : null,
-          history: [
-            ...visit.history,
-            {
-              action: status,
-              at: `${store.personnel.today}T09:00:00Z`,
-              date: item.date,
-            },
-          ],
-        },
-      };
-      item.revision++;
-      store.changed();
-      return copy({ plans: [item], deleted_plan_ids: [] });
-    },
-    moveArrival: async (id, personId, date, value) => {
-      const source = plan(id);
-      revision(source, value);
-      if (date === source.date) fail('Выберите другую дату.');
-      const person =
-        source.people?.find((person) => person.id === personId) ?? fail('Человек не найден.');
-      let target = store.personnel.arrival_plans.find(
-        (item) => item.dormitory_id === source.dormitory_id && item.date === date,
-      );
-      if (!target) {
-        target = {
-          ...copy(source),
-          id: crypto.randomUUID(),
-          date,
-          people: [],
-          names: [],
-          count: 0,
-          workflow: {},
-          revision: 0,
-        };
-        store.personnel.arrival_plans.push(target);
-      }
-      const moved = { ...copy(person), id: crypto.randomUUID() };
-      const origin = {
-        plan_id: source.id,
-        person_id: person.id,
-        date: source.date,
-        dormitory_id: source.dormitory_id,
-      };
-      const destination = {
-        plan_id: target.id,
-        person_id: moved.id,
-        date,
-        dormitory_id: target.dormitory_id,
-      };
-      source.workflow = {
-        ...source.workflow,
-        [person.id]: {
-          ...(source.workflow?.[person.id] ?? emptyVisit()),
-          status: 'moved',
-          destination,
-        },
-      };
-      target.people = [...(target.people ?? []), moved];
-      target.names = target.people.map((person) => person.full_name);
-      target.count = target.people.length;
-      target.workflow = { ...target.workflow, [moved.id]: { ...emptyVisit(), origin } };
-      source.revision++;
-      target.revision++;
-      store.changed();
-      return copy({ plans: [source, target], deleted_plan_ids: [] });
     },
     detail: async (id) => copy(personDetail(id)),
     updateEmployee: async (id, values) => {

@@ -6,8 +6,8 @@
  * наружу ещё и данные.
  */
 
-/** Уведомления в Telegram: пункт меню и страница `/cabinet/notifications`. */
-export const TELEGRAM_NOTIFICATIONS_CODE = 'telegram_notifications';
+/** Push-уведомления: пункт меню и страница `/cabinet/notifications`. */
+export const PUSH_NOTIFICATIONS_CODE = 'push_notifications';
 
 /**
  * Журнал действий: пункт меню и страница `/cabinet/journal`.
