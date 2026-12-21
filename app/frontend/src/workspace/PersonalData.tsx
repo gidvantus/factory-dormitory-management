@@ -3,16 +3,20 @@ import type { FormEvent } from 'react';
 
 import { api, ApiError } from '../api/client';
 import { useSession } from '../auth/SessionProvider';
+import { BrowserPushNotifications } from './BrowserPushNotifications';
+import { useSolutions } from './SolutionsProvider';
+import { PUSH_NOTIFICATIONS_CODE } from './solutions';
 import { userInitials } from './userInitials';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import styles from './Workspace.module.css';
 
 /**
- * «Личные данные»: только учётная запись.
+ * «Личные данные»: учётная запись и подписка на браузерные пуши.
  *
- * Карточка Push-уведомлений отсюда убрана: настройки уведомлений — платная функция, и
- * они живут на отдельной странице `/cabinet/notifications`, которая включается
- * правом организации на решение.
+ * Карточка «Браузерные пуши» нужна каждому сотруднику, чтобы его браузер
+ * получил подписку; она показывается при действующем праве организации на
+ * решение `push_notifications`. Владелец настраивает события сотрудников на
+ * странице `/cabinet/notifications`.
  *
  * ФИО человек правит сам — это единственное поле профиля, которое ему
  * принадлежит. Email — логин: его смена требует отдельного потока с
@@ -20,6 +24,7 @@ import styles from './Workspace.module.css';
  */
 export function PersonalData(): JSX.Element {
   const { user, setUser } = useSession();
+  const { ownedCodes } = useSolutions();
   const [editing, setEditing] = useState(false);
   const [fullName, setFullName] = useState(user?.full_name ?? '');
   const [saving, setSaving] = useState(false);
@@ -171,6 +176,7 @@ export function PersonalData(): JSX.Element {
           </>
         )}
       </section>
+      {ownedCodes.has(PUSH_NOTIFICATIONS_CODE) && <BrowserPushNotifications />}
     </section>
   );
 }

@@ -13,6 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Re
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app import push_events
 from app.api.organization import create_organization_for_user
 from app.api.recovery import RECOVERY_LIMIT_LOG, identifier_hash, try_consume_request
 from app.consent import (
@@ -66,19 +67,6 @@ GONE_RESPONSES: dict[int | str, dict[str, Any]] = {
 def _as_utc(value: datetime) -> datetime:
     """SQLite отдаёт naive datetime: считаем его UTC, иначе сравнение падает."""
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-
-
-def _has_membership(db: Session, user: User) -> bool:
-    """Есть ли у пользователя хоть одна строка членства в организации.
-
-    Смотрим на строки, а не на `users.active_organization_id`: приглашённый
-    получает членство в организации приглашающего ещё до активации, и ссылка в
-    `users` без строки членства не должна считаться «уже в организации».
-    """
-    return (
-        db.scalar(select(OrganizationMember.id).where(OrganizationMember.user_id == user.id))
-        is not None
-    )
 
 
 def load_activation_token(db: Session, token: str) -> tuple[ActivationToken, User]:
@@ -171,11 +159,32 @@ def activate(payload: ActivateRequest, response: Response, db: DbSession) -> Use
     # него уже есть, он входит в организацию приглашающего, и второй организации
     # ему заводить нельзя. Проверка на отсутствие членства делает повторную
     # активацию безопасной: второй организации не появится ни у кого.
-    if not _has_membership(db, user):
+    membership = db.scalar(select(OrganizationMember).where(OrganizationMember.user_id == user.id))
+    if membership is None:
         create_organization_for_user(db, user)
+    invited_organization_id = membership.organization_id if membership is not None else None
 
     db.commit()
     db.refresh(user)
+
+    if invited_organization_id is not None:
+        # Приглашённый (членство было до активации) принял приглашение:
+        # уведомляем владельца и администраторов организации после коммита.
+        occurrence = f"accepted:{user.id}"
+        push_events.safe_queue_event_for_organization(
+            db,
+            invited_organization_id,
+            push_events.OWNER_MEMBER_ACCEPTED_OR_ROLE_CHANGED,
+            occurrence,
+            body="Сотрудник принял приглашение",
+        )
+        push_events.safe_queue_event_for_organization(
+            db,
+            invited_organization_id,
+            push_events.ADMIN_MEMBER_ACCEPTED,
+            occurrence,
+            body="Новый сотрудник принял приглашение",
+        )
 
     response.set_cookie(value=create_access_token(str(user.id)), **session_cookie())
     return UserResponse.model_validate(user)

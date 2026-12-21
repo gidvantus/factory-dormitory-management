@@ -24,6 +24,7 @@
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import (
     APIRouter,
@@ -39,7 +40,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import dadata
+from app import dadata, push_events
 from app.config import get_settings
 from app.db import get_db
 from app.mail import send_invitation_email_task
@@ -585,6 +586,14 @@ def update_member_role(
     user = db.get(User, member.user_id)
     if user is None:  # pragma: no cover - строка членства без пользователя невозможна
         raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
+    # Роль изменена: уведомляем владельцев организации после коммита.
+    push_events.safe_queue_event_for_organization(
+        db,
+        membership.organization_id,
+        push_events.OWNER_MEMBER_ACCEPTED_OR_ROLE_CHANGED,
+        f"role:{member.id}:{uuid4()}",
+        body="Роль сотрудника изменена",
+    )
     return _member_response(member, user)
 
 

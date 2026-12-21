@@ -7,6 +7,7 @@ import type { UserProfile } from '../api/client';
 import { SessionProvider } from '../auth/SessionProvider';
 import { mockFetch } from '../test/mockFetch';
 import { PersonalData } from './PersonalData';
+import { SolutionsProvider } from './SolutionsProvider';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -115,5 +116,69 @@ describe('Личные данные', () => {
 
     expect(screen.getByTestId('cabinet-full-name')).toHaveTextContent('Иванов Иван Иванович');
     expect(screen.queryByTestId('profile-full-name-input')).not.toBeInTheDocument();
+  });
+
+  it('показывает карточку браузерных пушей при праве организации push_notifications', async () => {
+    mockFetch((url) => {
+      if (url.endsWith('/api/me')) return { status: 200, body: PROFILE };
+      if (url.endsWith('/api/solutions')) {
+        return {
+          status: 200,
+          body: {
+            items: [
+              {
+                id: 7,
+                code: 'push_notifications',
+                name: 'Push-уведомления',
+                description: '',
+                amount: '500.00',
+                currency: 'RUB',
+                period: 'once',
+                price_label: '500 ₽ разово',
+                is_owned: true,
+                expires_at: null,
+              },
+            ],
+          },
+        };
+      }
+      if (url.endsWith('/api/push/status')) return { status: 200, body: { subscribed: false } };
+      return { status: 404, body: { detail: 'Не найдено' } };
+    });
+    render(
+      <MemoryRouter>
+        <SessionProvider>
+          <SolutionsProvider>
+            <PersonalData />
+          </SolutionsProvider>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId('browser-push-card')).toBeInTheDocument();
+    expect(await screen.findByTestId('browser-push-status')).toHaveTextContent('Не подписано');
+  });
+
+  it('не показывает карточку браузерных пушей без права организации', async () => {
+    const fetchMock = mockFetch((url) => {
+      if (url.endsWith('/api/me')) return { status: 200, body: PROFILE };
+      if (url.endsWith('/api/solutions')) return { status: 200, body: { items: [] } };
+      return { status: 404, body: { detail: 'Не найдено' } };
+    });
+    render(
+      <MemoryRouter>
+        <SessionProvider>
+          <SolutionsProvider>
+            <PersonalData />
+          </SolutionsProvider>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith('/api/solutions'))).toBe(
+        true,
+      ),
+    );
+    expect(screen.queryByTestId('browser-push-card')).not.toBeInTheDocument();
   });
 });

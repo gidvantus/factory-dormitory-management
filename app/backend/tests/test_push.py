@@ -20,7 +20,8 @@ from sqlalchemy.orm import Session
 from app import notifications_push
 from app import push as push_module
 from app.config import Settings, get_settings
-from app.models.push import PUSH_TEST_KIND, PushSubscription
+from app.models.organization import OrganizationMember
+from app.models.push import PUSH_TEST_KIND, PushEventSetting, PushSubscription
 from app.models.telegram import NotificationDelivery, TelegramLink
 from app.models.user import User
 from app.schemas.push import (
@@ -29,7 +30,14 @@ from app.schemas.push import (
     PUSH_NOTIFICATIONS_DISABLED_DETAIL,
 )
 from app.solutions import SOLUTION_REQUIRED_DETAIL
-from tests.conftest import create_user, give_solution, give_tariff, organizations_for, sign_in
+from tests.conftest import (
+    create_user,
+    give_solution,
+    give_tariff,
+    login,
+    organizations_for,
+    sign_in,
+)
 
 ENDPOINT = "https://push.example.test/send/abc"
 P256DH = "p256dh-key"
@@ -112,6 +120,36 @@ def api_routes() -> tuple[tuple[str, str, dict[str, str] | None], ...]:
         ("POST", "/api/push/unsubscribe", None),
         ("POST", "/api/push/test-message", None),
     )
+
+
+def settings_routes(employee_id: int = 1) -> tuple[tuple[str, str, dict[str, object] | None], ...]:
+    return (
+        ("GET", "/api/push/employees", None),
+        ("GET", "/api/push/events", None),
+        ("GET", f"/api/push/settings?employee_id={employee_id}", None),
+        (
+            "PUT",
+            f"/api/push/settings/{employee_id}/owner_invoice_issued_or_paid",
+            {"is_enabled": True, "notify_time": "09:00"},
+        ),
+    )
+
+
+def add_employee(
+    db_session: Session,
+    organization_id: int,
+    *,
+    email: str,
+    full_name: str,
+    role: str,
+    is_active: bool = True,
+) -> User:
+    user = create_user(db_session, email=email, full_name=full_name, is_active=is_active)
+    db_session.add(OrganizationMember(organization_id=organization_id, user_id=user.id, role=role))
+    user.active_organization_id = organization_id
+    db_session.commit()
+    db_session.refresh(user)
+    return user
 
 
 # --- Клиент Web Push -------------------------------------------------------
@@ -728,3 +766,280 @@ def test_telegram_delivery_keeps_chat_id_required_for_telegram_links(
     db_session.add(link)
     db_session.commit()
     assert link.chat_id == "100500"
+
+
+# --- Настройка push-событий сотрудников ------------------------------------
+
+
+def test_settings_routes_require_authentication_and_solution(client: TestClient) -> None:
+    for method, path, body in settings_routes():
+        response = client.request(method, path, json=body)
+        assert response.status_code == 401, f"{method} {path}: {response.status_code}"
+
+
+def test_settings_routes_require_the_solution(client: TestClient, db_session: Session) -> None:
+    cabinet_user(client, db_session, with_solution=False)
+    for method, path, body in settings_routes():
+        response = client.request(method, path, json=body)
+        assert response.status_code == 403, f"{method} {path}: {response.status_code}"
+        assert response.json()["detail"] == SOLUTION_REQUIRED_DETAIL
+
+
+@pytest.mark.parametrize("role", ["admin", "manager", "commandant", "member"])
+def test_settings_routes_reject_non_owner(
+    client: TestClient, db_session: Session, role: str
+) -> None:
+    user = create_user(db_session, email=f"{role}-actor@example.com")
+    organization, _ = organizations_for(db_session, user, role=role)
+    give_solution(db_session, organization)
+    assert login(client, user.email).status_code == 200
+
+    for method, path, body in settings_routes():
+        response = client.request(method, path, json=body)
+        assert response.status_code == 403, f"{method} {path}: {response.status_code}"
+        assert response.json() == {"detail": "Недостаточно прав"}
+
+
+def test_employees_events_and_per_role_settings_contract(
+    client: TestClient, db_session: Session
+) -> None:
+    owner = sign_in(client, db_session, email="owner@example.com")
+    organization, _ = organizations_for(db_session, owner)
+    give_solution(db_session, organization)
+    admin = add_employee(
+        db_session,
+        organization.id,
+        email="admin@example.com",
+        full_name="Админов Админ Админович",
+        role="admin",
+    )
+    manager = add_employee(
+        db_session,
+        organization.id,
+        email="manager@example.com",
+        full_name="Менеджеров Менеджер Менеджерович",
+        role="manager",
+    )
+    commandant = add_employee(
+        db_session,
+        organization.id,
+        email="com@example.com",
+        full_name="Комендантов Комендант Комендантович",
+        role="commandant",
+    )
+    legacy = add_employee(
+        db_session,
+        organization.id,
+        email="legacy@example.com",
+        full_name="Наследиев Наследие Наследиевич",
+        role="member",
+    )
+    inactive = add_employee(
+        db_session,
+        organization.id,
+        email="inactive@example.com",
+        full_name="Неактивов Неактив Неактивович",
+        role="manager",
+        is_active=False,
+    )
+    notifications_push.subscribe_push(
+        db_session, manager, endpoint=ENDPOINT, p256dh=P256DH, auth=AUTH
+    )
+    db_session.commit()
+
+    employees = client.get("/api/push/employees")
+    assert employees.status_code == 200, employees.text
+    rows = employees.json()
+    assert {row["user_id"] for row in rows} == {
+        owner.id,
+        admin.id,
+        manager.id,
+        commandant.id,
+        legacy.id,
+    }
+    assert inactive.id not in {row["user_id"] for row in rows}
+    assert [row["full_name"] for row in rows] == sorted(row["full_name"] for row in rows)
+    assert set(rows[0]) == {"user_id", "full_name", "email", "role", "is_subscribed"}
+    by_id = {row["user_id"]: row for row in rows}
+    assert by_id[owner.id]["role"] == "owner"
+    assert by_id[owner.id]["is_subscribed"] is False
+    assert by_id[manager.id]["is_subscribed"] is True
+    assert by_id[legacy.id]["role"] == "member"
+
+    events = client.get("/api/push/events")
+    assert events.status_code == 200, events.text
+    catalog = events.json()
+    assert [item["code"] for item in catalog] == [
+        "owner_subscription_expiring",
+        "owner_invoice_issued_or_paid",
+        "owner_member_accepted_or_role_changed",
+        "admin_member_accepted",
+        "admin_manager_reports_ready",
+        "manager_commandant_arrival_plan",
+        "commandant_appointed",
+        "commandant_inflow_from_other_dormitory",
+    ]
+    for item in catalog:
+        assert set(item) == {"code", "title", "description", "roles"}
+        assert item["title"] and item["description"]
+
+    expected_codes = {
+        owner.id: [
+            "owner_subscription_expiring",
+            "owner_invoice_issued_or_paid",
+            "owner_member_accepted_or_role_changed",
+        ],
+        admin.id: ["admin_member_accepted", "admin_manager_reports_ready"],
+        manager.id: ["admin_manager_reports_ready", "manager_commandant_arrival_plan"],
+        legacy.id: ["admin_manager_reports_ready", "manager_commandant_arrival_plan"],
+        commandant.id: [
+            "manager_commandant_arrival_plan",
+            "commandant_appointed",
+            "commandant_inflow_from_other_dormitory",
+        ],
+    }
+    for employee_id, codes in expected_codes.items():
+        response = client.get("/api/push/settings", params={"employee_id": employee_id})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["employee_id"] == employee_id
+        assert [item["event_code"] for item in body["events"]] == codes
+        assert set(body) == {"employee_id", "full_name", "role", "is_subscribed", "events"}
+        for item in body["events"]:
+            assert set(item) == {
+                "event_code",
+                "title",
+                "description",
+                "is_enabled",
+                "notify_time",
+            }
+            assert item["is_enabled"] is False
+            assert item["notify_time"] == "09:00"
+        if employee_id == manager.id:
+            assert body["is_subscribed"] is True
+            assert body["role"] == "manager"
+
+
+def test_put_push_setting_validation_order_and_upsert(
+    client: TestClient, db_session: Session
+) -> None:
+    owner = sign_in(client, db_session, email="owner@example.com")
+    organization, _ = organizations_for(db_session, owner)
+    give_solution(db_session, organization)
+    manager = add_employee(
+        db_session,
+        organization.id,
+        email="manager@example.com",
+        full_name="Менеджеров Менеджер",
+        role="manager",
+    )
+    inactive = add_employee(
+        db_session,
+        organization.id,
+        email="inactive@example.com",
+        full_name="Неактивов Неактив",
+        role="manager",
+        is_active=False,
+    )
+    stranger = create_user(db_session, email="stranger@example.com")
+    organizations_for(db_session, stranger)
+
+    # Сотрудник не найден / неактивен / чужая организация — 404.
+    for employee_id in (999999, inactive.id, stranger.id):
+        response = client.put(
+            f"/api/push/settings/{employee_id}/admin_manager_reports_ready",
+            json={"is_enabled": True, "notify_time": "09:00"},
+        )
+        assert response.status_code == 404, response.text
+        assert response.json() == {"detail": "Сотрудник не найден"}
+
+    base = f"/api/push/settings/{manager.id}"
+    # Неизвестное событие проверяется раньше времени и роли.
+    unknown = client.put(
+        f"{base}/unknown_event",
+        json={"is_enabled": True, "notify_time": "25:99"},
+    )
+    assert (unknown.status_code, unknown.json()) == (422, {"detail": "Событие не найдено"})
+    # Недоступное роли событие проверяется раньше времени.
+    wrong_role = client.put(
+        f"{base}/commandant_appointed",
+        json={"is_enabled": True, "notify_time": "25:99"},
+    )
+    assert (wrong_role.status_code, wrong_role.json()) == (
+        422,
+        {"detail": "Это событие недоступно для роли сотрудника"},
+    )
+    # Неверное время — после сотрудника, события и роли.
+    for bad_time in ("25:99", "9:00", "24:00", ""):
+        invalid = client.put(
+            f"{base}/admin_manager_reports_ready",
+            json={"is_enabled": True, "notify_time": bad_time},
+        )
+        assert (invalid.status_code, invalid.json()) == (
+            422,
+            {"detail": "Укажите время в формате ЧЧ:ММ"},
+        )
+
+    saved = client.put(
+        f"{base}/admin_manager_reports_ready",
+        json={"is_enabled": True, "notify_time": "08:30"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {
+        "event_code": "admin_manager_reports_ready",
+        "is_enabled": True,
+        "notify_time": "08:30",
+    }
+    settings = client.get("/api/push/settings", params={"employee_id": manager.id}).json()
+    reports = next(
+        item for item in settings["events"] if item["event_code"] == "admin_manager_reports_ready"
+    )
+    assert reports["is_enabled"] is True
+    assert reports["notify_time"] == "08:30"
+    # Событие роли `member` (как менеджер) доступно и legacy-сотруднику.
+    legacy = add_employee(
+        db_session,
+        organization.id,
+        email="legacy@example.com",
+        full_name="Наследиев Наследие",
+        role="member",
+    )
+    legacy_saved = client.put(
+        f"/api/push/settings/{legacy.id}/admin_manager_reports_ready",
+        json={"is_enabled": True, "notify_time": "10:00"},
+    )
+    assert legacy_saved.status_code == 200, legacy_saved.text
+
+    updated = client.put(
+        f"{base}/admin_manager_reports_ready",
+        json={"is_enabled": False, "notify_time": "07:15"},
+    )
+    assert updated.json() == {
+        "event_code": "admin_manager_reports_ready",
+        "is_enabled": False,
+        "notify_time": "07:15",
+    }
+    rows = list(
+        db_session.scalars(
+            select(PushEventSetting).where(
+                PushEventSetting.user_id == manager.id,
+                PushEventSetting.event_code == "admin_manager_reports_ready",
+            )
+        )
+    )
+    assert len(rows) == 1
+    assert rows[0].is_enabled is False
+    assert rows[0].notify_time == "07:15"
+
+    # Оба поля обязательны, лишние запрещены.
+    assert (
+        client.put(f"{base}/admin_manager_reports_ready", json={"is_enabled": True}).status_code
+        == 422
+    )
+    assert (
+        client.put(
+            f"{base}/admin_manager_reports_ready",
+            json={"is_enabled": True, "notify_time": "09:00", "extra": 1},
+        ).status_code
+        == 422
+    )

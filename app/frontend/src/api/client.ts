@@ -471,6 +471,54 @@ export interface PushTestResponse {
   queued: boolean;
 }
 
+/** Активный сотрудник организации для выбора в матрице push-событий. */
+export interface PushEmployee {
+  user_id: number;
+  full_name: string;
+  email: string;
+  role: OrganizationRole;
+  is_subscribed: boolean;
+}
+
+/** Событие фиксированного каталога push-уведомлений. */
+export interface PushEventCatalogItem {
+  code: string;
+  title: string;
+  description: string;
+  roles: string[];
+}
+
+/** Одно событие в настройках сотрудника. */
+export interface PushEventSetting {
+  event_code: string;
+  title: string;
+  description: string;
+  is_enabled: boolean;
+  notify_time: string;
+}
+
+/** Матрица событий выбранного сотрудника. */
+export interface PushEmployeeSettings {
+  employee_id: number;
+  full_name: string;
+  role: OrganizationRole;
+  is_subscribed: boolean;
+  events: PushEventSetting[];
+}
+
+/** Тело сохранения настройки события. */
+export interface PushEventSettingInput {
+  is_enabled: boolean;
+  notify_time: string;
+}
+
+/** Сохранённая настройка события. */
+export interface PushEventSettingResponse {
+  event_code: string;
+  is_enabled: boolean;
+  notify_time: string;
+}
+
 /**
  * Оператор условия правила.
  *
@@ -2046,6 +2094,36 @@ export const api = {
   /** Тестовое пуш-уведомление: проверка всей цепочки до браузера. */
   sendPushTestMessage(): Promise<PushTestResponse> {
     return request<PushTestResponse>('/push/test-message', { method: 'POST' });
+  },
+
+  /** Активные сотрудники организации — выбор в матрице push-событий. */
+  pushEmployees(signal?: AbortSignal): Promise<PushEmployee[]> {
+    return request<PushEmployee[]>('/push/employees', { signal });
+  },
+
+  /** Фиксированный каталог push-событий. */
+  pushEvents(signal?: AbortSignal): Promise<PushEventCatalogItem[]> {
+    return request<PushEventCatalogItem[]>('/push/events', { signal });
+  },
+
+  /** Настройки событий сотрудника: только события его роли. */
+  pushSettings(employeeId: number, signal?: AbortSignal): Promise<PushEmployeeSettings> {
+    return request<PushEmployeeSettings>(`/push/settings?employee_id=${employeeId}`, { signal });
+  },
+
+  /** Сохранить включение и время события. Отказы 422 показываются дословно. */
+  updatePushSetting(
+    employeeId: number,
+    eventCode: string,
+    input: PushEventSettingInput,
+  ): Promise<PushEventSettingResponse> {
+    return request<PushEventSettingResponse>(
+      `/push/settings/${employeeId}/${encodeURIComponent(eventCode)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(input),
+      },
+    );
   },
 
   /**

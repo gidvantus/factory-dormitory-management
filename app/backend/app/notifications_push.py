@@ -9,9 +9,10 @@
 из `app/push.py`.
 """
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app import push as push_client
@@ -167,16 +168,21 @@ def send_pending_pushes(
     db: Session,
     *,
     limit: int = DEFAULT_FEED_LIMIT,
+    now: datetime | None = None,
 ) -> tuple[int, int]:
-    """Отправить все pending-пуши пользователей.
+    """Отправить все pending-пуши пользователей, время которых пришло.
 
-    Берёт порцию pending-доставок с привязанной подпиской, шлёт каждую через
-    `app/push.send_push` и помечает `sent` или `failed`. Возвращает
-    `(отправлено, неудачно)`. Коммитит вызывающий.
+    Берёт порцию pending-доставок с привязанной подпиской и без будущего
+    `scheduled_at`, шлёт каждую через `app/push.send_push` и помечает `sent`
+    или `failed`. Возвращает `(отправлено, неудачно)`. Коммитит вызывающий.
     """
     settings = get_settings()
     if not settings.push_notifications_enabled:
         return 0, 0
+
+    moment = now or datetime.now(UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
 
     sent = 0
     failed = 0
@@ -187,6 +193,10 @@ def send_pending_pushes(
         .where(
             NotificationDelivery.status == DELIVERY_PENDING,
             NotificationDelivery.push_subscription_id.is_not(None),
+            or_(
+                NotificationDelivery.scheduled_at.is_(None),
+                NotificationDelivery.scheduled_at <= moment,
+            ),
         )
         .order_by(NotificationDelivery.id)
         .limit(limit)

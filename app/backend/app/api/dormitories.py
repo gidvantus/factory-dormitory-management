@@ -6,12 +6,14 @@
 """
 
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import push_events
 from app.access import (
     SUBSCRIBED_USER_RESPONSES,
     CuratorEditableMembership,
@@ -262,11 +264,22 @@ def set_dormitory_curator(
 ) -> DormitoryResponse:
     # Блокировка берётся заново, как в `PATCH`: изменение идёт под ней.
     db.refresh(dormitory, with_for_update=True)
+    previous_curator_id = dormitory.curator_id
     if payload.curator_id is not None:
         validate_curator(db, dormitory.organization_id, payload.curator_id)
     dormitory.curator_id = payload.curator_id
     db.commit()
     db.refresh(dormitory)
+    if payload.curator_id is not None and payload.curator_id != previous_curator_id:
+        # Назначен новый комендант: уведомляем его самого после коммита.
+        push_events.safe_queue_event_for_user(
+            db,
+            payload.curator_id,
+            push_events.COMMANDANT_APPOINTED,
+            f"curator:{dormitory.id}:{payload.curator_id}:{uuid4()}",
+            organization_id=dormitory.organization_id,
+            body="Вы назначены комендантом общежития",
+        )
     return dormitory_response(db, dormitory)
 
 

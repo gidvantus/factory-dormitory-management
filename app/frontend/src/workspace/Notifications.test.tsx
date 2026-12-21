@@ -33,30 +33,59 @@ const SOLUTION = {
   expires_at: '2026-11-14T10:00:00Z',
 };
 
-const TELEGRAM_STATUS: MockResponse = {
-  status: 200,
-  body: {
-    connected: false,
-    username: null,
-    bot_username: 'DormitoryNotifyBot',
+const EMPLOYEES = [
+  {
+    user_id: 1,
+    full_name: 'Кузнецов Антон Вячеславович',
+    email: 'owner@example.com',
+    role: 'owner',
+    is_subscribed: true,
   },
+];
+
+const EVENTS = [
+  {
+    code: 'owner_subscription_expiring',
+    title: 'Пробный период или тариф заканчивается',
+    description: 'Пробный период или тариф организации заканчивается в ближайшие 14 дней',
+    roles: ['owner'],
+  },
+];
+
+const OWNER_SETTINGS = {
+  employee_id: 1,
+  full_name: 'Кузнецов Антон Вячеславович',
+  role: 'owner',
+  is_subscribed: true,
+  events: [
+    {
+      event_code: 'owner_subscription_expiring',
+      title: 'Пробный период или тариф заканчивается',
+      description: 'Пробный период или тариф организации заканчивается в ближайшие 14 дней',
+      is_enabled: true,
+      notify_time: '09:00',
+    },
+  ],
 };
 
 const NOT_FOUND: MockResponse = { status: 404, body: { detail: 'Не найдено' } };
 
-/** Каталог решений, профиль владельца и состояние Telegram: остальное — 404. */
-function pageRoutes(catalog: MockResponse, telegram: MockResponse = TELEGRAM_STATUS): MockHandler {
+/** Каталог решений, профиль владельца и матрица событий: остальное — 404. */
+function pageRoutes(catalog: MockResponse): MockHandler {
   return (url) => {
     if (url.endsWith('/api/me')) return { status: 200, body: OWNER_PROFILE };
     if (url.endsWith('/api/solutions')) return catalog;
-    if (url.endsWith('/api/telegram/status')) return telegram;
-    if (url.endsWith('/api/push/status')) return { status: 200, body: { subscribed: false } };
+    if (url.endsWith('/api/push/employees')) return { status: 200, body: EMPLOYEES };
+    if (url.endsWith('/api/push/events')) return { status: 200, body: EVENTS };
+    if (url.endsWith('/api/push/settings?employee_id=1')) {
+      return { status: 200, body: OWNER_SETTINGS };
+    }
     return NOT_FOUND;
   };
 }
 
-function renderNotifications(handler: MockHandler): void {
-  mockFetch(handler);
+function renderNotifications(handler: MockHandler): ReturnType<typeof vi.fn> {
+  const fetchMock = mockFetch(handler);
   render(
     <MemoryRouter initialEntries={['/cabinet/notifications']}>
       <SessionProvider>
@@ -69,6 +98,7 @@ function renderNotifications(handler: MockHandler): void {
       </SessionProvider>
     </MemoryRouter>,
   );
+  return fetchMock;
 }
 
 afterEach(() => {
@@ -76,14 +106,19 @@ afterEach(() => {
 });
 
 describe('раздел «Push-уведомления»', () => {
-  it('показывает карточку Push-уведомлений при действующем праве', async () => {
+  it('показывает матрицу событий сотрудника при действующем праве и без Telegram', async () => {
     renderNotifications(pageRoutes({ status: 200, body: { items: [SOLUTION] } }));
 
     expect(await screen.findByTestId('notifications-page')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'Push-уведомления' })).toBeInTheDocument();
-    expect(await screen.findByTestId('push-card')).toBeInTheDocument();
-    expect(screen.getByTestId('push-notifications-name')).toHaveTextContent('Push-уведомления');
+    expect(await screen.findByTestId('push-events-list')).toBeInTheDocument();
+    expect(screen.getByTestId('push-event-row-owner_subscription_expiring')).toBeInTheDocument();
     expect(screen.queryByTestId('notifications-no-solution')).not.toBeInTheDocument();
+    // Старых карточек Telegram и конструктора правил на странице нет.
+    expect(screen.queryByTestId('push-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('telegram-rules')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('browser-push-card')).not.toBeInTheDocument();
+    expect(screen.queryByText(/telegram/i)).not.toBeInTheDocument();
   });
 
   it('без права показывает «Решение не подключено» и ссылку в магазин', async () => {
@@ -100,7 +135,7 @@ describe('раздел «Push-уведомления»', () => {
     const link = screen.getByRole('link', { name: 'В магазин улучшений' });
     expect(link).toHaveAttribute('href', '/cabinet/shop');
     // Настройки платной функции без права не показываются вовсе.
-    expect(screen.queryByTestId('push-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('push-events-list')).not.toBeInTheDocument();
   });
 
   it('сбой загрузки каталога читается как «права нет», а не как падение страницы', async () => {
