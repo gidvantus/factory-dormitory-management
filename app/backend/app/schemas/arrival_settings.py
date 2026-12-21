@@ -17,6 +17,7 @@ class ArrivalField(ArrivalSchema):
     required: bool = False
     inForm: bool = True
     options: list[str] = Field(default_factory=list, max_length=100)
+    employeeField: Literal["personnel_number", "phone"] | None = None
 
     @model_validator(mode="after")
     def valid_field(self) -> "ArrivalField":
@@ -25,6 +26,10 @@ class ArrivalField(ArrivalSchema):
         self.label = " ".join(self.label.split())
         if self.required and not self.inForm:
             raise ValueError("Скрытое поле не может быть обязательным")
+        if self.employeeField and (
+            self.scope != "person" or self.type != "text" or self.id == "shifts" or self.required
+        ):
+            raise ValueError("Поля карточки сотрудника можно только скрывать и показывать")
         if any(not value.strip() or len(value) > 120 or "\x00" in value for value in self.options):
             raise ValueError("Вариант списка должен содержать от 1 до 120 символов")
         self.options = list(dict.fromkeys(value.strip() for value in self.options))
@@ -34,8 +39,9 @@ class ArrivalField(ArrivalSchema):
 
 
 class ArrivalDisplay(ArrivalSchema):
-    order: list[str] = Field(max_length=41)
-    visible: list[str] = Field(max_length=41)
+    order: list[str] = Field(max_length=43)
+    visible: list[str] = Field(max_length=43)
+    namesInForm: bool = True
     summary: bool = True
     hideEmpty: bool = True
     compact: bool = False
@@ -44,13 +50,15 @@ class ArrivalDisplay(ArrivalSchema):
 
 class ArrivalSettingsInput(ArrivalSchema):
     revision: int = Field(ge=0, strict=True)
-    fields: list[ArrivalField] = Field(max_length=40)
+    fields: list[ArrivalField] = Field(max_length=42)
     display: ArrivalDisplay
 
     @model_validator(mode="after")
     def valid_settings(self) -> "ArrivalSettingsInput":
         ids = [field.id for field in self.fields]
         labels = [field.label.casefold() for field in self.fields]
+        if sum(field.employeeField is None for field in self.fields) > 40:
+            raise ValueError("Можно добавить до 40 дополнительных полей")
         reserved = {"общежитие", "дата заезда", "количество человек", "фио"}
         if len(set(ids)) != len(ids) or len(set(labels)) != len(labels) or reserved & set(labels):
             raise ValueError("Названия и идентификаторы полей должны отличаться")

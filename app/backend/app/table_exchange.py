@@ -272,6 +272,12 @@ def prepare_table(
     return table
 
 
+def display_checkbox(value: Any) -> Any:
+    if isinstance(value, bool):
+        return "Да" if value else "Нет"
+    return value
+
+
 def display_value(table: ExchangeTable, row: Record, col: ExchangeColumn) -> Any:
     assert col.column
     value = record_value(row, col.column, table.resolver)
@@ -280,9 +286,7 @@ def display_value(table: ExchangeTable, row: Record, col: ExchangeColumn) -> Any
     if col.kind == "hostel":
         hostel = table.db.get(Hostel, value) if value else None
         return hostel.name if hostel and hostel.dormitory_id == table.dormitory.id else None
-    if col.kind == "checkbox" and value is not None:
-        return "Да" if value else "Нет"
-    return value
+    return display_checkbox(value) if col.kind == "checkbox" else value
 
 
 def export_rows(
@@ -293,7 +297,9 @@ def export_rows(
         options = options_for(table.tab)
         return [
             [
-                row["custom_values"].get(str(col.column.id)) if col.column else None
+                display_checkbox(row["custom_values"].get(str(col.column.id)))
+                if col.column
+                else None
                 for col in table.columns
             ]
             for row in arrival_rows(

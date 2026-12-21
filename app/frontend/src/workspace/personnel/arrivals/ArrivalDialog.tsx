@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import type { Employee } from '../../../api/personnel';
 import { Modal, ModalCancelButton } from '../../../components/Modal';
 import { EmployeePicker } from '../EmployeePicker';
 import { PersonnelBlockIcon as Icon } from '../PersonnelBlockIcon';
@@ -7,45 +8,77 @@ import { FieldControl } from './ArrivalFields';
 import { PeopleEditor } from './PeopleEditor';
 import type { Field, Settings, Value } from './data';
 import type { ArrivalDraft } from './adapter';
-import { hasPersonData, isEmpty, PEOPLE_PAGE_SIZE, personCount } from './data';
+import { withEmployee } from './adapter';
+import {
+  cardFields,
+  hasPersonData,
+  isEmpty,
+  MAX_PEOPLE,
+  PEOPLE_PAGE_SIZE,
+  personCount,
+} from './data';
 import s from './Arrivals.module.css';
 
 export function ArrivalDialog({
   draft,
+  currentManager,
   settings,
   dormitories,
   busy,
   error,
   onChange,
+  onEmployeeChange,
   onClose,
   onSettings,
   onSave,
   onDelete,
 }: {
   draft: ArrivalDraft;
+  currentManager?: string;
   settings: Settings;
   dormitories: { id: number; name: string }[];
   busy: boolean;
   error: string;
   onChange: (values: Partial<ArrivalDraft>) => void;
+  onEmployeeChange?: (employee: Employee) => void;
   onClose: () => void;
   onSettings: () => void;
   onSave: () => Promise<void>;
   onDelete: () => Promise<void>;
 }): JSX.Element {
-  const [page, setPage] = useState(0);
+  const appending = draft.appendFrom !== undefined;
+  const [page, setPage] = useState(Math.floor((draft.appendFrom ?? 0) / PEOPLE_PAGE_SIZE));
+  const [focusRow, setFocusRow] = useState(draft.appendFrom);
   const [allowTrim, setAllowTrim] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [validation, setValidation] = useState('');
   const [pickerRow, setPickerRow] = useState<number | null>(null);
   const count = personCount(draft.count);
-  const personal = settings.fields.filter((field) => field.inForm && field.scope === 'person');
+  const personal = [
+    ...cardFields(settings.fields).filter((field) => field.inForm),
+    ...settings.fields.filter(
+      (field) => !field.employeeField && field.inForm && field.scope === 'person',
+    ),
+  ].map((field) =>
+    field.label.trim().toLowerCase() === 'менеджер'
+      ? { ...field, label: 'Менеджер (доп.)' }
+      : field,
+  );
   const shared = settings.fields.filter((field) => field.inForm && field.scope === 'arrival');
   const extra = count ? draft.people.slice(count).filter(hasPersonData).length : 0;
   function change(values: Partial<ArrivalDraft>): void {
     setValidation('');
-    if (values.count !== undefined) setAllowTrim(false);
+    if (values.count !== undefined) {
+      setAllowTrim(false);
+      setFocusRow(undefined);
+    }
     onChange(values);
+  }
+  function addRow(): void {
+    if (!count || count >= MAX_PEOPLE) return;
+    change({ count: String(count + 1) });
+    setPage(Math.floor(count / PEOPLE_PAGE_SIZE));
+    setFocusRow(count);
   }
   function missing(field: Field, value: Value | undefined): boolean {
     return field.type === 'checkbox'
@@ -66,8 +99,9 @@ export function ArrivalDialog({
       return;
     }
     for (let index = 0; index < count; index++) {
+      const person = draft.people[index];
       const field = personal.find(
-        (item) => item.required && missing(item, draft.people[index].values[item.id]),
+        (item) => item.required && !item.employeeField && missing(item, person.values[item.id]),
       );
       if (field) {
         setPage(Math.floor(index / PEOPLE_PAGE_SIZE));
@@ -79,7 +113,9 @@ export function ArrivalDialog({
   }
   return (
     <Modal
-      title={draft.id ? 'Изменить заезд' : 'Добавить заезд'}
+      title={
+        appending ? 'Добавить сотрудников в заезд' : draft.id ? 'Изменить заезд' : 'Добавить заезд'
+      }
       testId="arrival-dialog"
       onClose={onClose}
       closeDisabled={busy}
@@ -90,7 +126,11 @@ export function ArrivalDialog({
       <form onSubmit={(event) => void submit(event)}>
         <fieldset disabled={busy} className={s.disabledFields}>
           <div className={s.formIntro}>
-            <span>Заполните сведения о заезде.</span>
+            <span>
+              {appending
+                ? 'Новая строка добавлена в конец списка приезжающих.'
+                : 'Заполните сведения о заезде.'}
+            </span>
             <button type="button" className="btn btn--ghost btn--compact" onClick={onSettings}>
               <Icon name="settings" />
               Настроить поля
@@ -102,6 +142,7 @@ export function ArrivalDialog({
                 Общежитие
                 <select
                   required
+                  disabled={appending}
                   value={draft.dormitory_id}
                   onChange={(event) => {
                     const dorm = dormitories.find((item) => item.id === Number(event.target.value));
@@ -120,6 +161,7 @@ export function ArrivalDialog({
                 <input
                   type="date"
                   required
+                  disabled={appending}
                   value={draft.date}
                   onChange={(event) => change({ date: event.target.value })}
                 />
@@ -129,8 +171,8 @@ export function ArrivalDialog({
                 <input
                   type="number"
                   required
-                  min={1}
-                  max={10000}
+                  min={(draft.appendFrom ?? 0) + 1}
+                  max={MAX_PEOPLE}
                   step={1}
                   value={draft.count}
                   onChange={(event) => change({ count: event.target.value })}
@@ -142,6 +184,11 @@ export function ArrivalDialog({
               people={draft.people}
               count={count}
               fields={personal}
+              currentManager={currentManager}
+              onAddRow={addRow}
+              focusRow={focusRow}
+              showNames={settings.display.namesInForm !== false}
+              onEmployeeChange={onEmployeeChange}
               page={page}
               onPage={setPage}
               onChange={(index, person) =>
@@ -189,7 +236,7 @@ export function ArrivalDialog({
             </p>
           )}
           <div className={`dialog-actions ${s.dialogActions}`}>
-            {draft.id && (
+            {draft.id && !appending && (
               <button
                 type="button"
                 className="btn btn--ghost btn--compact"
@@ -247,9 +294,7 @@ export function ArrivalDialog({
           onSelect={(employee) => {
             change({
               people: draft.people.map((old, index) =>
-                index === pickerRow
-                  ? { ...old, name: employee.full_name ?? '', employeeId: employee.id }
-                  : old,
+                index === pickerRow ? withEmployee(old, employee, settings) : old,
               ),
             });
           }}

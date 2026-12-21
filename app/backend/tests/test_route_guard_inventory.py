@@ -259,6 +259,7 @@ ACTION_FORBIDDEN: dict[tuple[str, str], str] = {
     ("DELETE", "/api/dormitories/{dormitory_id}/hostels/{hostel_id}"): "hostel_manage",
     ("PUT", "/api/dormitories/{dormitory_id}/settings"): "table_settings",
     ("PUT", "/api/dormitories/{dormitory_id}/settings/transfer-columns"): "table_settings",
+    ("PUT", "/api/dormitories/{dormitory_id}/tabs/{tab_id}/arrival-inflow"): "table_settings",
     ("POST", "/api/dormitories/{dormitory_id}/tables/{table_key}/columns"): "table_settings",
     ("PATCH", "/api/dormitories/{dormitory_id}/tables/{table_key}/columns/{column_id}"): (
         "table_settings"
@@ -291,6 +292,7 @@ ACTION_ALLOWED: set[tuple[str, str]] = {
     ("POST", "/api/dormitories/{dormitory_id}/hostels/import/{import_id}/confirm"),
     ("PUT", "/api/dormitories/{dormitory_id}/hostels/{hostel_id}/cells/{report_date}/{field}"),
     ("POST", "/api/dormitories/{dormitory_id}/tabs/{tab_id}/rows"),
+    ("POST", "/api/dormitories/{dormitory_id}/tabs/{tab_id}/arrival-status"),
     ("POST", "/api/dormitories/{dormitory_id}/tabs/{tab_id}/clear"),
     ("DELETE", "/api/dormitories/{dormitory_id}/tabs/{tab_id}/rows/{row_id}"),
     ("PUT", "/api/dormitories/{dormitory_id}/tabs/{tab_id}/rows/{row_id}/days/{day}"),

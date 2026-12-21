@@ -187,6 +187,7 @@ export function ArrivalPlanningPage({
       {data && (
         <ArrivalPlanningBoard
           data={data}
+          currentManager={user?.full_name}
           dormitory={dormitory}
           mutate={mutate}
           onPeriodChange={onPeriodChange}

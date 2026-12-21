@@ -783,7 +783,8 @@ def test_settings_save_keeps_period_calendar_and_arrival_plan_without_extra_syst
     ).json()
     assert [column["name"] for column in calendar_columns] == ["Показатель", "Удалить"]
     plan_columns = client.get(f"/api/dormitories/{dorm}/tables/{plan['table_key']}/columns").json()
-    assert {column["name"] for column in plan_columns} == {"ФИО", "Дата", "Статус"}
+    fields = client.get(f"/api/dormitories/{dorm}/arrival-fields").json()
+    assert [column["name"] for column in plan_columns] == [field["label"] for field in fields]
     period_columns = client.get(
         f"/api/dormitories/{dorm}/tables/{period['table_key']}/columns"
     ).json()

@@ -1,20 +1,22 @@
 """Серверные действия над одной строкой человека в плане заездов."""
 
-from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import Field
 
 from app.schemas.personnel import StrictModel
 
 
-class VisitVersion(StrictModel):
+class VisitMark(StrictModel):
+    plan_id: UUID
+    person_id: UUID
     revision: int = Field(ge=0, strict=True)
+    status: Literal["arrived", "no_show"]
 
 
-class VisitMark(VisitVersion):
-    status: Literal["expected", "arrived", "no_show"]
-
-
-class VisitMove(VisitVersion):
-    date: date
+class ArrivalMappingInput(StrictModel):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    mappings: dict[str, Annotated[int, Field(gt=0, le=2147483647, strict=True)] | None] = Field(
+        max_length=60
+    )

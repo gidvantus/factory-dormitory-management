@@ -29,27 +29,31 @@ it('штатные заезды используют изолированную 
   const settings = await personnelApi.arrivalSettings();
   expect((await personnelApi.saveArrivalSettings({ ...settings })).revision).toBe(1);
 });
-it('отметка и перенос человека обновляют те же планы, которые видит исходная страница', async () => {
+it('изменение заезда сохраняет отметку коменданта', async () => {
   const { store, details } = projectStore();
   restore = installProjectPersonnelApis(store, details);
   const original = store.personnel.arrival_plans[0];
   const person = original.people![0];
-  const marked = await personnelApi.markArrival(
-    original.id,
-    person.id,
-    'arrived',
-    original.revision,
-  );
-  expect(marked.plans[0].workflow?.[person.id].arrived_on).toBe(store.personnel.today);
-  const moved = await personnelApi.moveArrival(
-    original.id,
-    person.id,
-    '2026-11-04',
-    marked.plans[0].revision,
-  );
-  expect(moved.plans[0].workflow?.[person.id].status).toBe('moved');
-  const target = moved.plans[1];
-  expect(target.people![0].full_name).toBe(person.full_name);
-  expect(target.workflow?.[target.people![0].id].origin?.plan_id).toBe(original.id);
-  expect((await personnelApi.arrival(target.id)).date).toBe('2026-11-04');
+  original.workflow = {
+    [person.id]: {
+      status: 'arrived',
+      arrived_on: original.date,
+      origin: null,
+      destination: null,
+      resident: null,
+      employee_id: null,
+      history: [],
+      settlement: null,
+    },
+  };
+  const saved = await personnelApi.updateArrival(original.id, {
+    dormitory_id: original.dormitory_id,
+    revision: original.revision,
+    date: original.date,
+    names: original.names,
+    count: original.count,
+    people: original.people,
+    custom_values: { comment: 'Встречаем у входа' },
+  });
+  expect((await personnelApi.arrival(saved.id)).workflow?.[person.id].status).toBe('arrived');
 });

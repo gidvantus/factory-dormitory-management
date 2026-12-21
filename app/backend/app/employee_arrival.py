@@ -6,22 +6,17 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.arrival_settings import defaults, filled, missing_required, validate_field_value
+from app.arrival_settings import configuration_for, filled, missing_required, validate_field_value
 from app.models.arrival_plan import ArrivalPlan, ArrivalSettings
 from app.models.personnel import Employee
 from app.models.resident import Resident
 from app.models.table_column import TableColumn
-from app.personnel import IDENTITY_FIELDS, normalized, source_key, source_rows
+from app.personnel import group_identities, normalized, source_key, source_rows
 from app.schemas.arrival_settings import ArrivalField
 from app.schemas.personnel import EmployeeArrivalInput
 from app.table_data import record_value
 
 FIELD_ALIASES = {
-    "табельный номер": "personnel_number",
-    "т н": "personnel_number",
-    "телефон": "phone",
-    "номер телефона": "phone",
-    "номер телефона сотрудника": "phone",
     "пол": "gender",
     "кол во смен": "shift_count",
     "количество смен": "shift_count",
@@ -77,24 +72,22 @@ def employee_arrival_values(
         ),
         reverse=True,
     )
-    members = db.scalars(select(Employee).where(Employee.id.in_(member_ids)).order_by(Employee.id))
-    identities = [
-        {field: getattr(item, field) for field in IDENTITY_FIELDS} for item in (employee, *members)
-    ]
-    identities.extend(values for _, values in sources)
-    identity = {
-        field: next((item[field] for item in identities if filled(item.get(field))), None)
-        for field in IDENTITY_FIELDS
+    members = {
+        item.id: item
+        for item in db.scalars(
+            select(Employee).where(Employee.id.in_(member_ids)).order_by(Employee.id)
+        )
     }
+    identity = group_identities(members, dict.fromkeys(member_ids, employee.id))[employee.id]
     full_name = " ".join(str(identity["full_name"] or "").split())
     if not full_name or len(full_name) > 255 or "\x00" in full_name:
         raise HTTPException(422, "Заполните ФИО в карточке сотрудника")
 
-    definitions = config.settings if config else defaults()
+    definitions = configuration_for(config)
     fields = {
         raw["id"]: ArrivalField.model_validate(raw)
         for raw in definitions["fields"]
-        if raw["inForm"]
+        if raw["inForm"] or raw.get("employeeField")
     }
     columns: dict[tuple[int, str], list[TableColumn]] = {}
     if sources and fields:
@@ -154,7 +147,7 @@ def employee_arrival_values(
         None,
     )
     for field in fields.values():
-        if field is manual_shifts:
+        if field is manual_shifts or field.employeeField:
             continue
         destination = common if field.scope == "arrival" else personal
         if field.scope == "arrival" and plan and not missing_required(field, common.get(field.id)):
@@ -166,6 +159,8 @@ def employee_arrival_values(
         target = fields.get(field_id)
         if target is None:
             raise HTTPException(422, "Поля плана изменились. Откройте действие заново.")
+        if target.employeeField:
+            continue
         validate_field_value(target, value)
         if target.scope == "person":
             personal[field_id] = value

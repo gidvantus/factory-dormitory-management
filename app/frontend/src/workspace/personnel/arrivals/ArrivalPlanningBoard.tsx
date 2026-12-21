@@ -4,26 +4,23 @@ import { personnelApi } from '../../../api/personnel';
 import type {
   ArrivalConfiguration,
   ArrivalPlan,
+  Employee,
   EmployeeProfileTarget,
   PersonnelData,
-  ArrivalWorkflowResult,
 } from '../../../api/personnel';
-import { ApiError } from '../../../api/client';
 import { EmployeeProfileDialog } from '../EmployeeProfileDialog';
 import type { Mutate } from '../Forms';
 import { addDays, dateLabel, message } from '../helpers';
 import { PersonnelBlockIcon as Icon } from '../PersonnelBlockIcon';
-import { ArrivalCard } from './ArrivalFields';
+import { DayArrival } from './DayArrival';
 import { ArrivalDialog } from './ArrivalDialog';
 import { ArrivalDetailsDialog } from './ArrivalDetailsDialog';
 import { SettingsDialog } from './SettingsDialog';
 import type { ArrivalDraft } from './adapter';
-import { defaultConfiguration, draftOf, inputOf, viewOf } from './adapter';
+import { defaultConfiguration, draftOf, inputOf, refreshEmployee, viewOf } from './adapter';
 import type { Settings, Person } from './data';
-import { ArrivalMoveDialog } from './WorkflowDialogs';
-import type { WorkflowAction } from './WorkflowPeople';
 import q from './Workflow.module.css';
-import { isEmpty, newArrival, peopleAtCount, personCount } from './data';
+import { isEmpty, MAX_PEOPLE, newArrival, peopleAtCount, personCount } from './data';
 import s from '../Personnel.module.css';
 import p from '../ArrivalPlanningBoard.module.css';
 import f from '../PersonnelFocus.module.css';
@@ -39,6 +36,7 @@ export function ArrivalPlanningBoard({
   loading = false,
   initialDate,
   initialPlanId,
+  currentManager,
 }: {
   data: Pick<PersonnelData, 'today' | 'dormitories' | 'arrival_plans' | 'arrival_settings'>;
   dormitory: number | null;
@@ -47,6 +45,7 @@ export function ArrivalPlanningBoard({
   loading?: boolean;
   initialDate?: string;
   initialPlanId?: string;
+  currentManager?: string;
 }): JSX.Element {
   const [start, setStart] = useState(initialDate ?? data.today);
   const [selectedDate, setSelectedDate] = useState(initialDate ?? data.today);
@@ -57,18 +56,13 @@ export function ArrivalPlanningBoard({
   const [draft, setDraft] = useState<ArrivalDraft | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(initialPlanId ?? null);
   const [employeeProfile, setEmployeeProfile] = useState<EmployeeProfileTarget | null>(null);
-  const [workflowDialog, setWorkflowDialog] = useState<{
-    plan: ArrivalPlan;
-    person: Person;
-  } | null>(null);
-  const [notice, setNotice] = useState('');
-  const workflowPending = useRef(false);
   const [settingsEditor, setSettingsEditor] = useState<SettingsEditor | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const baseline = useRef('');
+  const baseline = useRef<ArrivalDraft | null>(null);
   const confirmDiscard = useUnsavedChanges(
-    !!draft && JSON.stringify({ ...draft, settings_revision: 0 }) !== baseline.current,
+    !!draft &&
+      JSON.stringify({ ...draft, settings_revision: 0 }) !== JSON.stringify(baseline.current),
   );
   useEffect(() => onPeriodChange?.(start), [onPeriodChange, start]);
   useEffect(() => setPlans(data.arrival_plans), [data.arrival_plans]);
@@ -85,6 +79,10 @@ export function ArrivalPlanningBoard({
   );
   const activeDay = days.includes(selectedDate) ? selectedDate : start;
   const dayPlans = visiblePlans.filter((plan) => plan.date === activeDay);
+  const plansByDorm = new Map(dayPlans.map((plan) => [plan.dormitory_id, plan]));
+  const nextDorm =
+    dormitories.find((item) => !plansByDorm.get(item.id)?.count) ??
+    dormitories.find((item) => (plansByDorm.get(item.id)?.count ?? 0) < MAX_PEOPLE);
   const expected = (plan: ArrivalPlan): number =>
     plan.count -
     Object.values(plan.workflow ?? {}).filter((visit) => visit.status !== 'expected').length;
@@ -92,7 +90,7 @@ export function ArrivalPlanningBoard({
   const dayTotal = dayPlans.reduce((sum, plan) => sum + expected(plan), 0);
   const dayVisits = dayPlans.flatMap((plan) => Object.values(plan.workflow ?? {}));
   const details = plans.find((plan) => plan.id === detailsId);
-  const modalOpen = !!draft || !!details || !!settingsEditor || !!workflowDialog;
+  const modalOpen = !!draft || !!details || !!settingsEditor;
   useEffect(() => {
     if (!modalOpen) return;
     const previous = document.body.style.overflow;
@@ -105,69 +103,25 @@ export function ArrivalPlanningBoard({
   function dormName(id: number): string {
     return data.dormitories.find((item) => item.id === id)?.name ?? 'Общежитие';
   }
-  async function runWorkflow(
-    action: () => Promise<ArrivalWorkflowResult>,
-  ): Promise<ArrivalWorkflowResult> {
-    if (workflowPending.current)
-      throw new ApiError(409, 'Дождитесь завершения предыдущего действия.');
-    workflowPending.current = true;
-    setBusy(true);
+  function openPerson(plan: ArrivalPlan, person: Person): void {
+    if (busy || loading || !person.name.trim()) return;
     setError('');
-    try {
-      let result: ArrivalWorkflowResult | undefined;
-      await mutate(async () => {
-        result = await action();
-        const saved = result;
-        setPlans((previous) => [
-          ...previous.filter(
-            (plan) =>
-              !saved.deleted_plan_ids.includes(plan.id) &&
-              !saved.plans.some((item) => item.id === plan.id),
-          ),
-          ...saved.plans,
-        ]);
-      });
-      return result!;
-    } finally {
-      workflowPending.current = false;
-      setBusy(false);
-    }
+    const employeeId = plan.employee_ids?.[person.id] ?? plan.workflow?.[person.id]?.employee_id;
+    setEmployeeProfile(employeeId ? { employeeId } : { fullName: person.name });
   }
-  function personAction(plan: ArrivalPlan, action: WorkflowAction, person: Person): void {
-    if (busy || loading) return;
-    setError('');
-    if (action === 'details') {
-      const employeeId = plan.employee_ids?.[person.id] ?? plan.workflow?.[person.id]?.employee_id;
-      if (person.name.trim()) {
-        setEmployeeProfile(employeeId ? { employeeId } : { fullName: person.name });
-      }
-      return;
-    }
-    if (action === 'move') {
-      setDetailsId(null);
-      setWorkflowDialog({ plan, person });
-      return;
-    }
-    const request =
-      action === 'expected' || action === 'arrived' || action === 'no_show'
-        ? () => personnelApi.markArrival(plan.id, person.id, action, plan.revision)
-        : null;
-    if (request)
-      void runWorkflow(request)
-        .then(() =>
-          setNotice(
-            `${person.name}: ${action === 'arrived' ? 'прибытие отмечено.' : action === 'no_show' ? 'не приехал.' : 'снова ожидается.'}`,
-          ),
-        )
-        .catch((caught) => setError(message(caught)));
-  }
-  function open(location: number, plan?: ArrivalPlan): void {
+  function open(location: number, plan?: ArrivalPlan, append = false): void {
     const dorm = dormitories.find((item) => item.id === location);
     if (!dorm) return;
     setError('');
-    const next = draftOf(plan, dorm, activeDay, configuration.revision);
-    baseline.current = JSON.stringify({ ...next, settings_revision: 0 });
+    const next = draftOf(plan, dorm, activeDay, configuration.revision, append);
+    baseline.current = { ...next, settings_revision: 0 };
     setDraft(next);
+  }
+  function employeeChanged(employee: Employee): void {
+    const refresh = refreshEmployee(employee, configuration);
+    setPlans(refresh.plans);
+    setDraft(refresh.draft);
+    baseline.current = refresh.draft(baseline.current);
   }
   function change(values: Partial<ArrivalDraft>): void {
     setError('');
@@ -252,11 +206,6 @@ export function ArrivalPlanningBoard({
       aria-busy={loading}
     >
       {loading && <p role="status">Обновляем план заездов…</p>}
-      {notice && (
-        <p role="status" className={q.notice}>
-          {notice}
-        </p>
-      )}
       {error && !draft && !details && <p role="alert">{error}</p>}
       <fieldset
         disabled={loading || busy}
@@ -265,7 +214,7 @@ export function ArrivalPlanningBoard({
         <div className={s.toolbar}>
           <div>
             <h2>План заездов</h2>
-            <p className={s.hint}>Количество, ФИО и дополнительные сведения о приезжающих.</p>
+            <p className={s.hint}>Приезд или неявку отмечает комендант в общежитии.</p>
           </div>
           <div className={s.actions}>
             <button className="btn btn--ghost btn--compact" onClick={() => settings('fields')}>
@@ -274,14 +223,8 @@ export function ArrivalPlanningBoard({
             </button>
             <button
               className="btn btn--primary btn--compact"
-              disabled={!dormitories.length}
-              onClick={() => {
-                const dorm =
-                  dormitories.find(
-                    (item) => !dayPlans.some((plan) => plan.dormitory_id === item.id),
-                  ) ?? dormitories[0];
-                open(dorm.id);
-              }}
+              disabled={!nextDorm}
+              onClick={() => nextDorm && open(nextDorm.id, plansByDorm.get(nextDorm.id), true)}
             >
               Добавить заезд
             </button>
@@ -380,7 +323,7 @@ export function ArrivalPlanningBoard({
                     <dd>{dayTotal}</dd>
                   </div>
                   <div>
-                    <dt>Прибыли</dt>
+                    <dt>Приехали</dt>
                     <dd>
                       {
                         dayVisits.filter(
@@ -396,31 +339,20 @@ export function ArrivalPlanningBoard({
                 </dl>
               )}
               {dormitories.map((dorm) => {
-                const plan = dayPlans.find((item) => item.dormitory_id === dorm.id);
-                return plan && plan.count > 0 ? (
-                  <ArrivalCard
-                    key={dorm.id}
-                    resizeKey={`personnel/arrival-card/${dorm.id}`}
-                    arrival={viewOf(plan, dorm.name)}
+                const plan = plansByDorm.get(dorm.id);
+                return (
+                  <DayArrival
+                    key={`${activeDay}-${dorm.id}`}
+                    dorm={dorm.name}
+                    date={activeDay}
+                    plan={plan}
                     settings={configuration}
-                    onOpen={() => setDetailsId(plan.id)}
-                    editLabel={`Изменить заезд: ${dorm.name}, ${activeDay}`}
-                    onEdit={() => open(dorm.id, plan)}
-                    workflow={plan.workflow}
+                    onAdd={() => open(dorm.id, plan, true)}
+                    onOpen={(item) => setDetailsId(item.id)}
+                    onEdit={(item) => open(dorm.id, item)}
                     busy={busy || loading}
-                    onPersonAction={(action, person) => personAction(plan, action, person)}
+                    onOpenPerson={openPerson}
                   />
-                ) : (
-                  <article className={f.emptyArrival} key={dorm.id}>
-                    <h4>{dorm.name}</h4>
-                    <p>Заезд не запланирован</p>
-                    <button
-                      aria-label={`Добавить заезд: ${dorm.name}, ${activeDay}`}
-                      onClick={() => open(dorm.id, plan)}
-                    >
-                      + Добавить заезд
-                    </button>
-                  </article>
                 );
               })}
             </aside>
@@ -429,18 +361,20 @@ export function ArrivalPlanningBoard({
           <p className={s.empty}>Нет действующих общежитий для планирования заездов.</p>
         )}
         <p className={s.hint}>
-          Нажмите на блок заезда, чтобы увидеть все заполненные поля. Количество приезжающих
-          доступно в «Общем отчёте» как источник «План заездов».
+          Нажмите на название общежития, чтобы увидеть приезжающих. Кнопка «+ Добавить заезд»
+          добавит строку в план на выбранную дату.
         </p>
       </fieldset>
       {draft && !settingsEditor && (
         <ArrivalDialog
           draft={draft}
+          currentManager={currentManager}
           settings={configuration}
           dormitories={dormitories}
           busy={busy}
           error={error}
           onChange={change}
+          onEmployeeChange={employeeChanged}
           onClose={() => {
             if (confirmDiscard()) setDraft(null);
           }}
@@ -463,30 +397,14 @@ export function ArrivalPlanningBoard({
           }
           busy={busy || loading}
           error={error}
-          onPersonAction={(action, person) => personAction(details, action, person)}
+          onOpenPerson={(person) => openPerson(details, person)}
         />
       )}
       {employeeProfile && (
-        <EmployeeProfileDialog {...employeeProfile} onClose={() => setEmployeeProfile(null)} />
-      )}
-      {workflowDialog && (
-        <ArrivalMoveDialog
-          plan={workflowDialog.plan}
-          person={workflowDialog.person}
-          dorm={dormName(workflowDialog.plan.dormitory_id)}
-          onClose={() => setWorkflowDialog(null)}
-          onSave={async (date) => {
-            await runWorkflow(() =>
-              personnelApi.moveArrival(
-                workflowDialog.plan.id,
-                workflowDialog.person.id,
-                date,
-                workflowDialog.plan.revision,
-              ),
-            );
-            setWorkflowDialog(null);
-            setNotice('');
-          }}
+        <EmployeeProfileDialog
+          {...employeeProfile}
+          onClose={() => setEmployeeProfile(null)}
+          onEmployeeChange={employeeChanged}
         />
       )}
       {settingsEditor && (

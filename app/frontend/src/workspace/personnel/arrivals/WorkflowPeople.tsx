@@ -4,12 +4,9 @@ import { isEmpty, printable } from './data';
 import { dateLabel } from '../helpers';
 import s from './Workflow.module.css';
 
-export type WorkflowAction =
-  'arrived' | 'no_show' | 'expected' | 'move' | 'undo' | 'destination' | 'origin' | 'details';
-export type WorkflowActionHandler = (action: WorkflowAction, person: Person) => void;
 const labels = {
   expected: 'Ожидается',
-  arrived: 'Прибыл',
+  arrived: 'Приехал',
   no_show: 'Не приехал',
   moved: 'Перенесён',
 };
@@ -24,10 +21,12 @@ export function WorkflowValues({
   fields,
   values,
   hideEmpty = true,
+  managerName,
 }: {
   fields: Field[];
   values: Record<string, string | boolean>;
   hideEmpty?: boolean;
+  managerName?: string;
 }): JSX.Element {
   return (
     <dl className={s.values}>
@@ -39,6 +38,12 @@ export function WorkflowValues({
             <dd>{printable(field, values[field.id])}</dd>
           </div>
         ))}
+      {managerName && (
+        <div>
+          <dt>Менеджер</dt>
+          <dd>{managerName}</dd>
+        </div>
+      )}
     </dl>
   );
 }
@@ -46,9 +51,8 @@ export function WorkflowPeople({
   people,
   fields,
   workflow,
-  onAction,
+  onOpenPerson,
   busy = false,
-  readOnly = false,
   showNames = true,
   hideEmpty = true,
   full = false,
@@ -56,9 +60,8 @@ export function WorkflowPeople({
   people: Person[];
   fields: Field[];
   workflow: Record<string, ArrivalVisit>;
-  onAction: WorkflowActionHandler;
+  onOpenPerson: (person: Person) => void;
   busy?: boolean;
-  readOnly?: boolean;
   showNames?: boolean;
   hideEmpty?: boolean;
   full?: boolean;
@@ -70,13 +73,8 @@ export function WorkflowPeople({
         .map((person, index) => {
           const visit = workflow[person.id];
           const status = visit?.status === 'settled' ? 'arrived' : (visit?.status ?? 'expected');
-          const invoke = (action: WorkflowAction): void => onAction(action, person);
           const named = !!person.name.trim();
-          const locked = busy || readOnly || !named;
-          const statusHistory =
-            visit?.history.filter(
-              (item) => !['moved', 'rescheduled_from', 'undo_move'].includes(item.action),
-            ) ?? [];
+          const statusHistory = visit?.history ?? [];
           return (
             <li
               className={s.person}
@@ -90,7 +88,7 @@ export function WorkflowPeople({
                     type="button"
                     className={`btn link-button ${s.textAction}`}
                     disabled={busy}
-                    onClick={() => invoke('details')}
+                    onClick={() => onOpenPerson(person)}
                   >
                     {person.name}
                   </button>
@@ -104,52 +102,12 @@ export function WorkflowPeople({
                   {labels[status]}
                 </span>
               </div>
-              <WorkflowValues fields={fields} values={person.values} hideEmpty={hideEmpty} />
-              {visit?.origin && (
-                <small className={s.transferNote}>
-                  Перенесён с {dateLabel(visit.origin.date, true)}
-                </small>
-              )}
-              <div className={s.actions}>
-                {status === 'expected' && (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn--primary btn--compact"
-                      disabled={locked}
-                      onClick={() => invoke('arrived')}
-                    >
-                      Прибыл
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--compact"
-                      disabled={locked}
-                      onClick={() => invoke('no_show')}
-                    >
-                      Не приехал
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--compact"
-                      disabled={locked}
-                      onClick={() => invoke('move')}
-                    >
-                      Перенести
-                    </button>
-                  </>
-                )}
-                {(status === 'arrived' || status === 'no_show') && (
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--compact"
-                    disabled={busy || readOnly}
-                    onClick={() => invoke('expected')}
-                  >
-                    Изменить статус
-                  </button>
-                )}
-              </div>
+              <WorkflowValues
+                fields={fields}
+                values={person.values}
+                hideEmpty={hideEmpty}
+                managerName={full ? person.savedRow?.managerName : undefined}
+              />
               {full && visit?.settlement && (
                 <details className={s.history}>
                   <summary>

@@ -299,6 +299,66 @@
 .arrivalCard[data-clickable='true']:focus-within {
   border-color: var(--mint-200);
 }
+.dayArrival {
+  container: day-arrival / inline-size;
+  min-width: 0;
+  padding: var(--gap-10) var(--gap-12);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-surface);
+  overflow-wrap: anywhere;
+}
+.dayArrival[data-expanded='true'],
+.dayArrival:focus-within {
+  border-color: var(--mint-200);
+}
+.dayArrivalHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--gap-8);
+  align-items: center;
+}
+.dayArrivalHeader h4 {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.dayArrivalHeader .dayArrivalToggle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  width: 100%;
+  min-width: 0;
+  padding: var(--gap-6) var(--gap-8) var(--gap-6) var(--gap-4);
+  gap: var(--gap-8);
+  text-align: left;
+  white-space: normal;
+  font: inherit;
+  color: var(--color-text);
+}
+.dayArrivalToggle svg {
+  color: var(--mint-700);
+}
+.dayArrivalToggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.dayArrivalToggle .peopleCount {
+  white-space: nowrap;
+  font-size: var(--text-xs);
+}
+.unscheduled {
+  padding-inline-start: var(--gap-4);
+}
+.unscheduled span {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+@container day-arrival (max-width: 24rem) {
+  .dayArrivalHeader {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dayArrivalHeader > button {
+    width: 100%;
+  }
+}
 .cardHeading {
   margin-bottom: var(--gap-12);
 }
@@ -402,10 +462,10 @@
 .arrivalCard[data-compact='true'] {
   padding: var(--gap-12);
 }
-.arrivalCard[data-compact='true'] .detailRow {
+:is(.arrivalCard, .dayArrival)[data-compact='true'] .detailRow {
   padding-block: var(--gap-2);
 }
-.arrivalCard[data-compact='true'] .names {
+:is(.arrivalCard, .dayArrival)[data-compact='true'] .names {
   margin-top: var(--gap-6);
   padding-top: var(--gap-6);
 }
@@ -583,6 +643,10 @@
 .personSlotName {
   font-weight: 700;
 }
+.cardValue {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
 .personSlotEmpty {
   color: var(--color-text-muted);
 }
@@ -624,6 +688,11 @@
 .peopleReadTable tbody th {
   font-weight: 700;
 }
+.managerName {
+  overflow-wrap: anywhere;
+  color: var(--color-text-muted);
+}
+.peopleFooter,
 .peoplePagination {
   display: flex;
   justify-content: space-between;
@@ -749,6 +818,12 @@
   margin-bottom: var(--gap-20);
 }
 .fixedFields strong {
+  color: var(--color-text);
+}
+.identityOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-4) var(--gap-24);
   color: var(--color-text);
 }
 .fieldWorkspace {

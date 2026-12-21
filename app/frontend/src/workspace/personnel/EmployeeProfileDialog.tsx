@@ -3,7 +3,12 @@ import { createPortal } from 'react-dom';
 
 import { ApiError } from '../../api/client';
 import { personnelApi } from '../../api/personnel';
-import type { EmployeeProfileData, EmployeeProfileTarget, SourceTable } from '../../api/personnel';
+import type {
+  Employee,
+  EmployeeProfileData,
+  EmployeeProfileTarget,
+  SourceTable,
+} from '../../api/personnel';
 import { Modal } from '../../components/Modal';
 import { lockBodyScroll } from '../../components/bodyScrollLock';
 import { message } from './helpers';
@@ -16,10 +21,12 @@ export function EmployeeProfileDialog({
   source,
   onClose,
   onSourceLinked,
+  onEmployeeChange,
 }: EmployeeProfileTarget & {
   source?: { dormitoryId: number; tableKey: SourceTable; rowId: number };
   onClose: () => void;
   onSourceLinked?: (id: string) => void;
+  onEmployeeChange?: (employee: Employee) => void;
 }): JSX.Element {
   const [data, setData] = useState<EmployeeProfileData | null>(null);
   const [error, setError] = useState('');
@@ -60,6 +67,7 @@ export function EmployeeProfileDialog({
     const result = await personnelApi.profile({ employeeId: data.employee.id });
     setError('');
     setData(result);
+    onEmployeeChange?.(result.employee);
     if (!source || !onSourceLinked) return;
     const linked = result.employee.sources.some(
       (record) =>

@@ -34,6 +34,7 @@ interface ViewColumn {
   compact?: boolean;
   minWidth?: number;
   sortable?: boolean;
+  fixedEnd?: boolean;
 }
 
 export interface PagedTableRows {
@@ -180,7 +181,12 @@ export function WorkingTable({
       label: textOf(node.props.children),
     }));
   const originalKeys = columns.map((column) => column.id);
-  const order = orderedKeys(originalKeys, view.state.columns);
+  const fixedEnd = columns.filter((column) => column.fixedEnd).map((column) => column.id);
+  const movableColumns = orderedKeys(
+    fixedEnd.length ? originalKeys.filter((key) => !fixedEnd.includes(key)) : originalKeys,
+    view.state.columns,
+  );
+  const order = fixedEnd.length ? [...movableColumns, ...fixedEnd] : movableColumns;
   const visibleWidths = order.map((key) =>
     resizePreview?.key === key ? resizePreview.width : (manualWidths[key] ?? automaticWidths[key]),
   );
@@ -325,7 +331,7 @@ export function WorkingTable({
       return cloneElement(section, {}, items);
     });
 
-  const signature = `${order.join('|')}:${renderedRowKeys.join('|')}:${JSON.stringify(view.state.row_colors)}:${JSON.stringify(view.state.column_colors)}:${readonly}`;
+  const signature = `${order.join('|')}:${fixedEnd.length}:${renderedRowKeys.join('|')}:${JSON.stringify(view.state.row_colors)}:${JSON.stringify(view.state.column_colors)}:${readonly}`;
   const fitKey = JSON.stringify([providedViewKey ?? zoomKey, resizeKey, columns]);
   useLayoutEffect(() => {
     const table = ref.current;
@@ -344,7 +350,7 @@ export function WorkingTable({
       const computedPosition = getComputedStyle(cell).position;
       if (!computedPosition || computedPosition === 'static') cell.style.position = 'relative';
       cleanups.push(() => (cell.style.position = position));
-      if (!readonly) {
+      if (!readonly && !(axis === 'columns' && fixedEnd.includes(key))) {
         const host = document.createElement('span');
         host.className = 'working-table-handle';
         host.dataset.tableTool = 'true';
@@ -434,7 +440,7 @@ export function WorkingTable({
       const source = drag.current;
       if (!cell || !source) return;
       const row = cell.parentElement as HTMLTableRowElement;
-      const key = source.axis === 'columns' ? order[cell.cellIndex] : row.dataset.rowKey;
+      const key = source.axis === 'columns' ? movableColumns[cell.cellIndex] : row.dataset.rowKey;
       if (!key || (source.axis === 'columns' && !row.closest('thead'))) return;
       event.preventDefault();
       if (event.type === 'drop') {
@@ -639,7 +645,7 @@ export function WorkingTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, children, hosts, clientSortColumn]);
 
-  const selectedOrder = selected?.axis === 'rows' ? rowOrder : order;
+  const selectedOrder = selected?.axis === 'rows' ? rowOrder : movableColumns;
   const selectedIndex = selected ? selectedOrder.indexOf(selected.key) : -1;
   const selectedColor = selected
     ? view.state[selected.axis === 'rows' ? 'row_colors' : 'column_colors'][selected.key]

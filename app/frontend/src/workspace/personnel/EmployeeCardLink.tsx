@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { Employee } from '../../api/personnel';
 import { useExchangePermissions } from '../../auth/exchangePermissions';
 import { EmployeeProfileDialog } from './EmployeeProfileDialog';
 import styles from './EmployeeCardLink.module.css';
@@ -9,12 +10,14 @@ export function EmployeeCardLink({
   linkTestId,
   textTestId,
   className,
+  onEmployeeChange,
 }: {
   employeeId?: string | null;
   name: string;
   linkTestId?: string;
   textTestId?: string;
   className?: string;
+  onEmployeeChange?: (employee: Employee) => void;
 }): JSX.Element {
   const canOpen = useExchangePermissions().personnel_enabled !== false;
   const [open, setOpen] = useState(false);
@@ -40,7 +43,13 @@ export function EmployeeCardLink({
       >
         {name}
       </a>
-      {open && <EmployeeProfileDialog employeeId={employeeId} onClose={() => setOpen(false)} />}
+      {open && (
+        <EmployeeProfileDialog
+          employeeId={employeeId}
+          onClose={() => setOpen(false)}
+          onEmployeeChange={onEmployeeChange}
+        />
+      )}
     </>
   );
 }

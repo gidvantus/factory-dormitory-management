@@ -434,11 +434,21 @@ def _fill_system_identity(db: Session, dormitory_id: int, table_key: str) -> Non
     backfill_table(db, dormitory_id, table_key)
 
 
+def _custom_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]:
+    tab = get_custom_tab(db, dormitory_id, int(table_key[7:]), require_table=True)
+    if tab.options.get("data_source") == "arrival_plan":
+        from app.arrival_columns import ensure_arrival_columns
+
+        dorm = db.get(Dormitory, dormitory_id)
+        assert dorm is not None
+        ensure_arrival_columns(db, [tab], dorm)
+    return columns_for(db, dormitory_id, table_key)
+
+
 def ensure_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]:
     lock_dormitory(db, dormitory_id)
     if table_key.startswith("custom_"):
-        get_custom_tab(db, dormitory_id, int(table_key.removeprefix("custom_")), require_table=True)
-        return columns_for(db, dormitory_id, table_key)
+        return _custom_columns(db, dormitory_id, table_key)
     require_section(db, dormitory_id, table_key)
     columns = columns_for(db, dormitory_id, table_key)
     if columns:
@@ -528,8 +538,7 @@ def ensure_columns_bulk(
 def read_columns(db: Session, dormitory_id: int, table_key: str) -> list[TableColumn]:
     """Чтение готовых столбцов не ждёт блокировку, которую держит импорт."""
     if table_key.startswith("custom_"):
-        get_custom_tab(db, dormitory_id, int(table_key[7:]), require_table=True)
-        return columns_for(db, dormitory_id, table_key)
+        return _custom_columns(db, dormitory_id, table_key)
     require_section(db, dormitory_id, table_key)
     columns = columns_for(db, dormitory_id, table_key)
     if columns and not _needs_ensure(table_key, columns):

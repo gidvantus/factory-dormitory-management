@@ -15,6 +15,7 @@ from app.api.custom_tabs import RESERVED_NAMES, tab_responses
 from app.api.organization import Membership
 from app.api.sections import metadata, section_keys
 from app.api.table_columns import prepare_options, update_column_options
+from app.arrival_columns import ensure_arrival_columns
 from app.cell_fill import assign_fill, refresh_copies, validate_fills
 from app.custom_system_columns import ensure_custom_system_columns
 from app.custom_tab_options import (
@@ -206,6 +207,7 @@ def settings_snapshot(
     ]
     ensured = ensure_columns_bulk(db, dormitory_id, default_keys)
     tabs = read_cache.tabs(db, dormitory_id)
+    ensure_arrival_columns(db, tabs, dorm)
     by_table = read_cache.columns_by_table(db, dormitory_id)
     rows_by_key: dict[str, list[TableColumn]] = {key: ensured.get(key, []) for key in default_keys}
     for tab in tabs:
@@ -503,6 +505,12 @@ def write_settings(
             key = aliases.get(table.key, table.key)
             if key not in DEFAULT_COLUMNS and key not in by_key:
                 raise HTTPException(422, "Таблица не найдена")
+            if key in by_key:
+                options = tab_options.get(key) or options_for(by_key[key])
+                if options.data_source == "arrival_plan":
+                    # От клиентов прежней версии может прийти ручная структура.
+                    # Состав столбцов определяет только форма заезда организации.
+                    continue
             # Стандартные столбцы уже обеспечены предполётным снимком. Исключение —
             # раздел, восстановленный этим же запросом: его столбцов в снимке нет.
             if key in DEFAULT_COLUMNS and key not in current["tables"]:

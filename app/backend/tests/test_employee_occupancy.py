@@ -13,6 +13,7 @@ from app.models.personnel import Employee, EmployeeEvent
 from app.models.resident import Resident
 from app.personnel import today
 from tests.conftest import add_colleague, create_user, login, organizations_for, sign_in
+from tests.test_custom_tab_options import create as create_tab
 from tests.test_personnel import API, create, legacy_merge
 from tests.test_reports import create_dormitory
 
@@ -414,12 +415,17 @@ def test_occupancy_by_arrival_plan_and_excluded_plans(
             [arrival_person(no_show_id, "Неявившийся Сотрудник")],
         ),
     ).json()
-    person_id = no_show_plan["people"][0]["id"]
+    tab = create_tab(client, other, data_source="arrival_plan")
     marked = client.post(
-        f"{API}/arrivals/{no_show_plan['id']}/people/{person_id}/status",
-        json={"revision": no_show_plan["revision"], "status": "no_show"},
+        f"/api/dormitories/{other}/tabs/{tab['id']}/arrival-status",
+        json={
+            "plan_id": no_show_plan["id"],
+            "person_id": no_show_plan["people"][0]["id"],
+            "revision": no_show_plan["revision"],
+            "status": "no_show",
+        },
     )
-    assert marked.status_code == 200, marked.text
+    assert marked.status_code == 204, marked.text
     free_after_no_show = client.post(
         API + "/rows",
         json={"dormitory_id": target, "table_key": "residents", "employee_id": no_show_id},

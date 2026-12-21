@@ -114,6 +114,7 @@ export type ArrivalPlan = {
     custom_values: Record<string, Value>;
   }[];
   employee_ids?: Record<string, string>;
+  manager_names?: Record<string, string>;
   custom_values?: Record<string, Value>;
   revision: number;
   workflow?: Record<string, ArrivalVisit>;
@@ -145,10 +146,15 @@ export type ArrivalVisit = {
     arrival_values: Record<string, Value>;
   } | null;
 };
-export type ArrivalWorkflowResult = { plans: ArrivalPlan[]; deleted_plan_ids: string[] };
 export type ArrivalInput = Omit<
   ArrivalPlan,
-  'id' | 'revision' | 'workflow' | 'employee_ids' | 'dormitory_name' | 'is_archived'
+  | 'id'
+  | 'revision'
+  | 'workflow'
+  | 'employee_ids'
+  | 'manager_names'
+  | 'dormitory_name'
+  | 'is_archived'
 > & {
   settings_revision?: number;
 };
@@ -530,21 +536,6 @@ export const personnelApi = {
     send<void>(`/arrivals/${id}?revision=${revision}`, 'DELETE'),
   arrival: (id: string, signal?: AbortSignal) =>
     request<ArrivalPlan>(`/personnel/arrivals/${id}`, { signal }),
-  markArrival: (
-    plan: string,
-    person: string,
-    status: 'expected' | 'arrived' | 'no_show',
-    revision: number,
-  ) =>
-    send<ArrivalWorkflowResult>(`/arrivals/${plan}/people/${person}/status`, 'POST', {
-      status,
-      revision,
-    }),
-  moveArrival: (plan: string, person: string, date: string, revision: number) =>
-    send<ArrivalWorkflowResult>(`/arrivals/${plan}/people/${person}/move`, 'POST', {
-      date,
-      revision,
-    }),
   undoMerge: (id: string) => send(`/merges/${id}/undo`, 'POST'),
   preferences: (values: Preferences): Promise<Preferences> => send('/preferences', 'PUT', values),
   binding: (id: string, table: SourceTable, signal?: AbortSignal): Promise<Binding> =>

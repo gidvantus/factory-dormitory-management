@@ -32,18 +32,170 @@ const mutate = async (action: () => Promise<unknown>): Promise<void> => {
   await action();
 };
 
-it('показывает действующие общежития и считает людей независимо от ФИО', () => {
+it('показывает свёрнутые заезды действующих общежитий и считает людей независимо от ФИО', async () => {
+  const user = userEvent.setup();
   render(<ArrivalPlanningBoard data={data} dormitory={null} mutate={mutate} />);
   expect(screen.getByText('Ожидается за период: 10 чел.')).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: /Северное/ })).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: /Южное/ })).toBeInTheDocument();
   expect(screen.queryByText('Старое')).not.toBeInTheDocument();
+  const toggle = screen.getByRole('button', { name: /Северное/, expanded: false });
+  expect(toggle).toHaveTextContent('10 чел.');
+  expect(screen.queryByText('Иванов Иван')).not.toBeInTheDocument();
+  await user.click(toggle);
   expect(screen.getByText('Иванов Иван')).toBeInTheDocument();
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
   expect(
     within(screen.getByTestId('arrival-card-plan')).queryByText('Дата выхода на работу'),
   ).not.toBeInTheDocument();
   expect(screen.queryByText('Выезды')).not.toBeInTheDocument();
   expect(screen.queryByText('Ожидают подтверждения')).not.toBeInTheDocument();
+  await user.keyboard('{Enter}');
+  expect(screen.queryByText('Иванов Иван')).not.toBeInTheDocument();
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('добавляет несколько строк к заезду прямо из свёрнутого блока и показывает авторов последними', async () => {
+  const user = userEvent.setup();
+  const existing: ArrivalPlan = {
+    ...plan,
+    count: 2,
+    revision: 7,
+    people: [
+      { id: 'p1', full_name: 'Иванов Иван', custom_values: { shifts: '15' } },
+      { id: 'p2', full_name: 'Соколов Сергей', custom_values: {} },
+    ],
+    employee_ids: { p1: 'first', p2: 'second' },
+    manager_names: { p1: 'Крылова Мария' },
+    custom_values: { comment: 'Группа' },
+  };
+  const create = vi.spyOn(personnelApi, 'createArrival');
+  const update = vi.spyOn(personnelApi, 'updateArrival').mockImplementation(async (id, values) => ({
+    ...values,
+    id,
+    revision: 8,
+  }));
+  vi.spyOn(personnelApi, 'searchEmployees').mockResolvedValue({
+    items: [
+      {
+        id: 'third',
+        full_name: 'Третий сотрудник',
+        personnel_number: '03',
+        phone: null,
+        occupied: null,
+      },
+    ],
+  });
+  render(
+    <ArrivalPlanningBoard
+      data={{ ...data, arrival_plans: [existing] }}
+      dormitory={1}
+      mutate={mutate}
+      currentManager="Орлов Андрей"
+    />,
+  );
+  const add = screen.getByRole('button', { name: 'Добавить заезд: Северное, 2026-10-20' });
+  await user.click(add);
+  const dialog = within(screen.getByTestId('arrival-dialog'));
+  expect(dialog.getByLabelText('Количество человек')).toHaveValue(3);
+  expect(dialog.getByLabelText('Дата заезда')).toBeDisabled();
+  expect(dialog.getByLabelText('Общежитие')).toBeDisabled();
+  expect(dialog.getAllByRole('columnheader').at(-1)).toHaveTextContent('Менеджер');
+  const authors = () =>
+    dialog.getAllByTestId('arrival-person-row').map((row) => row.lastElementChild?.textContent);
+  expect(authors()).toEqual(['Крылова Мария', '—', 'Орлов Андрей']);
+  await user.click(dialog.getByTestId('arrival-person-pick-2'));
+  const picker = within(screen.getByTestId('employee-picker'));
+  await user.type(picker.getByTestId('employee-picker-search'), 'Третий');
+  await picker.findByTestId('employee-picker-option-third');
+  await user.click(picker.getByTestId('employee-picker-submit'));
+  await user.type(dialog.getByLabelText('Кол-во смен, человек 3'), '22');
+  await user.click(dialog.getByRole('button', { name: 'Добавить строку' }));
+  expect(dialog.getByLabelText('Количество человек')).toHaveValue(4);
+  expect(dialog.getByLabelText('Кол-во смен, человек 3')).toHaveValue(22);
+  expect(authors()).toEqual(['Крылова Мария', '—', 'Орлов Андрей', 'Орлов Андрей']);
+  await user.click(dialog.getByRole('button', { name: 'Сохранить заезд' }));
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
+  expect(create).not.toHaveBeenCalled();
+  const [id, input] = update.mock.calls[0];
+  expect(id).toBe('plan');
+  expect(input).toMatchObject({ revision: 7, count: 4, custom_values: { comment: 'Группа' } });
+  expect(input.people?.map((row) => row.employee_id)).toEqual([
+    'first',
+    'second',
+    'third',
+    undefined,
+  ]);
+  expect(input.people?.[0]).toMatchObject({ id: 'p1', custom_values: { shifts: '15' } });
+  expect(JSON.stringify(input)).not.toContain('Орлов Андрей');
+  expect(add).toBeEnabled();
+  expect(screen.getByRole('button', { expanded: false, name: /Северное/ })).toHaveTextContent(
+    '4 чел.',
+  );
+});
+
+it('возвращает прежнего менеджера при отмене замены сотрудника до сохранения', async () => {
+  const user = userEvent.setup();
+  const existing: ArrivalPlan = {
+    ...plan,
+    count: 1,
+    people: [{ id: 'p1', full_name: 'Иванов Иван', custom_values: {} }],
+    employee_ids: { p1: 'first' },
+    manager_names: { p1: 'Крылова Мария' },
+  };
+  const search = vi.spyOn(personnelApi, 'searchEmployees');
+  render(
+    <ArrivalPlanningBoard
+      data={{ ...data, arrival_plans: [existing] }}
+      dormitory={1}
+      mutate={mutate}
+      currentManager="Орлов Андрей"
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: /Северное/, expanded: false }));
+  await user.click(screen.getByRole('button', { name: /Изменить заезд/ }));
+  const dialog = within(screen.getByTestId('arrival-dialog'));
+  async function replace(id: string, name: string) {
+    search.mockResolvedValue({
+      items: [{ id, full_name: name, personnel_number: null, phone: null, occupied: null }],
+    });
+    await user.click(dialog.getByTestId('arrival-person-pick-0'));
+    const picker = within(screen.getByTestId('employee-picker'));
+    await user.type(picker.getByTestId('employee-picker-search'), name);
+    await picker.findByTestId(`employee-picker-option-${id}`);
+    await user.click(picker.getByTestId('employee-picker-submit'));
+  }
+  await replace('second', 'Петров Пётр');
+  expect(dialog.getByTestId('arrival-person-row').lastElementChild).toHaveTextContent(
+    'Орлов Андрей',
+  );
+  await replace('first', 'Иванов Иван');
+  expect(dialog.getByTestId('arrival-person-row').lastElementChild).toHaveTextContent(
+    'Крылова Мария',
+  );
+});
+
+it('открывает новую строку за границей первой страницы и не теряет предыдущие', async () => {
+  const user = userEvent.setup();
+  render(
+    <ArrivalPlanningBoard
+      data={data}
+      dormitory={null}
+      mutate={mutate}
+      currentManager="Орлов Андрей"
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Добавить заезд: Южное, 2026-10-20' }));
+  const dialog = within(screen.getByTestId('arrival-dialog'));
+  await user.type(dialog.getByLabelText('Кол-во смен, человек 1'), '14');
+  await user.clear(dialog.getByLabelText('Количество человек'));
+  await user.type(dialog.getByLabelText('Количество человек'), '25');
+  await user.click(dialog.getByRole('button', { name: 'Добавить строку' }));
+  expect(dialog.getByLabelText('Количество человек')).toHaveValue(26);
+  await waitFor(() => expect(dialog.getByTestId('arrival-person-pick-25')).toHaveFocus());
+  expect(dialog.getAllByTestId('arrival-person-row')).toHaveLength(1);
+  await user.click(dialog.getByRole('button', { name: 'Назад' }));
+  expect(dialog.getByLabelText('Кол-во смен, человек 1')).toHaveValue(14);
 });
 
 it('выбирает сотрудника в пикере и отправляет employee_id и ФИО из карточки', async () => {
@@ -107,12 +259,116 @@ it('выбирает сотрудника в пикере и отправляе�
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
+it('показывает Т/н и телефон только из карточки без ручной настройки, обновляет их при замене', async () => {
+  const user = userEvent.setup();
+  const settings = defaultConfiguration();
+  const number = settings.fields.find((item) => item.employeeField === 'personnel_number')!;
+  number.id = 'old-tab-id';
+  const create = vi
+    .spyOn(personnelApi, 'createArrival')
+    .mockImplementation(async (values) => ({ ...values, id: 'created', revision: 0 }));
+  const employees = [
+    {
+      id: 'first',
+      full_name: 'Первый сотрудник',
+      personnel_number: '0001',
+      phone: '+7 (999) 123-45-67',
+      occupied: null,
+    },
+    {
+      id: 'second',
+      full_name: 'Второй сотрудник',
+      personnel_number: 'Т-002',
+      phone: null,
+      occupied: null,
+    },
+  ];
+  vi.spyOn(personnelApi, 'searchEmployees').mockImplementation(async (query) => ({
+    items: employees.filter((employee) => employee.full_name.startsWith(query)),
+  }));
+  render(
+    <ArrivalPlanningBoard
+      data={{ ...data, arrival_settings: settings }}
+      currentManager="Крылов Кирилл Львович"
+      dormitory={null}
+      mutate={mutate}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Добавить заезд: Южное, 2026-10-20' }));
+  const row = within(screen.getByTestId('arrival-person-row'));
+  expect(row.getAllByText('—')).toHaveLength(2);
+  expect(row.getByText('Крылов Кирилл Львович')).toBeInTheDocument();
+  expect(row.queryByRole('textbox')).not.toBeInTheDocument();
+
+  async function pickEmployee(employee: (typeof employees)[number]): Promise<void> {
+    await user.click(screen.getByTestId('arrival-person-pick-0'));
+    const picker = within(screen.getByTestId('employee-picker'));
+    await user.type(picker.getByTestId('employee-picker-search'), employee.full_name);
+    await picker.findByTestId(`employee-picker-option-${employee.id}`);
+    await user.click(picker.getByTestId('employee-picker-submit'));
+    await waitFor(() => expect(screen.queryByTestId('employee-picker')).not.toBeInTheDocument());
+  }
+
+  await pickEmployee(employees[0]);
+  expect(row.getByText('0001')).toBeInTheDocument();
+  expect(row.getByText('+7 (999) 123-45-67')).toBeInTheDocument();
+  expect(row.queryByRole('textbox')).not.toBeInTheDocument();
+  await user.type(screen.getByLabelText('Кол-во смен, человек 1'), '14');
+  await pickEmployee(employees[1]);
+  expect(row.getByText('Т-002')).toBeInTheDocument();
+  expect(row.queryByText('+7 (999) 123-45-67')).not.toBeInTheDocument();
+  expect(row.getByText('—')).toBeInTheDocument();
+  expect(row.queryByRole('textbox')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Сохранить заезд' }));
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0][0].people?.[0].employee_id).toBe('second');
+  expect(create.mock.calls[0][0].people?.[0].custom_values).toEqual({ shifts: '14' });
+});
+
+it('скрывает поля карточки в форме, сохраняя выбор сотрудника и видимость в правой панели', async () => {
+  const user = userEvent.setup();
+  const settings = defaultConfiguration();
+  const saveSettings = vi
+    .spyOn(personnelApi, 'saveArrivalSettings')
+    .mockImplementation(async (values) => ({ ...settings, ...values, revision: 1 }));
+  render(<ArrivalPlanningBoard data={data} dormitory={null} mutate={mutate} />);
+  await user.click(screen.getByRole('button', { name: /Северное/, expanded: false }));
+  await user.click(screen.getByRole('button', { name: 'Изменить заезд: Северное, 2026-10-20' }));
+  await user.click(screen.getByRole('button', { name: 'Настроить поля' }));
+  const editor = within(screen.getByRole('dialog', { name: 'Настройки плана заездов' }));
+  const card = within(editor.getByRole('group', { name: 'Данные из карточки сотрудника' }));
+  expect(card.queryByRole('button')).not.toBeInTheDocument();
+  expect(editor.queryByRole('combobox', { name: /Источник значения/ })).not.toBeInTheDocument();
+  for (const name of ['ФИО', 'Т/н', 'Номер телефона']) {
+    const toggle = card.getByRole('checkbox', { name });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+  }
+  await user.click(editor.getByRole('button', { name: 'Сохранить настройки' }));
+  await waitFor(() => expect(saveSettings).toHaveBeenCalledOnce());
+  const saved = saveSettings.mock.calls[0][0];
+  expect(saved.display.namesInForm).toBe(false);
+  expect(saved.display.visible).toEqual(settings.display.visible);
+  expect(saved.fields.filter((item) => item.employeeField)).toEqual([
+    expect.objectContaining({ employeeField: 'personnel_number', inForm: false }),
+    expect.objectContaining({ employeeField: 'phone', inForm: false }),
+  ]);
+  const dialog = within(screen.getByRole('dialog', { name: 'Изменить заезд' }));
+  expect(dialog.queryByText('Иванов Иван')).not.toBeInTheDocument();
+  expect(
+    dialog.queryByRole('columnheader', { name: /ФИО|Т\/н|Номер телефона/ }),
+  ).not.toBeInTheDocument();
+  expect(dialog.getByTestId('arrival-person-pick-0')).toHaveTextContent('Заменить');
+  expect(dialog.getByTestId('arrival-person-pick-1')).toHaveTextContent('Выбрать сотрудника');
+});
+
 it('редактирует запись с ревизией и подтверждает удаление', async () => {
   const user = userEvent.setup();
   const update = vi.spyOn(personnelApi, 'updateArrival').mockResolvedValue(plan);
   const remove = vi.spyOn(personnelApi, 'deleteArrival').mockResolvedValue(undefined);
   render(<ArrivalPlanningBoard data={data} dormitory={1} mutate={mutate} />);
   expect(screen.queryByRole('heading', { name: /Южное/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /Северное/, expanded: false }));
   await user.click(screen.getByRole('button', { name: 'Изменить заезд: Северное, 2026-10-20' }));
   await user.clear(screen.getByLabelText('Количество человек'));
   await user.type(screen.getByLabelText('Количество человек'), '12');
@@ -202,6 +458,7 @@ it('переключает подробности дня, добавляет з�
   );
   await user.click(screen.getByRole('button', { name: 'Сегодня' }));
   expect(detail).toHaveTextContent('20 окт. 2026');
+  await user.click(screen.getByRole('button', { name: /Северное/, expanded: false }));
   expect(detail).toHaveTextContent('Иванов Иван');
 });
 
@@ -254,8 +511,11 @@ it('открывает все заполненные поля и людей, с�
     />,
   );
   const card = screen.getByTestId('arrival-card-plan');
+  await user.click(within(card).getByRole('button', { expanded: false }));
   expect(within(card).queryByText('Скрытый комментарий')).not.toBeInTheDocument();
   expect(within(card).queryByText('Четвёртый')).not.toBeInTheDocument();
+  await user.click(within(card).getByRole('button', { name: 'Показать всех (4)' }));
+  expect(within(card).getByText('Четвёртый')).toBeInTheDocument();
   await user.click(within(card).getByRole('button', { name: /Полная информация/ }));
   let detail = screen.getByRole('dialog', { name: 'Информация о заезде' });
   expect(within(detail).getByText('Скрытый комментарий')).toBeInTheDocument();
@@ -359,6 +619,7 @@ it('проверяет обязательные личные поля также
       mutate={mutate}
     />,
   );
+  await user.click(screen.getByRole('button', { name: /Северное/, expanded: false }));
   await user.click(screen.getByRole('button', { name: 'Изменить заезд: Северное, 2026-10-20' }));
   await user.click(screen.getByRole('button', { name: 'Сохранить заезд' }));
   expect(update).not.toHaveBeenCalled();
@@ -399,6 +660,7 @@ it('заменяет выбранного сотрудника и показыв
       mutate={mutate}
     />,
   );
+  await user.click(screen.getByRole('button', { name: /Северное/, expanded: false }));
   await user.click(screen.getByRole('button', { name: 'Изменить заезд: Северное, 2026-10-20' }));
   const dialog = screen.getByRole('dialog', { name: 'Изменить заезд' });
   expect(within(dialog).getByTestId('arrival-person-pick-0')).toHaveTextContent('Заменить');
@@ -450,7 +712,7 @@ it('сохраняет окно и настройки при ошибке сер
   expect(within(editor).getByLabelText('Название поля')).toHaveValue('Кол-во смен');
 });
 
-it('открывает карточку сотрудника по ссылке в редакторе плана без источника', async () => {
+it('после изменения карточки из формы заезда обновляет данные сотрудника и сохраняет введённые смены', async () => {
   const user = userEvent.setup();
   const employee = {
     id: 'emp-1',
@@ -469,6 +731,7 @@ it('открывает карточку сотрудника по ссылке �
     dormitories: data.dormitories,
     detail: { employee_id: 'emp-1', notes: [], events: [], merges: [] },
   });
+  vi.spyOn(personnelApi, 'updateEmployee').mockResolvedValue({ ok: true });
   const bound: ArrivalPlan = {
     ...plan,
     count: 1,
@@ -487,11 +750,34 @@ it('открывает карточку сотрудника по ссылке �
       mutate={mutate}
     />,
   );
+  await user.click(screen.getByRole('button', { name: /Северное/, expanded: false }));
   await user.click(screen.getByRole('button', { name: 'Изменить заезд: Северное, 2026-10-20' }));
   const dialog = screen.getByRole('dialog', { name: 'Изменить заезд' });
+  await user.type(within(dialog).getByLabelText('Кол-во смен, человек 1'), '14');
   const link = within(dialog).getByTestId('arrival-person-link-0');
   expect(link).toHaveTextContent('Соколов Алексей Петрович');
   await user.click(link);
   expect(await screen.findByTestId('personnel-profile')).toBeInTheDocument();
   expect(profile).toHaveBeenCalledWith({ employeeId: 'emp-1' }, expect.any(AbortSignal));
+  const updated = { full_name: 'Соколов Алексей', personnel_number: '0003', phone: '+71111111111' };
+  profile.mockResolvedValue({
+    employee: { ...employee, ...updated },
+    dormitories: data.dormitories,
+    detail: { employee_id: 'emp-1', notes: [], events: [], merges: [] },
+  });
+  const card = within(screen.getByTestId('personnel-profile'));
+  await user.click(card.getByRole('button', { name: 'Уточнить данные' }));
+  await user.clear(card.getByTestId('personnel-edit-full-name'));
+  await user.type(card.getByTestId('personnel-edit-full-name'), updated.full_name);
+  await user.clear(card.getByTestId('personnel-edit-personnel-number'));
+  await user.type(card.getByTestId('personnel-edit-personnel-number'), updated.personnel_number);
+  await user.type(card.getByTestId('personnel-edit-phone'), updated.phone);
+  await user.click(card.getByTestId('personnel-edit-save'));
+  expect(await card.findByRole('heading', { name: updated.full_name })).toBeInTheDocument();
+  await user.click(card.getByRole('button', { name: 'Закрыть окно' }));
+  expect(within(dialog).getByLabelText('Кол-во смен, человек 1')).toHaveValue(14);
+  for (const value of Object.values(updated)) {
+    expect(within(dialog).getByText(value)).toBeInTheDocument();
+    expect(within(screen.getByTestId('arrival-card-plan')).getByText(value)).toBeInTheDocument();
+  }
 });

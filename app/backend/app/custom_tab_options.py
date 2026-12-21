@@ -4,10 +4,9 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.arrival_columns import configure_arrival_columns
 from app.custom_system_columns import ensure_custom_system_columns
-from app.dormitory_arrivals import source_fields
 from app.models.custom_tab import CustomTab, CustomTabEntry
-from app.models.dormitory import Dormitory
 from app.models.table_column import TableColumn
 from app.schemas.custom_tab import TabOptions
 from app.table_data import columns_for
@@ -47,41 +46,13 @@ def validate_options(db: Session, tab: CustomTab, options: TabOptions) -> None:
                 "Для связи с планом заездов используйте пустую вкладку. "
                 "Существующие записи сохраняются.",
             )
-        dorm = db.get(Dormitory, tab.dormitory_id)
-        assert dorm is not None
-        sources = {field["id"] for field in source_fields(db, dorm.organization_id)}
-        columns = columns_for(db, tab.dormitory_id, tab.table_key)
-        mapping = {}
-        full_name_columns = []
-        for column in columns:
-            if column.archived or column.kind == "action":
-                continue
-            field = options.arrival_columns.get(
-                str(column.id), options.arrival_columns.get("name:" + column.name)
-            )
-            if field is not None:
-                if field not in sources:
-                    raise HTTPException(
-                        422,
-                        f"Поле плана заездов для столбца «{column.name}» недоступно. "
-                        "Выберите другое поле.",
-                    )
-                if column.fill or column.kind == "formula":
-                    raise HTTPException(
-                        422, "Для полей плана заездов отключите формулы и другие связи столбца"
-                    )
-                mapping[str(column.id)] = field
-                if field == "full_name":
-                    full_name_columns.append(column)
-        if len(full_name_columns) > 1:
-            raise HTTPException(422, "Поле «ФИО» можно назначить только одному столбцу.")
-        if not full_name_columns:
-            raise HTTPException(
-                422, "Поле «ФИО» обязательно для плана заездов. Назначьте его текстовому столбцу."
-            )
-        if full_name_columns[0].kind != "text":
-            raise HTTPException(422, "Поле «ФИО» можно назначить только текстовому столбцу.")
-        options.arrival_columns = mapping
+        saved = options_for(tab)
+        if saved.data_source != "arrival_plan":
+            configure_arrival_columns(db, tab, options)
+        else:
+            options.arrival_columns = saved.arrival_columns
+            options.arrival_hidden_columns = saved.arrival_hidden_columns
+            options.arrival_schema_revision = saved.arrival_schema_revision
         return
     if options.date_column_id is not None:
         date_column = db.get(TableColumn, options.date_column_id)
@@ -111,25 +82,7 @@ def initialize_options(db: Session, tab: CustomTab, options: TabOptions) -> None
         tab.table_created = True
         return
     if options.data_source == "arrival_plan":
-        mapping = {}
-        for position, (name, kind, field) in enumerate(
-            [("ФИО", "text", "full_name"), ("Дата", "date", "date"), ("Статус", "text", "status")]
-        ):
-            column = TableColumn(
-                dormitory_id=tab.dormitory_id,
-                table_key=tab.table_key,
-                name=name,
-                kind=kind,
-                position=position,
-                options=[],
-                archived=False,
-            )
-            db.add(column)
-            db.flush()
-            mapping[str(column.id)] = field
-        options.arrival_columns = mapping
-        tab.options = options.model_dump()
-        tab.table_created = True
+        configure_arrival_columns(db, tab, options)
         return
     if options.date_column_id is not None:
         raise HTTPException(422, "В новой вкладке столбец даты создаётся автоматически")
@@ -165,11 +118,12 @@ def mapped_options(tab: CustomTab, mapping: dict[int, int]) -> dict:
     options = options_for(tab).model_dump()
     if options["date_column_id"] is not None:
         options["date_column_id"] = mapping.get(options["date_column_id"])
-    options["arrival_columns"] = {
-        str(mapping[int(key)]): field
-        for key, field in options["arrival_columns"].items()
-        if key.isdecimal() and int(key) in mapping
-    }
+    for name in ("arrival_columns", "arrival_hidden_columns"):
+        options[name] = {
+            str(mapping[int(key)]): field
+            for key, field in options[name].items()
+            if key.isdecimal() and int(key) in mapping
+        }
     return options
 
 

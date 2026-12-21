@@ -57,6 +57,7 @@ RULES: tuple[ActionRule, ...] = (
     _rule(rf"/api/dormitories/{_ID}/hostels/{_ID}", ("DELETE",), "hostel_manage"),
     # Настройки таблиц: параметры общежития, столбцы, вкладки, секции, шаблоны.
     _rule(rf"/api/dormitories/{_ID}/settings", ("PUT",), "table_settings"),
+    _rule(rf"/api/dormitories/{_ID}/tabs/{_ID}/arrival-inflow", ("PUT",), "table_settings"),
     _rule(
         rf"/api/dormitories/{_ID}/settings/transfer-columns",
         ("PUT",),
