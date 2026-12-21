@@ -6,7 +6,6 @@
 """
 
 from typing import Annotated
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -276,7 +275,7 @@ def set_dormitory_curator(
             db,
             payload.curator_id,
             push_events.COMMANDANT_APPOINTED,
-            f"curator:{dormitory.id}:{payload.curator_id}:{uuid4()}",
+            f"curator:{dormitory.id}:{payload.curator_id}",
             organization_id=dormitory.organization_id,
             body="Вы назначены комендантом общежития",
         )

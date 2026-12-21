@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
+from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.orm import Session
 
 from app import db as db_module
@@ -248,6 +249,49 @@ def test_instant_event_is_idempotent_and_member_is_manager(db_session: Session) 
         == 0
     )
     assert len(deliveries(db_session)) == 1
+
+
+def test_organization_event_prefetches_settings_and_subscriptions_once(
+    db_session: Session,
+) -> None:
+    """Настройки и подписки сотрудников организации читаются пачкой, без N+1."""
+    _owner, org_id = owner_with_org(db_session)
+    colleagues = [
+        add_colleague(db_session, org_id, email=f"manager-{i}@example.com", role="manager")
+        for i in range(4)
+    ]
+    for user in colleagues:
+        subscribe(db_session, user, suffix=str(user.id))
+        enable(db_session, user, push_events.ADMIN_MANAGER_REPORTS_READY)
+
+    statements: list[str] = []
+
+    def capture(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        statements.append(statement)
+
+    engine = db_session.get_bind()
+    sqlalchemy_event.listen(engine, "before_cursor_execute", capture)
+    try:
+        created = push_events.queue_event_for_organization(
+            db_session,
+            org_id,
+            push_events.ADMIN_MANAGER_REPORTS_READY,
+            "batch",
+            now=MORNING,
+        )
+    finally:
+        sqlalchemy_event.remove(engine, "before_cursor_execute", capture)
+
+    assert created == 4
+    assert sum("FROM push_event_settings" in sql for sql in statements) == 1
+    assert sum("FROM push_subscriptions" in sql for sql in statements) == 1
 
 
 def test_instant_event_uses_future_notify_time_and_past_time_uses_now(
@@ -695,9 +739,19 @@ def test_role_change_hook_notifies_owner(client: TestClient, db_session: Session
     rows = deliveries(db_session, owner)
     assert len(rows) == 1
     assert rows[0].kind == push_events.OWNER_MEMBER_ACCEPTED_OR_ROLE_CHANGED
-    assert rows[0].event_key.startswith("event:owner_member_accepted_or_role_changed:")
+    assert rows[0].event_key == f"event:owner_member_accepted_or_role_changed:role:{membership.id}"
     assert len(rows[0].event_key) <= 80
     assert rows[0].body == "Роль сотрудника изменена"
+
+    # Повторная смена роли тому же сотруднику не плодит одинаковые доставки.
+    assert (
+        client.patch(
+            f"/api/organization/members/{membership.id}", json={"role": "commandant"}
+        ).status_code
+        == 200
+    )
+    db_session.expire_all()
+    assert len(deliveries(db_session, owner)) == 1
 
 
 def test_reports_ready_hook_fires_only_when_all_active_dormitories_ready(
@@ -779,12 +833,16 @@ def test_commandant_appointed_hook_notifies_only_new_curator(
     assert len(rows) == 1
     assert rows[0].kind == push_events.COMMANDANT_APPOINTED
     assert rows[0].body == "Вы назначены комендантом общежития"
-    assert rows[0].event_key.startswith(
-        f"event:commandant_appointed:curator:{dormitory.id}:{commandant.id}:"
-    )
+    assert rows[0].event_key == f"event:commandant_appointed:curator:{dormitory.id}:{commandant.id}"
 
     # Повторное назначение того же куратора события не создаёт.
     assert client.put(url, json={"curator_id": commandant.id}).status_code == 200
+    assert len(deliveries(db_session, commandant)) == 1
+
+    # Снятие и повторное назначение того же куратора тоже не дублирует доставку.
+    assert client.put(url, json={"curator_id": None}).status_code == 200
+    assert client.put(url, json={"curator_id": commandant.id}).status_code == 200
+    db_session.expire_all()
     assert len(deliveries(db_session, commandant)) == 1
 
 

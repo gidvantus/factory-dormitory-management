@@ -24,7 +24,6 @@
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
-from uuid import uuid4
 
 from fastapi import (
     APIRouter,
@@ -591,7 +590,7 @@ def update_member_role(
         db,
         membership.organization_id,
         push_events.OWNER_MEMBER_ACCEPTED_OR_ROLE_CHANGED,
-        f"role:{member.id}:{uuid4()}",
+        f"role:{member.id}",
         body="Роль сотрудника изменена",
     )
     return _member_response(member, user)

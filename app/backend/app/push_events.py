@@ -156,6 +156,7 @@ EVENTS: tuple[PushEvent, ...] = (
 )
 
 EVENTS_BY_CODE: dict[str, PushEvent] = {event.code: event for event in EVENTS}
+DAILY_EVENT_CODES: tuple[str, ...] = tuple(event.code for event in EVENTS if event.daily)
 
 
 def event_by_code(code: str) -> PushEvent | None:
@@ -242,6 +243,22 @@ def _active_subscription(db: Session, user_id: int) -> PushSubscription | None:
     )
 
 
+def _active_subscriptions_for(db: Session, user_ids: list[int]) -> dict[int, PushSubscription]:
+    """Активные подписки списка сотрудников одним запросом."""
+    if not user_ids:
+        return {}
+    rows = db.scalars(
+        select(PushSubscription).where(
+            PushSubscription.user_id.in_(user_ids),
+            PushSubscription.is_active.is_(True),
+        )
+    )
+    result: dict[int, PushSubscription] = {}
+    for row in rows:
+        result.setdefault(row.user_id, row)
+    return result
+
+
 def _membership(db: Session, organization_id: int, user_id: int) -> OrganizationMember | None:
     return db.scalar(
         select(OrganizationMember).where(
@@ -298,6 +315,25 @@ def _notify_time_for(db: Session, user_id: int, event_code: str) -> str | None:
     if setting is None or not setting.is_enabled:
         return None
     return setting.notify_time if valid_notify_time(setting.notify_time) else DEFAULT_NOTIFY_TIME
+
+
+def _notify_times_for(db: Session, user_ids: list[int], event_code: str) -> dict[int, str]:
+    """Время включённых настроек события для списка сотрудников одним запросом."""
+    if not user_ids:
+        return {}
+    rows = db.scalars(
+        select(PushEventSetting).where(
+            PushEventSetting.user_id.in_(user_ids),
+            PushEventSetting.event_code == event_code,
+            PushEventSetting.is_enabled.is_(True),
+        )
+    )
+    return {
+        row.user_id: (
+            row.notify_time if valid_notify_time(row.notify_time) else DEFAULT_NOTIFY_TIME
+        )
+        for row in rows
+    }
 
 
 def _add_delivery(
@@ -375,12 +411,16 @@ def queue_event_for_organization(
     if event is None:
         return 0
     moment = _as_utc(now or datetime.now(UTC))
+    members = _active_members_with_roles(db, organization_id, event.roles)
+    user_ids = [user.id for user, _role in members]
+    notify_times = _notify_times_for(db, user_ids, code)
+    subscriptions = _active_subscriptions_for(db, user_ids)
     created = 0
-    for user, _role in _active_members_with_roles(db, organization_id, event.roles):
-        notify_time = _notify_time_for(db, user.id, code)
+    for user, _role in members:
+        notify_time = notify_times.get(user.id)
         if notify_time is None:
             continue
-        subscription = _active_subscription(db, user.id)
+        subscription = subscriptions.get(user.id)
         if subscription is None:
             continue
         if _add_delivery(
@@ -516,23 +556,26 @@ def process_due_events(db: Session, now: datetime | None = None) -> int:
     today = msk_now.date()
     current_minutes = msk_now.hour * 60 + msk_now.minute
     settings = list(
-        db.scalars(
-            select(PushEventSetting)
-            .where(PushEventSetting.is_enabled.is_(True))
+        db.execute(
+            select(PushEventSetting, User)
+            .join(User, User.id == PushEventSetting.user_id)
+            .where(
+                PushEventSetting.is_enabled.is_(True),
+                PushEventSetting.event_code.in_(DAILY_EVENT_CODES),
+                User.is_active.is_(True),
+                User.active_organization_id.is_not(None),
+            )
             .order_by(PushEventSetting.id)
-        )
+        ).all()
     )
     created = 0
-    for setting in settings:
+    for setting, user in settings:
         event = EVENTS_BY_CODE.get(setting.event_code)
         if event is None or not event.daily:
             continue
         if not valid_notify_time(setting.notify_time):
             continue
         if current_minutes < _time_minutes(setting.notify_time):
-            continue
-        user = db.get(User, setting.user_id)
-        if user is None or not user.is_active:
             continue
         organization_id = user.active_organization_id
         if organization_id is None:
