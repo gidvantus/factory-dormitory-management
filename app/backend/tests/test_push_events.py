@@ -294,6 +294,48 @@ def test_organization_event_prefetches_settings_and_subscriptions_once(
     assert sum("FROM push_subscriptions" in sql for sql in statements) == 1
 
 
+def test_due_events_prefetches_memberships_and_subscriptions_once(
+    db_session: Session,
+) -> None:
+    """Тик ежедневных событий читает членства и подписки пачками, без N+1."""
+    owner, org_id = owner_with_org(db_session)
+    organization = db_session.get(Organization, org_id)
+    assert organization is not None
+    give_tariff(db_session, organization, ends_at=datetime.now(UTC) + timedelta(days=5))
+    subscribe(db_session, owner)
+    enable(db_session, owner, push_events.OWNER_SUBSCRIPTION_EXPIRING)
+    colleagues = [
+        add_colleague(db_session, org_id, email=f"manager-{i}@example.com", role="manager")
+        for i in range(4)
+    ]
+    for user in colleagues:
+        subscribe(db_session, user, suffix=str(user.id))
+        enable(db_session, user, push_events.MANAGER_COMMANDANT_ARRIVAL_PLAN)
+
+    statements: list[str] = []
+
+    def capture(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        statements.append(statement)
+
+    engine = db_session.get_bind()
+    sqlalchemy_event.listen(engine, "before_cursor_execute", capture)
+    try:
+        created = push_events.process_due_events(db_session, now=MORNING)
+    finally:
+        sqlalchemy_event.remove(engine, "before_cursor_execute", capture)
+
+    assert created == 1
+    assert sum("FROM organization_members" in sql for sql in statements) == 1
+    assert sum("FROM push_subscriptions" in sql for sql in statements) == 1
+
+
 def test_instant_event_uses_future_notify_time_and_past_time_uses_now(
     db_session: Session,
 ) -> None:

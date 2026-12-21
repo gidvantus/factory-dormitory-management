@@ -268,6 +268,16 @@ def _membership(db: Session, organization_id: int, user_id: int) -> Organization
     )
 
 
+def _memberships_for_users(
+    db: Session, user_ids: list[int]
+) -> dict[tuple[int, int], OrganizationMember]:
+    """Членства списка сотрудников одним запросом; ключ — `(organization_id, user_id)`."""
+    if not user_ids:
+        return {}
+    rows = db.scalars(select(OrganizationMember).where(OrganizationMember.user_id.in_(user_ids)))
+    return {(row.organization_id, row.user_id): row for row in rows}
+
+
 def organization_employees(db: Session, organization_id: int) -> list[tuple[User, str]]:
     """Активные участники организации с ролью, по ФИО и номеру пользователя."""
     rows = db.execute(
@@ -568,6 +578,9 @@ def process_due_events(db: Session, now: datetime | None = None) -> int:
             .order_by(PushEventSetting.id)
         ).all()
     )
+    user_ids = sorted({user.id for _setting, user in settings})
+    memberships = _memberships_for_users(db, user_ids)
+    subscriptions = _active_subscriptions_for(db, user_ids)
     created = 0
     for setting, user in settings:
         event = EVENTS_BY_CODE.get(setting.event_code)
@@ -580,7 +593,7 @@ def process_due_events(db: Session, now: datetime | None = None) -> int:
         organization_id = user.active_organization_id
         if organization_id is None:
             continue
-        membership = _membership(db, organization_id, user.id)
+        membership = memberships.get((organization_id, user.id))
         if membership is None or not event_for_role(event, membership.role):
             continue
         occurrence = today.isoformat()
@@ -595,7 +608,7 @@ def process_due_events(db: Session, now: datetime | None = None) -> int:
             continue
         if not _daily_condition(db, event, user, membership, moment, today):
             continue
-        subscription = _active_subscription(db, user.id)
+        subscription = subscriptions.get(user.id)
         if subscription is None:
             continue
         if _add_delivery(
