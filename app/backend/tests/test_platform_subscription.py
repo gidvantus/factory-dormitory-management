@@ -50,7 +50,7 @@ from app.schemas.platform_subscription import PAID_UNTIL_FORMAT_MESSAGE
 from app.security import INVALID_OPERATOR_TOKEN_DETAIL
 from tests.conftest import (
     JOURNAL_CODE,
-    TELEGRAM_NOTIFICATIONS_CODE,
+    PUSH_NOTIFICATIONS_CODE,
     add_solution,
     create_user,
     give_solution,
@@ -691,7 +691,7 @@ def test_right_state_follows_the_tariff(
     right = give_solution(
         db_session,
         organization,
-        code=TELEGRAM_NOTIFICATIONS_CODE,
+        code=PUSH_NOTIFICATIONS_CODE,
         expires_at=recorded,
         with_tariff=False,
     )
@@ -703,7 +703,7 @@ def test_right_state_follows_the_tariff(
     rights = response.json()["solutions"]
     assert len(rights) == 1
     assert rights[0]["code"] == right.code
-    assert rights[0]["name"] == "Уведомления в Telegram"
+    assert rights[0]["name"] == "Push-уведомления"
     # «Работает ли право сейчас» — по действующему тарифу, а не по записанному сроку.
     assert rights[0]["is_live"] is True
     # Последний включённый день работающего права — конец действующего тарифа.

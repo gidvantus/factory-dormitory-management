@@ -11,7 +11,7 @@ import s from './ShopDesignPreview.module.css';
 
 // Изолированный пример из 0035_solutions.py. Макет не запрашивает каталог и не создаёт счета.
 const solution = {
-  name: 'Уведомления в Telegram',
+  name: 'Push-уведомления',
   description: 'Сообщения о событиях, которые вас касаются',
   price: '500 ₽ в месяц',
   expires: 'до 14 ноября 2026',
@@ -154,7 +154,7 @@ function ChatPreview(): JSX.Element {
         </span>
         <div>
           <strong>Домовой</strong>
-          <span>Уведомления в Telegram</span>
+          <span>Push-уведомления</span>
         </div>
         <Symbol kind="bell" />
       </div>
@@ -372,9 +372,7 @@ function Builder(props: DesignProps): JSX.Element {
           <span className={s.caption}>Итого в месяц</span>
           <strong>{selected ? '500' : '0'} ₽</strong>
         </div>
-        <p className={s.muted}>
-          {selected ? 'Уведомления в Telegram' : 'Выберите улучшение слева'}
-        </p>
+        <p className={s.muted}>{selected ? 'Push-уведомления' : 'Выберите улучшение слева'}</p>
         <button
           type="button"
           className="btn btn--primary btn--compact"

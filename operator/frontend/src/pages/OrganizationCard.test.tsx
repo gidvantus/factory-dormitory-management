@@ -38,8 +38,8 @@ const SUBSCRIPTION = {
   member_limit: 8,
   solutions: [
     {
-      code: 'telegram_notifications',
-      name: 'Уведомления в Telegram',
+      code: 'push_notifications',
+      name: 'Push-уведомления',
       expires_at: '2027-02-14T20:59:59.999999Z',
       paid_until: '2027-02-14',
       is_live: true,
@@ -563,7 +563,7 @@ describe('панель «Тариф и расширения»', () => {
     const afterDeactivate = {
       ...SUBSCRIPTION,
       solutions: SUBSCRIPTION.solutions.map((right) =>
-        right.code === 'telegram_notifications' ? { ...right, is_live: false } : right,
+        right.code === 'push_notifications' ? { ...right, is_live: false } : right,
       ),
     };
     const network = await renderLoaded(
@@ -584,7 +584,7 @@ describe('панель «Тариф и расширения»', () => {
     const states = await screen.findAllByTestId('operator-subscription-solution-state');
     expect(states[0]).toHaveTextContent('не действует');
     const [call] = network.calls.slice(2);
-    expect(call.url).toBe('/api/organizations/131/solutions/telegram_notifications/deactivate');
+    expect(call.url).toBe('/api/organizations/131/solutions/push_notifications/deactivate');
     expect(call.init.method).toBe('POST');
   });
 

@@ -19,7 +19,7 @@ import styles from './Workspace.module.css';
 /** Потолок условий правила: больше четырёх человек не читает в списке. */
 export const MAX_RULE_CONDITIONS = 4;
 
-/** Потолок названия: название — это и есть текст сообщения в Telegram. */
+/** Потолок названия: название — это и есть текст уведомления. */
 export const MAX_RULE_NAME_LENGTH = 80;
 
 /** Общий текст ошибки сохранения: технические подробности пользователю не нужны. */
@@ -393,7 +393,7 @@ export function NotificationRuleDialog({
 
           <aside className={styles['rule-preview']} aria-label="Превью сообщения">
             <div className={styles['rule-section-head']}>
-              <h3>Сообщение в Telegram</h3>
+              <h3>Текст уведомления</h3>
             </div>
 
             {preview?.text ? (
@@ -418,8 +418,8 @@ export function NotificationRuleDialog({
             )}
             <p className={styles['rule-hint']}>
               В сообщении только название правила — данные проживающих, даты и суммы в текст не
-              подставляются. Собирает его сервер, поэтому здесь он ровно такой, каким придёт в
-              Telegram.
+              подставляются. Собирает его сервер, поэтому здесь он ровно такой, каким придёт
+              получателю.
             </p>
           </aside>
         </div>

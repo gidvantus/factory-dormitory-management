@@ -120,7 +120,7 @@ def test_list_returns_every_solution_including_hidden(
 ) -> None:
     """Кабинет оператора — то место, где снятые с продажи строки видно."""
     second = add_solution(db_session, code=JOURNAL_CODE, position=2)
-    first = add_solution(db_session, code="telegram_notifications", position=1)
+    first = add_solution(db_session, code="push_notifications", position=1)
     hidden = add_solution(
         db_session, code="hidden_one", name="Скрытое", position=1, is_visible=False
     )
@@ -156,7 +156,7 @@ def test_list_has_the_full_response_shape(
         "updated_at",
     }
     assert body["id"] == solution.id
-    assert body["code"] == "telegram_notifications"
+    assert body["code"] == "push_notifications"
     assert body["amount"] == "1250.50"
     assert body["position"] == 7
     # Период подписи — всегда «разово»: своего срока у решения нет (#195).
@@ -190,7 +190,7 @@ def test_patch_changes_only_the_fields_it_was_given(
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["description"] == "Только описание"
-    assert body["name"] == "Уведомления в Telegram"
+    assert body["name"] == "Push-уведомления"
     assert body["amount"] == "500.00"
     assert body["currency"] == "RUB"
     assert body["position"] == 3
@@ -234,7 +234,7 @@ def test_patch_edits_every_field_of_the_cabinet_form(
     # всегда «разово».
     assert body["price_label"] == "1\u00a0500 $ разово"
     # `code` правкой не меняется: это гейт платной функции.
-    assert body["code"] == "telegram_notifications"
+    assert body["code"] == "push_notifications"
 
 
 def test_patch_strips_the_name(
@@ -320,7 +320,7 @@ def test_patch_reports_a_taken_name_in_any_case(
 ) -> None:
     """Занятость имени — без учёта регистра: `casefold()` в Python, а не в SQL."""
     add_solution(db_session, code=JOURNAL_CODE)
-    target = add_solution(db_session, code="telegram_notifications")
+    target = add_solution(db_session, code="push_notifications")
 
     response = client.patch(
         f"{PLATFORM}/{target.id}", headers=OPERATOR_HEADERS, json={"name": "ЖУРНАЛ ДЕЙСТВИЙ"}
@@ -358,7 +358,7 @@ def test_patch_rolls_back_when_the_name_is_rejected_by_the_database(
     один тест, и удаление `db.rollback()` прошло бы зелёным.
     """
     holder = add_solution(db_session, code=JOURNAL_CODE, name="Занятое")
-    target = add_solution(db_session, code="telegram_notifications", name="Цель")
+    target = add_solution(db_session, code="push_notifications", name="Цель")
 
     monkeypatch.setattr(platform_solutions, "solution_name_taken", lambda *args, **kwargs: False)
 
@@ -443,7 +443,7 @@ def test_patch_rejects_code_with_the_standard_message(
 
     db_session.expire_all()
     refreshed = db_session.get(Solution, solution.id)
-    assert refreshed is not None and refreshed.code == "telegram_notifications"
+    assert refreshed is not None and refreshed.code == "push_notifications"
 
 
 def test_patch_rejects_the_period_with_the_standard_message(
@@ -566,7 +566,7 @@ def test_delete_does_not_touch_the_neighbour(
 ) -> None:
     """Снятие одной строки не меняет соседнюю и не трогает весь каталог."""
     first = add_solution(db_session, code=JOURNAL_CODE, position=1)
-    second = add_solution(db_session, code="telegram_notifications", position=2)
+    second = add_solution(db_session, code="push_notifications", position=2)
 
     assert client.delete(f"{PLATFORM}/{first.id}", headers=OPERATOR_HEADERS).status_code == 204
 

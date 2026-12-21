@@ -1,7 +1,7 @@
 """Браузерные пуши: ручки кабинета.
 
 Одна аудитория — авторизация по cookie сессии и **праву организации на решение
-`telegram_notifications`** (`app/solutions.py::require_solution`).
+`push_notifications`** (`app/solutions.py::require_solution`).
 
 Право проверяется после активации кабинета, а не вместо неё, и у отказа три
 причины в контрактном порядке: неактивированный пользователь получает 403
@@ -36,8 +36,8 @@ from app.schemas.push import (
 )
 from app.schemas.user import ErrorResponse
 from app.solutions import (
+    PUSH_NOTIFICATIONS,
     SOLUTION_REQUIRED_RESPONSES,
-    TELEGRAM_NOTIFICATIONS,
     require_solution,
 )
 
@@ -54,7 +54,7 @@ DbSession = Annotated[Session, Depends(get_db)]
 # Пользователь кабинета с действующим правом на уведомления. Ручки платной
 # функции стоят на этой зависимости, а не на `ActiveUser`: без права ни
 # настроек, ни тестового пуша быть не должно.
-SolutionUser = Annotated[User, Depends(require_solution(TELEGRAM_NOTIFICATIONS))]
+SolutionUser = Annotated[User, Depends(require_solution(PUSH_NOTIFICATIONS))]
 
 
 def require_push_enabled() -> None:

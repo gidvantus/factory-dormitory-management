@@ -122,7 +122,7 @@ def seed_invoices(connection: sa.Connection) -> None:
             status="paid",
             amount=Decimal("500.00"),
             currency="RUB",
-            tariff_name="Уведомления в Telegram",
+            tariff_name="Push-уведомления",
             tariff_period="month",
             solution_id=21,
         )
@@ -236,7 +236,7 @@ def test_backfill_gives_every_invoice_exactly_one_position(connection: sa.Connec
     assert tariff["solution_id"] is None
 
     assert solution["kind"] == "solution"
-    assert solution["name"] == "Уведомления в Telegram"
+    assert solution["name"] == "Push-уведомления"
     assert solution["solution_id"] == 21
     assert Decimal(str(solution["unit_amount"])) == Decimal("500.00")
 

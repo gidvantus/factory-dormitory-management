@@ -12,7 +12,7 @@ import { NewYearSnow } from '../seasonal/NewYearSnow';
 import { isSnowEnabled } from '../seasonal/snowConfig';
 import { SidebarTariff } from '../workspace/SidebarTariff';
 import { SolutionsProvider, useSolutions } from '../workspace/SolutionsProvider';
-import { JOURNAL_CODE, TELEGRAM_NOTIFICATIONS_CODE } from '../workspace/solutions';
+import { JOURNAL_CODE, PUSH_NOTIFICATIONS_CODE } from '../workspace/solutions';
 import { userInitials } from '../workspace/userInitials';
 import { WorkspaceIcon } from '../workspace/WorkspaceIcon';
 import type { WorkspaceIconName } from '../workspace/WorkspaceIcon';
@@ -22,7 +22,7 @@ const sectionTitles: Record<string, string> = {
   '/cabinet': 'Обзор',
   '/cabinet/dormitories': 'Общежития',
   '/cabinet/shop': 'Магазин улучшений',
-  '/cabinet/notifications': 'Уведомления',
+  '/cabinet/notifications': 'Push-уведомления',
   '/cabinet/documents': 'Документы',
   '/cabinet/organization': 'Организация',
   '/cabinet/organization/members': 'Сотрудники',
@@ -40,7 +40,7 @@ const sectionTitles: Record<string, string> = {
  * и новый рабочий раздел должен появиться здесь осознанно, а не закрыться
  * случайно.
  *
- * «Журнал» и «Уведомления» стоят здесь с #195: своего срока у решений больше нет,
+ * «Журнал» и «Push-уведомления» стоят здесь с #195: своего срока у решений больше нет,
  * право действует, пока действует тариф, поэтому без тарифа эти разделы не
  * работают — платные ручки отвечают `403`, и увести на обзор честнее, чем открыть
  * экран, который всё равно откажет. Открывает их оплата тарифа, а не покупка
@@ -77,11 +77,11 @@ interface SolutionNavItem {
  */
 const SOLUTION_NAV_ITEMS: readonly SolutionNavItem[] = [
   {
-    code: TELEGRAM_NOTIFICATIONS_CODE,
+    code: PUSH_NOTIFICATIONS_CODE,
     to: '/cabinet/notifications',
     testId: 'workspace-nav-notifications',
-    label: 'Уведомления',
-    icon: 'people',
+    label: 'Push-уведомления',
+    icon: 'bell',
   },
 ];
 
@@ -408,20 +408,20 @@ function CabinetShell(): JSX.Element {
             {user?.role === 'owner' &&
               SOLUTION_NAV_ITEMS.filter((item) => ownedCodes.has(item.code)).map((item) => (
                 <li key={item.code}>
-                {/* Раздел платной функции виден только при действующем праве
+                  {/* Раздел платной функции виден только при действующем праве
                     организации. Прямой заход по адресу без права показывает
                     состояние «решение не подключено». */}
-                <NavLink
-                  className={styles['nav-link']}
-                  to={item.to}
-                  onClick={closeMenu}
-                  data-testid={item.testId}
-                >
-                  <WorkspaceIcon name={item.icon} />
-                  {item.label}
-                </NavLink>
-              </li>
-            ))}
+                  <NavLink
+                    className={styles['nav-link']}
+                    to={item.to}
+                    onClick={closeMenu}
+                    data-testid={item.testId}
+                  >
+                    <WorkspaceIcon name={item.icon} />
+                    {item.label}
+                  </NavLink>
+                </li>
+              ))}
           </ul>
         </nav>
         <div className={styles['sidebar-bottom']}>

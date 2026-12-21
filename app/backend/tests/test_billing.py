@@ -1400,7 +1400,7 @@ def test_purchase_of_a_solution_creates_an_invoice_with_the_snapshot(
     # Период снимка — `once`, поэтому подпись читается «разово».
     assert body["amount_label"] == "500 ₽ разово"
     # Снимок предмета лежит в колонках тарифа: печатные формы их и читают.
-    assert body["tariff_name"] == "Уведомления в Telegram"
+    assert body["tariff_name"] == "Push-уведомления"
     assert body["tariff_period"] == "once"
     assert body["buyer_name"] == BUYER_NAME
     assert body["has_act"] is False
@@ -1674,7 +1674,7 @@ def test_solution_invoice_shows_the_item_in_the_documents_list(
 
     assert listed["id"] == invoice_id
     assert listed["item_kind"] == "solution"
-    assert listed["tariff_name"] == "Уведомления в Telegram"
+    assert listed["tariff_name"] == "Push-уведомления"
 
 
 # --- 8. Места сверх тарифа (#168) ---------------------------------------------

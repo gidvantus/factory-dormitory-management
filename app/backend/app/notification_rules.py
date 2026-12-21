@@ -50,7 +50,7 @@ from app.models.telegram import (
 )
 from app.models.user import User
 from app.section_state import SECTIONS, section_ancestors, section_status
-from app.solutions import TELEGRAM_NOTIFICATIONS, has_solution
+from app.solutions import PUSH_NOTIFICATIONS, has_solution
 from app.table_data import (
     DEFAULT_COLUMNS,
     TABLE_MODELS,
@@ -611,7 +611,7 @@ def queue_rule_events(
     `actor_id` здесь только для журнала.
     Доставка не ставится, если у владельца нет живого чата.
 
-    Право организации на `telegram_notifications` проверяется один раз на
+    Право организации на `push_notifications` проверяется один раз на
     событие: с истёкшей подпиской правило молчит, хотя строки `telegram_links` и
     `notification_rules` остаются.
 
@@ -640,7 +640,7 @@ def queue_rule_events(
         return 0
 
     dormitory = db.get(Dormitory, dormitory_id)
-    if dormitory is None or not has_solution(db, dormitory.organization_id, TELEGRAM_NOTIFICATIONS):
+    if dormitory is None or not has_solution(db, dormitory.organization_id, PUSH_NOTIFICATIONS):
         return 0
 
     row = _load_row(db, dormitory_id, table_key, row_id)

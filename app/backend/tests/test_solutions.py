@@ -35,12 +35,12 @@ from sqlalchemy.orm import Session
 from app import solutions
 from app.config import get_settings
 from app.models.solution import OrganizationSolution
-from app.solutions import SOLUTION_REQUIRED_DETAIL, TELEGRAM_NOTIFICATIONS
+from app.solutions import PUSH_NOTIFICATIONS, SOLUTION_REQUIRED_DETAIL
 from app.subscription import entitlement_expiry
 from app.trial import TRIAL_EXPIRED_DETAIL
 from tests.conftest import (
     JOURNAL_CODE,
-    TELEGRAM_NOTIFICATIONS_CODE,
+    PUSH_NOTIFICATIONS_CODE,
     add_solution,
     create_user,
     give_solution,
@@ -159,7 +159,7 @@ def test_right_is_invisible_without_a_tariff(db_session: Session) -> None:
     solution = give_solution(db_session, organization, with_tariff=False)
 
     assert rows_of(db_session, organization.id)[0].solution_id == solution.id
-    assert not solutions.has_solution(db_session, organization.id, TELEGRAM_NOTIFICATIONS)
+    assert not solutions.has_solution(db_session, organization.id, PUSH_NOTIFICATIONS)
     assert solutions.owned_codes(db_session, organization.id) == set()
 
 
@@ -169,8 +169,8 @@ def test_right_appears_with_a_live_tariff(db_session: Session) -> None:
     give_tariff(db_session, organization)
     give_solution(db_session, organization, with_tariff=False)
 
-    assert solutions.has_solution(db_session, organization.id, TELEGRAM_NOTIFICATIONS)
-    assert solutions.owned_codes(db_session, organization.id) == {TELEGRAM_NOTIFICATIONS_CODE}
+    assert solutions.has_solution(db_session, organization.id, PUSH_NOTIFICATIONS)
+    assert solutions.owned_codes(db_session, organization.id) == {PUSH_NOTIFICATIONS_CODE}
 
 
 def test_expired_tariff_hides_the_right(db_session: Session) -> None:
@@ -180,7 +180,7 @@ def test_expired_tariff_hides_the_right(db_session: Session) -> None:
     give_tariff(db_session, organization, ends_at=datetime.now(UTC) - timedelta(minutes=1))
     give_solution(db_session, organization, with_tariff=False)
 
-    assert not solutions.has_solution(db_session, organization.id, TELEGRAM_NOTIFICATIONS)
+    assert not solutions.has_solution(db_session, organization.id, PUSH_NOTIFICATIONS)
     assert len(rows_of(db_session, organization.id)) == 1
 
 
@@ -192,11 +192,11 @@ def test_new_tariff_payment_returns_the_right_without_a_second_purchase(
     organization, _ = organizations_for(db_session, owner_user)
     give_tariff(db_session, organization, ends_at=datetime.now(UTC) - timedelta(days=1))
     give_solution(db_session, organization, with_tariff=False)
-    assert not solutions.has_solution(db_session, organization.id, TELEGRAM_NOTIFICATIONS)
+    assert not solutions.has_solution(db_session, organization.id, PUSH_NOTIFICATIONS)
 
     give_tariff(db_session, organization)
 
-    assert solutions.has_solution(db_session, organization.id, TELEGRAM_NOTIFICATIONS)
+    assert solutions.has_solution(db_session, organization.id, PUSH_NOTIFICATIONS)
     assert len(rows_of(db_session, organization.id)) == 1
 
 
@@ -248,7 +248,7 @@ def test_recorded_expiry_of_the_right_is_not_read(db_session: Session) -> None:
         expires_at=datetime.now(UTC) - timedelta(days=1),
     )
 
-    assert solutions.has_solution(db_session, organization.id, TELEGRAM_NOTIFICATIONS)
+    assert solutions.has_solution(db_session, organization.id, PUSH_NOTIFICATIONS)
 
 
 def test_right_of_another_organization_is_not_visible(db_session: Session) -> None:
@@ -262,8 +262,8 @@ def test_right_of_another_organization_is_not_visible(db_session: Session) -> No
     solutions.grant(db_session, first_organization.id, solution, invoice_id=None)
     db_session.commit()
 
-    assert solutions.has_solution(db_session, first_organization.id, TELEGRAM_NOTIFICATIONS)
-    assert not solutions.has_solution(db_session, second_organization.id, TELEGRAM_NOTIFICATIONS)
+    assert solutions.has_solution(db_session, first_organization.id, PUSH_NOTIFICATIONS)
+    assert not solutions.has_solution(db_session, second_organization.id, PUSH_NOTIFICATIONS)
 
 
 def test_second_grant_keeps_the_single_row(db_session: Session) -> None:
@@ -342,7 +342,7 @@ def test_catalog_lists_the_solution_with_the_server_price(
     Период в ответе — `once` у каждой строки, даже когда в базе лежит `month`:
     своего срока у решения больше нет, и каталог его не пересказывает.
 
-    Строк в каталоге две — «Уведомления в Telegram» и «Журнал действий»: оба
+    Строк в каталоге две — «Push-уведомления» и «Журнал действий»: оба
     решения продаются отдельно, поэтому проверяются обе строки, их порядок по
     `position` и цена журнала.
     """
@@ -364,8 +364,8 @@ def test_catalog_lists_the_solution_with_the_server_price(
     assert len(items) == 2
     assert items[0] == {
         "id": solution.id,
-        "code": TELEGRAM_NOTIFICATIONS_CODE,
-        "name": "Уведомления в Telegram",
+        "code": PUSH_NOTIFICATIONS_CODE,
+        "name": "Push-уведомления",
         "description": "Сообщения о событиях, которые вас касаются",
         "amount": "500.00",
         "currency": "RUB",

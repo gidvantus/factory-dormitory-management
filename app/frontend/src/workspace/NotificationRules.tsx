@@ -258,7 +258,7 @@ export function NotificationRules(): JSX.Element {
               <WorkspaceIcon name="lock" />
             </span>
             <h2>Решение не подключено</h2>
-            <p>Уведомления в Telegram — отдельное решение: подключите его в магазине улучшений.</p>
+            <p>Push-уведомления — отдельное решение: подключите его в магазине улучшений.</p>
             <Link className="btn btn--primary btn--sm" to="/cabinet/shop">
               В магазин улучшений
             </Link>
@@ -300,8 +300,8 @@ export function NotificationRules(): JSX.Element {
             </span>
             <h2>Правил пока нет</h2>
             <p>
-              Создайте правило: выберите таблицу, задайте условия по столбцам — и сообщение придёт в
-              Telegram, когда строка под них подойдёт.
+              Создайте правило: выберите таблицу, задайте условия по столбцам — и уведомление
+              придёт, когда строка под них подойдёт.
             </p>
             <button
               className="btn btn--primary btn--compact"

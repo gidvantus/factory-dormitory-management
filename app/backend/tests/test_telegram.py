@@ -5,7 +5,7 @@
 сбоев. Настройки Telegram передаются в модуль явно там, где это возможно; для
 ручек они выставляются в окружении и кеш настроек сбрасывается.
 
-Ручки кабинета закрыты правом организации на решение `telegram_notifications`
+Ручки кабинета закрыты правом организации на решение `push_notifications`
 (issue #61), поэтому пользователь кабинета в тестах заводится помощником
 `cabinet_user`: он заводит организацию и выдаёт ей право. Без права все четыре
 ручки отвечают 403, и это проверяется отдельным блоком.
@@ -115,7 +115,7 @@ def cabinet_user(
     """Войти пользователем кабинета: организация и (по умолчанию) право на решение.
 
     Ручки кабинета Telegram закрыты правом организации на решение
-    `telegram_notifications`, а право действует, пока действует тариф (#195):
+    `push_notifications`, а право действует, пока действует тариф (#195):
     поэтому обычный пользователь кабинета получает и право, и тариф, а
     `with_solution=False` оставляет организацию с тарифом без права — тогда отказ
     говорит именно про магазин. `with_tariff=False` при выключенном праве даёт
@@ -617,7 +617,7 @@ def test_test_message_reaches_the_feed(
     assert notifications.pending_for_chat(db_session, CHAT_ID) == []
 
 
-# --- Гейт решения `telegram_notifications` (issue #61) -------------------------
+# --- Гейт решения `push_notifications` (issue #61) -----------------------------
 
 # Четыре ручки кабинета: без права организации все они отвечают 403, и ни одна не
 # делает того, что делает с правом. Метод, путь и тело запроса — как у рабочего
@@ -697,7 +697,7 @@ def test_disabled_notifications_close_the_routes_that_touch_bot_api(
     """Ручки, которые ходят в Bot API или ставят доставку, отвечают 503."""
     user = cabinet_user(client, db_session)
     detail = {"detail": TELEGRAM_NOTIFICATIONS_DISABLED_DETAIL}
-    assert TELEGRAM_NOTIFICATIONS_DISABLED_DETAIL == "Уведомления в Telegram отключены"
+    assert TELEGRAM_NOTIFICATIONS_DISABLED_DETAIL == "Push-уведомления отключены"
 
     connect = client.post("/api/telegram/connect")
     assert (connect.status_code, connect.json()) == (503, detail)

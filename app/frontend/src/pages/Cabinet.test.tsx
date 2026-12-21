@@ -198,15 +198,15 @@ describe('пункты меню учётной записи', () => {
   });
 });
 
-describe('пункт меню «Уведомления»', () => {
+describe('пункт меню «Push-уведомления»', () => {
   const ACTIVE = { ...INACTIVE, is_active: true, role: 'owner' };
 
   /** Каталог решений: одна строка, право — по параметру. */
   function solution(isOwned: boolean): Record<string, unknown> {
     return {
       id: 7,
-      code: 'telegram_notifications',
-      name: 'Уведомления в Telegram',
+      code: 'push_notifications',
+      name: 'Push-уведомления',
       description: 'Сообщения о событиях, которые вас касаются',
       amount: '500.00',
       currency: 'RUB',
@@ -247,7 +247,7 @@ describe('пункт меню «Уведомления»', () => {
     renderWithSolutions(true);
 
     const notifications = await screen.findByTestId('workspace-nav-notifications');
-    expect(notifications).toHaveTextContent('Уведомления');
+    expect(notifications).toHaveTextContent('Push-уведомления');
     expect(notifications).toHaveAttribute('href', '/cabinet/notifications');
 
     await user.click(notifications);
@@ -533,7 +533,7 @@ describe('закрытый кабинет и пробный период', () =>
 
   it('возвращает на обзор с платных разделов: без тарифа они не работают', async () => {
     // С #195 у решений нет своего срока: право действует по тарифу, поэтому
-    // прямой заход в «Журнал» и «Уведомления» закрыт вместе с рабочими разделами.
+    // прямой заход в «Журнал» и «Push-уведомления» закрыт вместе с рабочими разделами.
     for (const route of ['/cabinet/journal', '/cabinet/notifications']) {
       const view = renderLocked(route);
       expect(await screen.findByText('Обзор кабинета')).toBeInTheDocument();

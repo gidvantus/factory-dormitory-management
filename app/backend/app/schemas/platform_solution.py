@@ -11,7 +11,7 @@
 
 **Поля правки.** Меняются только присланные поля (`payload.model_fields_set`),
 поэтому `PATCH` одного описания не обнуляет цену. `code` в теле отсутствует
-намеренно: это гейт функции (`app.solutions.has_solution`, `TELEGRAM_NOTIFICATIONS`,
+намеренно: это гейт функции (`app.solutions.has_solution`, `PUSH_NOTIFICATIONS`,
 `JOURNAL`, `EXTRA_MEMBER_CODE` во фронтенде) и `UNIQUE` в таблице. Присланный
 `code` отсекает `extra="forbid"` — `422` со стандартным текстом pydantic, как у
 лишнего поля тарифа; своего русского текста у него нет намеренно.
