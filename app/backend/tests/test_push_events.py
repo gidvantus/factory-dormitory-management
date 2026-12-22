@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -618,7 +619,10 @@ def test_daily_arrival_plan_event_by_role_and_dormitory(
 def test_worker_tick_processes_due_events_and_sends_them(
     db_session: Session, push_env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    owner, _org_id = owner_with_org(db_session)
+    owner, org_id = owner_with_org(db_session)
+    organization = db_session.get(Organization, org_id)
+    assert organization is not None
+    give_tariff(db_session, organization, ends_at=MORNING + timedelta(days=5))
     subscribe(db_session, owner)
     enable(db_session, owner, push_events.OWNER_SUBSCRIPTION_EXPIRING)
     calls: list[dict[str, object]] = []
@@ -627,6 +631,11 @@ def test_worker_tick_processes_due_events_and_sends_them(
         "send_push",
         lambda **kwargs: calls.append(kwargs) or True,
     )
+    # Часы зафиксированы: без этого до 09:00 МСК тик не считает событие
+    # наступившим и тест падает в зависимости от времени суток (#429, Б1).
+    frozen = SimpleNamespace(now=lambda _tz: MORNING)
+    monkeypatch.setattr(push_events, "datetime", frozen)
+    monkeypatch.setattr(notifications_push, "datetime", frozen)
 
     push_events.run_push_tick()
 
