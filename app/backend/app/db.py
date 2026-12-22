@@ -26,6 +26,19 @@ engine = create_engine(get_settings().database_url, pool_pre_ping=True, connect_
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
+def session_dialect_name() -> str | None:
+    """Диалект движка, к которому привязана текущая фабрика `SessionLocal`.
+
+    Имя читается у актуального объекта модуля: тесты подменяют `SessionLocal`
+    на SQLite-фабрику, и проверка запуска фоновых воркеров должна видеть именно
+    её, а не движок из `DATABASE_URL`.
+    """
+    bind = SessionLocal.kw.get("bind")
+    dialect = getattr(bind, "dialect", None)
+    name: str | None = getattr(dialect, "name", None)
+    return name
+
+
 def get_db() -> Generator[Session, None, None]:
     """Сессия на один запрос: закрывается всегда, даже при исключении."""
     db = SessionLocal()

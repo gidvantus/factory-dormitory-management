@@ -38,7 +38,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import invoice_files
+from app import invoice_files, push_events
 from app.api.organization import (
     EDIT_ROLES,
     ORGANIZATION_EDIT_FORBIDDEN_DETAIL,
@@ -522,6 +522,14 @@ def purchase_invoice(
     invoice.number = invoice_number(invoice.id, datetime.now(UTC).year)
     db.commit()
     db.refresh(invoice)
+    # Счёт выставлен: уведомляем владельцев организации после коммита.
+    push_events.safe_queue_event_for_organization(
+        db,
+        organization.id,
+        push_events.OWNER_INVOICE_ISSUED_OR_PAID,
+        f"issued:{invoice.id}",
+        body="Счёт выставлен",
+    )
     return _one_response(db, invoice, membership)
 
 

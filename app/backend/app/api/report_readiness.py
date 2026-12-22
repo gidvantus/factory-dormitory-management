@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import push_events
 from app import report_readiness as readiness
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
 from app.db import get_db
@@ -62,4 +63,8 @@ def update_readiness(
         item.confirmed_at = datetime.now(UTC) if payload.is_ready else None
         item.confirmed_by_id = user.id if payload.is_ready else None
     db.commit()
+    if payload.is_ready:
+        # Все отчёты готовы: событие уйдёт администраторам и менеджерам, только
+        # если отметка есть у каждого действующего общежития организации.
+        push_events.safe_notify_reports_ready(db, dormitory.organization_id, day)
     return readiness.readiness_for_day(db, day, dormitory_id)[dormitory_id]

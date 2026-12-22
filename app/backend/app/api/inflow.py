@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import notification_rules
+from app import notification_rules, push_events
 from app.access import (
     SUBSCRIBED_USER_RESPONSES,
     OwnDormitory,
@@ -334,6 +334,14 @@ def create_entry(
     # Новая строка притока: правила этой таблицы ставятся после коммита.
     notification_rules.notify_row_written(
         db, dormitory_id=dormitory_id, table_key="inflow", row_id=row.id, actor_id=user.id
+    )
+    # Сотрудник из другого общежития: уведомляем коменданта того общежития.
+    push_events.safe_notify_inflow_created(
+        db,
+        organization_id=membership.organization_id,
+        new_dormitory_id=dormitory_id,
+        row_id=row.id,
+        employee_id=row.employee_id,
     )
     return row
 
