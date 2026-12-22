@@ -5,7 +5,7 @@
 
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # Потолок длины ключей подписки: валидные P-256/base64url заметно короче.
 MAX_KEY_LENGTH = 512
@@ -64,3 +64,64 @@ class PushTestResponse(BaseModel):
     """Тестовое пуш-уведомление поставлено в очередь."""
 
     queued: bool
+
+
+class PushEmployeeResponse(BaseModel):
+    """Сотрудник организации для выбора в матрице push-событий."""
+
+    user_id: int
+    full_name: str
+    email: str
+    role: str
+    is_subscribed: bool
+
+
+class PushEventResponse(BaseModel):
+    """Событие фиксированного каталога push-уведомлений."""
+
+    code: str
+    title: str
+    description: str
+    roles: list[str]
+
+
+class PushEventSettingResponse(BaseModel):
+    """Одно событие в настройках сотрудника."""
+
+    event_code: str
+    title: str
+    description: str
+    is_enabled: bool
+    notify_time: str
+
+
+class PushEmployeeSettingsResponse(BaseModel):
+    """Матрица событий выбранного сотрудника."""
+
+    employee_id: int
+    full_name: str
+    role: str
+    is_subscribed: bool
+    events: list[PushEventSettingResponse]
+
+
+class PushEventSettingUpdateRequest(BaseModel):
+    """`PUT /api/push/settings/{employee_id}/{event_code}`.
+
+    Оба поля обязательны, лишние запрещены. Время проверяет домен после
+    проверок сотрудника и события — порядок отказов часть контракта, поэтому
+    регулярки в схеме нет.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    is_enabled: bool
+    notify_time: str
+
+
+class PushEventSettingUpdateResponse(BaseModel):
+    """Сохранённая строка настройки события."""
+
+    event_code: str
+    is_enabled: bool
+    notify_time: str

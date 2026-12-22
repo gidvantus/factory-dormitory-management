@@ -14,21 +14,29 @@
 преобразование строк очереди в заголовок и тело пуша.
 """
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import notifications_push
+from app import notifications_push, push_events
 from app import push as push_client
 from app.config import get_settings
 from app.db import get_db
-from app.models.push import PushSubscription
+from app.models.organization import OrganizationMember
+from app.models.push import PushEventSetting, PushSubscription
 from app.models.user import User
 from app.schemas.push import (
     PUSH_NOT_CONFIGURED_DETAIL,
     PUSH_NOT_SUBSCRIBED_DETAIL,
     PUSH_NOTIFICATIONS_DISABLED_DETAIL,
+    PushEmployeeResponse,
+    PushEmployeeSettingsResponse,
+    PushEventResponse,
+    PushEventSettingResponse,
+    PushEventSettingUpdateRequest,
+    PushEventSettingUpdateResponse,
     PushStatusResponse,
     PushSubscriptionRequest,
     PushSubscriptionResponse,
@@ -90,6 +98,53 @@ NOT_SUBSCRIBED_RESPONSES: dict[int | str, dict[str, object]] = {
     status.HTTP_409_CONFLICT: {
         "model": ErrorResponse,
         "description": PUSH_NOT_SUBSCRIBED_DETAIL,
+    },
+}
+
+
+def require_owner_solution_user(user: SolutionUser, db: DbSession) -> User:
+    """Владелец организации с правом `push_notifications`.
+
+    Порядок отказов: активация → тариф → право решения (`SolutionUser`) →
+    роль владельца. Не-владелец получает 403 с текстом `Недостаточно прав`.
+    """
+    member = db.scalar(
+        select(OrganizationMember).where(
+            OrganizationMember.organization_id == user.active_organization_id,
+            OrganizationMember.user_id == user.id,
+        )
+    )
+    if member is None or member.role != "owner":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, push_events.OWNER_REQUIRED_DETAIL)
+    return user
+
+
+OwnerSolutionUser = Annotated[User, Depends(require_owner_solution_user)]
+
+OWNER_REQUIRED_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **SOLUTION_REQUIRED_RESPONSES,
+    status.HTTP_403_FORBIDDEN: {
+        "model": ErrorResponse,
+        "description": (
+            f"{SOLUTION_REQUIRED_RESPONSES[status.HTTP_403_FORBIDDEN]['description']}; "
+            f"{push_events.OWNER_REQUIRED_DETAIL} — роль не владелец"
+        ),
+    },
+}
+
+SETTINGS_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **OWNER_REQUIRED_RESPONSES,
+    status.HTTP_404_NOT_FOUND: {
+        "model": ErrorResponse,
+        "description": push_events.EMPLOYEE_NOT_FOUND_DETAIL,
+    },
+    status.HTTP_422_UNPROCESSABLE_ENTITY: {
+        "model": ErrorResponse,
+        "description": (
+            f"{push_events.EVENT_NOT_FOUND_DETAIL}; "
+            f"{push_events.EVENT_ROLE_MISMATCH_DETAIL}; "
+            f"{push_events.INVALID_TIME_DETAIL}"
+        ),
     },
 }
 
@@ -189,3 +244,154 @@ def send_test_push(user: SolutionUser, db: DbSession) -> PushTestResponse:
         notifications_push.mark_failed(db, delivery.id, "push_service_failed")
     db.commit()
     return PushTestResponse(queued=sent)
+
+
+# --- Настройка push-событий сотрудников (только владелец) --------------------
+
+
+def _organization_id(user: User) -> int:
+    # `SolutionUser` уже отверг пользователя без организации и тарифа.
+    assert user.active_organization_id is not None
+    return user.active_organization_id
+
+
+@router.get(
+    "/employees",
+    response_model=list[PushEmployeeResponse],
+    summary="Активные сотрудники организации для настройки пушей",
+    responses={**OWNER_REQUIRED_RESPONSES},
+)
+def read_push_employees(user: OwnerSolutionUser, db: DbSession) -> list[PushEmployeeResponse]:
+    """Активные участники организации владельца, включая его самого."""
+    return [
+        PushEmployeeResponse(
+            user_id=employee.id,
+            full_name=employee.full_name,
+            email=employee.email,
+            role=role,
+            is_subscribed=push_events.is_subscribed(db, employee.id),
+        )
+        for employee, role in push_events.organization_employees(db, _organization_id(user))
+    ]
+
+
+@router.get(
+    "/events",
+    response_model=list[PushEventResponse],
+    summary="Каталог push-событий",
+    responses={**OWNER_REQUIRED_RESPONSES},
+)
+def read_push_events(_user: OwnerSolutionUser) -> list[PushEventResponse]:
+    """Фиксированный каталог событий в порядке постановки."""
+    return [
+        PushEventResponse(
+            code=event.code,
+            title=event.title,
+            description=event.description,
+            roles=list(event.roles),
+        )
+        for event in push_events.EVENTS
+    ]
+
+
+@router.get(
+    "/settings",
+    response_model=PushEmployeeSettingsResponse,
+    summary="Настройки push-событий сотрудника",
+    responses={**SETTINGS_RESPONSES},
+)
+def read_push_settings(
+    user: OwnerSolutionUser,
+    db: DbSession,
+    employee_id: int,
+) -> PushEmployeeSettingsResponse:
+    """События роли сотрудника с его настройками; незаполненная пара — выкл., 09:00."""
+    employee = push_events.active_employee(db, _organization_id(user), employee_id)
+    if employee is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, push_events.EMPLOYEE_NOT_FOUND_DETAIL)
+    employee_user, role = employee
+    stored = {
+        row.event_code: row
+        for row in db.scalars(
+            select(PushEventSetting).where(PushEventSetting.user_id == employee_user.id)
+        )
+    }
+    events = []
+    for event in push_events.events_for_role(role):
+        row = stored.get(event.code)
+        events.append(
+            PushEventSettingResponse(
+                event_code=event.code,
+                title=event.title,
+                description=event.description,
+                is_enabled=bool(row.is_enabled) if row is not None else False,
+                notify_time=(
+                    row.notify_time
+                    if row is not None and push_events.valid_notify_time(row.notify_time)
+                    else push_events.DEFAULT_NOTIFY_TIME
+                ),
+            )
+        )
+    return PushEmployeeSettingsResponse(
+        employee_id=employee_user.id,
+        full_name=employee_user.full_name,
+        role=role,
+        is_subscribed=push_events.is_subscribed(db, employee_user.id),
+        events=events,
+    )
+
+
+@router.put(
+    "/settings/{employee_id}/{event_code}",
+    response_model=PushEventSettingUpdateResponse,
+    summary="Изменить настройку push-события сотрудника",
+    responses={**SETTINGS_RESPONSES},
+)
+def update_push_setting(
+    user: OwnerSolutionUser,
+    db: DbSession,
+    employee_id: int,
+    event_code: str,
+    payload: PushEventSettingUpdateRequest,
+) -> PushEventSettingUpdateResponse:
+    """Upsert строки настройки. Порядок отказов — часть контракта."""
+    employee = push_events.active_employee(db, _organization_id(user), employee_id)
+    if employee is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, push_events.EMPLOYEE_NOT_FOUND_DETAIL)
+    employee_user, role = employee
+
+    event = push_events.event_by_code(event_code)
+    if event is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, push_events.EVENT_NOT_FOUND_DETAIL
+        )
+    if not push_events.event_for_role(event, role):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, push_events.EVENT_ROLE_MISMATCH_DETAIL
+        )
+    if not push_events.valid_notify_time(payload.notify_time):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, push_events.INVALID_TIME_DETAIL)
+
+    row = db.scalar(
+        select(PushEventSetting).where(
+            PushEventSetting.user_id == employee_user.id,
+            PushEventSetting.event_code == event_code,
+        )
+    )
+    if row is None:
+        row = PushEventSetting(
+            user_id=employee_user.id,
+            event_code=event_code,
+            is_enabled=payload.is_enabled,
+            notify_time=payload.notify_time,
+        )
+        db.add(row)
+    else:
+        row.is_enabled = payload.is_enabled
+        row.notify_time = payload.notify_time
+    db.commit()
+    return PushEventSettingUpdateResponse(
+        event_code=event_code,
+        is_enabled=payload.is_enabled,
+        notify_time=payload.notify_time,
+    )

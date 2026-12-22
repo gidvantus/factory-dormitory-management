@@ -52,6 +52,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import push_events
 from app.models.invoice import (
     SEATS_ITEM_KIND,
     SOLUTION_ITEM_KIND,
@@ -183,4 +184,13 @@ def change_status(db: Session, invoice: Invoice, target: str) -> Invoice:
     invoice.status = target
     db.commit()
     db.refresh(invoice)
+    if target == PAID_STATUS:
+        # Счёт оплачен: уведомляем владельцев организации после коммита.
+        push_events.safe_queue_event_for_organization(
+            db,
+            invoice.organization_id,
+            push_events.OWNER_INVOICE_ISSUED_OR_PAID,
+            f"paid:{invoice.id}",
+            body="Счёт оплачен",
+        )
     return invoice

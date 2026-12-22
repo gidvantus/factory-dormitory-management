@@ -17,8 +17,10 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    String,
     Text,
     UniqueConstraint,
+    false,
     func,
     true,
 )
@@ -66,6 +68,45 @@ class PushSubscription(Base):
     # Подписка активна: `false` после отписки, пуши больше не уходят.
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
+    )
+
+
+class PushEventSetting(Base):
+    """Настройка одного push-события для одного сотрудника.
+
+    Строка есть только у пары, которую владелец менял хотя бы раз. Отсутствие
+    строки читается как «выключено, 09:00» — и в ответе API, и при постановке
+    доставок. Время хранится строкой `HH:MM` в поясе `Europe/Moscow`; формат
+    проверяет домен (`app/push_events.py`), а не схема базы.
+    """
+
+    __tablename__ = "push_event_settings"
+    __table_args__ = (
+        UniqueConstraint("user_id", "event_code", name="uq_push_event_settings_user_event"),
+        Index("ix_push_event_settings_user_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    event_code: Mapped[str] = mapped_column(String(60), nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    notify_time: Mapped[str] = mapped_column(
+        String(5), nullable=False, default="09:00", server_default="09:00"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
     )
 
 
