@@ -302,7 +302,7 @@ def test_due_events_prefetches_memberships_and_subscriptions_once(
     owner, org_id = owner_with_org(db_session)
     organization = db_session.get(Organization, org_id)
     assert organization is not None
-    give_tariff(db_session, organization, ends_at=datetime.now(UTC) + timedelta(days=5))
+    give_tariff(db_session, organization, ends_at=MORNING + timedelta(days=5))
     subscribe(db_session, owner)
     enable(db_session, owner, push_events.OWNER_SUBSCRIPTION_EXPIRING)
     colleagues = [
@@ -490,7 +490,7 @@ def test_daily_subscription_expiring_fires_once_per_day_at_notify_time(
     # У организации действующий тариф, который кончается через 5 дней.
     organization = db_session.get(Organization, org_id)
     assert organization is not None
-    give_tariff(db_session, organization, ends_at=datetime.now(UTC) + timedelta(days=5))
+    give_tariff(db_session, organization, ends_at=MORNING + timedelta(days=5))
 
     assert push_events.process_due_events(db_session, now=BEFORE_MORNING) == 0
     assert push_events.process_due_events(db_session, now=MORNING) == 1
