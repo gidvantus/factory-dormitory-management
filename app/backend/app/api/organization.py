@@ -679,7 +679,11 @@ def resend_member_invitation(
     )
     if member is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
-    user = db.get(User, member.user_id)
+    # Блокируем строку учётной записи сотрудника до чтения последнего токена:
+    # иначе два одновременных запроса прочитали бы одно и то же состояние и оба
+    # выпустили новый токен в обход паузы (гонка check-then-write). Блокировка
+    # на уровне пользователя, а не организации: пауза у каждого сотрудника своя.
+    user = db.scalar(select(User).where(User.id == member.user_id).with_for_update())
     if user is None:  # pragma: no cover - строка членства без пользователя невозможна
         raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
     if user.is_active:

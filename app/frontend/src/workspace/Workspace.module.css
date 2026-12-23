@@ -511,7 +511,6 @@
   border-bottom: 1px solid var(--color-border);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-  vertical-align: top;
 }
 .shell th:first-child,
 .shell td:first-child {
@@ -1482,6 +1481,13 @@
    растягивает страницу: колонки остаются читаемыми. */
 .shell .members-table {
   min-width: 640px;
+}
+/* Только таблица участников выравнивает ячейки по верху: в ячейке статуса
+   тег, кнопка и ответ друг под другом, а остальные таблицы кабинета остаются
+   с прежним выравниванием по центру. */
+.shell .members-table th,
+.shell .members-table td {
+  vertical-align: top;
 }
 .shell .member-presence {
   inline-size: 8px;

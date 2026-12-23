@@ -24,7 +24,7 @@ from typing import Any, ClassVar
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
-from sqlalchemy import Engine, func, select, update
+from sqlalchemy import Engine, event, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import audit, mail
@@ -634,6 +634,49 @@ def test_resend_invitation_creates_new_token_and_keeps_the_old_one_alive(
     # Обе ссылки до активации рабочие: старое письмо не сломано повторной отправкой.
     assert client.get(f"/api/auth/activate/{old_token}").status_code == 200
     assert client.get(f"/api/auth/activate/{new_token}").status_code == 200
+
+
+def test_resend_invitation_locks_the_employee_row_while_checking_the_pause(
+    client: TestClient, db_session: Session
+) -> None:
+    """Проверка паузы и выпуск токена идут под блокировкой строки сотрудника.
+
+    На SQLite `FOR UPDATE` — no-op, поэтому наличие блокировки проверяется по
+    `_for_update_arg` выборки: без неё два одновременных запроса прочитали бы
+    один и тот же последний токен и оба выпустили новый в обход `429`.
+    """
+    seed_invitation_template(db_session)
+    owner_ready(client, db_session)
+    created = invite(client)
+    assert created.status_code == 201, created.text
+    backdate_invitation_tokens(db_session)
+
+    engine = db_session.get_bind()
+    assert isinstance(engine, Engine)
+    locked: list[str] = []
+
+    def before_execute(
+        _connection: Any,
+        clauseelement: Any,
+        _multiparams: Any,
+        _params: Any,
+        _execution_options: Any,
+    ) -> None:
+        if getattr(clauseelement, "_for_update_arg", None) is None:
+            return
+        for source in clauseelement.get_final_froms():
+            name = getattr(source, "name", None)
+            if name is not None:
+                locked.append(name)
+
+    event.listen(engine, "before_execute", before_execute)
+    try:
+        response = resend_invitation(client, created.json()["id"])
+    finally:
+        event.remove(engine, "before_execute", before_execute)
+
+    assert response.status_code == 200, response.text
+    assert "users" in locked
 
 
 def test_resend_invitation_within_five_minutes_returns_429(
