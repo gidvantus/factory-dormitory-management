@@ -511,6 +511,7 @@
   border-bottom: 1px solid var(--color-border);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  vertical-align: top;
 }
 .shell th:first-child,
 .shell td:first-child {
@@ -1538,6 +1539,29 @@
   font-size: 12px;
   font-weight: 700;
   color: var(--color-danger);
+}
+/* Ячейка статуса: тег, под ним кнопка «Отправить ещё раз» и ответ под кнопкой. */
+.shell .invite-cell {
+  white-space: normal;
+}
+.shell .invite-status {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.shell .invite-status .btn {
+  margin: 0;
+}
+.shell .invite-feedback {
+  margin: 0;
+  max-width: 230px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--color-danger);
+}
+.shell .invite-feedback--ok {
+  color: var(--mint-700);
 }
 /* Открытая в правке строка подсвечивается фоном и полосой слева. */
 .shell .row-editing td {
