@@ -1,0 +1,2660 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Макет #437 — повторная отправка приглашения в списке участников</title>
+    <style>
+      /* ==========================================================================
+         Макет постановки #437: повторно отправить приглашение сотруднику из
+         списка участников. Статичная страница без сборки, сети и внешних шрифтов.
+
+         Токены, гарнитуры, радиусы, плотность таблицы и кнопок списаны с продукта:
+         app/frontend/src/index.css («Домовой») и
+         app/frontend/src/workspace/Workspace.module.css.
+         Новых цветов, шрифтов и радиусов нет. Всё новое для #437 собрано в
+         одном блоке: «НОВОЕ (#437)».
+         ========================================================================== */
+
+      /* --- Токены продукта (app/frontend/src/index.css) ------------------------ */
+      :root {
+        --cream-50: #fffdf9;
+        --cream-100: #fbf6ec;
+        --cream-200: #f4ebdc;
+        --cream-300: #e8dcc7;
+        --ink-900: #27313d;
+        --ink-500: #4a5a6b;
+        --mint-100: #dceee4;
+        --mint-200: #a9d6c1;
+        --mint-600: #2f7d62;
+        --mint-700: #26654f;
+        --butter-100: #fcefc7;
+        --sky-100: #dce9f7;
+        --blue-600: #34679e;
+
+        --color-bg-page: var(--cream-50);
+        --color-bg-alt: var(--cream-100);
+        --color-bg-surface: #ffffff;
+        --color-border: var(--cream-200);
+        --color-border-strong: var(--cream-300);
+        --color-text: var(--ink-900);
+        --color-text-body: var(--ink-500);
+        --color-text-muted: #5c6a78;
+        --color-text-placeholder: #7b8794;
+        --color-text-subtle: #9ba3a9;
+        --color-accent: var(--mint-600);
+        --color-accent-hover: var(--mint-700);
+        --color-on-accent: #ffffff;
+        --color-danger: #9c3d24;
+        --color-focus: var(--blue-600);
+        --color-status-ok: var(--mint-600);
+        --color-status-missing: #c34d4d;
+
+        --font-display: 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        --font-body: 'Nunito Sans', 'Nunito', 'Segoe UI', system-ui, sans-serif;
+
+        --text-xs: 0.8125rem;
+        --text-sm: 0.9375rem;
+
+        --radius-4xs: 9px;
+        --radius-sm: 12px;
+        --radius-md: 18px;
+        --radius-pill: 999px;
+
+        --control-h-md: 39px;
+        --control-px-md: 15px;
+
+        --shadow-sm: 0 1px 2px rgba(39, 49, 61, 0.05);
+        --shadow-md: 0 10px 24px -14px rgba(39, 49, 61, 0.22);
+
+        --gap-8: 8px;
+        --gap-10: 10px;
+        --gap-12: 12px;
+        --gap-16: 16px;
+        --gap-18: 18px;
+        --gap-20: 20px;
+        --gap-24: 24px;
+        --gap-28: 28px;
+      }
+
+      /* --- Обвязка макета (не входит в продукт) -------------------------------- */
+      html {
+        background: #e9e5dc;
+      }
+      body {
+        margin: 0;
+        color: #262420;
+        font: 14px/1.55 var(--font-body);
+      }
+      .board {
+        max-width: 1440px;
+        margin: 0 auto;
+        padding: 28px 24px 64px;
+      }
+      .board__head {
+        max-width: 920px;
+        margin: 0 0 28px;
+      }
+      .board__kicker {
+        margin: 0 0 6px;
+        font: 700 12px/1.3 var(--font-body);
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #6d6960;
+      }
+      .board__head h1 {
+        margin: 0 0 10px;
+        font: 800 26px/1.2 var(--font-display);
+        letter-spacing: -0.4px;
+        color: #27313d;
+      }
+      .board__head p {
+        margin: 0;
+        font-size: 14px;
+        line-height: 1.6;
+        color: #55534d;
+      }
+      .frame {
+        margin: 0 0 34px;
+      }
+      .frame__label {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        margin: 0 2px 10px;
+        font-size: 13.5px;
+        font-weight: 700;
+        color: #4a463f;
+      }
+      .frame__no {
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+        color: #79726a;
+      }
+      .frame__body {
+        overflow: hidden;
+        border: 1px solid #d6d2c8;
+        border-radius: 14px;
+        background: #ffffff;
+        box-shadow: 0 8px 24px -18px rgba(38, 36, 32, 0.45);
+      }
+      .frame__hint {
+        margin: 10px 2px 0;
+        font-size: 12.5px;
+        line-height: 1.55;
+        color: #6d6960;
+      }
+      .frame__hint code {
+        font-family: ui-monospace, 'Cascadia Code', 'Segoe UI Mono', monospace;
+        font-size: 11.5px;
+        color: #55534d;
+      }
+      .frame--fragment {
+        max-width: 1146px;
+      }
+      .board__foot {
+        max-width: 920px;
+        margin: 8px 2px 0;
+        font-size: 12.5px;
+        line-height: 1.6;
+        color: #6d6960;
+      }
+      @media (max-width: 760px) {
+        .board {
+          padding: 18px 14px 44px;
+        }
+        .board__head h1 {
+          font-size: 22px;
+        }
+        .frame__body {
+          border-radius: 12px;
+        }
+      }
+
+      /* --- Каркас кабинета (Workspace.module.css) ------------------------------ */
+      .symbol-library {
+        position: absolute;
+        width: 0;
+        height: 0;
+        overflow: hidden;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      a {
+        color: var(--color-accent);
+        text-underline-offset: 3px;
+      }
+      .shell {
+        margin: 0;
+        background: var(--color-bg-surface);
+        color: var(--color-text);
+        font: 15px/1.55 var(--font-body);
+        -webkit-font-smoothing: antialiased;
+      }
+      .shell *,
+      .shell *::before,
+      .shell *::after {
+        box-sizing: border-box;
+      }
+      .shell h1,
+      .shell h2,
+      .shell h3,
+      .shell p {
+        margin: 0;
+      }
+      .shell h1,
+      .shell h2,
+      .shell h3 {
+        font-family: var(--font-display);
+        font-weight: 800;
+      }
+      .shell .icon {
+        width: 20px;
+        height: 20px;
+        flex: none;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .shell button:focus-visible,
+      .shell a:focus-visible {
+        outline: 1px solid var(--blue-600);
+        outline-offset: 3px;
+      }
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      /* Рама макета: у .shell в продукте min-height:100dvh, в кадре он не нужен. */
+      .frame__body .shell {
+        min-height: 0;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: 248px minmax(0, 1fr);
+        min-height: 0;
+      }
+      .shell .sidebar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 248px;
+        z-index: 10;
+        align-self: start;
+        flex-shrink: 0;
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        padding: 16px 18px 12px;
+        background: var(--color-bg-alt);
+        border-right: 1px solid var(--color-border);
+      }
+      @media (min-width: 761px) {
+        .frame__body--shell .shell .sidebar {
+          position: static;
+          height: auto;
+          align-self: stretch;
+        }
+      }
+      .shell .brand {
+        display: flex;
+        flex-shrink: 0;
+        gap: 11px;
+        align-items: center;
+        padding: 0 12px;
+        text-decoration: none;
+        width: fit-content;
+        color: var(--color-text);
+      }
+      .shell .brand-mark {
+        width: 32px;
+        height: 32px;
+      }
+      .shell .brand-name {
+        font: 900 24px/1.15 var(--font-display);
+        letter-spacing: -0.6px;
+      }
+      .shell .sidebar > nav {
+        flex: 1 0 auto;
+        min-height: 0;
+      }
+      .shell .nav-label {
+        margin: 22px 12px 8px;
+        color: var(--color-text-muted);
+        font-size: 11px;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        font-weight: 700;
+      }
+      .shell .nav-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 4px;
+      }
+      .shell .nav-link {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        width: 100%;
+        min-height: 40px;
+        padding: 8px 13px;
+        border-radius: 12px;
+        border: 1px solid transparent;
+        color: var(--color-text-body);
+        text-align: left;
+        text-decoration: none;
+        background: transparent;
+        font-size: 14px;
+      }
+      .shell .nav-link:hover {
+        background: rgb(255 255 255 / 65%);
+      }
+      .shell .nav-link[aria-current='page'] {
+        background: var(--color-bg-surface);
+        border-color: var(--color-border);
+        box-shadow: var(--shadow-sm);
+        color: var(--color-text);
+        font-weight: 800;
+      }
+      .shell .nav-link[aria-current='page'] .icon {
+        color: var(--mint-700);
+      }
+      .shell .sidebar-bottom {
+        flex-shrink: 0;
+        margin-top: auto;
+        padding-top: 16px;
+      }
+      .shell .sidebar-tariff {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        margin-bottom: 12px;
+        padding: 12px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--color-bg-surface);
+        color: var(--color-text);
+        font-size: 13px;
+        line-height: 1.4;
+      }
+      .shell .sidebar-tariff-overline {
+        font: 700 11px/1.2 var(--font-body);
+        color: var(--color-text-muted);
+      }
+      .shell .sidebar-tariff-name {
+        margin-top: 4px;
+        min-width: 0;
+        font: 900 16px/1.2 var(--font-display);
+        color: var(--color-text);
+        overflow-wrap: anywhere;
+      }
+      .shell .sidebar-tariff-term {
+        display: grid;
+        gap: 2px;
+        min-width: 0;
+        margin-top: 6px;
+      }
+      .shell .sidebar-tariff-date {
+        min-width: 0;
+        font: 900 13px/1.3 var(--font-display);
+        color: var(--mint-700);
+        overflow-wrap: anywhere;
+      }
+      .shell .sidebar-tariff-rest {
+        min-width: 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--color-text-muted);
+      }
+      .shell .sidebar-tariff-action {
+        padding-top: 10px;
+      }
+      .shell .account-nav {
+        padding-top: 12px;
+        border-top: 1px solid var(--color-border-strong);
+        display: grid;
+        gap: 2px;
+      }
+      .shell .account {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        line-height: 1.3;
+        margin-top: 12px;
+        padding: 12px 10px 4px;
+        border-top: 1px solid var(--color-border);
+      }
+      .shell .account-avatar {
+        width: 32px;
+        height: 32px;
+        display: grid;
+        place-items: center;
+        flex: none;
+        border-radius: 50%;
+        background: var(--mint-100);
+        color: var(--mint-700);
+        font: 900 13px var(--font-display);
+      }
+      .shell .account-info {
+        min-width: 0;
+        flex: 1;
+      }
+      .shell .account-name {
+        font-weight: 700;
+        font-size: 13px;
+      }
+      .shell .account-email {
+        font-size: 11px;
+        color: var(--color-text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .shell .logout {
+        display: grid;
+        place-items: center;
+        padding: 5px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--color-text-muted);
+        cursor: pointer;
+      }
+      .shell .workspace {
+        min-width: 0;
+        grid-column: 2;
+        display: flex;
+        flex-direction: column;
+      }
+      .shell .topbar {
+        height: 76px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 0 40px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg-page);
+      }
+      .shell .breadcrumbs {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 13px;
+        color: var(--color-text-muted);
+      }
+      .shell .breadcrumbs .icon {
+        width: 14px;
+        height: 14px;
+        color: var(--color-text-subtle);
+      }
+      .shell .breadcrumbs strong {
+        color: var(--color-text);
+        font-weight: 700;
+      }
+      .shell .menu-toggle {
+        display: none;
+        border: 1px solid var(--color-border);
+        background: var(--color-bg-surface);
+        border-radius: 10px;
+        padding: 9px;
+        cursor: pointer;
+      }
+      .shell main {
+        width: 100%;
+        min-width: 0;
+        padding: 36px 40px 48px;
+      }
+      .shell .eyebrow {
+        margin-bottom: 6px;
+        font-size: 12px;
+        color: var(--color-text-muted);
+      }
+      .shell h1 {
+        font-size: clamp(23px, 2.2vw, 30px);
+        font-weight: 800;
+        letter-spacing: -0.6px;
+        line-height: 1.25;
+      }
+      .shell .subtitle {
+        margin-top: 7px;
+        color: var(--color-text-body);
+        font-size: 14px;
+      }
+      .shell .page-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 20px;
+        margin-bottom: 28px;
+      }
+
+      /* Карточка-таблица (глобальный .panel + .shell .table-*) */
+      .shell .panel {
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        overflow: hidden;
+        background: var(--color-bg-surface);
+      }
+      .shell .table-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 19px 24px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg-alt);
+      }
+      .shell .table-heading h2 {
+        font-size: 16px;
+        font-weight: 800;
+      }
+      .shell .table-meta {
+        color: var(--color-text-muted);
+        font-size: 12px;
+      }
+      .shell .table-scroll {
+        overflow-x: auto;
+      }
+      .shell .members-table {
+        min-width: 640px;
+      }
+      .shell table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+        font-size: 13px;
+      }
+      .shell th,
+      .shell td {
+        padding: 17px 20px;
+        border-bottom: 1px solid var(--color-border);
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+        vertical-align: top;
+      }
+      .shell th:first-child,
+      .shell td:first-child {
+        padding-left: 24px;
+      }
+      .shell th:last-child,
+      .shell td:last-child {
+        padding-right: 24px;
+      }
+      .shell th {
+        color: var(--color-text-body);
+        text-transform: uppercase;
+        font-size: 10px;
+        letter-spacing: 0.065em;
+        font-weight: 700;
+        padding-top: 14px;
+        padding-bottom: 14px;
+      }
+      .shell tbody tr:last-child td {
+        border-bottom: 0;
+      }
+      .shell tbody tr:hover {
+        background: var(--color-bg-page);
+      }
+      .shell .person {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        font-weight: 700;
+      }
+      .shell .member-presence {
+        inline-size: 8px;
+        block-size: 8px;
+        flex: none;
+        border-radius: 50%;
+      }
+      .shell .member-presence[data-presence='online'] {
+        background: var(--color-status-ok);
+      }
+      .shell .member-presence[data-presence='offline'] {
+        background: var(--color-status-missing);
+      }
+      .shell .muted-cell {
+        color: var(--color-text-body);
+      }
+      .shell .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        border-radius: 99px;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 700;
+        white-space: nowrap;
+        line-height: 1.4;
+      }
+      .shell .tag--ok {
+        background: var(--mint-100);
+        color: var(--mint-700);
+      }
+      .shell .tag--wait {
+        background: var(--butter-100);
+        color: #7a5c0d;
+      }
+      .shell .role-cell {
+        width: 260px;
+        white-space: normal;
+      }
+      .shell .role-view {
+        display: grid;
+        justify-items: start;
+        gap: 2px;
+      }
+      .shell .role-edit {
+        font-size: 12px;
+      }
+      .link-button {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--color-accent);
+        font: inherit;
+        font-weight: 700;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        cursor: pointer;
+      }
+
+      /* Кнопки (index.css, слой 3) */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        min-height: 48px;
+        padding: 0.75rem 1.5rem;
+        border-radius: var(--radius-pill);
+        white-space: nowrap;
+        flex: none;
+        border: 2px solid transparent;
+        background: none;
+        font-family: var(--font-display);
+        font-weight: 800;
+        font-size: var(--text-sm);
+        text-decoration: none;
+        cursor: pointer;
+        transition:
+          background-color 180ms ease,
+          color 180ms ease,
+          border-color 180ms ease,
+          transform 180ms ease,
+          box-shadow 180ms ease;
+      }
+      .btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .btn--primary {
+        background: var(--color-accent);
+        color: var(--color-on-accent);
+        box-shadow: var(--shadow-md);
+      }
+      .btn--primary:hover:not(:disabled) {
+        background: var(--color-accent-hover);
+        color: var(--color-on-accent);
+        transform: translateY(-2px);
+      }
+      .btn--ghost {
+        background: var(--color-bg-surface);
+        border-color: var(--color-border-strong);
+        color: var(--color-text);
+      }
+      .btn--ghost:hover:not(:disabled) {
+        background: var(--color-bg-alt);
+        border-color: var(--ink-900);
+        color: var(--color-text);
+      }
+      .btn--compact {
+        min-height: var(--control-h-md);
+        padding: 8px var(--control-px-md);
+        border-radius: var(--radius-4xs);
+        font-size: var(--text-xs);
+        line-height: 1.25;
+      }
+      .btn--sidebar {
+        min-height: 36px;
+        padding-block: 6px;
+      }
+      .btn--block {
+        width: 100%;
+      }
+      .btn[aria-busy='true'] {
+        cursor: progress;
+      }
+      .btn[aria-busy='true']::after {
+        content: '';
+        width: 1em;
+        height: 1em;
+        border: 2px solid currentColor;
+        border-top-color: transparent;
+        border-radius: 50%;
+        animation: btn-spin 700ms linear infinite;
+      }
+      @keyframes btn-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .btn:focus-visible {
+        outline: 1px solid var(--color-focus);
+        outline-offset: 3px;
+      }
+
+      /* Карточка приглашения и поля (без изменений) */
+      .shell .profile-card {
+        width: 100%;
+        overflow: hidden;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+      }
+      .shell .invite-card {
+        margin-top: 18px;
+      }
+      .shell .profile-intro {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 26px 28px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg-alt);
+      }
+      .shell .profile-intro > div {
+        min-width: 0;
+      }
+      .shell .profile-intro h2 {
+        font-size: 19px;
+        font-weight: 800;
+      }
+      .shell .profile-intro p {
+        color: var(--color-text-muted);
+        font-size: 13px;
+        margin-top: 3px;
+      }
+      .shell .organization-hint {
+        color: var(--color-text-muted);
+        font-size: 12px;
+      }
+      .shell .invite-card .profile-intro .organization-hint {
+        margin-top: 8px;
+      }
+      .shell .organization-form {
+        display: grid;
+        gap: 18px;
+        padding: 24px 28px 28px;
+      }
+      .shell .invite-form {
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        align-items: start;
+      }
+      .shell .invite-form > .field {
+        min-width: 0;
+      }
+      .shell .invite-form > button {
+        grid-column: 1 / -1;
+        justify-self: start;
+      }
+      .field {
+        display: grid;
+        gap: 8px;
+      }
+      .field__label {
+        font-weight: 700;
+        font-size: var(--text-sm);
+      }
+      .field__input {
+        width: 100%;
+        padding: 0.75rem 1rem;
+        border: 2px solid var(--color-border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--color-bg-surface);
+        color: var(--color-text);
+        font: inherit;
+      }
+      .field__input::placeholder {
+        color: var(--color-text-placeholder);
+      }
+      .shell .invite-forbidden {
+        padding: 24px 28px;
+        font-size: 13px;
+        color: var(--color-text-body);
+      }
+
+      /* ==========================================================================
+         НОВОЕ (#437) — повторная отправка приглашения в списке участников
+         ========================================================================== */
+
+      /* Ячейка статуса: тег, под ним кнопка «Отправить ещё раз» и ответ под кнопкой.
+         Вертикальная сетка с шагом 8px — той же сеткой стоят подписи под полями. */
+      .shell .invite-cell {
+        white-space: normal;
+      }
+      .shell .invite-status {
+        display: grid;
+        justify-items: start;
+        gap: 8px;
+      }
+      .shell .invite-status .btn {
+        margin: 0;
+      }
+      .shell .invite-feedback {
+        margin: 0;
+        max-width: 230px;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.45;
+        color: var(--color-danger);
+      }
+      .shell .invite-feedback--ok {
+        color: var(--mint-700);
+      }
+      /* Только макет: глобальный .btn:focus-visible в кадре 03 (фокус на кнопке). */
+      .invite-focus {
+        outline: 1px solid var(--color-focus);
+        outline-offset: 3px;
+      }
+
+      /* Фрагменты страницы без боковой панели: та же колонка контента, что в кадре 01. */
+      .content-frame.shell {
+        box-sizing: border-box;
+        display: block;
+        width: 100%;
+        max-width: 1144px;
+        padding: 36px 40px 44px;
+        background: var(--color-bg-surface);
+      }
+
+      @media (max-width: 1100px) {
+        .shell {
+          grid-template-columns: 220px minmax(0, 1fr);
+        }
+        .shell .sidebar {
+          width: 220px;
+          padding-inline: 12px;
+        }
+        .shell .brand-name {
+          font-size: 22px;
+        }
+        .shell .topbar {
+          padding-inline: 28px;
+        }
+        .shell main {
+          padding: 28px;
+        }
+        .content-frame.shell {
+          padding: 28px;
+        }
+      }
+      @media (max-width: 760px) {
+        .shell {
+          display: block;
+        }
+        .shell .sidebar {
+          position: fixed;
+          left: 0;
+          top: 0;
+          width: 248px;
+          z-index: 50;
+          transform: translateX(-100%);
+          visibility: hidden;
+          transition:
+            transform 180ms ease,
+            visibility 180ms ease;
+        }
+        .shell .menu-toggle {
+          display: grid;
+        }
+        .shell .topbar {
+          height: 68px;
+          padding-inline: 20px;
+          gap: 12px;
+        }
+        .shell .breadcrumbs {
+          margin-right: auto;
+          gap: 7px;
+        }
+        .shell .breadcrumbs > span,
+        .shell .breadcrumbs > .icon {
+          display: none;
+        }
+        .shell main {
+          padding: 26px 20px 36px;
+        }
+        .content-frame.shell {
+          padding: 26px 20px 36px;
+        }
+        .shell .page-head {
+          align-items: flex-start;
+          flex-wrap: wrap;
+          gap: 14px;
+          margin-bottom: 23px;
+        }
+        .shell h1 {
+          font-size: 25px;
+        }
+        .shell .subtitle {
+          font-size: 13px;
+        }
+        .shell .table-heading {
+          padding: 16px 18px;
+        }
+        .shell .profile-intro {
+          padding: 22px 20px;
+        }
+      }
+
+      /* --- Кадр 07: узкий экран 375px -----------------------------------------
+         Экран уже 760px, поэтому здесь явно записаны те же правила, что в
+         медиазапросе продукта: в макете на широком окне кадр остаётся узким. */
+      .phone-frame {
+        width: 375px;
+        max-width: 100%;
+      }
+      .phone-shell.shell {
+        display: block;
+        background: var(--color-bg-surface);
+        background: var(--color-bg-page);
+      }
+      .phone-shell .topbar {
+        height: 68px;
+        padding: 0 20px;
+        gap: 12px;
+      }
+      .phone-shell .menu-toggle {
+        display: grid;
+      }
+      .phone-shell .breadcrumbs {
+        margin-right: auto;
+        gap: 7px;
+      }
+      .phone-shell .breadcrumbs > span,
+      .phone-shell .breadcrumbs > .icon {
+        display: none;
+      }
+      .phone-shell main {
+        padding: 26px 20px 36px;
+        background: var(--color-bg-surface);
+      }
+      .phone-shell .page-head {
+        align-items: flex-start;
+        flex-wrap: wrap;
+        gap: 14px;
+        margin-bottom: 23px;
+      }
+      .phone-shell h1 {
+        font-size: 25px;
+      }
+      .phone-shell .subtitle {
+        font-size: 13px;
+      }
+      .phone-shell .table-heading {
+        padding: 16px 18px;
+      }
+      /* Таблица в узком экране прокручивается внутри карточки; кадр показывает
+         её прокрученной вправо — до столбца «Статус». */
+      .phone-window {
+        overflow: hidden;
+      }
+      .phone-track {
+        width: 1000px;
+        margin-left: calc(100% - 1000px);
+      }
+      .phone-track table {
+        width: 1000px;
+        min-width: 0;
+        table-layout: fixed;
+      }
+      .phone-track .role-cell {
+        width: auto;
+      }
+      .phone-hscroll {
+        padding: 7px 20px 8px;
+        background: var(--color-bg-alt);
+        border-top: 1px solid var(--color-border);
+      }
+      .phone-hscroll span {
+        display: block;
+        height: 6px;
+        margin-left: 52%;
+        border-radius: var(--radius-pill);
+        background: var(--color-border-strong);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation: none !important;
+          transition: none !important;
+          scroll-behavior: auto !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg class="symbol-library" aria-hidden="true" focusable="false">
+      <symbol id="i-overview" viewBox="0 0 20 20">
+        <rect x="2.5" y="2.5" width="6" height="6" rx="1.5" />
+        <rect x="11.5" y="2.5" width="6" height="6" rx="1.5" />
+        <rect x="2.5" y="11.5" width="6" height="6" rx="1.5" />
+        <rect x="11.5" y="11.5" width="6" height="6" rx="1.5" />
+      </symbol>
+      <symbol id="i-house" viewBox="0 0 20 20">
+        <path d="M2.8 9.6 10 3.2l7.2 6.4M4.8 9.2v7.4h10.4V9.2M8.2 16.6v-3.8h3.6v3.8" />
+      </symbol>
+      <symbol id="i-document" viewBox="0 0 20 20">
+        <path d="M5 2.8h6.6L15 6.2v11H5zM11.6 2.8v3.4H15M7.4 10h5.2M7.4 13h5.2" />
+      </symbol>
+      <symbol id="i-people" viewBox="0 0 20 20">
+        <circle cx="7.6" cy="7" r="2.4" />
+        <path
+          d="M3.2 16.4c.3-2.6 2-4.2 4.4-4.2s4.1 1.6 4.4 4.2M13 4.9a2.3 2.3 0 0 1 0 4.4M14.4 12.5c1.4.4 2.4 1.7 2.6 3.9"
+        />
+      </symbol>
+      <symbol id="i-chart" viewBox="0 0 20 20">
+        <path d="M3 17h14M5.4 17V9.6M10 17V4.4M14.6 17v-5.8" />
+      </symbol>
+      <symbol id="i-info" viewBox="0 0 20 20">
+        <circle cx="10" cy="10" r="7.4" />
+        <path d="M10 9v5M10 6.2v.2" />
+      </symbol>
+      <symbol id="i-building" viewBox="0 0 20 20">
+        <path
+          d="M4.4 17.4V4.2h7.2v13.2M11.6 8.6h4v8.8M2.8 17.4h14.4M7 7.2h2M7 10.2h2M7 13.2h2M13.8 11.4h.1M13.8 14.2h.1"
+        />
+      </symbol>
+      <symbol id="i-profile" viewBox="0 0 20 20">
+        <circle cx="10" cy="7" r="3" />
+        <path d="M4 16.8c.6-3 2.9-4.6 6-4.6s5.4 1.6 6 4.6" />
+      </symbol>
+      <symbol id="i-door" viewBox="0 0 20 20">
+        <path d="M11.4 3.2H5.2v13.6h6.2M8.6 10h7.4M13.6 7.2 16.4 10l-2.8 2.8" />
+      </symbol>
+      <symbol id="i-menu" viewBox="0 0 20 20">
+        <path d="M3.4 5.4h13.2M3.4 10h13.2M3.4 14.6h13.2" />
+      </symbol>
+      <symbol id="i-chevron" viewBox="0 0 20 20">
+        <path d="m7.6 5.4 4.8 4.6-4.8 4.6" />
+      </symbol>
+    </svg>
+
+    <div class="board">
+      <header class="board__head">
+        <p class="board__kicker">Макет · задача #437</p>
+        <h1>Повторно отправить приглашение сотруднику</h1>
+        <p>
+          Страница «Сотрудники» (<code>/cabinet/organization/members</code>) кабинета организации:
+          под тегом «Приглашение отправлено» у неактивной строки появляется кнопка «Отправить ещё
+          раз». Кнопка есть только у неактивной строки и только у владельца или администратора;
+          ответ сервера показывается в той же ячейке под кнопкой. Токены, гарнитуры, радиусы и
+          плотность — из продукта; новых цветов и шрифтов нет. Кадры статичные: обработчиков,
+          запросов и сборки нет.
+        </p>
+      </header>
+
+      <!-- ===================================================================
+           01 · Владелец, широкий экран: страница целиком в каркасе кабинета
+           =================================================================== -->
+      <section class="frame" aria-labelledby="frame-01-label">
+        <p class="frame__label" id="frame-01-label">
+          <span class="frame__no">01</span> Страница целиком · владелец · 1440
+        </p>
+        <div class="frame__body frame__body--shell">
+          <div class="shell" data-testid="cabinet-page">
+            <aside class="sidebar" aria-label="Боковая панель">
+              <a class="brand" href="#" aria-label="Домовой — главная">
+                <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+                  <rect width="40" height="40" rx="12" fill="#DCEEE4" />
+                  <g
+                    fill="none"
+                    stroke="#27313D"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M9 19 20 9l11 10M12.5 19v12h15V19M17 31v-6h6v6" />
+                  </g>
+                </svg>
+                <span class="brand-name">Домовой</span>
+              </a>
+              <nav aria-label="Основные разделы">
+                <p class="nav-label">Рабочее пространство</p>
+                <ul class="nav-list">
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" aria-hidden="true"><use href="#i-overview"></use></svg>
+                      Обзор
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" aria-hidden="true"><use href="#i-house"></use></svg>
+                      Общежития
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" aria-hidden="true"><use href="#i-document"></use></svg>
+                      Документы
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" aria-hidden="true"><use href="#i-people"></use></svg>
+                      Персонал
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" aria-hidden="true"><use href="#i-chart"></use></svg>
+                      Статистика
+                    </a>
+                  </li>
+                  <li>
+                    <a class="nav-link" href="#">
+                      <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+                      Магазин улучшений
+                    </a>
+                  </li>
+                </ul>
+              </nav>
+              <div class="sidebar-bottom">
+                <section class="sidebar-tariff" aria-labelledby="sidebar-tariff-title">
+                  <p class="sidebar-tariff-overline">Текущий тариф</p>
+                  <h2 class="sidebar-tariff-name" id="sidebar-tariff-title">Расширенный</h2>
+                  <p class="sidebar-tariff-term">
+                    <strong class="sidebar-tariff-date">Оплачен до 31.01.2027</strong>
+                    <span class="sidebar-tariff-rest">осталось 39 дней</span>
+                  </p>
+                  <div class="sidebar-tariff-action">
+                    <a class="btn btn--primary btn--compact btn--sidebar btn--block" href="#"
+                      >О тарифе</a
+                    >
+                  </div>
+                </section>
+                <nav class="account-nav" aria-label="Учётная запись">
+                  <a class="nav-link" href="#">
+                    <svg class="icon" aria-hidden="true"><use href="#i-building"></use></svg>
+                    Организация
+                  </a>
+                  <a class="nav-link" href="#" aria-current="page">
+                    <svg class="icon" aria-hidden="true"><use href="#i-people"></use></svg>
+                    Сотрудники
+                  </a>
+                  <a class="nav-link" href="#">
+                    <svg class="icon" aria-hidden="true"><use href="#i-profile"></use></svg>
+                    Личные данные
+                  </a>
+                </nav>
+                <div class="account">
+                  <span class="account-avatar" aria-hidden="true">СА</span>
+                  <div class="account-info">
+                    <p class="account-name">Соколова Анна Викторовна</p>
+                    <p class="account-email">anna.sokolova@fabrika-dorm.ru</p>
+                  </div>
+                  <button class="logout" type="button" aria-label="Выйти">
+                    <svg class="icon" aria-hidden="true"><use href="#i-door"></use></svg>
+                  </button>
+                </div>
+              </div>
+            </aside>
+            <div class="workspace">
+              <header class="topbar">
+                <button
+                  class="menu-toggle"
+                  type="button"
+                  aria-label="Открыть меню"
+                  aria-expanded="false"
+                >
+                  <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+                </button>
+                <div class="breadcrumbs">
+                  <span>Рабочее пространство</span>
+                  <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+                  <strong>Сотрудники</strong>
+                </div>
+              </header>
+              <main>
+                <section aria-labelledby="members-title" data-testid="members-page">
+                  <div class="page-head">
+                    <div>
+                      <p class="eyebrow">Рабочее пространство</p>
+                      <h1 id="members-title" tabindex="-1">Сотрудники</h1>
+                      <p class="subtitle">Участники организации и их роли</p>
+                    </div>
+                  </div>
+
+                  <section
+                    class="panel"
+                    aria-labelledby="members-table-title"
+                    data-testid="members-table"
+                  >
+                    <div class="table-heading">
+                      <h2 id="members-table-title">Участники организации</h2>
+                      <p class="table-meta" data-testid="members-count">4 чел.</p>
+                    </div>
+                    <div class="table-scroll">
+                      <table class="members-table data-table">
+                        <caption class="visually-hidden">
+                          Участники организации
+                        </caption>
+                        <thead>
+                          <tr>
+                            <th scope="col">ФИО</th>
+                            <th scope="col">Email</th>
+                            <th scope="col">Роль</th>
+                            <th scope="col">Статус</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr data-testid="member-row">
+                            <td data-testid="member-name">
+                              <span class="person">
+                                <span
+                                  class="member-presence"
+                                  data-presence="online"
+                                  role="img"
+                                  aria-label="Онлайн"
+                                  title="Онлайн"
+                                ></span>
+                                <span>Соколова Анна Викторовна</span>
+                              </span>
+                            </td>
+                            <td class="muted-cell" data-testid="member-email">
+                              anna.sokolova@fabrika-dorm.ru
+                            </td>
+                            <td class="role-cell">
+                              <div class="role-view">
+                                <span data-testid="member-role">Владелец</span>
+                              </div>
+                            </td>
+                            <td class="invite-cell">
+                              <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                                >Активирован</span
+                              >
+                            </td>
+                          </tr>
+                          <tr data-testid="member-row">
+                            <td data-testid="member-name">
+                              <span class="person">
+                                <span
+                                  class="member-presence"
+                                  data-presence="online"
+                                  role="img"
+                                  aria-label="Онлайн"
+                                  title="Онлайн"
+                                ></span>
+                                <span>Гибадуллин Ринат Маратович</span>
+                              </span>
+                            </td>
+                            <td class="muted-cell" data-testid="member-email">
+                              r.gibadullin@fabrika-dorm.ru
+                            </td>
+                            <td class="role-cell">
+                              <div class="role-view">
+                                <span data-testid="member-role">Администратор</span>
+                                <button
+                                  type="button"
+                                  class="link-button role-edit"
+                                  data-testid="member-role-edit"
+                                >
+                                  Изменить роль
+                                </button>
+                              </div>
+                            </td>
+                            <td class="invite-cell">
+                              <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                                >Активирован</span
+                              >
+                            </td>
+                          </tr>
+                          <tr data-testid="member-row">
+                            <td data-testid="member-name">
+                              <span class="person">
+                                <span
+                                  class="member-presence"
+                                  data-presence="offline"
+                                  role="img"
+                                  aria-label="Офлайн"
+                                  title="Офлайн"
+                                ></span>
+                                <span>Петрова Мария Викторовна</span>
+                              </span>
+                            </td>
+                            <td class="muted-cell" data-testid="member-email">
+                              m.petrova@fabrika-dorm.ru
+                            </td>
+                            <td class="role-cell">
+                              <div class="role-view">
+                                <span data-testid="member-role">Менеджер</span>
+                                <button
+                                  type="button"
+                                  class="link-button role-edit"
+                                  data-testid="member-role-edit"
+                                >
+                                  Изменить роль
+                                </button>
+                              </div>
+                            </td>
+                            <td class="invite-cell">
+                              <div class="invite-status">
+                                <span
+                                  class="tag tag--wait"
+                                  data-testid="member-status"
+                                  data-active="false"
+                                  >Приглашение отправлено</span
+                                >
+                                <button
+                                  type="button"
+                                  class="btn btn--ghost btn--compact"
+                                  data-testid="member-resend-invite"
+                                >
+                                  Отправить ещё раз
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                          <tr data-testid="member-row">
+                            <td data-testid="member-name">
+                              <span class="person">
+                                <span
+                                  class="member-presence"
+                                  data-presence="offline"
+                                  role="img"
+                                  aria-label="Офлайн"
+                                  title="Офлайн"
+                                ></span>
+                                <span>Захаров Илья Сергеевич</span>
+                              </span>
+                            </td>
+                            <td class="muted-cell" data-testid="member-email">
+                              i.zakharov@fabrika-dorm.ru
+                            </td>
+                            <td class="role-cell">
+                              <div class="role-view">
+                                <span data-testid="member-role">Комендант</span>
+                                <button
+                                  type="button"
+                                  class="link-button role-edit"
+                                  data-testid="member-role-edit"
+                                >
+                                  Изменить роль
+                                </button>
+                              </div>
+                            </td>
+                            <td class="invite-cell">
+                              <div class="invite-status">
+                                <span
+                                  class="tag tag--wait"
+                                  data-testid="member-status"
+                                  data-active="false"
+                                  >Приглашение отправлено</span
+                                >
+                                <button
+                                  type="button"
+                                  class="btn btn--ghost btn--compact"
+                                  data-testid="member-resend-invite"
+                                >
+                                  Отправить ещё раз
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+
+                  <section
+                    class="profile-card invite-card"
+                    aria-labelledby="invite-title"
+                    data-testid="invite-card"
+                  >
+                    <div class="profile-intro">
+                      <div>
+                        <h2 id="invite-title">Пригласить сотрудника</h2>
+                        <p>
+                          Мы отправим письмо со ссылкой: по ней сотрудник задаст пароль и войдёт в
+                          вашу организацию.
+                        </p>
+                        <p class="organization-hint" data-testid="members-seat-limit">
+                          Тариф допускает до 5 сотрудников. Занято 3 из 5.
+                        </p>
+                      </div>
+                    </div>
+                    <form class="organization-form invite-form" novalidate>
+                      <div class="field">
+                        <label class="field__label" for="invite-email">Email</label>
+                        <input
+                          class="field__input"
+                          id="invite-email"
+                          data-testid="invite-email"
+                          type="email"
+                          placeholder="novyi@example.com"
+                        />
+                        <p class="organization-hint">На этот адрес уйдёт письмо-приглашение.</p>
+                      </div>
+                      <div class="field">
+                        <label class="field__label" for="invite-full-name">ФИО</label>
+                        <input
+                          class="field__input"
+                          id="invite-full-name"
+                          data-testid="invite-full-name"
+                          placeholder="Например, Петров Пётр"
+                        />
+                      </div>
+                      <div class="field">
+                        <label class="field__label" for="invite-role">Роль</label>
+                        <select class="field__input" id="invite-role" data-testid="invite-role">
+                          <option>Администратор</option>
+                          <option selected>Менеджер</option>
+                          <option>Комендант</option>
+                        </select>
+                        <p class="organization-hint">
+                          Роль можно будет изменить в списке сотрудников.
+                        </p>
+                      </div>
+                      <button class="btn btn--primary" type="submit" data-testid="invite-submit">
+                        Пригласить
+                      </button>
+                    </form>
+                  </section>
+                </section>
+              </main>
+            </div>
+          </div>
+        </div>
+        <p class="frame__hint">
+          Кнопка <code>data-testid="member-resend-invite"</code> стоит в ячейке «Статус» под тегом
+          «Приглашение отправлено» у неактивных строк; у активированных строк (Соколова, Гибадуллин)
+          её нет. Существующие статусы, ссылка «Изменить роль» и форма приглашения не меняются.
+        </p>
+      </section>
+
+      <!-- ===================================================================
+           02 · Отправка: кнопка этой строки неактивна, спиннер
+           =================================================================== -->
+      <section class="frame frame--fragment" aria-labelledby="frame-02-label">
+        <p class="frame__label" id="frame-02-label">
+          <span class="frame__no">02</span> Отправка · кнопка этой строки неактивна
+        </p>
+        <div class="frame__body">
+          <div class="shell content-frame">
+            <section class="panel" aria-labelledby="members-table-title-02" data-testid="members-table">
+              <div class="table-heading">
+                <h2 id="members-table-title-02">Участники организации</h2>
+                <p class="table-meta" data-testid="members-count">4 чел.</p>
+              </div>
+              <div class="table-scroll">
+                <table class="members-table data-table">
+                  <caption class="visually-hidden">Участники организации</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">ФИО</th>
+                      <th scope="col">Email</th>
+                      <th scope="col">Роль</th>
+                      <th scope="col">Статус</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="online"
+                            role="img"
+                            aria-label="Онлайн"
+                            title="Онлайн"
+                          ></span>
+                          <span>Соколова Анна Викторовна</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        anna.sokolova@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Владелец</span>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                          >Активирован</span
+                        >
+                      </td>
+                    </tr>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="online"
+                            role="img"
+                            aria-label="Онлайн"
+                            title="Онлайн"
+                          ></span>
+                          <span>Гибадуллин Ринат Маратович</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        r.gibadullin@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Администратор</span>
+                          <button
+                            type="button"
+                            class="link-button role-edit"
+                            data-testid="member-role-edit"
+                          >
+                            Изменить роль
+                          </button>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                          >Активирован</span
+                        >
+                      </td>
+                    </tr>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="offline"
+                            role="img"
+                            aria-label="Офлайн"
+                            title="Офлайн"
+                          ></span>
+                          <span>Петрова Мария Викторовна</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        m.petrova@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Менеджер</span>
+                          <button
+                            type="button"
+                            class="link-button role-edit"
+                            data-testid="member-role-edit"
+                          >
+                            Изменить роль
+                          </button>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <div class="invite-status">
+                          <span
+                            class="tag tag--wait"
+                            data-testid="member-status"
+                            data-active="false"
+                            >Приглашение отправлено</span
+                          >
+                          <button
+                            type="button"
+                            class="btn btn--ghost btn--compact"
+                            data-testid="member-resend-invite"
+                            disabled
+                            aria-busy="true"
+                          >
+                            Отправить ещё раз
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="offline"
+                            role="img"
+                            aria-label="Офлайн"
+                            title="Офлайн"
+                          ></span>
+                          <span>Захаров Илья Сергеевич</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        i.zakharov@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Комендант</span>
+                          <button
+                            type="button"
+                            class="link-button role-edit"
+                            data-testid="member-role-edit"
+                          >
+                            Изменить роль
+                          </button>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <div class="invite-status">
+                          <span
+                            class="tag tag--wait"
+                            data-testid="member-status"
+                            data-active="false"
+                            >Приглашение отправлено</span
+                          >
+                          <button
+                            type="button"
+                            class="btn btn--ghost btn--compact"
+                            data-testid="member-resend-invite"
+                          >
+                            Отправить ещё раз
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+        <p class="frame__hint">
+          На время запроса неактивна только кнопка этой строки (<code>disabled</code>,
+          <code>aria-busy="true"</code> — спиннер и курсор <code>progress</code> из
+          <code>.btn[aria-busy="true"]</code>); повторный клик второй запрос не отправляет. Кнопка
+          соседней строки остаётся рабочей.
+        </p>
+      </section>
+
+      <!-- ===================================================================
+           03 · Успех: сообщение под кнопкой, role="status"
+           =================================================================== -->
+      <section class="frame frame--fragment" aria-labelledby="frame-03-label">
+        <p class="frame__label" id="frame-03-label">
+          <span class="frame__no">03</span> Успех · сообщение под кнопкой
+        </p>
+        <div class="frame__body">
+          <div class="shell content-frame">
+            <section class="panel" aria-labelledby="members-table-title-03" data-testid="members-table">
+              <div class="table-heading">
+                <h2 id="members-table-title-03">Участники организации</h2>
+                <p class="table-meta" data-testid="members-count">4 чел.</p>
+              </div>
+              <div class="table-scroll">
+                <table class="members-table data-table">
+                  <caption class="visually-hidden">Участники организации</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">ФИО</th>
+                      <th scope="col">Email</th>
+                      <th scope="col">Роль</th>
+                      <th scope="col">Статус</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="online"
+                            role="img"
+                            aria-label="Онлайн"
+                            title="Онлайн"
+                          ></span>
+                          <span>Соколова Анна Викторовна</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        anna.sokolova@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Владелец</span>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                          >Активирован</span
+                        >
+                      </td>
+                    </tr>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="online"
+                            role="img"
+                            aria-label="Онлайн"
+                            title="Онлайн"
+                          ></span>
+                          <span>Гибадуллин Ринат Маратович</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        r.gibadullin@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Администратор</span>
+                          <button
+                            type="button"
+                            class="link-button role-edit"
+                            data-testid="member-role-edit"
+                          >
+                            Изменить роль
+                          </button>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                          >Активирован</span
+                        >
+                      </td>
+                    </tr>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="offline"
+                            role="img"
+                            aria-label="Офлайн"
+                            title="Офлайн"
+                          ></span>
+                          <span>Петрова Мария Викторовна</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        m.petrova@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Менеджер</span>
+                          <button
+                            type="button"
+                            class="link-button role-edit"
+                            data-testid="member-role-edit"
+                          >
+                            Изменить роль
+                          </button>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <div class="invite-status">
+                          <span
+                            class="tag tag--wait"
+                            data-testid="member-status"
+                            data-active="false"
+                            >Приглашение отправлено</span
+                          >
+                          <button
+                            type="button"
+                            class="btn btn--ghost btn--compact invite-focus"
+                            data-testid="member-resend-invite"
+                          >
+                            Отправить ещё раз
+                          </button>
+                          <p
+                            class="invite-feedback invite-feedback--ok"
+                            role="status"
+                            data-testid="member-resend-success"
+                          >
+                            Приглашение отправлено ещё раз на m.petrova@fabrika-dorm.ru.
+                          </p>
+                        </div>
+                      </td>
+                    </tr>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="offline"
+                            role="img"
+                            aria-label="Офлайн"
+                            title="Офлайн"
+                          ></span>
+                          <span>Захаров Илья Сергеевич</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        i.zakharov@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Комендант</span>
+                          <button
+                            type="button"
+                            class="link-button role-edit"
+                            data-testid="member-role-edit"
+                          >
+                            Изменить роль
+                          </button>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <div class="invite-status">
+                          <span
+                            class="tag tag--wait"
+                            data-testid="member-status"
+                            data-active="false"
+                            >Приглашение отправлено</span
+                          >
+                          <button
+                            type="button"
+                            class="btn btn--ghost btn--compact"
+                            data-testid="member-resend-invite"
+                          >
+                            Отправить ещё раз
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+        <p class="frame__hint">
+          Сообщение <code>data-testid="member-resend-success"</code> с ролью <code>status</code>
+          стоит в той же ячейке под кнопкой: «Приглашение отправлено ещё раз на
+          &lt;email&gt;.». Кнопка снова доступна — следующую отправку раньше 5 минут остановит
+          сервер. Фокус после ответа остаётся на кнопке этой строки (обводка
+          <code>--color-focus</code>, 1px, отступ 3px).
+        </p>
+      </section>
+
+      <!-- ===================================================================
+           04 · Отказ 429: «Повторно отправить приглашение можно не чаще раза в 5 минут»
+           =================================================================== -->
+      <section class="frame frame--fragment" aria-labelledby="frame-04-label">
+        <p class="frame__label" id="frame-04-label">
+          <span class="frame__no">04</span> Отказ 429 · сервер просит подождать 5 минут
+        </p>
+        <div class="frame__body">
+          <div class="shell content-frame">
+            <section class="panel" aria-labelledby="members-table-title-04" data-testid="members-table">
+              <div class="table-heading">
+                <h2 id="members-table-title-04">Участники организации</h2>
+                <p class="table-meta" data-testid="members-count">4 чел.</p>
+              </div>
+              <div class="table-scroll">
+                <table class="members-table data-table">
+                  <caption class="visually-hidden">Участники организации</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">ФИО</th>
+                      <th scope="col">Email</th>
+                      <th scope="col">Роль</th>
+                      <th scope="col">Статус</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="online"
+                            role="img"
+                            aria-label="Онлайн"
+                            title="Онлайн"
+                          ></span>
+                          <span>Соколова Анна Викторовна</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        anna.sokolova@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Владелец</span>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                          >Активирован</span
+                        >
+                      </td>
+                    </tr>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="online"
+                            role="img"
+                            aria-label="Онлайн"
+                            title="Онлайн"
+                          ></span>
+                          <span>Гибадуллин Ринат Маратович</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        r.gibadullin@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Администратор</span>
+                          <button
+                            type="button"
+                            class="link-button role-edit"
+                            data-testid="member-role-edit"
+                          >
+                            Изменить роль
+                          </button>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                          >Активирован</span
+                        >
+                      </td>
+                    </tr>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="offline"
+                            role="img"
+                            aria-label="Офлайн"
+                            title="Офлайн"
+                          ></span>
+                          <span>Петрова Мария Викторовна</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        m.petrova@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Менеджер</span>
+                          <button
+                            type="button"
+                            class="link-button role-edit"
+                            data-testid="member-role-edit"
+                          >
+                            Изменить роль
+                          </button>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <div class="invite-status">
+                          <span
+                            class="tag tag--wait"
+                            data-testid="member-status"
+                            data-active="false"
+                            >Приглашение отправлено</span
+                          >
+                          <button
+                            type="button"
+                            class="btn btn--ghost btn--compact"
+                            data-testid="member-resend-invite"
+                          >
+                            Отправить ещё раз
+                          </button>
+                          <p
+                            class="invite-feedback"
+                            role="alert"
+                            data-testid="member-resend-error"
+                          >
+                            Повторно отправить приглашение можно не чаще раза в 5 минут
+                          </p>
+                        </div>
+                      </td>
+                    </tr>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="offline"
+                            role="img"
+                            aria-label="Офлайн"
+                            title="Офлайн"
+                          ></span>
+                          <span>Захаров Илья Сергеевич</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        i.zakharov@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Комендант</span>
+                          <button
+                            type="button"
+                            class="link-button role-edit"
+                            data-testid="member-role-edit"
+                          >
+                            Изменить роль
+                          </button>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <div class="invite-status">
+                          <span
+                            class="tag tag--wait"
+                            data-testid="member-status"
+                            data-active="false"
+                            >Приглашение отправлено</span
+                          >
+                          <button
+                            type="button"
+                            class="btn btn--ghost btn--compact"
+                            data-testid="member-resend-invite"
+                          >
+                            Отправить ещё раз
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+        <p class="frame__hint">
+          В <code>data-testid="member-resend-error"</code> (роль <code>alert</code>) — текст
+          <code>detail</code> сервера дословно, без переписывания: «Повторно отправить приглашение
+          можно не чаще раза в 5 минут». Кнопка после ответа снова рабочая; повтор ограничивает
+          сервер.
+        </p>
+      </section>
+
+      <!-- ===================================================================
+           05 · Отказ 409: «Сотрудник уже активирован» (список ещё не обновлён)
+           =================================================================== -->
+      <section class="frame frame--fragment" aria-labelledby="frame-05-label">
+        <p class="frame__label" id="frame-05-label">
+          <span class="frame__no">05</span> Отказ 409 · сотрудник успел активироваться
+        </p>
+        <div class="frame__body">
+          <div class="shell content-frame">
+            <section class="panel" aria-labelledby="members-table-title-05" data-testid="members-table">
+              <div class="table-heading">
+                <h2 id="members-table-title-05">Участники организации</h2>
+                <p class="table-meta" data-testid="members-count">4 чел.</p>
+              </div>
+              <div class="table-scroll">
+                <table class="members-table data-table">
+                  <caption class="visually-hidden">Участники организации</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">ФИО</th>
+                      <th scope="col">Email</th>
+                      <th scope="col">Роль</th>
+                      <th scope="col">Статус</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="online"
+                            role="img"
+                            aria-label="Онлайн"
+                            title="Онлайн"
+                          ></span>
+                          <span>Соколова Анна Викторовна</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        anna.sokolova@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Владелец</span>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                          >Активирован</span
+                        >
+                      </td>
+                    </tr>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="online"
+                            role="img"
+                            aria-label="Онлайн"
+                            title="Онлайн"
+                          ></span>
+                          <span>Гибадуллин Ринат Маратович</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        r.gibadullin@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Администратор</span>
+                          <button
+                            type="button"
+                            class="link-button role-edit"
+                            data-testid="member-role-edit"
+                          >
+                            Изменить роль
+                          </button>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                          >Активирован</span
+                        >
+                      </td>
+                    </tr>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="offline"
+                            role="img"
+                            aria-label="Офлайн"
+                            title="Офлайн"
+                          ></span>
+                          <span>Петрова Мария Викторовна</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        m.petrova@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Менеджер</span>
+                          <button
+                            type="button"
+                            class="link-button role-edit"
+                            data-testid="member-role-edit"
+                          >
+                            Изменить роль
+                          </button>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <div class="invite-status">
+                          <span
+                            class="tag tag--wait"
+                            data-testid="member-status"
+                            data-active="false"
+                            >Приглашение отправлено</span
+                          >
+                          <button
+                            type="button"
+                            class="btn btn--ghost btn--compact"
+                            data-testid="member-resend-invite"
+                          >
+                            Отправить ещё раз
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                    <tr data-testid="member-row">
+                      <td data-testid="member-name">
+                        <span class="person">
+                          <span
+                            class="member-presence"
+                            data-presence="offline"
+                            role="img"
+                            aria-label="Офлайн"
+                            title="Офлайн"
+                          ></span>
+                          <span>Захаров Илья Сергеевич</span>
+                        </span>
+                      </td>
+                      <td class="muted-cell" data-testid="member-email">
+                        i.zakharov@fabrika-dorm.ru
+                      </td>
+                      <td class="role-cell">
+                        <div class="role-view">
+                          <span data-testid="member-role">Комендант</span>
+                          <button
+                            type="button"
+                            class="link-button role-edit"
+                            data-testid="member-role-edit"
+                          >
+                            Изменить роль
+                          </button>
+                        </div>
+                      </td>
+                      <td class="invite-cell">
+                        <div class="invite-status">
+                          <span
+                            class="tag tag--wait"
+                            data-testid="member-status"
+                            data-active="false"
+                            >Приглашение отправлено</span
+                          >
+                          <button
+                            type="button"
+                            class="btn btn--ghost btn--compact"
+                            data-testid="member-resend-invite"
+                          >
+                            Отправить ещё раз
+                          </button>
+                          <p
+                            class="invite-feedback"
+                            role="alert"
+                            data-testid="member-resend-error"
+                          >
+                            Сотрудник уже активирован
+                          </p>
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+        <p class="frame__hint">
+          Список ещё показывает строку неактивной, а сотрудник уже активировался по ссылке: сервер
+          отвечает 409, <code>member-resend-error</code> печатает <code>detail</code> дословно —
+          «Сотрудник уже активирован». После обновления списка строка станет активной и кнопки в ней
+          не будет.
+        </p>
+      </section>
+
+      <!-- ===================================================================
+           06 · Роль без прав: manager/commandant — кнопки нет
+           =================================================================== -->
+      <section class="frame frame--fragment" aria-labelledby="frame-06-label">
+        <p class="frame__label" id="frame-06-label">
+          <span class="frame__no">06</span> Роль без прав · менеджер, кнопок нет
+        </p>
+        <div class="frame__body">
+          <div class="shell content-frame">
+            <section aria-labelledby="members-title-06" data-testid="members-page">
+              <div class="page-head">
+                <div>
+                  <p class="eyebrow">Рабочее пространство</p>
+                  <h1 id="members-title-06" tabindex="-1">Сотрудники</h1>
+                  <p class="subtitle">Участники организации и их роли</p>
+                </div>
+              </div>
+              <section class="panel" aria-labelledby="members-table-title-06" data-testid="members-table">
+                <div class="table-heading">
+                  <h2 id="members-table-title-06">Участники организации</h2>
+                  <p class="table-meta" data-testid="members-count">4 чел.</p>
+                </div>
+                <div class="table-scroll">
+                  <table class="members-table data-table">
+                    <caption class="visually-hidden">Участники организации</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">ФИО</th>
+                        <th scope="col">Email</th>
+                        <th scope="col">Роль</th>
+                        <th scope="col">Статус</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr data-testid="member-row">
+                        <td data-testid="member-name">
+                          <span class="person">
+                            <span
+                              class="member-presence"
+                              data-presence="online"
+                              role="img"
+                              aria-label="Онлайн"
+                              title="Онлайн"
+                            ></span>
+                            <span>Соколова Анна Викторовна</span>
+                          </span>
+                        </td>
+                        <td class="muted-cell" data-testid="member-email">
+                          anna.sokolova@fabrika-dorm.ru
+                        </td>
+                        <td class="role-cell">
+                          <div class="role-view">
+                            <span data-testid="member-role">Владелец</span>
+                          </div>
+                        </td>
+                        <td class="invite-cell">
+                          <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                            >Активирован</span
+                          >
+                        </td>
+                      </tr>
+                      <tr data-testid="member-row">
+                        <td data-testid="member-name">
+                          <span class="person">
+                            <span
+                              class="member-presence"
+                              data-presence="online"
+                              role="img"
+                              aria-label="Онлайн"
+                              title="Онлайн"
+                            ></span>
+                            <span>Гибадуллин Ринат Маратович</span>
+                          </span>
+                        </td>
+                        <td class="muted-cell" data-testid="member-email">
+                          r.gibadullin@fabrika-dorm.ru
+                        </td>
+                        <td class="role-cell">
+                          <div class="role-view">
+                            <span data-testid="member-role">Администратор</span>
+                          </div>
+                        </td>
+                        <td class="invite-cell">
+                          <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                            >Активирован</span
+                          >
+                        </td>
+                      </tr>
+                      <tr data-testid="member-row">
+                        <td data-testid="member-name">
+                          <span class="person">
+                            <span
+                              class="member-presence"
+                              data-presence="online"
+                              role="img"
+                              aria-label="Онлайн"
+                              title="Онлайн"
+                            ></span>
+                            <span>Петрова Мария Викторовна</span>
+                          </span>
+                        </td>
+                        <td class="muted-cell" data-testid="member-email">
+                          m.petrova@fabrika-dorm.ru
+                        </td>
+                        <td class="role-cell">
+                          <div class="role-view">
+                            <span data-testid="member-role">Менеджер</span>
+                          </div>
+                        </td>
+                        <td class="invite-cell">
+                          <span class="tag tag--ok" data-testid="member-status" data-active="true"
+                            >Активирован</span
+                          >
+                        </td>
+                      </tr>
+                      <tr data-testid="member-row">
+                        <td data-testid="member-name">
+                          <span class="person">
+                            <span
+                              class="member-presence"
+                              data-presence="offline"
+                              role="img"
+                              aria-label="Офлайн"
+                              title="Офлайн"
+                            ></span>
+                            <span>Захаров Илья Сергеевич</span>
+                          </span>
+                        </td>
+                        <td class="muted-cell" data-testid="member-email">
+                          i.zakharov@fabrika-dorm.ru
+                        </td>
+                        <td class="role-cell">
+                          <div class="role-view">
+                            <span data-testid="member-role">Комендант</span>
+                          </div>
+                        </td>
+                        <td class="invite-cell">
+                          <span
+                            class="tag tag--wait"
+                            data-testid="member-status"
+                            data-active="false"
+                            >Приглашение отправлено</span
+                          >
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+              <p class="invite-forbidden" data-testid="invite-forbidden">
+                Приглашать сотрудников может владелец или администратор.
+              </p>
+            </section>
+          </div>
+        </div>
+        <p class="frame__hint">
+          Экран смотрит менеджер Петрова (<code>canManage = false</code>): у неактивной строки
+          Захарова только тег статуса, кнопки <code>member-resend-invite</code> нет в DOM; форма
+          приглашения заменена текстом запрета — как в продукте сейчас.
+        </p>
+      </section>
+
+      <!-- ===================================================================
+           07 · Узкий экран 375: таблица прокручена к столбцу «Статус»
+           =================================================================== -->
+      <section class="frame" aria-labelledby="frame-07-label">
+        <p class="frame__label" id="frame-07-label">
+          <span class="frame__no">07</span> Узкий экран 375 · таблица прокручена к статусу
+        </p>
+        <div class="frame__body phone-frame">
+          <div class="shell phone-shell" data-testid="cabinet-page">
+            <div class="workspace">
+              <header class="topbar">
+                <button
+                  class="menu-toggle"
+                  type="button"
+                  aria-label="Открыть меню"
+                  aria-expanded="false"
+                >
+                  <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+                </button>
+                <div class="breadcrumbs">
+                  <span>Рабочее пространство</span>
+                  <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+                  <strong>Сотрудники</strong>
+                </div>
+              </header>
+              <main>
+                <section aria-labelledby="members-title-07" data-testid="members-page">
+                  <div class="page-head">
+                    <div>
+                      <p class="eyebrow">Рабочее пространство</p>
+                      <h1 id="members-title-07" tabindex="-1">Сотрудники</h1>
+                      <p class="subtitle">Участники организации и их роли</p>
+                    </div>
+                  </div>
+                  <section class="panel" aria-labelledby="members-table-title-07" data-testid="members-table">
+                    <div class="table-heading">
+                      <h2 id="members-table-title-07">Участники организации</h2>
+                      <p class="table-meta" data-testid="members-count">4 чел.</p>
+                    </div>
+                    <div class="phone-window">
+                      <div class="phone-track">
+                        <table class="members-table data-table">
+                          <caption class="visually-hidden">
+                            Участники организации
+                          </caption>
+                          <colgroup>
+                            <col style="width: 260px" />
+                            <col style="width: 280px" />
+                            <col style="width: 200px" />
+                            <col style="width: 260px" />
+                          </colgroup>
+                          <thead>
+                            <tr>
+                              <th scope="col">ФИО</th>
+                              <th scope="col">Email</th>
+                              <th scope="col">Роль</th>
+                              <th scope="col">Статус</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr data-testid="member-row">
+                              <td data-testid="member-name">
+                                <span class="person">
+                                  <span
+                                    class="member-presence"
+                                    data-presence="online"
+                                    role="img"
+                                    aria-label="Онлайн"
+                                    title="Онлайн"
+                                  ></span>
+                                  <span>Соколова Анна Викторовна</span>
+                                </span>
+                              </td>
+                              <td class="muted-cell" data-testid="member-email">
+                                anna.sokolova@fabrika-dorm.ru
+                              </td>
+                              <td class="role-cell">
+                                <div class="role-view">
+                                  <span data-testid="member-role">Владелец</span>
+                                </div>
+                              </td>
+                              <td class="invite-cell">
+                                <span
+                                  class="tag tag--ok"
+                                  data-testid="member-status"
+                                  data-active="true"
+                                  >Активирован</span
+                                >
+                              </td>
+                            </tr>
+                            <tr data-testid="member-row">
+                              <td data-testid="member-name">
+                                <span class="person">
+                                  <span
+                                    class="member-presence"
+                                    data-presence="online"
+                                    role="img"
+                                    aria-label="Онлайн"
+                                    title="Онлайн"
+                                  ></span>
+                                  <span>Гибадуллин Ринат Маратович</span>
+                                </span>
+                              </td>
+                              <td class="muted-cell" data-testid="member-email">
+                                r.gibadullin@fabrika-dorm.ru
+                              </td>
+                              <td class="role-cell">
+                                <div class="role-view">
+                                  <span data-testid="member-role">Администратор</span>
+                                  <button
+                                    type="button"
+                                    class="link-button role-edit"
+                                    data-testid="member-role-edit"
+                                  >
+                                    Изменить роль
+                                  </button>
+                                </div>
+                              </td>
+                              <td class="invite-cell">
+                                <span
+                                  class="tag tag--ok"
+                                  data-testid="member-status"
+                                  data-active="true"
+                                  >Активирован</span
+                                >
+                              </td>
+                            </tr>
+                            <tr data-testid="member-row">
+                              <td data-testid="member-name">
+                                <span class="person">
+                                  <span
+                                    class="member-presence"
+                                    data-presence="offline"
+                                    role="img"
+                                    aria-label="Офлайн"
+                                    title="Офлайн"
+                                  ></span>
+                                  <span>Петрова Мария Викторовна</span>
+                                </span>
+                              </td>
+                              <td class="muted-cell" data-testid="member-email">
+                                m.petrova@fabrika-dorm.ru
+                              </td>
+                              <td class="role-cell">
+                                <div class="role-view">
+                                  <span data-testid="member-role">Менеджер</span>
+                                  <button
+                                    type="button"
+                                    class="link-button role-edit"
+                                    data-testid="member-role-edit"
+                                  >
+                                    Изменить роль
+                                  </button>
+                                </div>
+                              </td>
+                              <td class="invite-cell">
+                                <div class="invite-status">
+                                  <span
+                                    class="tag tag--wait"
+                                    data-testid="member-status"
+                                    data-active="false"
+                                    >Приглашение отправлено</span
+                                  >
+                                  <button
+                                    type="button"
+                                    class="btn btn--ghost btn--compact"
+                                    data-testid="member-resend-invite"
+                                  >
+                                    Отправить ещё раз
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                            <tr data-testid="member-row">
+                              <td data-testid="member-name">
+                                <span class="person">
+                                  <span
+                                    class="member-presence"
+                                    data-presence="offline"
+                                    role="img"
+                                    aria-label="Офлайн"
+                                    title="Офлайн"
+                                  ></span>
+                                  <span>Захаров Илья Сергеевич</span>
+                                </span>
+                              </td>
+                              <td class="muted-cell" data-testid="member-email">
+                                i.zakharov@fabrika-dorm.ru
+                              </td>
+                              <td class="role-cell">
+                                <div class="role-view">
+                                  <span data-testid="member-role">Комендант</span>
+                                  <button
+                                    type="button"
+                                    class="link-button role-edit"
+                                    data-testid="member-role-edit"
+                                  >
+                                    Изменить роль
+                                  </button>
+                                </div>
+                              </td>
+                              <td class="invite-cell">
+                                <div class="invite-status">
+                                  <span
+                                    class="tag tag--wait"
+                                    data-testid="member-status"
+                                    data-active="false"
+                                    >Приглашение отправлено</span
+                                  >
+                                  <button
+                                    type="button"
+                                    class="btn btn--ghost btn--compact"
+                                    data-testid="member-resend-invite"
+                                  >
+                                    Отправить ещё раз
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                    <div class="phone-hscroll" aria-hidden="true"><span></span></div>
+                  </section>
+                </section>
+              </main>
+            </div>
+          </div>
+        </div>
+        <p class="frame__hint">
+          На узком экране таблица прокручивается внутри карточки, как сейчас
+          (<code>min-width: 640px</code>): кадр показывает окно, прокрученное вправо до столбца
+          «Статус». У приглашённых строк кнопка «Отправить ещё раз» стоит под тегом, у
+          активированных — только тег «Активирован». Слева остаётся столбец «Роль» краем.
+        </p>
+      </section>
+
+      <p class="board__foot">
+        Брейкпоинты продукта: кабинет — 1700 / 1100 / 760px; ширина 1440 — кадр 01 целиком, ширина
+        375 — кадр 07. Контраст текста и кнопок не ниже AA (токены продукта); видимый фокус —
+        глобальная обводка <code>--color-focus</code>; <code>prefers-reduced-motion</code> отключает
+        спиннер и переходы, компоновка не ломается.
+      </p>
+    </div>
+  </body>
+</html>
