@@ -33,6 +33,7 @@ from app.mail import INVITATION_TEMPLATE_CODE
 from app.models.activation import ActivationToken
 from app.models.mail_template import MailTemplate
 from app.models.organization import Organization, OrganizationMember
+from app.models.role_permission import RolePermission
 from app.models.user import User
 from app.security import create_access_token, hash_activation_token
 from tests.conftest import add_colleague, create_user, login, organizations_for
@@ -742,6 +743,33 @@ def test_resend_invitation_for_a_foreign_or_missing_member_returns_404(
         assert response.json()["detail"] == MEMBER_NOT_FOUND_DETAIL
 
 
+def seed_closed_members_section(db_session: Session, role: str) -> None:
+    """Права должности как после миграции 0097: раздел «Сотрудники» закрыт.
+
+    В тестовой базе миграции не выполняются, поэтому без этой строки
+    `permissions_for` отдаёт все флаги включёнными — и тест не видит, что
+    проверка раздела перехватывает ручку раньше проверки роли.
+    """
+    db_session.add(
+        RolePermission(
+            role=role,
+            export_enabled=False,
+            documents_enabled=False,
+            shop_enabled=False,
+            organization_enabled=False,
+            members_enabled=False,
+            dormitory_manage_enabled=role == "manager",
+            hostel_manage_enabled=False,
+            table_settings_enabled=False,
+            overview_edit_enabled=False,
+            personnel_edit_enabled=False,
+            statistics_edit_enabled=False,
+            report_structure_enabled=False,
+        )
+    )
+    db_session.commit()
+
+
 @pytest.mark.parametrize("role", ["manager", "commandant"])
 def test_manager_and_commandant_cannot_resend_invitation(
     client: TestClient, db_session: Session, role: str
@@ -751,6 +779,7 @@ def test_manager_and_commandant_cannot_resend_invitation(
     created = invite(client)
     assert created.status_code == 201, created.text
     colleague = add_colleague(db_session, organization.id, f"{role}@example.com", role=role)
+    seed_closed_members_section(db_session, role)
     assert login(client, colleague.email).status_code == 200
 
     response = resend_invitation(client, created.json()["id"])
