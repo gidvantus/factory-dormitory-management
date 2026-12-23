@@ -17,21 +17,23 @@ import logging
 import re
 import smtplib
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from typing import Any, ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, event, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from app import mail
+from app import audit, mail
 from app.config import get_settings
 from app.mail import INVITATION_TEMPLATE_CODE
 from app.models.activation import ActivationToken
 from app.models.mail_template import MailTemplate
 from app.models.organization import Organization, OrganizationMember
+from app.models.role_permission import RolePermission
 from app.models.user import User
 from app.security import create_access_token, hash_activation_token
 from tests.conftest import add_colleague, create_user, login, organizations_for
@@ -158,6 +160,10 @@ def invite(
     )
 
 
+def resend_invitation(client: TestClient, member_id: int) -> Response:
+    return client.post(f"/api/organization/members/{member_id}/invitation/resend")
+
+
 def invited_user(db_session: Session, email: str = INVITEE_EMAIL) -> User:
     user = db_session.scalar(select(User).where(User.email == email))
     assert user is not None, f"пользователя {email} нет в базе"
@@ -183,6 +189,34 @@ def invitation_token(db_session: Session, email: str = INVITEE_EMAIL) -> str:
 
 def count(db_session: Session, model: Any) -> int:
     return db_session.scalar(select(func.count()).select_from(model)) or 0
+
+
+def tokens_from_sent() -> list[str]:
+    """Открытые токены из всех отправленных писем по порядку."""
+    tokens: list[str] = []
+    for message in FakeSMTP.sent:
+        plain = message.get_body(preferencelist=("plain",))
+        assert plain is not None
+        match = LINK_PATTERN.search(plain.get_content())
+        assert match is not None, plain.get_content()
+        tokens.append(match.group(1))
+    return tokens
+
+
+def backdate_invitation_tokens(
+    db_session: Session, email: str = INVITEE_EMAIL, *, minutes: int = 6
+) -> None:
+    """Сдвинуть время выпуска приглашений в прошлое, за паузу 5 минут."""
+    user = invited_user(db_session, email)
+    db_session.execute(
+        update(ActivationToken)
+        .where(
+            ActivationToken.user_id == user.id,
+            ActivationToken.kind == "invitation",
+        )
+        .values(created_at=datetime.now(UTC) - timedelta(minutes=minutes))
+    )
+    db_session.commit()
 
 
 def activate(client: TestClient, token: str, password: str = NEW_PASSWORD) -> Response:
@@ -543,3 +577,246 @@ def test_inactive_invitee_gets_403_on_the_members_endpoints(
     assert members.status_code == 403, members.text
     assert send.status_code == 403, send.text
     assert members.json()["detail"] == "Активируйте личный кабинет"
+
+
+# --- 6. Повторная отправка приглашения ---------------------------------------
+
+RESEND_TOO_SOON_DETAIL = "Повторно отправить приглашение можно не чаще раза в 5 минут"
+MEMBER_ALREADY_ACTIVE_DETAIL = "Сотрудник уже активирован"
+MEMBER_NOT_FOUND_DETAIL = "Участник не найден"
+
+
+def test_resend_invitation_creates_new_token_and_keeps_the_old_one_alive(
+    client: TestClient, db_session: Session
+) -> None:
+    seed_invitation_html_template(db_session)
+    owner_ready(client, db_session)
+    created = invite(client)
+    assert created.status_code == 201, created.text
+    member_id = created.json()["id"]
+    old_token = invitation_token(db_session)
+    backdate_invitation_tokens(db_session)
+
+    response = resend_invitation(client, member_id)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["id"] == member_id
+    assert body["email"] == INVITEE_EMAIL
+    assert body["is_active"] is False
+    assert body["role"] == "commandant"
+
+    assert len(FakeSMTP.sent) == 2
+    new_sent = FakeSMTP.sent[-1]
+    assert new_sent["To"] == INVITEE_EMAIL
+    tokens = tokens_from_sent()
+    assert tokens[0] == old_token
+    new_token = tokens[1]
+    assert new_token != old_token
+    assert "Администратор организации «ООО Ромашка» приглашает вас" in html_part(new_sent)
+
+    invited = invited_user(db_session)
+    records = list(
+        db_session.scalars(
+            select(ActivationToken)
+            .where(
+                ActivationToken.user_id == invited.id,
+                ActivationToken.kind == "invitation",
+            )
+            .order_by(ActivationToken.id)
+        )
+    )
+    assert len(records) == 2
+    assert all(record.used_at is None for record in records)
+    assert {record.token_hash for record in records} == {
+        hash_activation_token(old_token),
+        hash_activation_token(new_token),
+    }
+    # Обе ссылки до активации рабочие: старое письмо не сломано повторной отправкой.
+    assert client.get(f"/api/auth/activate/{old_token}").status_code == 200
+    assert client.get(f"/api/auth/activate/{new_token}").status_code == 200
+
+
+def test_resend_invitation_locks_the_employee_row_while_checking_the_pause(
+    client: TestClient, db_session: Session
+) -> None:
+    """Проверка паузы и выпуск токена идут под блокировкой строки сотрудника.
+
+    На SQLite `FOR UPDATE` — no-op, поэтому наличие блокировки проверяется по
+    `_for_update_arg` выборки: без неё два одновременных запроса прочитали бы
+    один и тот же последний токен и оба выпустили новый в обход `429`.
+    """
+    seed_invitation_template(db_session)
+    owner_ready(client, db_session)
+    created = invite(client)
+    assert created.status_code == 201, created.text
+    backdate_invitation_tokens(db_session)
+
+    engine = db_session.get_bind()
+    assert isinstance(engine, Engine)
+    locked: list[str] = []
+
+    def before_execute(
+        _connection: Any,
+        clauseelement: Any,
+        _multiparams: Any,
+        _params: Any,
+        _execution_options: Any,
+    ) -> None:
+        if getattr(clauseelement, "_for_update_arg", None) is None:
+            return
+        for source in clauseelement.get_final_froms():
+            name = getattr(source, "name", None)
+            if name is not None:
+                locked.append(name)
+
+    event.listen(engine, "before_execute", before_execute)
+    try:
+        response = resend_invitation(client, created.json()["id"])
+    finally:
+        event.remove(engine, "before_execute", before_execute)
+
+    assert response.status_code == 200, response.text
+    assert "users" in locked
+
+
+def test_resend_invitation_within_five_minutes_returns_429(
+    client: TestClient, db_session: Session
+) -> None:
+    seed_invitation_template(db_session)
+    owner_ready(client, db_session)
+    created = invite(client)
+    assert created.status_code == 201, created.text
+    member_id = created.json()["id"]
+    invited = invited_user(db_session)
+    before = db_session.scalar(
+        select(func.count())
+        .select_from(ActivationToken)
+        .where(ActivationToken.user_id == invited.id)
+    )
+
+    response = resend_invitation(client, member_id)
+
+    assert response.status_code == 429, response.text
+    assert response.json()["detail"] == RESEND_TOO_SOON_DETAIL
+    assert len(FakeSMTP.sent) == 1
+    after = db_session.scalar(
+        select(func.count())
+        .select_from(ActivationToken)
+        .where(ActivationToken.user_id == invited.id)
+    )
+    assert after == before
+
+
+def test_resend_invitation_for_an_active_employee_returns_409(
+    client: TestClient, db_session: Session
+) -> None:
+    seed_invitation_template(db_session)
+    owner_ready(client, db_session)
+    created = invite(client)
+    assert created.status_code == 201, created.text
+    token = invitation_token(db_session)
+    assert activate(client, token).status_code == 200
+    # Активация входит приглашённым: возвращаем сессию владельца.
+    assert login(client, OWNER_EMAIL).status_code == 200
+
+    response = resend_invitation(client, created.json()["id"])
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == MEMBER_ALREADY_ACTIVE_DETAIL
+    assert len(FakeSMTP.sent) == 1
+
+
+def test_resend_invitation_for_a_foreign_or_missing_member_returns_404(
+    client: TestClient, db_session: Session
+) -> None:
+    owner_ready(client, db_session)
+    stranger = create_user(db_session, email="stranger@example.com")
+    _foreign_organization, foreign_member = organizations_for(
+        db_session, stranger, name="ООО Чужая"
+    )
+
+    for member_id in (foreign_member.id, 999_999):
+        response = resend_invitation(client, member_id)
+
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == MEMBER_NOT_FOUND_DETAIL
+
+
+def seed_closed_members_section(db_session: Session, role: str) -> None:
+    """Права должности как после миграции 0097: раздел «Сотрудники» закрыт.
+
+    В тестовой базе миграции не выполняются, поэтому без этой строки
+    `permissions_for` отдаёт все флаги включёнными — и тест не видит, что
+    проверка раздела перехватывает ручку раньше проверки роли.
+    """
+    db_session.add(
+        RolePermission(
+            role=role,
+            export_enabled=False,
+            documents_enabled=False,
+            shop_enabled=False,
+            organization_enabled=False,
+            members_enabled=False,
+            dormitory_manage_enabled=role == "manager",
+            hostel_manage_enabled=False,
+            table_settings_enabled=False,
+            overview_edit_enabled=False,
+            personnel_edit_enabled=False,
+            statistics_edit_enabled=False,
+            report_structure_enabled=False,
+        )
+    )
+    db_session.commit()
+
+
+@pytest.mark.parametrize("role", ["manager", "commandant"])
+def test_manager_and_commandant_cannot_resend_invitation(
+    client: TestClient, db_session: Session, role: str
+) -> None:
+    seed_invitation_template(db_session)
+    _owner, organization = owner_ready(client, db_session)
+    created = invite(client)
+    assert created.status_code == 201, created.text
+    colleague = add_colleague(db_session, organization.id, f"{role}@example.com", role=role)
+    seed_closed_members_section(db_session, role)
+    assert login(client, colleague.email).status_code == 200
+
+    response = resend_invitation(client, created.json()["id"])
+
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == "Недостаточно прав"
+    assert len(FakeSMTP.sent) == 1
+
+
+def test_resend_invitation_without_a_session_returns_401(client: TestClient) -> None:
+    response = resend_invitation(client, 1)
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("first_index", [0, 1])
+def test_activation_by_either_invitation_link_invalidates_the_other(
+    client: TestClient, db_session: Session, first_index: int
+) -> None:
+    seed_invitation_template(db_session)
+    owner_ready(client, db_session)
+    created = invite(client)
+    assert created.status_code == 201, created.text
+    backdate_invitation_tokens(db_session)
+    assert resend_invitation(client, created.json()["id"]).status_code == 200
+    tokens = tokens_from_sent()
+    assert len(tokens) == 2
+
+    assert activate(client, tokens[first_index]).status_code == 200
+    second = activate(client, tokens[1 - first_index])
+
+    assert second.status_code == 410, second.text
+    assert second.json()["detail"] == "Ссылка активации уже использована"
+
+
+def test_resend_invitation_action_has_a_readable_title() -> None:
+    action = audit.action_code("POST", "/api/organization/members/{member_id}/invitation/resend")
+
+    assert action == "post_organization_members_invitation_resend"
+    assert audit.action_title(action) == "Отправить приглашение сотруднику ещё раз"

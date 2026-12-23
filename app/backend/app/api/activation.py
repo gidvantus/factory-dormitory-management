@@ -14,7 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app import push_events
-from app.api.organization import create_organization_for_user
+from app.api.organization import INVITATION_TOKEN_KIND, create_organization_for_user
 from app.api.recovery import RECOVERY_LIMIT_LOG, identifier_hash, try_consume_request
 from app.consent import (
     CONSENT_REQUIRED_DETAIL,
@@ -152,7 +152,21 @@ def activate(payload: ActivateRequest, response: Response, db: DbSession) -> Use
     # регистрации. Повторная активация невозможна (токен одноразовый), поэтому
     # перезапись даты безопасна: второй раз она не произойдёт.
     user.trial_ends_at = trial_ends_at_for()
-    record.used_at = datetime.now(UTC)
+    now = datetime.now(UTC)
+    record.used_at = now
+    # Повторная отправка приглашения могла оставить несколько живых ссылок:
+    # активация по любой из них гасит остальные `invitation`, чтобы старая
+    # ссылка тоже отвечала 410. Другие виды токенов не трогаем.
+    db.execute(
+        update(ActivationToken)
+        .where(
+            ActivationToken.user_id == user.id,
+            ActivationToken.kind == INVITATION_TOKEN_KIND,
+            ActivationToken.id != record.id,
+            ActivationToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
 
     # Момент «появления» аккаунта: пользователь впервые входит в кабинет, значит
     # ему нужна своя организация. Приглашённый — исключение: строка членства у
