@@ -24,6 +24,7 @@ from app.models.organization import OrganizationMember
 from app.models.push import PUSH_TEST_KIND, PushEventSetting, PushSubscription
 from app.models.telegram import NotificationDelivery, TelegramLink
 from app.models.user import User
+from app.push import DEFAULT_PUSH_NOTIFICATION_PREFIX
 from app.schemas.push import (
     PUSH_NOT_CONFIGURED_DETAIL,
     PUSH_NOT_SUBSCRIBED_DETAIL,
@@ -56,6 +57,7 @@ def make_settings(
     enabled: bool = True,
     public_key: str = VAPID_PUBLIC,
     private_key: str = VAPID_PRIVATE,
+    prefix: str = DEFAULT_PUSH_NOTIFICATION_PREFIX,
 ) -> Settings:
     """Настройки пушей с явными значениями: окружение машины не участвует."""
     return Settings(
@@ -65,6 +67,7 @@ def make_settings(
         vapid_public_key=public_key,
         vapid_private_key=private_key,
         vapid_subject=VAPID_SUBJECT,
+        push_notification_prefix=prefix,
     )
 
 
@@ -197,7 +200,158 @@ def test_send_push_passes_vapid_claims_and_json_payload(
     assert call["vapid_private_key"] == VAPID_PRIVATE
     assert call["vapid_claims"] == {"sub": VAPID_SUBJECT}
     assert call["ttl"] == push_module.PUSH_TTL_SECONDS
-    assert json.loads(str(call["data"])) == {"title": TEST_TITLE, "body": TEST_BODY}
+    # Короткое `body` доставки в пуш не попадает: тело — название события с точкой.
+    assert json.loads(str(call["data"])) == {
+        "title": DEFAULT_PUSH_NOTIFICATION_PREFIX,
+        "body": f"{TEST_TITLE}.",
+    }
+
+
+def test_send_push_formats_event_payload_for_owner_invoice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(push_module, "webpush", lambda **kwargs: calls.append(kwargs))
+
+    sent = push_module.send_push(
+        endpoint=ENDPOINT,
+        p256dh_key=P256DH,
+        auth_key=AUTH,
+        title="Счёт организации выставлен или оплачен",
+        body="Счёт выставлен или оплачен",
+        settings=make_settings(),
+    )
+
+    assert sent is True
+    assert json.loads(str(calls[0]["data"])) == {
+        "title": DEFAULT_PUSH_NOTIFICATION_PREFIX,
+        "body": "Счёт организации выставлен или оплачен.",
+    }
+
+
+def test_send_push_uses_prefix_from_settings_and_trims_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(push_module, "webpush", lambda **kwargs: calls.append(kwargs))
+
+    sent = push_module.send_push(
+        endpoint=ENDPOINT,
+        p256dh_key=P256DH,
+        auth_key=AUTH,
+        title="Все отчёты готовы",
+        body="Все отчёты за сегодня подтверждены",
+        settings=make_settings(prefix="  Новости Домового  "),
+    )
+
+    assert sent is True
+    assert json.loads(str(calls[0]["data"])) == {
+        "title": "Новости Домового",
+        "body": "Все отчёты готовы.",
+    }
+
+
+@pytest.mark.parametrize("prefix", ["", "   ", "\t\n"])
+def test_send_push_blank_prefix_falls_back_to_default(
+    monkeypatch: pytest.MonkeyPatch,
+    prefix: str,
+) -> None:
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(push_module, "webpush", lambda **kwargs: calls.append(kwargs))
+
+    sent = push_module.send_push(
+        endpoint=ENDPOINT,
+        p256dh_key=P256DH,
+        auth_key=AUTH,
+        title=TEST_TITLE,
+        body=TEST_BODY,
+        settings=make_settings(prefix=prefix),
+    )
+
+    assert sent is True
+    payload = json.loads(str(calls[0]["data"]))
+    assert payload["title"] == DEFAULT_PUSH_NOTIFICATION_PREFIX
+
+
+def test_send_push_reads_prefix_from_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    push_env: None,
+) -> None:
+    monkeypatch.setenv("PUSH_NOTIFICATION_PREFIX", "Уведомления Домового")
+    get_settings.cache_clear()
+    try:
+        calls: list[dict[str, object]] = []
+        monkeypatch.setattr(push_module, "webpush", lambda **kwargs: calls.append(kwargs))
+
+        sent = push_module.send_push(
+            endpoint=ENDPOINT,
+            p256dh_key=P256DH,
+            auth_key=AUTH,
+            title=TEST_TITLE,
+            body=TEST_BODY,
+            settings=get_settings(),
+        )
+
+        assert sent is True
+        assert json.loads(str(calls[0]["data"]))["title"] == "Уведомления Домового"
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("env_prefix", ["", "   "])
+def test_send_push_blank_environment_prefix_falls_back_to_default(
+    monkeypatch: pytest.MonkeyPatch,
+    push_env: None,
+    env_prefix: str,
+) -> None:
+    monkeypatch.setenv("PUSH_NOTIFICATION_PREFIX", env_prefix)
+    get_settings.cache_clear()
+    try:
+        calls: list[dict[str, object]] = []
+        monkeypatch.setattr(push_module, "webpush", lambda **kwargs: calls.append(kwargs))
+
+        sent = push_module.send_push(
+            endpoint=ENDPOINT,
+            p256dh_key=P256DH,
+            auth_key=AUTH,
+            title=TEST_TITLE,
+            body=TEST_BODY,
+            settings=get_settings(),
+        )
+
+        assert sent is True
+        assert json.loads(str(calls[0]["data"]))["title"] == DEFAULT_PUSH_NOTIFICATION_PREFIX
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Счёт организации выставлен или оплачен.",
+        "Все отчёты готовы!",
+        "План заездов на сегодня и завтра?",
+        "Пробный период закончился…",
+    ],
+)
+def test_send_push_keeps_existing_terminal_punctuation(
+    monkeypatch: pytest.MonkeyPatch,
+    title: str,
+) -> None:
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(push_module, "webpush", lambda **kwargs: calls.append(kwargs))
+
+    sent = push_module.send_push(
+        endpoint=ENDPOINT,
+        p256dh_key=P256DH,
+        auth_key=AUTH,
+        title=title,
+        body="Пояснение",
+        settings=make_settings(),
+    )
+
+    assert sent is True
+    assert json.loads(str(calls[0]["data"]))["body"] == title
 
 
 def test_send_push_swallows_service_rejection_and_keeps_secrets_out_of_log(
@@ -670,6 +824,32 @@ def test_subscribe_status_unsubscribe_and_test_message_flow(
     no_subscription = client.post("/api/push/test-message")
     assert no_subscription.status_code == 409
     assert no_subscription.json() == {"detail": PUSH_NOT_SUBSCRIBED_DETAIL}
+
+
+def test_test_message_push_payload_has_prefix_and_event_title(
+    client: TestClient,
+    db_session: Session,
+    push_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PUSH_NOTIFICATION_PREFIX", DEFAULT_PUSH_NOTIFICATION_PREFIX)
+    get_settings.cache_clear()
+    cabinet_user(client, db_session)
+    assert client.post("/api/push/subscribe", json=SUBSCRIBE_BODY).status_code == 200
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(push_module, "webpush", lambda **kwargs: calls.append(kwargs))
+
+    response = client.post("/api/push/test-message")
+
+    assert response.status_code == 200
+    assert response.json() == {"queued": True}
+    assert len(calls) == 1
+    assert json.loads(str(calls[0]["data"])) == {
+        "title": DEFAULT_PUSH_NOTIFICATION_PREFIX,
+        "body": f"{TEST_TITLE}.",
+    }
+    # Короткое тело доставки в пуш не попадает.
+    assert TEST_BODY not in str(calls[0]["data"])
 
 
 def test_test_message_reports_failed_delivery(
