@@ -364,7 +364,13 @@ def create_app() -> FastAPI:
             request_body=(
                 None
                 if body is None
-                else audit.truncate(audit.mask(audit.redact(body)), settings.audit_body_limit_bytes)
+                else audit.truncate(
+                    audit.mask(
+                        audit.redact(body),
+                        crm_name=request.url.path.startswith(audit.CRM_PATH_PREFIX),
+                    ),
+                    settings.audit_body_limit_bytes,
+                )
             ),
             started=time.perf_counter(),
             # Маршрут хранит путь без префикса включения: он нужен журналу, чтобы

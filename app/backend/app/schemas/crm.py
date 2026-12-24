@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -21,7 +21,7 @@ EMAIL_INVALID_MESSAGE = "Укажите корректный email"
 NAME_MAX_LENGTH = 255
 PHONE_MAX_LENGTH = 30
 EMAIL_MAX_LENGTH = 320
-INN_PATTERN = re.compile(r"^\d{10}$|^\d{12}$")
+INN_PATTERN = re.compile(r"^[0-9]{10}$|^[0-9]{12}$")
 PHONE_PATTERN = re.compile(r"\+?[0-9 ()-]+")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -73,8 +73,8 @@ class CrmCardData:
     inn: str | None
 
 
-def _normalize_name(value: Any) -> str:
-    if not isinstance(value, str) or "\x00" in value:
+def _normalize_name(value: str | None) -> str:
+    if value is None or "\x00" in value:
         raise CrmCardValidationError(NAME_REQUIRED_MESSAGE)
     name = " ".join(value.split())
     if not name:
@@ -84,11 +84,9 @@ def _normalize_name(value: Any) -> str:
     return name
 
 
-def _normalize_phone(value: Any) -> str | None:
+def _normalize_phone(value: str | None) -> str | None:
     if value is None:
         return None
-    if not isinstance(value, str):
-        raise CrmCardValidationError(PHONE_INVALID_MESSAGE)
     phone = value.strip()
     if not phone:
         return None
@@ -102,11 +100,9 @@ def _normalize_phone(value: Any) -> str | None:
     return phone
 
 
-def _normalize_inn(value: Any) -> str | None:
+def _normalize_inn(value: str | None) -> str | None:
     if value is None:
         return None
-    if not isinstance(value, str):
-        raise CrmCardValidationError(INN_FORMAT_MESSAGE)
     inn = value.strip()
     if not inn:
         return None
@@ -115,11 +111,9 @@ def _normalize_inn(value: Any) -> str | None:
     return inn
 
 
-def _normalize_email(value: Any) -> str | None:
+def _normalize_email(value: str | None) -> str | None:
     if value is None:
         return None
-    if not isinstance(value, str):
-        raise CrmCardValidationError(EMAIL_INVALID_MESSAGE)
     email = value.strip()
     if not email:
         return None

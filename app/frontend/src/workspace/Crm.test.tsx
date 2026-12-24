@@ -53,6 +53,21 @@ describe('список CRM', () => {
     expect(screen.getByTestId('crm-card-1')).toHaveTextContent('Физическое лицо');
     expect(screen.getByTestId('crm-card-2')).toHaveTextContent('ООО «Вектор Фасад»');
     expect(screen.getByTestId('crm-card-2')).toHaveTextContent('7707083893');
+    expect(screen.getByText('2 контакта')).toBeInTheDocument();
+    // Доступное имя строки — её видимый текст: отдельный aria-label его не подменяет.
+    expect(screen.getByTestId('crm-card-1')).not.toHaveAttribute('aria-label');
+    expect(screen.getByTestId('crm-card-1')).toHaveAccessibleName(
+      /Мария Ковальчук.*Физическое лицо.*\+7 \(921\) 555-18-42.*maria@example\.com/,
+    );
+  });
+
+  it('склоняет счётчик контактов по числу', async () => {
+    mockFetch(() => ({ status: 200, body: [INDIVIDUAL] }));
+
+    renderCrm('/cabinet/crm');
+
+    await screen.findByTestId('crm-list');
+    expect(screen.getByText('1 контакт')).toBeInTheDocument();
   });
 
   it('показывает пустое состояние с кнопкой добавления', async () => {
@@ -76,6 +91,11 @@ describe('список CRM', () => {
     renderCrm('/cabinet/crm');
 
     expect(await screen.findByTestId('crm-error')).toHaveTextContent('Запрос не удался (500)');
+    // В состоянии ошибки форму не открыть: на экране ровно один crm-error.
+    expect(screen.getByTestId('crm-add')).toBeDisabled();
+    await user.click(screen.getByTestId('crm-add'));
+    expect(screen.queryByTestId('crm-submit')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('crm-error')).toHaveLength(1);
     await user.click(screen.getByTestId('crm-retry'));
     expect(await screen.findByTestId('crm-card-1')).toBeInTheDocument();
     expect(calls).toBe(2);

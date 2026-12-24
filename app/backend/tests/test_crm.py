@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.models.audit import AuditEvent
 from app.models.crm import CrmCard
 from app.models.organization import OrganizationMember
 from tests.conftest import sign_in
@@ -184,6 +185,15 @@ def test_list_is_ordered_by_created_at_then_id_desc(
             {
                 "kind": "legal_entity",
                 "name": "ООО «Ромашка»",
+                # Арабо-индийские цифры: `\d` их пропускает, ИНН — только ASCII.
+                "inn": "٧٧٠٧٠٨٣٨٩٣",
+            },
+            "ИНН должен состоять из 10 или 12 цифр",
+        ),
+        (
+            {
+                "kind": "legal_entity",
+                "name": "ООО «Ромашка»",
                 "inn": "1234567890123",
             },
             "ИНН должен состоять из 10 или 12 цифр",
@@ -322,3 +332,36 @@ def test_access_rights_list_exposes_crm_enabled(client: TestClient) -> None:
     items = response.json()
     assert [item["role"] for item in items] == ["manager", "admin", "commandant"]
     assert all(item["crm_enabled"] is True for item in items)
+
+
+def test_audit_masks_crm_name_phone_and_email(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session)
+    created = client.post(
+        API,
+        json={
+            "kind": "individual",
+            "name": "Иванов Иван",
+            "phone": "+7 (921) 555-18-42",
+            "email": "ivanov@example.com",
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    db_session.expire_all()
+    event = db_session.scalars(
+        select(AuditEvent).where(AuditEvent.path == API).order_by(AuditEvent.id.desc()).limit(1)
+    ).first()
+    assert event is not None
+
+    body = event.request_body
+    assert isinstance(body, dict)
+    assert body["name"]["_masked"] == "И*** И***"
+    assert body["phone"]["_masked"] == "+7***42"
+    assert body["email"]["_masked"] == "i***@example.com"
+    assert "Иванов Иван" not in str(body)
+    assert "ivanov@example.com" not in str(body)
+
+    records = [r for r in (event.changes or []) if r.get("entity") == "crm_cards"]
+    name_record = next(r for r in records if r["field"] == "name")
+    assert name_record["new"]["_masked"] == "И*** И***"
+    assert "Иванов Иван" not in str(event.changes)

@@ -53,6 +53,14 @@ function initials(name: string): string {
   return word ? word.slice(0, 1).toUpperCase() : '—';
 }
 
+function contactsLabel(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${count} контакт`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} контакта`;
+  return `${count} контактов`;
+}
+
 /**
  * Раздел «CRM»: список карточек организации, форма создания и страница карточки.
  *
@@ -107,6 +115,7 @@ function CrmList(): JSX.Element {
           type="button"
           data-testid="crm-add"
           onClick={() => setFormOpen(true)}
+          disabled={status === 'error'}
         >
           Добавить карточку
         </button>
@@ -148,7 +157,7 @@ function CrmList(): JSX.Element {
             <h2 className={styles.listTitle} id="crm-list-title">
               Все контакты
             </h2>
-            <span className={styles.count}>{cards.length} контактов</span>
+            <span className={styles.count}>{contactsLabel(cards.length)}</span>
           </div>
           <div className={styles.list} data-testid="crm-list">
             {cards.map((card) => (
@@ -157,7 +166,6 @@ function CrmList(): JSX.Element {
                 key={card.id}
                 to={`/cabinet/crm/${card.id}`}
                 data-testid={`crm-card-${card.id}`}
-                aria-label={`Открыть карточку: ${card.name}`}
               >
                 <span className={styles.person}>
                   <span
@@ -186,7 +194,7 @@ function CrmList(): JSX.Element {
         </section>
       )}
 
-      {formOpen && <CrmForm onCancel={() => setFormOpen(false)} />}
+      {formOpen && status !== 'error' && <CrmForm onCancel={() => setFormOpen(false)} />}
     </section>
   );
 }
