@@ -11,6 +11,20 @@ export const PUSH_TEST_ERROR_TEXT = 'Не удалось отправить те
 export const PUSH_TEST_SENT_TEXT = 'Тестовое пуш-уведомление отправлено.';
 export const PUSH_NOT_SUPPORTED_TEXT = 'Ваш браузер не поддерживает браузерные пуши.';
 
+/** Сворачиваемая справка «как настроить пуши» (#436): на iPhone пуши работают
+ *  только у веб-приложения с экрана «Домой», поэтому блок виден в любом
+ *  состоянии карточки, а не только при ошибке. */
+export const PUSH_HELP_SUMMARY = 'Как настроить уведомления на iPhone?';
+export const PUSH_IPHONE_HELP_STEPS = [
+  'Откройте сайт в Safari на iPhone.',
+  'Нажмите «Поделиться» → «На экран “Домой”» → «Добавить».',
+  'Откройте приложение с иконки на домашнем экране (не из вкладки Safari).',
+  'Перейдите в «Личные данные» и нажмите «Разрешить уведомления» или «Подписаться на пуши».',
+  'В запросе iOS выберите «Разрешить». Если уведомления уже запрещены: «Настройки» → «Домовой» → «Уведомления» → «Разрешить уведомления».',
+] as const;
+export const PUSH_OTHER_HELP_TEXT =
+  'На Android и компьютере: нажмите кнопку в карточке и разрешите уведомления в браузере. Если запрет был раньше — включите уведомления для сайта в настройках браузера.';
+
 /**
  * Карточка «Браузерные пуши» в «Личных данных» сотрудника.
  *
@@ -195,6 +209,20 @@ export function BrowserPushNotifications(): JSX.Element {
             Загружаем настройки пушей…
           </p>
         )}
+
+        <details className={styles['push-help']} data-testid="browser-push-help">
+          <summary className={styles['push-help-summary']} data-testid="browser-push-help-summary">
+            {PUSH_HELP_SUMMARY}
+          </summary>
+          <div className={styles['push-help-body']}>
+            <ol className={styles['telegram-steps']}>
+              {PUSH_IPHONE_HELP_STEPS.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+            <p className={styles['telegram-hint']}>{PUSH_OTHER_HELP_TEXT}</p>
+          </div>
+        </details>
 
         {loaded && (
           <>
