@@ -14,6 +14,7 @@ from tests.test_role_permissions import HEADERS, PLATFORM, setup_role
     [
         ("overview", "/api/dashboard/layout"),
         ("personnel", "/api/personnel/arrivals"),
+        ("crm", "/api/crm/cards"),
         ("statistics", "/api/statistics/reports"),
         ("documents", "/api/billing/invoices"),
         ("shop", "/api/solutions"),
@@ -80,6 +81,7 @@ def test_owner_and_session_keep_access_when_all_sections_disabled(
                         "overview",
                         "dormitories",
                         "personnel",
+                        "crm",
                         "statistics",
                         "documents",
                         "shop",
@@ -94,6 +96,7 @@ def test_owner_and_session_keep_access_when_all_sections_disabled(
     assert all(client.get("/api/me").json()["permissions"].values())
     assert client.get("/api/dormitories").status_code == 200
     assert client.get("/api/organization").status_code == 200
+    assert client.get("/api/crm/cards").status_code == 200
 
 
 def test_closed_personnel_does_not_block_adding_a_dormitory_resident(

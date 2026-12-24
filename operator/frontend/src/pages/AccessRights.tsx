@@ -18,6 +18,7 @@ const RIGHTS = [
   { key: 'overview_enabled', label: 'Обзор' },
   { key: 'dormitories_enabled', label: 'Общежития' },
   { key: 'personnel_enabled', label: 'Персонал' },
+  { key: 'crm_enabled', label: 'CRM' },
   { key: 'statistics_enabled', label: 'Статистика' },
   { key: 'documents_enabled', label: 'Документы' },
   { key: 'shop_enabled', label: 'Магазин улучшений' },

@@ -468,6 +468,7 @@ describe('закрытый кабинет и пробный период', () =>
               <Route index element={<p>Обзор кабинета</p>} />
               <Route path="dormitories" element={<p>Страница общежитий</p>} />
               <Route path="journal" element={<p>Страница журнала</p>} />
+              <Route path="crm" element={<p>Страница CRM</p>} />
               <Route path="notifications" element={<p>Страница уведомлений</p>} />
               <Route path="organization" element={<p>Страница организации</p>} />
               <Route path="organization/members" element={<p>Страница сотрудников</p>} />
@@ -484,6 +485,7 @@ describe('закрытый кабинет и пробный период', () =>
     for (const testId of [
       'workspace-nav-dormitories',
       'workspace-nav-personnel',
+      'workspace-nav-crm',
       'workspace-nav-statistics',
       'workspace-nav-members',
     ]) {
@@ -547,6 +549,102 @@ describe('закрытый кабинет и пробный период', () =>
 
     await user.click(await screen.findByTestId('workspace-nav-organization'));
     expect(await screen.findByText('Страница организации')).toBeInTheDocument();
+  });
+});
+
+describe('пункт меню «CRM»', () => {
+  const ACTIVE = { ...INACTIVE, is_active: true };
+  const LOCKED_TRIAL = {
+    ends_at: '2026-10-01T00:00:00Z',
+    days_left: 0,
+    is_active: false,
+    locked: true,
+    member_limit: 3,
+  };
+
+  function renderCrmNav(options: {
+    enabled?: boolean;
+    route?: string;
+    profile?: typeof ACTIVE;
+    locked?: boolean;
+  }): ReturnType<typeof render> {
+    mockFetch((url) => {
+      if (url.endsWith('/api/trial')) {
+        return { status: 200, body: options.locked ? LOCKED_TRIAL : NO_TRIAL };
+      }
+      const shell = shellRoutes(url);
+      if (shell) return shell;
+      if (url.endsWith('/api/me')) {
+        return {
+          status: 200,
+          body: options.profile ?? {
+            ...ACTIVE,
+            permissions: {
+              import_enabled: true,
+              export_enabled: true,
+              crm_enabled: options.enabled ?? true,
+            },
+          },
+        };
+      }
+      if (url.endsWith('/api/solutions')) return { status: 200, body: { items: [] } };
+      if (url.endsWith('/solutions/entitlements')) return { status: 200, body: [] };
+      return { status: 404, body: { detail: 'Не найдено' } };
+    });
+    return render(
+      <MemoryRouter initialEntries={[options.route ?? '/cabinet']}>
+        <SessionProvider>
+          <Routes>
+            <Route path="/cabinet" element={<Cabinet />}>
+              <Route index element={<p>Обзор кабинета</p>} />
+              <Route path="personnel" element={<p>Страница персонала</p>} />
+              <Route path="crm" element={<p>Страница CRM</p>} />
+              <Route path="statistics" element={<p>Страница статистики</p>} />
+            </Route>
+          </Routes>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it('стоит между «Персоналом» и «Статистикой» и ведёт на свой адрес', async () => {
+    const user = userEvent.setup();
+    renderCrmNav({ enabled: true });
+
+    const crm = await screen.findByTestId('workspace-nav-crm');
+    expect(crm).toHaveTextContent('CRM');
+    expect(crm).toHaveAttribute('href', '/cabinet/crm');
+    const order = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-testid^="workspace-nav-"]'),
+    ).map((node) => node.dataset.testid);
+    expect(order.indexOf('workspace-nav-crm')).toBe(order.indexOf('workspace-nav-personnel') + 1);
+    expect(order.indexOf('workspace-nav-statistics')).toBe(order.indexOf('workspace-nav-crm') + 1);
+
+    await user.click(crm);
+    expect(await screen.findByText('Страница CRM')).toBeInTheDocument();
+  });
+
+  it('скрыт без права, а прямой адрес уводит на доступный раздел', async () => {
+    renderCrmNav({ enabled: false, route: '/cabinet/crm' });
+
+    expect(await screen.findByText('Обзор кабинета')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-nav-crm')).not.toBeInTheDocument();
+    expect(screen.queryByText('Страница CRM')).not.toBeInTheDocument();
+  });
+
+  it('на закрытом пробном периоде помечен недоступным', async () => {
+    renderCrmNav({ enabled: true, locked: true });
+
+    const crm = await screen.findByTestId('workspace-nav-crm');
+    expect(crm).toHaveAttribute('aria-disabled', 'true');
+    expect(crm).toHaveAttribute('tabindex', '-1');
+  });
+
+  it('на закрытом пробном периоде уводит с прямого адреса CRM на обзор', async () => {
+    renderCrmNav({ enabled: true, locked: true, route: '/cabinet/crm' });
+
+    expect(await screen.findByText('Обзор кабинета')).toBeInTheDocument();
+    expect(screen.queryByText('Страница CRM')).not.toBeInTheDocument();
   });
 });
 

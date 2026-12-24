@@ -1,0 +1,93 @@
+"""CRM-карточки физических и юридических лиц организации."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.access import SUBSCRIBED_USER_RESPONSES, SubscribedUser
+from app.api.organization import Membership
+from app.db import get_db
+from app.models.crm import CrmCard
+from app.schemas.crm import (
+    CrmCardCreate,
+    CrmCardResponse,
+    CrmCardValidationError,
+    validate_card,
+)
+from app.schemas.user import ErrorResponse
+
+router = APIRouter(
+    prefix="/crm/cards",
+    tags=["crm"],
+    responses={**SUBSCRIBED_USER_RESPONSES},
+)
+DbSession = Annotated[Session, Depends(get_db)]
+EntityId = Annotated[int, Path(ge=1, le=2147483647)]
+
+CARD_NOT_FOUND_DETAIL = "Карточка не найдена"
+NOT_FOUND_RESPONSES: dict[int | str, dict[str, object]] = {
+    404: {"model": ErrorResponse, "description": CARD_NOT_FOUND_DETAIL},
+}
+
+
+@router.get("", response_model=list[CrmCardResponse])
+def list_cards(
+    _user: SubscribedUser, membership: Membership, db: DbSession
+) -> list[CrmCardResponse]:
+    """Все карточки организации из сессии: свежие сверху."""
+    cards = db.scalars(
+        select(CrmCard)
+        .where(CrmCard.organization_id == membership.organization_id)
+        .order_by(CrmCard.created_at.desc(), CrmCard.id.desc())
+    )
+    return [CrmCardResponse.model_validate(card) for card in cards]
+
+
+@router.post(
+    "",
+    response_model=CrmCardResponse,
+    status_code=201,
+    responses={422: {"model": ErrorResponse, "description": "Ошибка проверки карточки"}},
+)
+def create_card(
+    payload: CrmCardCreate,
+    user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> CrmCard:
+    """Создать карточку в организации из сессии; автора и организацию ставит сервер."""
+    try:
+        data = validate_card(payload)
+    except CrmCardValidationError as error:
+        raise HTTPException(422, str(error)) from None
+    card = CrmCard(
+        organization_id=membership.organization_id,
+        created_by_id=user.id,
+        kind=data.kind,
+        name=data.name,
+        phone=data.phone,
+        email=data.email,
+        inn=data.inn,
+    )
+    db.add(card)
+    db.commit()
+    db.refresh(card)
+    return card
+
+
+@router.get("/{card_id}", response_model=CrmCardResponse, responses=NOT_FOUND_RESPONSES)
+def read_card(
+    card_id: EntityId, _user: SubscribedUser, membership: Membership, db: DbSession
+) -> CrmCard:
+    """Карточка организации из сессии; чужая и несуществующая неразличимы — 404."""
+    card = db.scalar(
+        select(CrmCard).where(
+            CrmCard.id == card_id,
+            CrmCard.organization_id == membership.organization_id,
+        )
+    )
+    if card is None:
+        raise HTTPException(404, CARD_NOT_FOUND_DETAIL)
+    return card
