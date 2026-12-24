@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import date, datetime
@@ -110,34 +110,30 @@ def digest(value: Any) -> str:
     ).hexdigest()
 
 
-def root_map(db: Session) -> tuple[dict[str, Employee], dict[str, str]]:
-    employees = {item.id: item for item in db.scalars(select(Employee))}
-    roots: dict[str, str] = {}
-    for employee_id in employees:
-        current = employee_id
-        seen: set[str] = set()
-        while employees[current].merged_into_id:
-            if current in seen:
-                raise HTTPException(409, "Обнаружена некорректная связь карточек")
-            seen.add(current)
-            target = employees[current].merged_into_id
-            if target not in employees:
-                raise HTTPException(409, "Связанная карточка не найдена")
-            current = target
-        roots[employee_id] = current
-    return employees, roots
+@dataclass(frozen=True, slots=True)
+class EmployeeRef:
+    """Лёгкая запись сотрудника для `workspace_context` (#433).
 
-
-def root_links(db: Session) -> dict[str, str]:
-    """Корень слияния каждого сотрудника — без загрузки ORM-объектов.
-
-    Проекция `id, merged_into_id` нужна там, где объекты карточек не читаются
-    (`StayData`). Отказы те же, что у `root_map`: цикл и битая ссылка — `409`.
+    Контексту и карточкам нужны только эти поля; полные ORM-объекты `Employee`
+    читают свои столбцы и собираются только там, где они действительно нужны.
     """
-    links: dict[str, str | None] = {
-        row.id: row.merged_into_id
-        for row in db.execute(select(Employee.id, Employee.merged_into_id))
-    }
+
+    id: str
+    merged_into_id: str | None
+    organization_id: int | None
+    identity_status: str
+    full_name: str | None
+    personnel_number: str | None
+    phone: str | None
+    sort_name: str
+
+
+def roots_from_links(links: Mapping[str, str | None]) -> dict[str, str]:
+    """Корень слияния каждого сотрудника; цикл и битая ссылка — `409`.
+
+    Общее правило для ORM-реестра и лёгких проекций: раньше проверка
+    повторялась в `root_map`, `root_links` и реестре контекста (#433).
+    """
     roots: dict[str, str] = {}
     for employee_id in links:
         current = employee_id
@@ -151,6 +147,71 @@ def root_links(db: Session) -> dict[str, str]:
             current = target
         roots[employee_id] = current
     return roots
+
+
+def root_map(db: Session) -> tuple[dict[str, Employee], dict[str, str]]:
+    employees = {item.id: item for item in db.scalars(select(Employee))}
+    return employees, roots_from_links(
+        {item_id: item.merged_into_id for item_id, item in employees.items()}
+    )
+
+
+def employee_registry(db: Session) -> tuple[dict[str, EmployeeRef], dict[str, str]]:
+    """Лёгкий реестр сотрудников для контекста поверхности (#433).
+
+    Читает одной проекцией только поля, нужные `workspace_context`,
+    `group_identities` и порядку страницы, без ORM-гидратации всех карточек.
+    Отказы на цикл и битую ссылку те же, что у `root_map`.
+    """
+    rows = db.execute(
+        select(
+            Employee.id,
+            Employee.merged_into_id,
+            Employee.organization_id,
+            Employee.identity_status,
+            Employee.full_name,
+            Employee.personnel_number,
+            Employee.phone,
+            Employee.sort_name,
+        )
+    )
+    employees: dict[str, EmployeeRef] = {}
+    links: dict[str, str | None] = {}
+    for (
+        employee_id,
+        merged_into_id,
+        organization_id,
+        identity_status,
+        full_name,
+        personnel_number,
+        phone,
+        sort_name,
+    ) in rows:
+        employees[employee_id] = EmployeeRef(
+            employee_id,
+            merged_into_id,
+            organization_id,
+            identity_status,
+            full_name,
+            personnel_number,
+            phone,
+            sort_name,
+        )
+        links[employee_id] = merged_into_id
+    return employees, roots_from_links(links)
+
+
+def root_links(db: Session) -> dict[str, str]:
+    """Корень слияния каждого сотрудника — без загрузки ORM-объектов.
+
+    Проекция `id, merged_into_id` нужна там, где объекты карточек не читаются
+    (`StayData`). Отказы те же, что у `root_map`: цикл и битая ссылка — `409`.
+    """
+    links: dict[str, str | None] = {
+        row.id: row.merged_into_id
+        for row in db.execute(select(Employee.id, Employee.merged_into_id))
+    }
+    return roots_from_links(links)
 
 
 def resolve_root(db: Session, employee_id: str) -> Employee:
@@ -290,16 +351,29 @@ def group_ids(db: Session, employee_id: str) -> list[str]:
 
 
 def group_identities(
-    employees: dict[str, Employee], roots: dict[str, str]
+    employees: Mapping[str, Employee | EmployeeRef], roots: dict[str, str]
 ) -> dict[str, dict[str, Any]]:
+    """Идентичности группы: первое непустое значение поля по участникам.
+
+    Поля читаются напрямую тремя атрибутами без ORM `getattr`-цикла: на
+    реестре в 5 617 сотрудников это заметная доля CPU контекста (#433).
+    """
     result = {
-        root: {field: getattr(employees[root], field) for field in IDENTITY_FIELDS}
+        root: {
+            "full_name": employees[root].full_name,
+            "personnel_number": employees[root].personnel_number,
+            "phone": employees[root].phone,
+        }
         for root in set(roots.values())
     }
-    for item in employees.values():
-        for field in IDENTITY_FIELDS:
-            if not result[roots[item.id]][field] and getattr(item, field):
-                result[roots[item.id]][field] = getattr(item, field)
+    for employee_id, item in employees.items():
+        target = result[roots[employee_id]]
+        if not target["full_name"] and item.full_name:
+            target["full_name"] = item.full_name
+        if not target["personnel_number"] and item.personnel_number:
+            target["personnel_number"] = item.personnel_number
+        if not target["phone"] and item.phone:
+            target["phone"] = item.phone
     return result
 
 
@@ -1216,7 +1290,7 @@ class WorkspaceContext:
     """Данные поверхности, общие для карточек, столбцов и превью блоков."""
 
     dormitory_ids: list[int]
-    employees: dict[str, Employee]
+    employees: dict[str, EmployeeRef]
     roots: dict[str, str]
     identities: dict[str, dict[str, Any]]
     dormitories: list[Any]
@@ -1247,57 +1321,66 @@ def archived_card_roots(db: Session, roots: dict[str, str]) -> frozenset[str]:
     только записи, реально относящиеся к общежитию. Карточка без единой такой
     записи тоже не архивная — её заводят в «Персонале» до оформления.
     """
-    if db.scalar(select(Dormitory.id).where(Dormitory.is_archived.is_(True)).limit(1)) is None:
-        return frozenset()
     archived_ids = select(Dormitory.id).where(Dormitory.is_archived.is_(True))
-    with_sources_rows = union_all(
+    if db.scalar(archived_ids.limit(1)) is None:
+        return frozenset()
+    # Один UNION вместо двух: у каждой строки сразу признак «есть в действующем
+    # доме». Так `with_sources` и `active` считаются одним обходом таблиц
+    # источников, а не двумя одинаковыми (#433).
+    rows = union_all(
         *[
-            select(model.employee_id.label("employee_id")).where(model.employee_id.is_not(None))
+            select(
+                model.employee_id.label("employee_id"),
+                model.dormitory_id.notin_(archived_ids).label("active"),
+            ).where(model.employee_id.is_not(None))
             for model in SOURCE_MODELS
         ],
-        select(EmployeeEvent.employee_id.label("employee_id")).where(
+        select(
+            EmployeeEvent.employee_id.label("employee_id"),
+            EmployeeEvent.dormitory_id.notin_(archived_ids).label("active"),
+        ).where(
             EmployeeEvent.employee_id.is_not(None),
             EmployeeEvent.dormitory_id.is_not(None),
         ),
     ).subquery()
-    active_rows = union_all(
-        *[
-            select(model.employee_id.label("employee_id")).where(
-                model.employee_id.is_not(None),
-                model.dormitory_id.notin_(archived_ids),
-            )
-            for model in SOURCE_MODELS
-        ],
-        select(EmployeeEvent.employee_id.label("employee_id")).where(
-            EmployeeEvent.employee_id.is_not(None),
-            EmployeeEvent.dormitory_id.is_not(None),
-            EmployeeEvent.dormitory_id.notin_(archived_ids),
-        ),
-    ).subquery()
-    with_source_ids: set[str] = set(db.scalars(select(with_sources_rows.c.employee_id).distinct()))
-    active_ids: set[str] = set(db.scalars(select(active_rows.c.employee_id).distinct()))
-    with_sources = {roots[item] for item in with_source_ids if item in roots}
-    active = {roots[item] for item in active_ids if item in roots}
-    return frozenset(with_sources - active)
+    with_sources: set[str] = set()
+    active: set[str] = set()
+    result_rows = cast(
+        Iterable[tuple[str, bool]],
+        db.execute(select(rows.c.employee_id, rows.c.active).distinct()),
+    )
+    for employee_id, is_active in result_rows:
+        with_sources.add(employee_id)
+        if is_active:
+            active.add(employee_id)
+    mapped_with_sources = {roots[item] for item in with_sources if item in roots}
+    mapped_active = {roots[item] for item in active if item in roots}
+    return frozenset(mapped_with_sources - mapped_active)
 
 
 def workspace_context(
     db: Session,
     dormitory_ids: list[int],
     organization_id: int | None = None,
+    *,
+    include_archived: bool = True,
 ) -> WorkspaceContext:
-    """Люди, корни слияний, общежития области и вкладки — один раз на запрос."""
+    """Люди, корни слияний, общежития области и вкладки — один раз на запрос.
+
+    `include_archived=False` — вызывающему не нужен список карточек без архивных
+    (например, `GET /api/personnel/cards`): тогда UNION по источникам не идёт.
+    """
     # Подэтапы контекста размечены отдельно (#375): по ним видно, какая часть
     # `context` стоит секунду на проде. Разметка ничего не меняет в расчётах.
     with stage("context_root_map"):
-        employees, roots = root_map(db)
+        employees, roots = employee_registry(db)
     organization_roots: frozenset[str] = frozenset()
     organization_all_roots: frozenset[str] = frozenset()
     foreign_roots: frozenset[str] = frozenset()
     if organization_id is not None:
         foreign_roots = frozenset(
-            roots[item.id]
-            for item in employees.values()
+            roots[item_id]
+            for item_id, item in employees.items()
             if item.organization_id is not None and item.organization_id != organization_id
         )
         # Общая база карточек организации (#422): в поиск входит любой корень
@@ -1305,14 +1388,14 @@ def workspace_context(
         # Кадровые чтения (`/cards`) видят и архивные карточки, но строки и
         # события при этом всё равно читаются только по области роли.
         #
-        # Источники читаются двумя `UNION`-запросами вместо списка
-        # идентификаторов в `IN` (#375): границу задаёт сам запрос.
+        # Источники читаются одним `UNION` вместо списка идентификаторов в `IN`
+        # (#375): границу задаёт сам запрос.
         with stage("context_with_sources"):
-            archived = archived_card_roots(db, roots)
+            archived = archived_card_roots(db, roots) if include_archived else frozenset()
         organization_all_roots = (
             frozenset(
-                roots[item.id]
-                for item in employees.values()
+                roots[item_id]
+                for item_id, item in employees.items()
                 if item.organization_id == organization_id
             )
             - foreign_roots

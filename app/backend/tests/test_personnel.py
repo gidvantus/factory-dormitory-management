@@ -11,10 +11,18 @@ from sqlalchemy.orm import Session
 
 from app.models.custom_tab import CustomTabEntry
 from app.models.inflow import PersonnelInflow
+from app.models.organization import Organization
 from app.models.outflow import PersonnelOutflow
 from app.models.personnel import Employee, EmployeeMerge, EmployeePlan
 from app.models.resident import Resident
-from app.personnel import event, get_employee, group_ids, today
+from app.personnel import (
+    EmployeeRef,
+    event,
+    get_employee,
+    group_ids,
+    today,
+    workspace_context,
+)
 from tests.conftest import add_colleague, login, sign_in
 from tests.test_custom_tabs import create_table, tab
 from tests.test_reports import create_dormitory
@@ -901,6 +909,83 @@ def test_root_lookup_keeps_not_found_broken_link_and_cycle_refusals(db_session: 
         get_employee(db_session, left.id)
     assert cycle.value.status_code == 409
     assert cycle.value.detail == "Обнаружена некорректная связь карточек"
+
+
+def test_workspace_context_reads_light_registry_without_root_map(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Контекст поверхности читает лёгкий реестр, а не ORM-объекты `Employee` (#433)."""
+    root = Employee(full_name=None, identity_status="confirmed", phone="+7 900 000-00-01")
+    db_session.add(root)
+    db_session.flush()
+    member = Employee(
+        full_name="Петров Олег",
+        personnel_number="Т-7",
+        identity_status="confirmed",
+        merged_into_id=root.id,
+    )
+    db_session.add(member)
+    db_session.commit()
+
+    def fail(_db: Session) -> None:
+        pytest.fail("контекст поверхности загрузил полный ORM-реестр через root_map")
+
+    monkeypatch.setattr("app.personnel.root_map", fail)
+    context = workspace_context(db_session, [])
+
+    assert context.roots[member.id] == root.id
+    assert isinstance(context.employees[root.id], EmployeeRef)
+    assert context.employees[root.id].sort_name == ""
+    assert context.identities[root.id] == {
+        "full_name": "Петров Олег",
+        "personnel_number": "Т-7",
+        "phone": "+7 900 000-00-01",
+    }
+
+
+@pytest.mark.parametrize(
+    ("broken_kind", "detail"),
+    [
+        ("cycle", "Обнаружена некорректная связь карточек"),
+        ("missing", "Связанная карточка не найдена"),
+    ],
+)
+def test_workspace_context_light_registry_rejects_broken_merge_links(
+    db_session: Session, broken_kind: str, detail: str
+) -> None:
+    if broken_kind == "cycle":
+        left = make_employee(db_session, "Цикл левый")
+        right = make_employee(db_session, "Цикл правый")
+        left.merged_into_id = right.id
+        right.merged_into_id = left.id
+    else:
+        broken = make_employee(db_session, "Битая ссылка")
+        broken.merged_into_id = "no-such-employee"
+    db_session.commit()
+    with pytest.raises(HTTPException) as refused:
+        workspace_context(db_session, [])
+    assert refused.value.status_code == 409
+    assert refused.value.detail == detail
+
+
+def test_workspace_context_skips_archived_union_when_caller_does_not_need_it(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Вызывающему без списка карточек не нужен UNION по архивным общежитиям (#433)."""
+
+    def fail(_db: Session, _roots: dict[str, str]) -> frozenset[str]:
+        pytest.fail("контекст без архивных карточек прочитал UNION по источникам")
+
+    organization = Organization(name=None, inn=None)
+    db_session.add(organization)
+    db_session.flush()
+    employee = Employee(full_name="Без строк", organization_id=organization.id)
+    db_session.add(employee)
+    db_session.commit()
+
+    monkeypatch.setattr("app.personnel.archived_card_roots", fail)
+    context = workspace_context(db_session, [], organization.id, include_archived=False)
+    assert context.organization_roots == frozenset({employee.id})
 
 
 def test_cell_update_does_not_read_all_employees(

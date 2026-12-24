@@ -30,10 +30,10 @@
 """
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -56,6 +56,14 @@ if TYPE_CHECKING:
 
 SourcesLoader = Callable[[Sequence[int], set[str]], list["SourceRecord"]]
 """Строки-источники по общежитиям области и множеству карточек: `all_sources`."""
+
+
+class SortableEmployee(Protocol):
+    """Сотрудник для порядка страницы — ORM-объект или лёгкая запись контекста."""
+
+    @property
+    def sort_name(self) -> str: ...
+
 
 NAMELESS = normalize("ФИО не указано")
 """Показываемое имя карточки без своего ФИО — в форме сравнения (`sort_name`)."""
@@ -430,14 +438,14 @@ def displayed_name() -> Any:
     return func.coalesce(func.nullif(Employee.sort_name, ""), NAMELESS)
 
 
-def sort_name_of(employee: Employee) -> str:
+def sort_name_of(employee: SortableEmployee) -> str:
     """То же, что `displayed_name()`, но для ключа `ending` в Python."""
     return employee.sort_name or NAMELESS
 
 
 def ordered_roots(
     db: Session,
-    employees: dict[str, Employee],
+    employees: Mapping[str, SortableEmployee],
     selection: set[str],
     criteria: ListCriteria,
     shifts: Shifts,
@@ -481,7 +489,7 @@ def person_page(
     db: Session,
     *,
     candidates: Candidates,
-    employees: dict[str, Employee],
+    employees: Mapping[str, SortableEmployee],
     number: int,
     per_page: int,
 ) -> tuple[list[str], int]:
@@ -513,7 +521,7 @@ def block_previews(
     db: Session,
     *,
     selection: SelectionCache,
-    employees: dict[str, Employee],
+    employees: Mapping[str, SortableEmployee],
     lists: list[dict[str, Any]],
     blocks: list[dict[str, Any]] | None,
     day: date,
