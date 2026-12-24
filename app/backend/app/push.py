@@ -26,19 +26,44 @@ PUSH_TTL_SECONDS = 24 * 60 * 60
 # Сколько ждём пуш-сервис, чтобы ручка кабинета не висела при его недоступности.
 PUSH_TIMEOUT_SECONDS = 10.0
 
+# Заголовок пуша по умолчанию: настройка `push_notification_prefix` может быть
+# пустой или состоять из одних пробелов.
+DEFAULT_PUSH_NOTIFICATION_PREFIX = "Уведомление от Домового"
+
+# Знаки конца предложения: после них вторая точка в теле пуша не нужна.
+_SENTENCE_END = (".", "!", "?", "…")
+
 
 def _vapid_claims(settings: Settings) -> dict[str, str]:
     """Претензии VAPID для подписи запроса к пуш-сервису."""
     return {"sub": settings.vapid_subject.strip() or "mailto:noreply@localhost"}
 
 
-def render_push_message(title: str, body: str) -> dict[str, str]:
-    """Собрать заголовок и тело пуша из полей доставки. Чистая функция.
+def _event_title_with_period(title: str) -> str:
+    """Полное название события с точкой в конце, если её ещё нет."""
+    text = title.strip()
+    if text.endswith(_SENTENCE_END):
+        return text
+    return f"{text}."
 
-    В пуше есть два поля — `title` и `body` — в отличие от Telegram, где всё
-    склеивается в одно сообщение.
+
+def render_push_message(title: str, settings: Settings | None = None) -> dict[str, str]:
+    """Собрать заголовок и тело браузерного пуша.
+
+    Заголовок — настроенный префикс («Уведомление от Домового»), тело — полное
+    название события из доставки с точкой в конце. Короткое `body` доставки в
+    пуш не попадает: название события само говорит, о чём речь.
+
+    Формат применяется в момент отправки, а не при постановке в очередь:
+    записи `NotificationDelivery.title`/`body` в базе не переписываются, поэтому
+    старые `pending`-доставки тоже уходят в новом виде.
+
+    `settings` — уже разрешённые настройки вызывающего: `send_push` передаёт
+    сюда `resolved`, чтобы подмена настроек работала и в тестах, и на стенде.
     """
-    return {"title": title, "body": body}
+    resolved = settings or get_settings()
+    prefix = resolved.push_notification_prefix.strip() or DEFAULT_PUSH_NOTIFICATION_PREFIX
+    return {"title": prefix, "body": _event_title_with_period(title)}
 
 
 def send_push(
@@ -52,8 +77,10 @@ def send_push(
 ) -> bool:
     """Отправить пуш в браузер пользователя. `False` — пуш не ушёл.
 
-    Полезная нагрузка — JSON `{"title": ..., "body": ...}`. Шифрование,
-    VAPID-подпись и HTTP-запрос берёт на себя `pywebpush`.
+    Полезная нагрузка — JSON `{"title": <префикс>, "body": <название события>.}`:
+    формат собирает `render_push_message` из `title` доставки, а `body` доставки
+    в пуш не попадает. Шифрование, VAPID-подпись и HTTP-запрос берёт на себя
+    `pywebpush`.
     """
     resolved = settings or get_settings()
     if not resolved.push_notifications_enabled:
@@ -64,7 +91,7 @@ def send_push(
         "endpoint": endpoint,
         "keys": {"p256dh": p256dh_key, "auth": auth_key},
     }
-    payload = json.dumps(render_push_message(title, body), ensure_ascii=False)
+    payload = json.dumps(render_push_message(title, resolved), ensure_ascii=False)
 
     try:
         webpush(
