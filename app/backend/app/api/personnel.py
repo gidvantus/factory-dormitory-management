@@ -337,7 +337,12 @@ def conflicting_cards(
 
 def employee_brief(db: Session, employee: Employee, membership: Membership) -> dict[str, Any]:
     """Короткая карточка для ответа о конфликте номера: ФИО, номер, телефон, общежития."""
-    context = workspace_context(db, dormitory_scope(db, membership), membership.organization_id)
+    context = workspace_context(
+        db,
+        dormitory_scope(db, membership),
+        membership.organization_id,
+        include_archived=False,
+    )
     cards = cards_by_ids(db, context, [employee.id])
     card = cards[0] if cards else None
     dormitories = (
@@ -463,7 +468,12 @@ def create_employee(
         snapshot={"personnel_number": employee.personnel_number},
     )
     db.commit()
-    context = workspace_context(db, dormitory_scope(db, membership), membership.organization_id)
+    context = workspace_context(
+        db,
+        dormitory_scope(db, membership),
+        membership.organization_id,
+        include_archived=False,
+    )
     card = cards_by_ids(db, context, [employee.id])
     return {"employee_id": employee.id, "employee": card[0] if card else None}
 
@@ -786,7 +796,12 @@ def all_cards(_user: SubscribedUser, membership: Membership, db: DbSession) -> R
     настройки конструктор уже получает из `GET /api/personnel?employees=none`
     (#261). Полный ответ той ручки больше не запрашивается.
     """
-    context = workspace_context(db, dormitory_scope(db, membership), membership.organization_id)
+    context = workspace_context(
+        db,
+        dormitory_scope(db, membership),
+        membership.organization_id,
+        include_archived=False,
+    )
     return json_response({"employees": employee_cards(db, context)})
 
 

@@ -17,6 +17,7 @@
 
 import json
 import os
+import threading
 import time
 from datetime import UTC, date, datetime
 from uuid import uuid4
@@ -379,4 +380,74 @@ def test_page_cost_and_body_size_on_the_same_volume() -> None:
                 "counts",
             }
         finally:
+            clean_stand(db, dormitory_id, organization_id, marker)
+
+
+@pytest.mark.dbtest
+def test_workspace_context_cost_single_and_two_threads() -> None:
+    """Стоимость `workspace_context` по CPU: одиночно и в двух одновременных потоках (#433).
+
+    Числа печатаются, потому что это и есть замер задачи; утверждения касаются
+    только числа SQL-запросов — оно не должно вырасти относительно прежних шести.
+    """
+    with db_module.SessionLocal() as db:
+        dormitory_id, organization_id, marker = build_stand(db)
+        user = db.scalar(select(User).where(User.email == f"perf-{marker}@example.com"))
+        assert user is not None
+        # Архивное общежитие заставляет `archived_card_roots` считать UNION:
+        # на проде он есть, и без него замер SQL не показывает эту ветку (#433).
+        archived = Dormitory(
+            organization_id=organization_id,
+            created_by_id=user.id,
+            name=f"Архив {marker}",
+            client_name="Стройкомплект",
+            is_archived=True,
+        )
+        db.add(archived)
+        db.commit()
+        archived_id = archived.id
+
+    def measure(label: str) -> tuple[float, float, int]:
+        with db_module.SessionLocal() as session:
+            token = sql_diagnostics.start_request(label)
+            wall_start = time.perf_counter()
+            cpu_start = time.thread_time()
+            try:
+                workspace_context(session, [dormitory_id], organization_id)
+            finally:
+                wall_ms = (time.perf_counter() - wall_start) * 1000
+                cpu_ms = (time.thread_time() - cpu_start) * 1000
+                request_sql = sql_diagnostics.current()
+                sql_diagnostics.finish_request(token)
+            assert request_sql is not None
+            return wall_ms, cpu_ms, request_sql.count
+
+    try:
+        wall, cpu, sql = measure("perf-context-single")
+        print(f"\nworkspace_context один: wall={wall:.0f} мс thread_cpu={cpu:.0f} мс sql={sql}")
+        assert sql <= 6, f"SQL-запросов контекста стало больше шести: {sql}"
+
+        results: list[tuple[float, float, int]] = []
+        lock = threading.Lock()
+
+        def worker(index: int) -> None:
+            measured = measure(f"perf-context-thread-{index}")
+            with lock:
+                results.append(measured)
+
+        threads = [threading.Thread(target=worker, args=(index,)) for index in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        for index, (thread_wall, thread_cpu, thread_sql) in enumerate(results, start=1):
+            print(
+                f"workspace_context поток {index}: wall={thread_wall:.0f} мс "
+                f"thread_cpu={thread_cpu:.0f} мс sql={thread_sql}"
+            )
+            assert thread_sql <= 6, f"SQL-запросов контекста стало больше шести: {thread_sql}"
+    finally:
+        with db_module.SessionLocal() as db:
+            db.execute(delete(Dormitory).where(Dormitory.id == archived_id))
+            db.commit()
             clean_stand(db, dormitory_id, organization_id, marker)
