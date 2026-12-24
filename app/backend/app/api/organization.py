@@ -61,6 +61,7 @@ from app.schemas.organization import (
 )
 from app.schemas.user import ErrorResponse, normalize_email
 from app.security import (
+    ACTIVATION_REQUIRED_DETAIL,
     ACTIVE_USER_RESPONSES,
     ActiveUser,
     hash_password,
@@ -92,6 +93,8 @@ INVALID_INVITATION_DETAIL = "Некорректный email, пустое ФИО
 MEMBER_NOT_FOUND_DETAIL = "Участник не найден"
 OWNER_ROLE_IMMUTABLE_DETAIL = "Роль владельца изменить нельзя"
 SELF_ROLE_IMMUTABLE_DETAIL = "Свою роль изменить нельзя"
+MEMBER_ALREADY_ACTIVE_DETAIL = "Сотрудник уже активирован"
+INVITATION_RESEND_TOO_SOON_DETAIL = "Повторно отправить приглашение можно не чаще раза в 5 минут"
 
 # Длина служебного пароля приглашённого (в байтах): он нужен только чтобы у
 # неактивной строки был хеш, а пользователь задаёт свой пароль по ссылке.
@@ -99,6 +102,15 @@ SERVICE_PASSWORD_BYTES = 12
 
 # Вид токена для письма-приглашения: по нему видно, откуда пришла ссылка.
 INVITATION_TOKEN_KIND = "invitation"
+
+# Повторное письмо-приглашение одному сотруднику — не чаще раза в 5 минут.
+INVITATION_RESEND_COOLDOWN = timedelta(minutes=5)
+
+
+def _as_utc(value: datetime) -> datetime:
+    """SQLite отдаёт naive datetime: считаем его UTC, иначе сравнение падает."""
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
 
 # Роли, которым разрешена правка. Остальные роли читают организацию, но не меняют.
 EDIT_ROLES = frozenset({"owner", "admin"})
@@ -496,6 +508,28 @@ def _member_response(member: OrganizationMember, user: User) -> OrganizationMemb
     )
 
 
+def _queue_invitation_email(
+    background_tasks: BackgroundTasks,
+    db: Session,
+    organization_id: int,
+    user: User,
+    token: str,
+) -> None:
+    """Поставить письмо-приглашение в фон с текущим названием организации.
+
+    Название идёт в письмо оборотом «Администратор организации «…»». Оно
+    nullable: у организации без названия оборот останется пустым.
+    """
+    organization = db.get(Organization, organization_id)
+    background_tasks.add_task(
+        send_invitation_email_task,
+        to=user.email,
+        full_name=user.full_name,
+        token=token,
+        organization_name=organization.name if organization is not None else None,
+    )
+
+
 @router.get(
     "/members",
     response_model=list[OrganizationMemberResponse],
@@ -593,6 +627,84 @@ def update_member_role(
         f"role:{member.id}",
         body="Роль сотрудника изменена",
     )
+    return _member_response(member, user)
+
+
+@router.post(
+    "/members/{member_id}/invitation/resend",
+    response_model=OrganizationMemberResponse,
+    summary="Отправить приглашение сотруднику ещё раз",
+    responses={
+        **NOT_FOUND_RESPONSES,
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": f"{ACTIVATION_REQUIRED_DETAIL} или {ORGANIZATION_EDIT_FORBIDDEN_DETAIL}",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": f"{ORGANIZATION_NOT_FOUND_DETAIL} или {MEMBER_NOT_FOUND_DETAIL}",
+        },
+        status.HTTP_409_CONFLICT: {
+            "model": ErrorResponse,
+            "description": MEMBER_ALREADY_ACTIVE_DETAIL,
+        },
+        status.HTTP_429_TOO_MANY_REQUESTS: {
+            "model": ErrorResponse,
+            "description": INVITATION_RESEND_TOO_SOON_DETAIL,
+        },
+    },
+)
+def resend_member_invitation(
+    member_id: Annotated[int, Path(ge=1)],
+    background_tasks: BackgroundTasks,
+    membership: EditableMembership,
+    db: DbSession,
+) -> OrganizationMemberResponse:
+    """Повторно отправить письмо-приглашение неактивному сотруднику организации.
+
+    Доступно `owner`/`admin` (`EditableMembership`). Участник ищется только в
+    организации вызывающего: чужой или несуществующий даёт `404`, а не `403` —
+    иначе по коду ответа можно было бы перечислять чужие строки.
+
+    Прежние живые ссылки `invitation` не гасим: письмо с новой ссылкой не должно
+    ломать уже отправленную. При активации по любой из живых ссылок остальные
+    погасит сама активация. Пауза в 5 минут считается по последнему токену
+    `kind="invitation"` этого сотрудника, лимит у каждого свой.
+    """
+    member = db.scalar(
+        select(OrganizationMember).where(
+            OrganizationMember.id == member_id,
+            OrganizationMember.organization_id == membership.organization_id,
+        )
+    )
+    if member is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
+    # Блокируем строку учётной записи сотрудника до чтения последнего токена:
+    # иначе два одновременных запроса прочитали бы одно и то же состояние и оба
+    # выпустили новый токен в обход паузы (гонка check-then-write). Блокировка
+    # на уровне пользователя, а не организации: пауза у каждого сотрудника своя.
+    user = db.scalar(select(User).where(User.id == member.user_id).with_for_update())
+    if user is None:  # pragma: no cover - строка членства без пользователя невозможна
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
+    if user.is_active:
+        raise HTTPException(status.HTTP_409_CONFLICT, MEMBER_ALREADY_ACTIVE_DETAIL)
+
+    last_created = db.scalar(
+        select(ActivationToken.created_at)
+        .where(
+            ActivationToken.user_id == user.id,
+            ActivationToken.kind == INVITATION_TOKEN_KIND,
+        )
+        .order_by(ActivationToken.created_at.desc(), ActivationToken.id.desc())
+        .limit(1)
+    )
+    now = datetime.now(UTC)
+    if last_created is not None and _as_utc(last_created) > now - INVITATION_RESEND_COOLDOWN:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, INVITATION_RESEND_TOO_SOON_DETAIL)
+
+    token = issue_activation_token(db, user.id, kind=INVITATION_TOKEN_KIND)
+    db.commit()
+    _queue_invitation_email(background_tasks, db, membership.organization_id, user, token)
     return _member_response(member, user)
 
 
@@ -754,14 +866,5 @@ def invite_member(
     db.refresh(member)
     db.refresh(user)
 
-    # Название организации идёт в письмо оборотом «Администратор организации «…»».
-    # Оно nullable: у организации без названия оборот останется пустым.
-    organization = db.get(Organization, membership.organization_id)
-    background_tasks.add_task(
-        send_invitation_email_task,
-        to=user.email,
-        full_name=user.full_name,
-        token=token,
-        organization_name=organization.name if organization is not None else None,
-    )
+    _queue_invitation_email(background_tasks, db, membership.organization_id, user, token)
     return _member_response(member, user)

@@ -102,6 +102,13 @@ function OrganizationMembers(): JSX.Element {
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState('');
   const [sendError, setSendError] = useState('');
+  // Повторная отправка приглашения: состояния по строке, чтобы отправка одной
+  // строки не блокировала кнопки соседних.
+  const [resending, setResending] = useState<ReadonlySet<number>>(() => new Set());
+  const [resendResults, setResendResults] = useState<
+    Record<number, { ok: boolean; message: string }>
+  >({});
+  const resendingRef = useRef<Set<number>>(new Set());
   // 409 по пределу мест сервер помечает заголовком `X-Member-Limit`: текст
   // показывает та же плашка, а признак отличает этот отказ от конфликта по email.
   const [limitError, setLimitError] = useState(false);
@@ -279,6 +286,41 @@ function OrganizationMembers(): JSX.Element {
     }
   }
 
+  async function resendMemberInvitation(member: OrganizationMember): Promise<void> {
+    if (resendingRef.current.has(member.id)) return;
+    resendingRef.current.add(member.id);
+    setResending(new Set(resendingRef.current));
+    setResendResults((current) => {
+      const next = { ...current };
+      delete next[member.id];
+      return next;
+    });
+    try {
+      await api.resendInvitation(member.id);
+      setResendResults((current) => ({
+        ...current,
+        [member.id]: {
+          ok: true,
+          message: `Приглашение отправлено ещё раз на ${member.email}.`,
+        },
+      }));
+    } catch (error) {
+      setResendResults((current) => ({
+        ...current,
+        [member.id]: {
+          ok: false,
+          message: messageFor(
+            error,
+            'Не удалось отправить приглашение. Проверьте соединение и попробуйте ещё раз.',
+          ),
+        },
+      }));
+    } finally {
+      resendingRef.current.delete(member.id);
+      setResending(new Set(resendingRef.current));
+    }
+  }
+
   // Плашка успеха стоит над таблицей и берёт ФИО и роль из уже обновлённой строки.
   const savedMember =
     roleSavedId === null ? undefined : members.find((member) => member.id === roleSavedId);
@@ -365,102 +407,138 @@ function OrganizationMembers(): JSX.Element {
                   </tr>
                 </thead>
                 <tbody>
-                  {members.map((member) => (
-                    <tr
-                      key={member.id}
-                      data-testid="member-row"
-                      className={editingId === member.id ? styles['row-editing'] : undefined}
-                    >
-                      <td data-testid="member-name">
-                        <span className={styles.person}>
-                          <PresenceDot online={onlineMembers?.has(member.id) ?? null} />
-                          <span>{member.full_name}</span>
-                        </span>
-                      </td>
-                      <td className={styles['muted-cell']} data-testid="member-email">
-                        {member.email}
-                      </td>
-                      <td className={styles['role-cell']}>
-                        {editingId === member.id ? (
-                          <div className={styles['role-editor']}>
-                            <select
-                              className={styles['role-select']}
-                              data-testid="member-role-select"
-                              aria-label={`Роль: ${member.full_name}`}
-                              value={draftRole}
-                              disabled={savingId === member.id}
-                              onChange={(event) => setDraftRole(event.target.value as InviteRole)}
-                            >
-                              {INVITE_ROLES.map((option) => (
-                                <option key={option.value} value={option.value}>
-                                  {option.label}
-                                </option>
-                              ))}
-                            </select>
-                            <div className={styles['role-actions']}>
-                              <button
-                                type="button"
-                                className="btn btn--primary btn--compact"
-                                data-testid="member-role-save"
-                                disabled={savingId === member.id || draftRole === member.role}
-                                aria-busy={savingId === member.id}
-                                onClick={() => void saveRole(member)}
+                  {members.map((member) => {
+                    const resendResult = resendResults[member.id];
+                    const isResending = resending.has(member.id);
+                    return (
+                      <tr
+                        key={member.id}
+                        data-testid="member-row"
+                        className={editingId === member.id ? styles['row-editing'] : undefined}
+                      >
+                        <td data-testid="member-name">
+                          <span className={styles.person}>
+                            <PresenceDot online={onlineMembers?.has(member.id) ?? null} />
+                            <span>{member.full_name}</span>
+                          </span>
+                        </td>
+                        <td className={styles['muted-cell']} data-testid="member-email">
+                          {member.email}
+                        </td>
+                        <td className={styles['role-cell']}>
+                          {editingId === member.id ? (
+                            <div className={styles['role-editor']}>
+                              <select
+                                className={styles['role-select']}
+                                data-testid="member-role-select"
+                                aria-label={`Роль: ${member.full_name}`}
+                                value={draftRole}
+                                disabled={savingId === member.id}
+                                onChange={(event) => setDraftRole(event.target.value as InviteRole)}
                               >
-                                Сохранить
-                              </button>
+                                {INVITE_ROLES.map((option) => (
+                                  <option key={option.value} value={option.value}>
+                                    {option.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <div className={styles['role-actions']}>
+                                <button
+                                  type="button"
+                                  className="btn btn--primary btn--compact"
+                                  data-testid="member-role-save"
+                                  disabled={savingId === member.id || draftRole === member.role}
+                                  aria-busy={savingId === member.id}
+                                  onClick={() => void saveRole(member)}
+                                >
+                                  Сохранить
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn--ghost btn--compact"
+                                  data-testid="member-role-cancel"
+                                  disabled={savingId === member.id}
+                                  onClick={() => cancelEdit(member.id)}
+                                >
+                                  Отмена
+                                </button>
+                              </div>
+                              {roleError && (
+                                <p
+                                  className={styles['role-error']}
+                                  role="alert"
+                                  data-testid="member-role-error"
+                                >
+                                  {roleError}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div className={styles['role-view']}>
+                              <span data-testid="member-role">{roleLabel(member.role)}</span>
+                              {canManage &&
+                                member.role !== OWNER_ROLE &&
+                                member.email !== user?.email && (
+                                  <button
+                                    type="button"
+                                    className={`link-button ${styles['role-edit']}`}
+                                    data-testid="member-role-edit"
+                                    ref={(element) => {
+                                      if (element) editButtonRefs.current.set(member.id, element);
+                                      else editButtonRefs.current.delete(member.id);
+                                    }}
+                                    onClick={() => startEdit(member)}
+                                  >
+                                    Изменить роль
+                                  </button>
+                                )}
+                            </div>
+                          )}
+                        </td>
+                        <td className={styles['invite-cell']}>
+                          <div className={styles['invite-status']}>
+                            <span
+                              className={`tag ${member.is_active ? 'tag--ok' : 'tag--wait'}`}
+                              data-testid="member-status"
+                              data-active={String(member.is_active)}
+                            >
+                              {statusLabel(member)}
+                            </span>
+                            {!member.is_active && canManage && (
                               <button
                                 type="button"
                                 className="btn btn--ghost btn--compact"
-                                data-testid="member-role-cancel"
-                                disabled={savingId === member.id}
-                                onClick={() => cancelEdit(member.id)}
+                                data-testid="member-resend-invite"
+                                disabled={isResending}
+                                aria-busy={isResending}
+                                onClick={() => void resendMemberInvitation(member)}
                               >
-                                Отмена
+                                Отправить ещё раз
                               </button>
-                            </div>
-                            {roleError && (
+                            )}
+                            {resendResult?.ok && (
                               <p
-                                className={styles['role-error']}
-                                role="alert"
-                                data-testid="member-role-error"
+                                className={`${styles['invite-feedback']} ${styles['invite-feedback--ok']}`}
+                                role="status"
+                                data-testid="member-resend-success"
                               >
-                                {roleError}
+                                {resendResult.message}
+                              </p>
+                            )}
+                            {resendResult && !resendResult.ok && (
+                              <p
+                                className={styles['invite-feedback']}
+                                role="alert"
+                                data-testid="member-resend-error"
+                              >
+                                {resendResult.message}
                               </p>
                             )}
                           </div>
-                        ) : (
-                          <div className={styles['role-view']}>
-                            <span data-testid="member-role">{roleLabel(member.role)}</span>
-                            {canManage &&
-                              member.role !== OWNER_ROLE &&
-                              member.email !== user?.email && (
-                                <button
-                                  type="button"
-                                  className={`link-button ${styles['role-edit']}`}
-                                  data-testid="member-role-edit"
-                                  ref={(element) => {
-                                    if (element) editButtonRefs.current.set(member.id, element);
-                                    else editButtonRefs.current.delete(member.id);
-                                  }}
-                                  onClick={() => startEdit(member)}
-                                >
-                                  Изменить роль
-                                </button>
-                              )}
-                          </div>
-                        )}
-                      </td>
-                      <td>
-                        <span
-                          className={`tag ${member.is_active ? 'tag--ok' : 'tag--wait'}`}
-                          data-testid="member-status"
-                          data-active={String(member.is_active)}
-                        >
-                          {statusLabel(member)}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </ResizableTable>
             </div>

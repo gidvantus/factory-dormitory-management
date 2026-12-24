@@ -164,6 +164,19 @@ def test_organization_invitations_broken_json_400_is_documented(
     assert "400" in documented_statuses(client, "/api/organization/invitations", "post")
 
 
+def test_organization_invitation_resend_documents_every_status_it_returns(
+    client: TestClient,
+) -> None:
+    """Повторная отправка приглашения: 200, 401, 403, 404, 409 и 429."""
+    documented = documented_statuses(
+        client,
+        "/api/organization/members/{member_id}/invitation/resend",
+        "post",
+    )
+
+    assert {"200", "401", "403", "404", "409", "429"} <= documented
+
+
 def test_organization_member_role_patch_documents_every_status_it_returns(
     client: TestClient,
 ) -> None:

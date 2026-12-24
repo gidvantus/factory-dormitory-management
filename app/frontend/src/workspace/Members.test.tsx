@@ -163,6 +163,9 @@ function mountMembers(
     if (init?.method === 'PATCH' && url.includes('/api/organization/members/')) {
       return extra?.(url, init) ?? { status: 200, body: INVITED };
     }
+    if (init?.method === 'POST' && url.endsWith('/invitation/resend')) {
+      return extra?.(url, init) ?? { status: 200, body: INVITED };
+    }
     if (url.endsWith('/api/organization/members')) {
       return extra?.(url, init) ?? membersResponse;
     }
@@ -902,5 +905,130 @@ describe('смена роли сотрудника', () => {
     expect(screen.getByTestId('invite-forbidden')).toHaveTextContent(
       'Приглашать сотрудников может владелец или администратор.',
     );
+  });
+});
+
+describe('повторная отправка приглашения', () => {
+  it('показывает кнопку только у неактивной строки владельцу и администратору', async () => {
+    mountMembers({ status: 200, body: [OWNER, INVITED] });
+    const ownerPage = renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(within(rowFor(INVITED.email)).getByTestId('member-resend-invite')).toHaveTextContent(
+      'Отправить ещё раз',
+    );
+    expect(
+      within(rowFor(OWNER.email)).queryByTestId('member-resend-invite'),
+    ).not.toBeInTheDocument();
+    ownerPage.unmount();
+
+    mountMembers(
+      { status: 200, body: [OWNER, ADMIN_MEMBER, INVITED] },
+      undefined,
+      TRIAL_ACTIVE,
+      { status: 200, body: EMPTY_SUBSCRIPTION },
+      ADMIN_SESSION,
+    );
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(within(rowFor(INVITED.email)).getByTestId('member-resend-invite')).toBeInTheDocument();
+    expect(
+      within(rowFor(OWNER.email)).queryByTestId('member-resend-invite'),
+    ).not.toBeInTheDocument();
+    expect(
+      within(rowFor(ADMIN_MEMBER.email)).queryByTestId('member-resend-invite'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('не показывает кнопку менеджеру и коменданту', async () => {
+    for (const [role, email] of [
+      ['manager', 'manager@example.com'],
+      ['commandant', 'commandant@example.com'],
+    ]) {
+      mountMembers(
+        { status: 200, body: [OWNER, INVITED] },
+        undefined,
+        TRIAL_ACTIVE,
+        { status: 200, body: EMPTY_SUBSCRIPTION },
+        { status: 200, body: { ...USER, email, role } },
+      );
+      const page = renderApp('/cabinet/organization/members');
+
+      await waitFor(() => expect(rows()).toHaveLength(2));
+      expect(screen.queryByTestId('member-resend-invite')).not.toBeInTheDocument();
+      page.unmount();
+    }
+  });
+
+  it('отправляет повторное приглашение и показывает успех', async () => {
+    const fetchMock = mountMembers({ status: 200, body: [OWNER, INVITED] });
+    const user = userEvent.setup();
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await user.click(within(rowFor(INVITED.email)).getByTestId('member-resend-invite'));
+
+    const success = await screen.findByTestId('member-resend-success');
+    expect(success).toHaveTextContent('Приглашение отправлено ещё раз на novyi@example.com.');
+    expect(screen.queryByTestId('member-resend-error')).not.toBeInTheDocument();
+    const post = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).endsWith(`/api/organization/members/${INVITED.id}/invitation/resend`) &&
+        init?.method === 'POST',
+    );
+    expect(post).toBeDefined();
+    expect(post?.[1]?.body).toBeUndefined();
+    expect(within(rowFor(INVITED.email)).getByTestId('member-resend-invite')).toBeEnabled();
+  });
+
+  it('держит кнопку строки неактивной и не шлёт второй запрос', async () => {
+    let resolveResend!: (value: OrganizationMember) => void;
+    mountMembers({ status: 200, body: [OWNER, INVITED] });
+    const resend = vi.spyOn(api, 'resendInvitation').mockImplementation(
+      () =>
+        new Promise<OrganizationMember>((resolve) => {
+          resolveResend = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const button = within(rowFor(INVITED.email)).getByTestId('member-resend-invite');
+    await user.click(button);
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    await user.click(button);
+
+    expect(resend).toHaveBeenCalledTimes(1);
+    expect(resend).toHaveBeenCalledWith(INVITED.id);
+
+    resolveResend({ ...INVITED });
+    expect(await screen.findByTestId('member-resend-success')).toBeInTheDocument();
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute('aria-busy', 'true');
+  });
+
+  it.each([
+    { status: 429, detail: 'Повторно отправить приглашение можно не чаще раза в 5 минут' },
+    { status: 409, detail: 'Сотрудник уже активирован' },
+  ])('показывает отказ $status текстом сервера дословно', async ({ status, detail }) => {
+    mountMembers({ status: 200, body: [OWNER, INVITED] }, (url, init) =>
+      init?.method === 'POST' && url.endsWith('/invitation/resend')
+        ? { status, body: { detail } }
+        : null,
+    );
+    const user = userEvent.setup();
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await user.click(within(rowFor(INVITED.email)).getByTestId('member-resend-invite'));
+
+    const error = await screen.findByTestId('member-resend-error');
+    expect(error.textContent).toBe(detail);
+    expect(error).toHaveAttribute('role', 'alert');
+    expect(screen.queryByTestId('member-resend-success')).not.toBeInTheDocument();
+    expect(within(rowFor(INVITED.email)).getByTestId('member-resend-invite')).toBeEnabled();
   });
 });
