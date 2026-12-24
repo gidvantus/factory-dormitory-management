@@ -194,45 +194,23 @@
         background: #fffefa;
       }
       .frame-title { font-weight: 800; }
-      .route { color: var(--muted); font: 12px/1.4 var(--font-body); }
+      .screen-context { color: var(--muted); font-size: 13px; }
       .frame-body { padding: 22px; }
-      .list-toolbar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-        margin-bottom: 14px;
-      }
+      .list-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
       .count { color: var(--muted); font-size: 13px; }
+      .crm-header, .crm-row { display: grid; grid-template-columns: minmax(210px, 1.25fr) minmax(145px, .8fr) minmax(180px, 1fr) 112px; gap: 14px; align-items: center; }
+      .crm-header { min-height: 38px; padding: 0 10px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; font-weight: 700; }
       .crm-list { border-top: 1px solid var(--border); }
-      .crm-row {
-        display: grid;
-        grid-template-columns: minmax(190px, 1.15fr) minmax(170px, .9fr) minmax(150px, .8fr) 120px;
-        gap: 16px;
-        align-items: center;
-        min-height: 78px;
-        padding: 13px 10px;
-        border-bottom: 1px solid var(--border);
-        text-decoration: none;
-      }
+      .crm-row { min-height: 54px; padding: 7px 10px; border-bottom: 1px solid var(--border); text-decoration: none; font-size: 13px; }
       .crm-row:hover { background: #fffefa; }
-      .person { display: flex; align-items: center; gap: 12px; min-width: 0; }
-      .person-mark {
-        display: grid;
-        width: 38px;
-        height: 38px;
-        flex: none;
-        place-items: center;
-        border-radius: 10px;
-        background: var(--mint-100);
-        color: var(--mint-700);
-        font-weight: 900;
-      }
+      .person { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .person-mark { display: grid; width: 30px; height: 30px; flex: none; place-items: center; border-radius: 8px; background: var(--mint-100); color: var(--mint-700); font-size: 12px; font-weight: 900; }
       .person-mark.legal { background: var(--sky-100); color: #285581; }
       .person-name { display: block; overflow-wrap: anywhere; font-weight: 800; }
-      .kind, .cell-note { display: block; color: var(--muted); font-size: 12px; }
+      .kind, .cell-note { display: block; color: var(--muted); font-size: 11px; }
       .row-value { min-width: 0; overflow-wrap: anywhere; }
-      .row-date { color: var(--muted); font-size: 12px; text-align: right; }
+      .row-value .cell-note { display: none; }
+      .row-date { color: var(--muted); font-size: 11px; text-align: right; white-space: nowrap; }
       .state-strip {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -270,7 +248,8 @@
         margin: 30px 0 10px;
       }
       .section-heading p { color: var(--muted); font-size: 13px; }
-      .form-grid, .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .detail-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
       .form-screen, .detail-screen {
         min-width: 0;
         padding: 20px;
@@ -286,15 +265,18 @@
         margin-bottom: 16px;
       }
       .choice {
-        display: inline-flex;
+        display: flex;
         align-items: center;
         gap: 3px;
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
         padding: 3px;
         border: 1px solid var(--cream-300);
         border-radius: 9px;
         background: var(--cream-50);
       }
-      .choice span { padding: 5px 8px; border-radius: 6px; color: var(--muted); font-size: 11px; }
+      .choice span { min-width: 0; padding: 5px 8px; border-radius: 6px; color: var(--muted); font-size: 11px; }
       .choice .selected { background: var(--mint-100); color: var(--ink-900); font-weight: 800; }
       .fields { display: grid; gap: 12px; }
       .field { display: grid; gap: 5px; color: var(--ink-700); font-size: 12px; font-weight: 700; }
@@ -315,6 +297,8 @@
       .form-error { margin-top: 12px; }
       .submit-state { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
       .loading-button { margin-top: 7px; }
+      .detail-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -20px -20px 20px; padding: 11px 15px; border-bottom: 1px solid var(--border); background: #fffefa; }
+      .detail-toolbar a { color: var(--mint-700); font-size: 13px; font-weight: 800; }
       .detail-kind { margin-bottom: 4px; color: var(--muted); font-size: 13px; }
       .detail-name { margin-bottom: 18px; overflow-wrap: anywhere; font: 900 22px/1.25 var(--font-display); }
       .detail-fields { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px 14px; margin: 0; }
@@ -339,8 +323,7 @@
       @media (max-width: 900px) {
         .sidebar { width: 220px; padding: 16px 13px; }
         main { margin-left: 220px; padding: 26px 22px 48px; }
-        .crm-row { grid-template-columns: minmax(180px, 1fr) minmax(140px, .8fr) 105px; }
-        .crm-row .row-email { display: none; }
+        .crm-header, .crm-row { grid-template-columns: minmax(165px, 1.1fr) minmax(125px, .8fr) minmax(135px, .9fr) 92px; gap: 10px; }
       }
       @media (max-width: 680px) {
         .sidebar { display: none; }
@@ -372,23 +355,25 @@
         .frame-bar { align-items: flex-start; flex-direction: column; gap: 3px; padding: 11px 14px; }
         .frame-body { padding: 15px 13px; }
         .list-toolbar { align-items: flex-start; flex-direction: column; gap: 5px; }
-        .crm-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 12px 4px; }
-        .crm-row .row-value { grid-column: 1; padding-left: 50px; }
-        .crm-row .row-date { grid-column: 2; grid-row: 1 / span 2; align-self: start; padding-top: 4px; }
-        .crm-row .row-email { display: block; }
-        .crm-row .row-email + .row-date { grid-row: 3; }
+        .crm-header { display: none; }
+        .crm-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 3px; }
+        .crm-row .person { grid-column: 1; }
+        .crm-row .row-value, .crm-row .row-email { grid-column: 1; padding-left: 40px; font-size: 12px; }
+        .crm-row .row-value .cell-note { display: inline; margin-right: 5px; }
+        .crm-row .row-date { grid-column: 2; grid-row: 1 / span 3; align-self: start; padding-top: 6px; font-size: 10px; }
         .state-strip { grid-template-columns: 1fr; }
         .mini-state { min-height: auto; padding: 12px 14px; border-right: 0; border-bottom: 1px solid var(--border); }
         .mini-state:last-child { border-bottom: 0; }
         .section-heading { align-items: flex-start; flex-direction: column; gap: 3px; margin-top: 25px; }
-        .form-grid, .detail-grid { grid-template-columns: 1fr; gap: 12px; }
+        .form-grid { grid-template-columns: 1fr; gap: 12px; }
         .form-screen, .detail-screen { padding: 15px 13px; }
         .form-top { flex-direction: column; }
         .choice { width: 100%; }
-        .choice span { flex: 1; text-align: center; }
+        .choice span { flex: 1; min-width: 0; padding: 5px 4px; text-align: center; font-size: 10px; white-space: normal; }
         .form-actions { flex-direction: column; }
         .form-actions .button { width: 100%; }
         .detail-footer { align-items: flex-start; flex-direction: column; }
+        .detail-toolbar { margin: -15px -13px 16px; padding: 10px 12px; }
         .end-note { margin-top: 18px; }
       }
       @media (prefers-reduced-motion: reduce) {
@@ -447,32 +432,315 @@
 
           <section class="frame" aria-labelledby="list-title" data-testid="crm-page">
             <div class="frame-bar">
-              <span class="frame-title" id="list-title">Список карточек</span>
-              <span class="route">/cabinet/crm</span>
+              <span class="frame-title" id="list-title">Список контактов</span>
+              <span class="screen-context">Реестр организации</span>
             </div>
             <div class="frame-body" data-testid="crm-list">
               <div class="list-toolbar">
                 <h2>Все контакты</h2>
-                <span class="count">2 карточки</span>
+                <span class="count">50 контактов</span>
               </div>
-              <div class="crm-list">
-                <a class="crm-row" href="#individual" data-testid="crm-card-184">
-                  <span class="person">
-                    <span class="person-mark">МК</span>
-                    <span><span class="person-name">Мария Ковальчук</span><span class="kind">Физическое лицо</span></span>
-                  </span>
-                  <span class="row-value">+7 (921) 555-18-42<span class="cell-note">Телефон</span></span>
-                  <span class="row-value row-email">m.kovalchuk@example.ru<span class="cell-note">Email</span></span>
-                  <span class="row-date">24 декабря 2026</span>
+              <div class="crm-header" aria-hidden="true"><span>Контакт</span><span>Телефон / ИНН</span><span>Email</span><span>Создана</span></div>
+              <div class="crm-list" aria-label="50 карточек физических и юридических лиц">
+                <a class="crm-row" href="#individual" data-testid="crm-card-184" aria-label="Открыть карточку: Мария Ковальчук">
+                  <span class="person"><span class="person-mark">МК</span><span><span class="person-name">Мария Ковальчук</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-01-11</span>
+                  <span class="row-value row-email">contact1@example.com</span>
+                  <time class="row-date" datetime="2026-12-24">24 дек 2026</time>
                 </a>
-                <a class="crm-row" href="#legal" data-testid="crm-card-183">
-                  <span class="person">
-                    <span class="person-mark legal">ВФ</span>
-                    <span><span class="person-name">ООО «Вектор Фасад»</span><span class="kind">Юридическое лицо</span></span>
-                  </span>
-                  <span class="row-value">7812456789<span class="cell-note">ИНН</span></span>
-                  <span class="row-value row-email">office@vektor-fasad.ru<span class="cell-note">Email</span></span>
-                  <span class="row-date">23 декабря 2026</span>
+                <a class="crm-row" href="#legal" data-testid="crm-card-183" aria-label="Открыть карточку: ООО «Вектор Фасад»">
+                  <span class="person"><span class="person-mark legal">ВФ</span><span><span class="person-name">ООО «Вектор Фасад»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>781000000000</span>
+                  <span class="row-value row-email">office1@company.example</span>
+                  <time class="row-date" datetime="2026-12-24">24 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-182" aria-label="Открыть карточку: Илья Смирнов">
+                  <span class="person"><span class="person-mark">ИС</span><span><span class="person-name">Илья Смирнов</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-02-18</span>
+                  <span class="row-value row-email">contact2@example.com</span>
+                  <time class="row-date" datetime="2026-12-23">23 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-181" aria-label="Открыть карточку: АО «Северный мост»">
+                  <span class="person"><span class="person-mark legal">СМ</span><span><span class="person-name">АО «Северный мост»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000001</span>
+                  <span class="row-value row-email">office2@company.example</span>
+                  <time class="row-date" datetime="2026-12-23">23 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-180" aria-label="Открыть карточку: Елена Морозова">
+                  <span class="person"><span class="person-mark">ЕМ</span><span><span class="person-name">Елена Морозова</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-03-25</span>
+                  <span class="row-value row-email">contact3@example.com</span>
+                  <time class="row-date" datetime="2026-12-22">22 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-179" aria-label="Открыть карточку: ООО «Ладога-Сервис»">
+                  <span class="person"><span class="person-mark legal">Л</span><span><span class="person-name">ООО «Ладога-Сервис»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000002</span>
+                  <span class="row-value row-email">office3@company.example</span>
+                  <time class="row-date" datetime="2026-12-22">22 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-178" aria-label="Открыть карточку: Дмитрий Волков">
+                  <span class="person"><span class="person-mark">ДВ</span><span><span class="person-name">Дмитрий Волков</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-04-32</span>
+                  <span class="row-value row-email">contact4@example.com</span>
+                  <time class="row-date" datetime="2026-12-21">21 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-177" aria-label="Открыть карточку: ООО «ТехноПром»">
+                  <span class="person"><span class="person-mark legal">Т</span><span><span class="person-name">ООО «ТехноПром»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>781000000003</span>
+                  <span class="row-value row-email">office4@company.example</span>
+                  <time class="row-date" datetime="2026-12-21">21 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-176" aria-label="Открыть карточку: Ольга Соколова">
+                  <span class="person"><span class="person-mark">ОС</span><span><span class="person-name">Ольга Соколова</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-05-39</span>
+                  <span class="row-value row-email">contact5@example.com</span>
+                  <time class="row-date" datetime="2026-12-20">20 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-175" aria-label="Открыть карточку: ООО «Балтик Логистик»">
+                  <span class="person"><span class="person-mark legal">БЛ</span><span><span class="person-name">ООО «Балтик Логистик»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000004</span>
+                  <span class="row-value row-email">office5@company.example</span>
+                  <time class="row-date" datetime="2026-12-20">20 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-174" aria-label="Открыть карточку: Сергей Павлов">
+                  <span class="person"><span class="person-mark">СП</span><span><span class="person-name">Сергей Павлов</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-06-46</span>
+                  <span class="row-value row-email">contact6@example.com</span>
+                  <time class="row-date" datetime="2026-12-19">19 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-173" aria-label="Открыть карточку: ООО «ПетроСтрой»">
+                  <span class="person"><span class="person-mark legal">П</span><span><span class="person-name">ООО «ПетроСтрой»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000005</span>
+                  <span class="row-value row-email">office6@company.example</span>
+                  <time class="row-date" datetime="2026-12-19">19 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-172" aria-label="Открыть карточку: Наталья Фёдорова">
+                  <span class="person"><span class="person-mark">НФ</span><span><span class="person-name">Наталья Фёдорова</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-07-53</span>
+                  <span class="row-value row-email">contact7@example.com</span>
+                  <time class="row-date" datetime="2026-12-18">18 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-171" aria-label="Открыть карточку: ИП Крылов Артём Сергеевич">
+                  <span class="person"><span class="person-mark legal">КА</span><span><span class="person-name">ИП Крылов Артём Сергеевич</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>781000000006</span>
+                  <span class="row-value row-email">office7@company.example</span>
+                  <time class="row-date" datetime="2026-12-18">18 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-170" aria-label="Открыть карточку: Алексей Орлов">
+                  <span class="person"><span class="person-mark">АО</span><span><span class="person-name">Алексей Орлов</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-08-60</span>
+                  <span class="row-value row-email">contact8@example.com</span>
+                  <time class="row-date" datetime="2026-12-17">17 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-169" aria-label="Открыть карточку: ООО «Гранит-Проект»">
+                  <span class="person"><span class="person-mark legal">Г</span><span><span class="person-name">ООО «Гранит-Проект»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000007</span>
+                  <span class="row-value row-email">office8@company.example</span>
+                  <time class="row-date" datetime="2026-12-17">17 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-168" aria-label="Открыть карточку: Татьяна Васильева">
+                  <span class="person"><span class="person-mark">ТВ</span><span><span class="person-name">Татьяна Васильева</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-09-67</span>
+                  <span class="row-value row-email">contact9@example.com</span>
+                  <time class="row-date" datetime="2026-12-16">16 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-167" aria-label="Открыть карточку: АО «Невская упаковка»">
+                  <span class="person"><span class="person-mark legal">НУ</span><span><span class="person-name">АО «Невская упаковка»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000008</span>
+                  <span class="row-value row-email">office9@company.example</span>
+                  <time class="row-date" datetime="2026-12-16">16 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-166" aria-label="Открыть карточку: Павел Никитин">
+                  <span class="person"><span class="person-mark">ПН</span><span><span class="person-name">Павел Никитин</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-10-74</span>
+                  <span class="row-value row-email">contact10@example.com</span>
+                  <time class="row-date" datetime="2026-12-15">15 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-165" aria-label="Открыть карточку: ООО «Кронштадт-Энерго»">
+                  <span class="person"><span class="person-mark legal">К</span><span><span class="person-name">ООО «Кронштадт-Энерго»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>781000000009</span>
+                  <span class="row-value row-email">office10@company.example</span>
+                  <time class="row-date" datetime="2026-12-15">15 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-164" aria-label="Открыть карточку: Ирина Захарова">
+                  <span class="person"><span class="person-mark">ИЗ</span><span><span class="person-name">Ирина Захарова</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-11-81</span>
+                  <span class="row-value row-email">contact11@example.com</span>
+                  <time class="row-date" datetime="2026-12-14">14 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-163" aria-label="Открыть карточку: ООО «Сфера комплекта»">
+                  <span class="person"><span class="person-mark legal">СК</span><span><span class="person-name">ООО «Сфера комплекта»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000010</span>
+                  <span class="row-value row-email">office11@company.example</span>
+                  <time class="row-date" datetime="2026-12-14">14 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-162" aria-label="Открыть карточку: Андрей Михайлов">
+                  <span class="person"><span class="person-mark">АМ</span><span><span class="person-name">Андрей Михайлов</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-12-88</span>
+                  <span class="row-value row-email">contact12@example.com</span>
+                  <time class="row-date" datetime="2026-12-13">13 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-161" aria-label="Открыть карточку: ООО «Арктик Снаб»">
+                  <span class="person"><span class="person-mark legal">АС</span><span><span class="person-name">ООО «Арктик Снаб»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000011</span>
+                  <span class="row-value row-email">office12@company.example</span>
+                  <time class="row-date" datetime="2026-12-13">13 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-160" aria-label="Открыть карточку: Виктория Егорова">
+                  <span class="person"><span class="person-mark">ВЕ</span><span><span class="person-name">Виктория Егорова</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-13-95</span>
+                  <span class="row-value row-email">contact13@example.com</span>
+                  <time class="row-date" datetime="2026-12-12">12 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-159" aria-label="Открыть карточку: ООО «Маяк Консалт»">
+                  <span class="person"><span class="person-mark legal">МК</span><span><span class="person-name">ООО «Маяк Консалт»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>781000000012</span>
+                  <span class="row-value row-email">office13@company.example</span>
+                  <time class="row-date" datetime="2026-12-12">12 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-158" aria-label="Открыть карточку: Роман Кузнецов">
+                  <span class="person"><span class="person-mark">РК</span><span><span class="person-name">Роман Кузнецов</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-14-02</span>
+                  <span class="row-value row-email">contact14@example.com</span>
+                  <time class="row-date" datetime="2026-12-11">11 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-157" aria-label="Открыть карточку: ООО «Речной терминал»">
+                  <span class="person"><span class="person-mark legal">РТ</span><span><span class="person-name">ООО «Речной терминал»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000013</span>
+                  <span class="row-value row-email">office14@company.example</span>
+                  <time class="row-date" datetime="2026-12-11">11 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-156" aria-label="Открыть карточку: Ксения Андреева">
+                  <span class="person"><span class="person-mark">КА</span><span><span class="person-name">Ксения Андреева</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-15-09</span>
+                  <span class="row-value row-email">contact15@example.com</span>
+                  <time class="row-date" datetime="2026-12-10">10 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-155" aria-label="Открыть карточку: ООО «Форум-Инжиниринг»">
+                  <span class="person"><span class="person-mark legal">Ф</span><span><span class="person-name">ООО «Форум-Инжиниринг»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000014</span>
+                  <span class="row-value row-email">office15@company.example</span>
+                  <time class="row-date" datetime="2026-12-10">10 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-154" aria-label="Открыть карточку: Михаил Громов">
+                  <span class="person"><span class="person-mark">МГ</span><span><span class="person-name">Михаил Громов</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-16-16</span>
+                  <span class="row-value row-email">contact16@example.com</span>
+                  <time class="row-date" datetime="2026-12-09">09 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-153" aria-label="Открыть карточку: АО «Балтийский ресурс»">
+                  <span class="person"><span class="person-mark legal">БР</span><span><span class="person-name">АО «Балтийский ресурс»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>781000000015</span>
+                  <span class="row-value row-email">office16@company.example</span>
+                  <time class="row-date" datetime="2026-12-09">09 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-152" aria-label="Открыть карточку: Светлана Романова">
+                  <span class="person"><span class="person-mark">СР</span><span><span class="person-name">Светлана Романова</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-17-23</span>
+                  <span class="row-value row-email">contact17@example.com</span>
+                  <time class="row-date" datetime="2026-12-08">08 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-151" aria-label="Открыть карточку: ООО «ПрофСнаб Север»">
+                  <span class="person"><span class="person-mark legal">ПС</span><span><span class="person-name">ООО «ПрофСнаб Север»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000016</span>
+                  <span class="row-value row-email">office17@company.example</span>
+                  <time class="row-date" datetime="2026-12-08">08 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-150" aria-label="Открыть карточку: Евгений Захаров">
+                  <span class="person"><span class="person-mark">ЕЗ</span><span><span class="person-name">Евгений Захаров</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-18-30</span>
+                  <span class="row-value row-email">contact18@example.com</span>
+                  <time class="row-date" datetime="2026-12-07">07 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-149" aria-label="Открыть карточку: ООО «Портовый сервис»">
+                  <span class="person"><span class="person-mark legal">ПС</span><span><span class="person-name">ООО «Портовый сервис»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000017</span>
+                  <span class="row-value row-email">office18@company.example</span>
+                  <time class="row-date" datetime="2026-12-07">07 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-148" aria-label="Открыть карточку: Дарья Фролова">
+                  <span class="person"><span class="person-mark">ДФ</span><span><span class="person-name">Дарья Фролова</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-19-37</span>
+                  <span class="row-value row-email">contact19@example.com</span>
+                  <time class="row-date" datetime="2026-12-06">06 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-147" aria-label="Открыть карточку: ООО «Северная линия»">
+                  <span class="person"><span class="person-mark legal">СЛ</span><span><span class="person-name">ООО «Северная линия»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>781000000018</span>
+                  <span class="row-value row-email">office19@company.example</span>
+                  <time class="row-date" datetime="2026-12-06">06 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-146" aria-label="Открыть карточку: Николай Лебедев">
+                  <span class="person"><span class="person-mark">НЛ</span><span><span class="person-name">Николай Лебедев</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-20-44</span>
+                  <span class="row-value row-email">contact20@example.com</span>
+                  <time class="row-date" datetime="2026-12-05">05 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-145" aria-label="Открыть карточку: ИП Волкова Елена Андреевна">
+                  <span class="person"><span class="person-mark legal">ВЕ</span><span><span class="person-name">ИП Волкова Елена Андреевна</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000019</span>
+                  <span class="row-value row-email">office20@company.example</span>
+                  <time class="row-date" datetime="2026-12-05">05 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-144" aria-label="Открыть карточку: Анастасия Киселёва">
+                  <span class="person"><span class="person-mark">АК</span><span><span class="person-name">Анастасия Киселёва</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-21-51</span>
+                  <span class="row-value row-email">contact21@example.com</span>
+                  <time class="row-date" datetime="2026-12-04">04 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-143" aria-label="Открыть карточку: ООО «Промышленные решения»">
+                  <span class="person"><span class="person-mark legal">ПР</span><span><span class="person-name">ООО «Промышленные решения»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000020</span>
+                  <span class="row-value row-email">office21@company.example</span>
+                  <time class="row-date" datetime="2026-12-04">04 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-142" aria-label="Открыть карточку: Владимир Макаров">
+                  <span class="person"><span class="person-mark">ВМ</span><span><span class="person-name">Владимир Макаров</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-22-58</span>
+                  <span class="row-value row-email">contact22@example.com</span>
+                  <time class="row-date" datetime="2026-12-03">03 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-141" aria-label="Открыть карточку: ООО «Норд-Комплект»">
+                  <span class="person"><span class="person-mark legal">Н</span><span><span class="person-name">ООО «Норд-Комплект»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>781000000021</span>
+                  <span class="row-value row-email">office22@company.example</span>
+                  <time class="row-date" datetime="2026-12-03">03 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-140" aria-label="Открыть карточку: Юлия Гаврилова">
+                  <span class="person"><span class="person-mark">ЮГ</span><span><span class="person-name">Юлия Гаврилова</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-23-65</span>
+                  <span class="row-value row-email">contact23@example.com</span>
+                  <time class="row-date" datetime="2026-12-02">02 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-139" aria-label="Открыть карточку: ООО «Стройконтур»">
+                  <span class="person"><span class="person-mark legal">С</span><span><span class="person-name">ООО «Стройконтур»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000022</span>
+                  <span class="row-value row-email">office23@company.example</span>
+                  <time class="row-date" datetime="2026-12-02">02 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-138" aria-label="Открыть карточку: Константин Жуков">
+                  <span class="person"><span class="person-mark">КЖ</span><span><span class="person-name">Константин Жуков</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-24-72</span>
+                  <span class="row-value row-email">contact24@example.com</span>
+                  <time class="row-date" datetime="2026-12-01">01 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-137" aria-label="Открыть карточку: АО «Петербургский кабель»">
+                  <span class="person"><span class="person-mark legal">ПК</span><span><span class="person-name">АО «Петербургский кабель»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>7810000023</span>
+                  <span class="row-value row-email">office24@company.example</span>
+                  <time class="row-date" datetime="2026-12-01">01 дек 2026</time>
+                </a>
+                <a class="crm-row" href="#individual" data-testid="crm-card-136" aria-label="Открыть карточку: Людмила Чернова">
+                  <span class="person"><span class="person-mark">ЛЧ</span><span><span class="person-name">Людмила Чернова</span><span class="kind">Физическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">Телефон:</span>+7 (921) 555-25-79</span>
+                  <span class="row-value row-email">contact25@example.com</span>
+                  <time class="row-date" datetime="2026-11-30">30 ноя 2026</time>
+                </a>
+                <a class="crm-row" href="#legal" data-testid="crm-card-135" aria-label="Открыть карточку: ООО «Балтийский причал»">
+                  <span class="person"><span class="person-mark legal">БП</span><span><span class="person-name">ООО «Балтийский причал»</span><span class="kind">Юридическое лицо</span></span></span>
+                  <span class="row-value"><span class="cell-note">ИНН:</span>781000000024</span>
+                  <span class="row-value row-email">office25@company.example</span>
+                  <time class="row-date" datetime="2026-11-30">30 ноя 2026</time>
                 </a>
               </div>
             </div>
@@ -515,7 +783,7 @@
                   <input id="crm-phone" data-testid="crm-phone" aria-invalid="true" placeholder="+7 (921) 555-18-42" />
                 </label>
                 <label class="field" for="crm-email">Email <span class="hint">необязательно</span>
-                  <input id="crm-email" data-testid="crm-email" type="email" value="m.kovalchuk@example.ru" />
+                  <input id="crm-email" data-testid="crm-email" type="email" value="m.kovalchuk@example.com" />
                 </label>
                 <div class="form-actions">
                   <button class="button" type="button" data-testid="crm-submit">Создать карточку</button>
@@ -545,7 +813,7 @@
                   <input id="legal-phone" value="+7 (812) 602-17-40" />
                 </label>
                 <label class="field" for="legal-email">Email <span class="hint">необязательно</span>
-                  <input id="legal-email" type="email" value="office@vektor-fasad.ru" />
+                  <input id="legal-email" type="email" value="office@vektor-fasad.example" />
                 </label>
                 <div class="form-actions">
                   <button class="button" type="button">Создать карточку</button>
@@ -559,45 +827,30 @@
           </div>
 
           <div class="section-heading">
-            <h2>Карточки контактов</h2>
-            <p>Просмотр без редактирования</p>
+            <h2>Открытие карточки</h2>
+            <p>Отдельная страница, не окно поверх списка</p>
           </div>
           <div class="detail-grid">
             <section class="detail-screen" id="individual" aria-labelledby="individual-detail-title" data-testid="crm-card">
-              <div class="frame-bar" style="margin: -20px -20px 17px; padding: 10px 14px;">
-                <span class="frame-title">Физическое лицо</span><span class="route">/cabinet/crm/184</span>
-              </div>
+              <div class="detail-toolbar"><a href="#list-title" data-testid="crm-back">← К списку</a><span class="screen-context">Физическое лицо</span></div>
               <p class="detail-kind">Физическое лицо</p>
               <h3 class="detail-name" id="individual-detail-title" data-testid="crm-card-name">Мария Ковальчук</h3>
-              <dl class="detail-fields">
-                <dt>Телефон</dt><dd data-testid="crm-card-phone">+7 (921) 555-18-42</dd>
-                <dt>Email</dt><dd data-testid="crm-card-email">m.kovalchuk@example.ru</dd>
-                <dt>ИНН</dt><dd data-testid="crm-card-inn">Не указан</dd>
-                <dt>Создана</dt><dd>24 декабря 2026, 14:32</dd>
-              </dl>
-              <div class="detail-footer"><span class="kind" data-testid="crm-card-kind">Физическое лицо</span><a class="button secondary" href="#list-title" data-testid="crm-back">К списку</a></div>
+              <dl class="detail-fields"><dt>Телефон</dt><dd data-testid="crm-card-phone">+7 (921) 555-18-42</dd><dt>Email</dt><dd data-testid="crm-card-email">m.kovalchuk@example.com</dd><dt>ИНН</dt><dd data-testid="crm-card-inn">Не указан</dd><dt>Создана</dt><dd>24 декабря 2026, 14:32</dd></dl>
+              <div class="detail-footer"><span class="kind" data-testid="crm-card-kind">Физическое лицо</span><span class="screen-context">Просмотр без редактирования</span></div>
             </section>
-
             <section class="detail-screen" id="legal" aria-labelledby="legal-detail-title">
-              <div class="frame-bar" style="margin: -20px -20px 17px; padding: 10px 14px;">
-                <span class="frame-title">Юридическое лицо</span><span class="route">/cabinet/crm/183</span>
-              </div>
+              <div class="detail-toolbar"><a href="#list-title">← К списку</a><span class="screen-context">Юридическое лицо</span></div>
               <p class="detail-kind">Юридическое лицо</p>
               <h3 class="detail-name" id="legal-detail-title">ООО «Вектор Фасад»</h3>
-              <dl class="detail-fields">
-                <dt>ИНН</dt><dd>7812456789</dd>
-                <dt>Телефон</dt><dd>+7 (812) 602-17-40</dd>
-                <dt>Email</dt><dd>office@vektor-fasad.ru</dd>
-                <dt>Создана</dt><dd>23 декабря 2026, 09:16</dd>
-              </dl>
-              <div class="detail-footer"><span class="kind">Юридическое лицо</span><a class="button secondary" href="#list-title">К списку</a></div>
+              <dl class="detail-fields"><dt>ИНН</dt><dd>7812456789</dd><dt>Телефон</dt><dd>+7 (812) 602-17-40</dd><dt>Email</dt><dd>office@vektor-fasad.example</dd><dt>Создана</dt><dd>23 декабря 2026, 09:16</dd></dl>
+              <div class="detail-footer"><span class="kind">Юридическое лицо</span><span class="screen-context">Просмотр без редактирования</span></div>
             </section>
           </div>
           <section class="not-found" role="alert" data-testid="crm-status">
             <span aria-hidden="true">!</span>
             <div><strong>Карточка не найдена</strong><p>Карточка удалена или недоступна. Вернитесь к списку контактов.</p><a href="#list-title">Вернуться к списку</a></div>
           </section>
-          <p class="end-note">Макет показывает состояния интерфейса. Навигация и действия здесь статичны.</p>
+          <p class="end-note">Макет показывает состояния интерфейса. Переходы статичны; карточка задумана отдельной страницей.</p>
         </div>
       </main>
     </div>
