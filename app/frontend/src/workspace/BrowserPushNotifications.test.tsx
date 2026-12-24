@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,7 +6,10 @@ import { mockFetch } from '../test/mockFetch';
 import {
   BrowserPushNotifications,
   PUSH_ERROR_TEXT,
+  PUSH_HELP_SUMMARY,
+  PUSH_IPHONE_HELP_STEPS,
   PUSH_NOT_SUPPORTED_TEXT,
+  PUSH_OTHER_HELP_TEXT,
   PUSH_TEST_ERROR_TEXT,
   PUSH_TEST_SENT_TEXT,
   PUSH_UNSUBSCRIBE_ERROR_TEXT,
@@ -272,5 +275,96 @@ describe('Карточка браузерных пушей', () => {
 
     expect(screen.getByTestId('browser-push-loading')).toBeInTheDocument();
     expect(screen.queryByTestId('browser-push-status')).not.toBeInTheDocument();
+    expect(screen.getByTestId('browser-push-help')).toBeInTheDocument();
+  });
+
+  it('держит справку свёрнутой по умолчанию и раскрывает её по клику', async () => {
+    installBrowser({ permission: 'default' });
+    mount((url) => {
+      if (url.endsWith('/api/push/status')) return { status: 200, body: { subscribed: false } };
+      return { status: 404, body: { detail: 'не найдено' } };
+    });
+    const user = userEvent.setup();
+
+    const help = await screen.findByTestId('browser-push-help');
+    const summary = screen.getByTestId('browser-push-help-summary');
+    expect(help.tagName).toBe('DETAILS');
+    expect(summary.tagName).toBe('SUMMARY');
+    expect(summary).toHaveTextContent(PUSH_HELP_SUMMARY);
+    expect(help).not.toHaveAttribute('open');
+    expect(screen.getAllByTestId('browser-push-help')).toHaveLength(1);
+
+    await user.click(summary);
+    expect(help).toHaveAttribute('open');
+
+    await user.click(summary);
+    expect(help).not.toHaveAttribute('open');
+  });
+
+  it('показывает шаги для iPhone и строку для Android и компьютера', async () => {
+    installBrowser({ permission: 'default' });
+    mount((url) => {
+      if (url.endsWith('/api/push/status')) return { status: 200, body: { subscribed: false } };
+      return { status: 404, body: { detail: 'не найдено' } };
+    });
+    const user = userEvent.setup();
+
+    const help = await screen.findByTestId('browser-push-help');
+    await user.click(screen.getByTestId('browser-push-help-summary'));
+
+    const items = within(help).getAllByRole('listitem');
+    expect(items).toHaveLength(PUSH_IPHONE_HELP_STEPS.length);
+    PUSH_IPHONE_HELP_STEPS.forEach((step, index) => {
+      expect(items[index]).toHaveTextContent(step);
+    });
+    expect(within(help).getByText(PUSH_OTHER_HELP_TEXT)).toBeInTheDocument();
+    expect(help).toHaveTextContent(
+      '«Настройки» → «Домовой» → «Уведомления» → «Разрешить уведомления»',
+    );
+    // Для iPhone ссылку не копируют: путь один — значок с экрана «Домой».
+    expect(help).not.toHaveTextContent(/QR|скопир/i);
+  });
+
+  it('оставляет справку видимой, когда браузер не поддерживает пуши', async () => {
+    installBrowser({ permission: 'granted' });
+    vi.stubGlobal('navigator', {});
+    mount((url) => {
+      if (url.endsWith('/api/push/status')) return { status: 200, body: { subscribed: false } };
+      return { status: 404, body: { detail: 'не найдено' } };
+    });
+
+    expect(await screen.findByTestId('browser-push-not-supported')).toBeInTheDocument();
+    const help = screen.getByTestId('browser-push-help');
+    expect(help).toBeInTheDocument();
+    expect(help).not.toHaveAttribute('open');
+    expect(screen.queryByTestId('browser-push-subscribe-button')).not.toBeInTheDocument();
+  });
+
+  it('оставляет справку видимой при отозванном разрешении', async () => {
+    installBrowser({ permission: 'denied' });
+    mount((url) => {
+      if (url.endsWith('/api/push/status')) return { status: 200, body: { subscribed: false } };
+      return { status: 404, body: { detail: 'не найдено' } };
+    });
+
+    const help = await screen.findByTestId('browser-push-help');
+    expect(help).toBeInTheDocument();
+    expect(help).not.toHaveAttribute('open');
+    const button = await screen.findByTestId('browser-push-subscribe-button');
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent('Разрешение отозвано');
+  });
+
+  it('оставляет справку видимой при активной подписке', async () => {
+    installBrowser({ permission: 'granted' });
+    mount((url) => {
+      if (url.endsWith('/api/push/status')) return { status: 200, body: { subscribed: true } };
+      return { status: 404, body: { detail: 'не найдено' } };
+    });
+
+    expect(await screen.findByTestId('browser-push-test-button')).toBeInTheDocument();
+    const help = screen.getByTestId('browser-push-help');
+    expect(help).toBeInTheDocument();
+    expect(help).not.toHaveAttribute('open');
   });
 });
