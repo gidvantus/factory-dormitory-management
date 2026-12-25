@@ -38,6 +38,7 @@ from app.schemas.transfer_columns import TransferWarning
 from app.section_state import require_section_writable
 from app.table_data import ensure_columns, lock_dormitory, named_phone_column, normalize_value
 from app.transfer_columns import TransferColumns, matching_value, normalized_name
+from app.transfer_departure import validate_transfer_departure
 
 
 @dataclass
@@ -292,15 +293,7 @@ def execute_transfer(
         raise HTTPException(409, "Подтвердите перевод без перечисленных полей")
     resident = plan.outflow.resident
     source_id = resident.dormitory_id
-    arrived = db.scalar(
-        select(func.max(PersonnelInflow.settlement_date)).where(
-            PersonnelInflow.dormitory_id == source_id,
-            PersonnelInflow.processed_as == "residents",
-            PersonnelInflow.processed_row_id == resident.id,
-        )
-    )
-    if arrived is not None and payload.departure_date < arrived:
-        raise HTTPException(422, "Дата выезда раньше даты заселения в текущее общежитие")
+    validate_transfer_departure(db, source_id, resident.id, payload.departure_date)
     apply_outflow_fields(
         db,
         source_id,

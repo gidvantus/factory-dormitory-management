@@ -62,6 +62,11 @@
   color: #8b3c23;
 }
 
+.status[data-state='cancelled'] {
+  background: var(--peach-100);
+  color: var(--clay-700);
+}
+
 .hint {
   font-size: 13px;
   color: var(--color-text-muted);

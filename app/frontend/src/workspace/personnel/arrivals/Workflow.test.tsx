@@ -45,7 +45,11 @@ function show(arrival = plan): void {
       <ArrivalPlanningBoard
         data={{
           today: '2026-10-27',
-          dormitories: [{ id: 1, name: 'Северное', client_name: 'Клиент', is_archived: false }],
+          dormitories: [
+            { id: 1, name: 'Северное', client_name: 'Клиент', is_archived: false },
+            { id: 2, name: 'Южное', client_name: 'Завод', is_archived: false },
+            { id: 3, name: 'Закрыто', client_name: '', is_archived: true },
+          ],
           arrival_plans: [arrival],
           arrival_settings: defaultConfiguration(),
         }}
@@ -122,7 +126,7 @@ it.each([
   ['arrived', 'Приехал'],
   ['no_show', 'Не приехал'],
 ] as const)(
-  'показывает «%s» без кнопок подтверждения и переноса в обоих представлениях',
+  'показывает «%s» и разрешённые действия в обоих представлениях',
   async (status, label) => {
     const user = userEvent.setup();
     show({
@@ -134,28 +138,107 @@ it.each([
         },
       },
     });
-    const assertReadOnly = (row: HTMLElement) => {
+    const assertActions = (row: HTMLElement) => {
       expect(row).toHaveAttribute('data-status', status);
       expect(within(row).getByText(label)).toBeInTheDocument();
-      expect(
-        within(row)
-          .getAllByRole('button')
-          .map((button) => button.textContent),
-      ).toEqual(['Александр Волков']);
+      const actions = within(row);
+      expect(actions.getByRole('button', { name: 'Александр Волков' })).toBeEnabled();
+      expect(actions.queryByRole('button', { name: /^(Приехал|Не приехал)$/ })).toBeNull();
+      for (const name of [/Удалить из плана/, 'Отменил приезд', 'Перенес приезд']) {
+        expect(!!actions.queryByRole('button', { name })).toBe(status !== 'arrived');
+      }
     };
     const card = within(screen.getByTestId('arrival-card-plan'));
-    assertReadOnly(card.getByTestId('arrival-person-alex'));
+    assertActions(card.getByTestId('arrival-person-alex'));
     expect(
       screen.getByText(`Ожидается за период: ${status === 'expected' ? 2 : 1} чел.`),
     ).toBeInTheDocument();
     await user.click(card.getByRole('button', { name: /Полная информация/ }));
     const dialog = within(screen.getByTestId('arrival-details-dialog'));
-    assertReadOnly(dialog.getByTestId('arrival-person-alex'));
+    assertActions(dialog.getByTestId('arrival-person-alex'));
     await user.click(dialog.getByText('История отметок · 1'));
     expect(dialog.getByText(new RegExp(`^${label} · 27 окт`))).toBeVisible();
     expect(dialog.getByRole('button', { name: 'Изменить заезд' })).toBeEnabled();
   },
 );
+
+it('удаляет только выбранную строку после подтверждения из полной информации', async () => {
+  const user = userEvent.setup();
+  const change = vi.spyOn(personnelApi, 'changeArrivalPerson').mockResolvedValue({
+    plans: [
+      { ...plan, revision: 5, count: 1, people: plan.people?.slice(1), names: plan.names.slice(1) },
+    ],
+    deleted_plan_ids: [],
+  });
+  show();
+  await user.click(screen.getByRole('button', { name: 'Полная информация о заезде: Северное' }));
+  const remove = () =>
+    within(screen.getByTestId('arrival-details-dialog')).getByRole('button', {
+      name: 'Удалить из плана: Александр Волков',
+    });
+  await user.click(remove());
+  await user.click(screen.getByRole('button', { name: 'Назад' }));
+  expect(change).not.toHaveBeenCalled();
+  await user.click(remove());
+  await user.click(screen.getByRole('button', { name: 'Удалить из плана' }));
+  expect(change).toHaveBeenCalledWith(plan, 'alex', 'delete', undefined);
+  const details = within(await screen.findByTestId('arrival-details-dialog'));
+  expect(details.queryByText('Александр Волков')).toBeNull();
+  expect(details.getByText('Михаил Соколов')).toBeVisible();
+});
+
+it('показывает отмену отдельно от неявки и исключает её из ожидаемых', async () => {
+  const user = userEvent.setup();
+  const change = vi.spyOn(personnelApi, 'changeArrivalPerson').mockResolvedValue({
+    plans: [{ ...plan, revision: 5, workflow: { alex: state('cancelled') } }],
+    deleted_plan_ids: [],
+  });
+  show();
+  const alex = () => within(screen.getByTestId('arrival-person-alex'));
+  await user.click(alex().getByRole('button', { name: 'Отменил приезд' }));
+  await user.click(screen.getByRole('button', { name: 'Подтвердить отмену' }));
+  expect(change).toHaveBeenCalledWith(plan, 'alex', 'cancel', undefined);
+  expect(alex().getByText('Отменил')).toBeVisible();
+  expect(alex().queryByText('Отменил приезд')).toBeNull();
+  expect(alex().getByRole('button', { name: 'Перенес приезд' })).toBeEnabled();
+  expect(screen.getByText('Отменили').nextElementSibling).toHaveTextContent('1');
+  expect(screen.getByText('Не приехали').nextElementSibling).toHaveTextContent('0');
+  expect(screen.getByText('Ожидается за период: 1 чел.')).toBeInTheDocument();
+});
+
+it('переносит в другое общежитие даже при фильтре и не теряет выбор при ошибке', async () => {
+  const user = userEvent.setup();
+  const one = {
+    ...plan,
+    people: plan.people?.slice(0, 1),
+    count: 1,
+    names: plan.names.slice(0, 1),
+  };
+  const target = { ...one, id: 'new-plan', dormitory_id: 2, date: '2026-11-17' };
+  const change = vi
+    .spyOn(personnelApi, 'changeArrivalPerson')
+    .mockRejectedValueOnce(new ApiError(409, 'Этот сотрудник уже есть в выбранном заезде.'))
+    .mockResolvedValueOnce({ plans: [target], deleted_plan_ids: [one.id] });
+  show(one);
+  await user.click(screen.getByRole('button', { name: 'Перенес приезд' }));
+  const modal = within(screen.getByTestId('arrival-person-action'));
+  const save = modal.getByRole('button', { name: 'Перенести приезд' });
+  expect(save).toBeDisabled();
+  expect(modal.queryByRole('option', { name: 'Закрыто' })).toBeNull();
+  await user.selectOptions(modal.getByLabelText('Общежитие'), '2');
+  expect(save).toBeEnabled();
+  await user.click(save);
+  expect(await modal.findByRole('alert')).toHaveTextContent('уже есть');
+  expect(modal.getByLabelText('Общежитие')).toHaveValue('2');
+  fireEvent.change(modal.getByLabelText('Дата заезда'), { target: { value: target.date } });
+  await user.click(save);
+  expect(change).toHaveBeenLastCalledWith(one, 'alex', 'reschedule', {
+    dormitory_id: 2,
+    date: target.date,
+  });
+  expect(screen.queryByTestId('arrival-card-plan')).toBeNull();
+  expect(screen.getByText(/Приезд перенесён · Южное/)).toBeVisible();
+});
 
 it('показывает прежнюю отметку заселения как прибытие без переходов в проживающие', () => {
   show({

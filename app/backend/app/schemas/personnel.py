@@ -137,6 +137,7 @@ class NoteInput(StrictModel):
 
 class ArrivalPerson(StrictModel):
     id: UUID
+    manager_id: int | None = Field(default=None, ge=1, le=2147483647, strict=True)
     full_name: str = Field(default="", max_length=255)
     employee_id: UUID | None = None
     custom_values: dict[str, StrictStr | StrictBool] = Field(default_factory=dict, max_length=240)

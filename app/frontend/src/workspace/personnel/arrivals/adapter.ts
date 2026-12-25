@@ -33,7 +33,11 @@ export function viewOf(plan: ArrivalPlan, dorm: string): Arrival {
         id,
         name: person?.full_name ?? (plan.people ? '' : (plan.names[index] ?? '')),
         employeeId,
-        savedRow: { employeeId, managerName: plan.manager_names?.[id] },
+        savedRow: {
+          employeeId,
+          managerName: plan.manager_names?.[id],
+          managerId: plan.manager_ids?.[id],
+        },
         values: { ...person?.custom_values },
       };
     }),
@@ -142,6 +146,7 @@ export function inputOf(draft: ArrivalDraft, settings: Settings): ArrivalInput {
     id: person.id,
     full_name: person.name.trim(),
     ...(person.employeeId ? { employee_id: person.employeeId } : {}),
+    ...(person.managerId ? { manager_id: person.managerId } : {}),
     custom_values: valuesFor(person.values, 'person'),
   }));
   return {

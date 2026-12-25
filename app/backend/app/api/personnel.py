@@ -21,7 +21,7 @@ from app.access import (
     role_dormitories,
 )
 from app.api.organization import Membership
-from app.arrival_settings import settings_response
+from app.arrival_settings import arrival_managers, settings_response
 from app.db import get_db
 from app.employee_card_columns import employee_card_conflicts, resolve_card_field
 from app.employee_profile import load_profile
@@ -239,6 +239,7 @@ def get_workspace(
         # ответ отдаётся одной ручкой, и в событии это разные строки разбивки.
         with stage("settings"):
             result["arrival_settings"] = settings_response(db, membership.organization_id)
+            result["arrival_managers"] = arrival_managers(db, membership.organization_id)
         return json_response(result)
 
 

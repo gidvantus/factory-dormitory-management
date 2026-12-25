@@ -692,6 +692,11 @@
   overflow-wrap: anywhere;
   color: var(--color-text-muted);
 }
+.managerName select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
 .peopleFooter,
 .peoplePagination {
   display: flex;

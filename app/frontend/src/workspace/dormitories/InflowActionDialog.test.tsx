@@ -153,6 +153,7 @@ it('при запланированном выезде в будущем объ�
     ...plan,
     settlement_date: null,
     transfer_departure_date: '2099-01-03',
+    can_correct_transfer_departure: false,
   });
   const process = vi.spyOn(api, 'processInflow');
   render(
@@ -168,8 +169,58 @@ it('при запланированном выезде в будущем объ�
     'Заселение станет доступно с даты выезда из прежнего общежития — 03.01.2099.',
   );
   expect(screen.getByLabelText('Дата заселения')).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Исправить дату выезда' })).not.toBeInTheDocument();
+  expect(screen.getByText(/с доступом к обоим/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Подтвердить' })).toBeDisabled();
   expect(process).not.toHaveBeenCalled();
+});
+
+it('позволяет исправить будущую дату перевода без автоматического заселения', async () => {
+  const initial = {
+    ...plan,
+    settlement_date: null,
+    transfer_departure_date: '2099-12-31',
+    can_correct_transfer_departure: true,
+  };
+  vi.spyOn(api, 'previewInflowAction')
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValue({
+      ...initial,
+      transfer_departure_date: todayDate(),
+      preview_token: 'b'.repeat(64),
+    });
+  const correct = vi.spyOn(api, 'correctTransferDeparture').mockResolvedValue(undefined);
+  const process = vi.spyOn(api, 'processInflow').mockResolvedValue({
+    inflow: row,
+    destination: 'residents',
+    row_id: 8,
+  });
+  const user = userEvent.setup();
+  render(
+    <InflowActionDialog
+      dormitoryId="7"
+      row={row}
+      action="settle"
+      onClose={vi.fn()}
+      onProcessed={vi.fn()}
+    />,
+  );
+  await user.click(await screen.findByRole('button', { name: 'Исправить дату выезда' }));
+  const dateInput = screen.getByLabelText('Фактическая дата выезда');
+  const save = screen.getByRole('button', { name: 'Сохранить дату' });
+  expect(dateInput).toHaveAttribute('max', todayDate());
+  expect(save).toBeDisabled();
+  fireEvent.change(dateInput, { target: { value: '2099-01-03' } });
+  expect(save).toBeDisabled();
+  fireEvent.change(dateInput, { target: { value: todayDate() } });
+  await user.click(save);
+  expect(correct).toHaveBeenCalledWith('7', row.id, initial.preview_token, todayDate());
+  expect(await screen.findByLabelText('Дата заселения')).toBeEnabled();
+  expect(process).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Подтвердить' }));
+  expect(process).toHaveBeenCalledWith('7', row.id, 'settle', 'b'.repeat(64), {
+    settlement_date: todayDate(),
+  });
 });
 
 it('запрашивает причину и дату, сохраняет черновик после ошибки и обновляет изменённый снимок', async () => {

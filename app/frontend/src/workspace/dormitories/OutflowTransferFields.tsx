@@ -6,6 +6,7 @@ export function OutflowTransferFields({
   fields,
   reason,
   departure,
+  maxDeparture,
   onReason,
   onDeparture,
   disabled,
@@ -13,6 +14,7 @@ export function OutflowTransferFields({
   fields: OutflowFields;
   reason: string;
   departure: string;
+  maxDeparture?: string;
   onReason: (value: string) => void;
   onDeparture: (value: string) => void;
   disabled: boolean;
@@ -46,12 +48,20 @@ export function OutflowTransferFields({
           <input
             aria-label="Дата оттока"
             type="date"
+            max={maxDeparture}
+            aria-invalid={maxDeparture && departure > maxDeparture ? true : undefined}
             value={departure}
             required
             disabled={disabled}
             onChange={(event) => onDeparture(event.target.value)}
           />
-          <small>Будет записана в столбец «{fields.departure_column.name}» в «Оттоке».</small>
+          {maxDeparture && departure > maxDeparture ? (
+            <small role="alert" className={styles.error}>
+              Дата оттока при переводе не может быть позже сегодняшнего дня.
+            </small>
+          ) : (
+            <small>Будет записана в столбец «{fields.departure_column.name}» в «Оттоке».</small>
+          )}
         </label>
       ) : (
         <p className={styles.warning} role="note">

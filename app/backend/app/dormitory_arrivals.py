@@ -16,6 +16,7 @@ STATUS_LABELS = {
     "arrived": "Приехал",
     "settled": "Приехал",
     "no_show": "Не приехал",
+    "cancelled": "Отменил приезд",
     "moved": "Перенесён",
 }
 

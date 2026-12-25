@@ -1,0 +1,94 @@
+.summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  background: color-mix(in srgb, var(--ink-900) 70%, var(--mint-600));
+  border-radius: var(--radius-md);
+  padding-block: var(--gap-18);
+}
+.summary .tile {
+  display: grid;
+  min-width: 0;
+  grid-template-areas: 'label label' 'value line';
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: space-between;
+  align-items: center;
+  text-align: left;
+  padding: 0 var(--gap-20);
+  gap: var(--gap-14);
+  color: var(--color-on-ink);
+}
+.tile + .tile {
+  border-left: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+.tile > span {
+  grid-area: label;
+  font: 600 var(--text-xs)/var(--leading-snug) var(--font-body);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.tile strong {
+  grid-area: value;
+  font: 900 var(--gap-28)/var(--leading-tight) var(--font-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+.summary .line {
+  grid-area: line;
+  width: 100%;
+  max-width: calc(var(--control-h-lg) * 2);
+  height: auto;
+  justify-self: end;
+  color: var(--mint-200);
+}
+.tile:nth-child(2) .line {
+  color: var(--sky-200);
+}
+.tile:nth-child(3) .line {
+  color: var(--lilac-200);
+}
+.tile:nth-child(4) .line {
+  color: var(--butter-200);
+}
+.tile:nth-child(5) .line {
+  color: var(--peach-200);
+}
+.caption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--gap-4) var(--gap-14);
+  margin-block: var(--gap-10);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+.caption span:last-child {
+  margin-left: auto;
+}
+@container personnel-surface (max-width: 1100px) {
+  .summary .tile {
+    padding-inline: var(--gap-12);
+    gap: var(--gap-8);
+  }
+}
+@container personnel-surface (max-width: 780px) {
+  .summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: var(--gap-14);
+  }
+  .summary .tile:first-child {
+    grid-column: span 2;
+    grid-template-areas: 'value label line';
+    grid-template-columns: auto 1fr 32%;
+  }
+  .tile:nth-child(even) {
+    border-left: none;
+  }
+}
+@container personnel-surface (max-width: 520px) {
+  .summary .tile {
+    column-gap: var(--gap-6);
+  }
+  .tile strong {
+    font-size: var(--gap-24);
+  }
+}

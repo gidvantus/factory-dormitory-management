@@ -875,6 +875,7 @@ export interface InflowActionPreview {
   departure_date: string | null;
   settlement_date?: string | null;
   transfer_departure_date?: string | null;
+  can_correct_transfer_departure?: boolean;
   transfer_hostel_id?: number | null;
   transfer_hostels?: {
     id: number;
@@ -1489,7 +1490,7 @@ export type DormitoryArrivalRow = {
   plan_id?: string;
   person_id?: string;
   revision?: number;
-  status?: 'expected' | 'arrived' | 'no_show';
+  status?: 'expected' | 'arrived' | 'no_show' | 'cancelled';
   has_name?: boolean;
   employee_id?: string | null;
   employee_columns?: string[];
@@ -2627,6 +2628,18 @@ export const api = {
     return request(`/dormitories/${encodeURIComponent(id)}/inflow/entries`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  correctTransferDeparture(
+    id: string,
+    rowId: number,
+    previewToken: string,
+    departureDate: string,
+  ): Promise<void> {
+    return request(`/dormitories/${encodeURIComponent(id)}/inflow/${rowId}/transfer-departure`, {
+      method: 'PATCH',
+      body: JSON.stringify({ preview_token: previewToken, departure_date: departureDate }),
     });
   },
 

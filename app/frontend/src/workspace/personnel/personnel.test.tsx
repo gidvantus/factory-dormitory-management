@@ -258,16 +258,16 @@ it('оставляет три фильтра, поиск и карточку б�
   const workspacePeriod = within(screen.getByRole('form', { name: 'Период персонала' }));
   expect(workspacePeriod.getByLabelText('От')).toHaveValue('2026-10-01');
   expect(workspacePeriod.getByLabelText('До')).toHaveValue('2026-10-31');
-  const endingSummary = screen.getByRole('button', { name: /Окончания вахт за период/ });
-  await waitFor(() => expect(endingSummary).toHaveTextContent('3'));
+  const endingSummary = screen.getByText('Заканчивается вахта за сегодня').parentElement!;
+  expect(endingSummary).toHaveTextContent('0');
   fireEvent.change(workspacePeriod.getByLabelText('От'), { target: { value: '2026-10-16' } });
   fireEvent.change(workspacePeriod.getByLabelText('До'), { target: { value: '2026-10-15' } });
   await user.click(workspacePeriod.getByRole('button', { name: 'Применить' }));
   expect(workspacePeriod.getByRole('alert')).toHaveTextContent('не позже');
-  expect(endingSummary).toHaveTextContent('3');
+  expect(endingSummary).toHaveTextContent('0');
   fireEvent.change(workspacePeriod.getByLabelText('От'), { target: { value: '2026-10-15' } });
   await user.click(workspacePeriod.getByRole('button', { name: 'Применить' }));
-  await waitFor(() => expect(endingSummary).toHaveTextContent('1'));
+  expect(endingSummary).toHaveTextContent('0');
   await user.click(await screen.findByRole('tab', { name: /Сотрудники/ }));
   expect(screen.getByRole('button', { name: /^Все сотрудники/ })).toBeInTheDocument();
   const employeePeriod = within(screen.getByRole('form', { name: 'Период персонала' }));
@@ -443,6 +443,62 @@ it('фильтрует по двум статусам, собирает выбр
   expect(screen.getByLabelText('Значение фильтра 2')).toHaveValue('Допущен');
 });
 
+it('показывает пять показателей с графиками без ссылок и переходов', async () => {
+  const user = userEvent.setup();
+  const payload = data([
+    person('one', [source(1, 'residents', '2026-10-10')]),
+    person('two', [source(1)]),
+  ]);
+  payload.dormitories = [{ id: 1, name: 'Северное', client_name: 'Клиент', is_archived: false }];
+  payload.workspace_summary = {
+    residents: { value: 2, series: [1, 2] },
+    directed: { value: 9, series: [5, 4] },
+    directed_today: { value: 4, series: [4] },
+    settled: { value: 3, series: [1, 1, 1] },
+    ending_today: { value: 1, series: [0, 1] },
+  };
+  vi.spyOn(session, 'useSession').mockReturnValue({
+    status: 'authenticated',
+    user: null,
+    setUser: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
+  });
+  mockPersonnelServer(payload);
+  render(
+    <MemoryRouter initialEntries={['/cabinet/personnel?dormitory=1']}>
+      <Personnel />
+    </MemoryRouter>,
+  );
+  const group = await screen.findByRole('group', { name: 'Сводка персонала' });
+  expect(Array.from(group.querySelectorAll('strong'), (n) => n.textContent)).toEqual([
+    '2',
+    '9',
+    '4',
+    '3',
+    '1',
+  ]);
+  expect(group.querySelectorAll('polyline')).toHaveLength(5);
+  expect(group.innerHTML).not.toContain('NaN');
+  expect(within(group).queryByRole('button')).not.toBeInTheDocument();
+  expect(within(group).queryByRole('link')).not.toBeInTheDocument();
+  for (const label of [
+    'Всего проживает',
+    'Всего направлено за период',
+    'Направлено на сегодня',
+    'Заселено за период',
+    'Заканчивается вахта за сегодня',
+  ]) {
+    await user.click(within(group).getByText(label));
+  }
+  expect(group).toBeVisible();
+  expect(screen.getByRole('tab', { name: 'Рабочая поверхность' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(personnelApi.employees).not.toHaveBeenCalled();
+});
+
 it('открывает простой план из источника отчёта и сохраняет заезд без сотрудников', async () => {
   const user = userEvent.setup();
   const payload = data([]);
@@ -579,7 +635,13 @@ it('показывает действующие общежития и отдел
   );
   await user.click(screen.getByRole('tab', { name: 'Рабочая поверхность' }));
   expect(within(filter).getByRole('option', { name: 'Старое · архив' })).toBeInTheDocument();
-  expect(await screen.findByRole('button', { name: '2 Проживают сейчас' })).toBeInTheDocument();
+  expect((await screen.findByText('Всего проживает')).parentElement).toHaveTextContent('2');
+  await user.selectOptions(filter, '2');
+  const summaryGroup = within(screen.getByRole('group', { name: 'Сводка персонала' }));
+  await waitFor(() =>
+    expect(summaryGroup.getByText('Всего проживает').parentElement).toHaveTextContent('1'),
+  );
+  expect(summaryGroup.queryByRole('button')).not.toBeInTheDocument();
 });
 
 it('на одно открытие раздела запрашивает рамку ровно один раз (#261)', async () => {
@@ -681,7 +743,7 @@ it('проходит сценарий поверхности, ни разу не
   // Поверхность: блоки и сводка без карточек.
   await user.click(await screen.findByRole('tab', { name: /Рабочая поверхность/ }));
   // Сводка пришла полем `counts`, а карточки блоков — `block_previews`.
-  expect(await screen.findByRole('button', { name: '25 Проживают сейчас' })).toBeInTheDocument();
+  expect((await screen.findByText('Всего проживает')).parentElement).toHaveTextContent('25');
   const ending = await screen.findByRole('article', { name: 'Заканчивается вахта' });
   expect(within(ending).getByText('Сотрудник 01')).toBeInTheDocument();
   expect(within(ending).getByText('Сотрудник 02')).toBeInTheDocument();

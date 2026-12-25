@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Employee } from '../../../api/personnel';
+import type { ArrivalManager, Employee } from '../../../api/personnel';
 import { Modal, ModalCancelButton } from '../../../components/Modal';
 import { EmployeePicker } from '../EmployeePicker';
 import { PersonnelBlockIcon as Icon } from '../PersonnelBlockIcon';
@@ -22,6 +22,7 @@ import s from './Arrivals.module.css';
 export function ArrivalDialog({
   draft,
   currentManager,
+  managers,
   settings,
   dormitories,
   busy,
@@ -35,6 +36,7 @@ export function ArrivalDialog({
 }: {
   draft: ArrivalDraft;
   currentManager?: string;
+  managers?: ArrivalManager[];
   settings: Settings;
   dormitories: { id: number; name: string }[];
   busy: boolean;
@@ -185,6 +187,7 @@ export function ArrivalDialog({
               count={count}
               fields={personal}
               currentManager={currentManager}
+              managers={managers}
               onAddRow={addRow}
               focusRow={focusRow}
               showNames={settings.display.namesInForm !== false}

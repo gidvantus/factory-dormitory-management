@@ -69,7 +69,7 @@ class ArrivalVisit(Base):
     __table_args__ = (
         UniqueConstraint("plan_id", "person_id", name="uq_arrival_visit_person"),
         CheckConstraint(
-            "status IN ('expected','arrived','no_show','moved','settled')",
+            "status IN ('expected','arrived','no_show','moved','settled','cancelled')",
             name="ck_arrival_visit_status",
         ),
     )

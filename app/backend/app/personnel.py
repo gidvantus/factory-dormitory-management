@@ -47,6 +47,7 @@ from app.personnel_query import (
     counts_by_filter,
     person_page,
 )
+from app.personnel_summary import workspace_summary
 from app.schemas.personnel import IdentityChoice, IdentityFields
 from app.sql_diagnostics import stage
 
@@ -1412,7 +1413,13 @@ def workspace_context(
         identities=identities,
         dormitories=list(
             db.execute(
-                select(Dormitory.id, Dormitory.name, Dormitory.client_name, Dormitory.is_archived)
+                select(
+                    Dormitory.id,
+                    Dormitory.name,
+                    Dormitory.client_name,
+                    Dormitory.is_archived,
+                    Dormitory.resident_history_since,
+                )
                 .where(Dormitory.id.in_(dormitory_ids))
                 .order_by(Dormitory.name, Dormitory.id)
             )
@@ -1733,8 +1740,9 @@ def workspace(
         if preferences
         else {"revision": 0, "blocks": None, "lists": []}
     )
+    day = today()
     response: dict[str, Any] = {
-        "today": today().isoformat(),
+        "today": day.isoformat(),
         "dormitories": dormitories,
         "employees": cards if include_employees else [],
         "source_columns": columns,
@@ -1743,7 +1751,6 @@ def workspace(
         "preferences": settings,
     }
     if include_previews:
-        day = today()
         # Отбор у блоков и сводки общий: область, срок вахты, поиск и условия
         # столбцов у них совпадают, отличается только фильтр срока. Без кеша
         # каждый блок заново читал строки-источники, журнал и вахты (#251).
@@ -1779,8 +1786,23 @@ def workspace(
         # считает отбор в SQL: у всех трёх фильтров он общий, меняется только срок.
         with stage("counts"):
             criteria = ListCriteria(dormitory=preview_dormitory, days=days, period=period)
-            counts = counts_by_filter(candidates=selection.get(criteria))
+            found = selection.get(criteria)
+            counts = counts_by_filter(candidates=found)
             response["counts"] = counts
+            response["workspace_summary"] = workspace_summary(
+                db,
+                day=day,
+                period=period,
+                history_since={
+                    item.id: item.resident_history_since
+                    for item in context.dormitories
+                    if criteria.allowed(item.id)
+                },
+                roots=context.roots,
+                foreign=context.foreign_roots,
+                current=found.roots("current"),
+                arrivals=arrivals,
+            )
             active_ids = tuple(item.id for item in context.dormitories if not item.is_archived)
             if len(active_ids) != len(context.dormitories):
                 # Список «Сотрудники» учитывает только действующие общежития.

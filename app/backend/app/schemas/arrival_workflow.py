@@ -1,11 +1,21 @@
 """Серверные действия над одной строкой человека в плане заездов."""
 
+from datetime import date as CalendarDate
 from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field
 
 from app.schemas.personnel import StrictModel
+
+
+class ArrivalPersonAction(StrictModel):
+    revision: int = Field(ge=0, strict=True)
+
+
+class RescheduleArrival(ArrivalPersonAction):
+    dormitory_id: int = Field(ge=1, le=2147483647, strict=True)
+    date: CalendarDate
 
 
 class VisitMark(StrictModel):

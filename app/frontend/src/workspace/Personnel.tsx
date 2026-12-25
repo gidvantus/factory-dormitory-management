@@ -60,6 +60,7 @@ import {
 } from './personnel/helpers';
 import s from './personnel/Personnel.module.css';
 import w from './personnel/PersonnelWorkspace.module.css';
+import { PersonnelSummary } from './personnel/PersonnelSummary';
 import x from './personnel/PersonnelExchange.module.css';
 import listStyles from './personnel/EmployeeList.module.css';
 import f from './personnel/PersonnelFocus.module.css';
@@ -812,34 +813,11 @@ function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension 
             </p>
           )}
           {view === 'workspace' && (
-            <div className={view === 'workspace' ? w.metrics : s.metrics}>
-              {(
-                [
-                  ['current', 'Проживают сейчас'],
-                  ['ending', 'Окончания вахт за период'],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  className={view === 'workspace' ? `link-button ${w.summaryLink}` : undefined}
-                  onClick={() =>
-                    onList({ ...criteria, filter: id, query: '', scope: [], column_filters: [] })
-                  }
-                >
-                  {view === 'workspace' &&
-                    (id === 'current' ? (
-                      <i aria-hidden="true" />
-                    ) : (
-                      <PersonnelBlockIcon name="ending" />
-                    ))}
-                  <strong>{summary(id)}</strong>
-                  <span>{label}</span>
-                </button>
-              ))}
-              {view === 'workspace' && (
-                <span className={w.blockCount}>{blocks.length} / 20 блоков</span>
-              )}
-            </div>
+            <PersonnelSummary
+              summary={data.workspace_summary}
+              current={summary('current')}
+              blocks={blocks.length}
+            />
           )}
           {view === 'workspace' && (
             <>

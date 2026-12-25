@@ -134,6 +134,44 @@ it('добавляет несколько строк к заезду прямо 
   );
 });
 
+it('назначает менеджера только выбранному человеку и передаёт его ID', async () => {
+  const user = userEvent.setup();
+  const existing: ArrivalPlan = {
+    ...plan,
+    count: 2,
+    people: [
+      { id: 'p1', full_name: 'Иванов Иван', custom_values: {} },
+      { id: 'p2', full_name: 'Петров Пётр', custom_values: {} },
+    ],
+    manager_names: { p1: 'Первый менеджер', p2: 'Первый менеджер' },
+    manager_ids: { p1: 5, p2: 5 },
+  };
+  const save = vi.spyOn(personnelApi, 'updateArrival').mockResolvedValue(existing);
+  render(
+    <ArrivalPlanningBoard
+      data={{
+        ...data,
+        arrival_plans: [existing],
+        arrival_managers: [
+          { id: 5, full_name: 'Первый менеджер' },
+          { id: 6, full_name: 'Второй менеджер' },
+        ],
+      }}
+      dormitory={1}
+      mutate={mutate}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: /Северное/, expanded: false }));
+  await user.click(screen.getByRole('button', { name: /Изменить заезд/ }));
+  await user.selectOptions(screen.getByLabelText('Менеджер, человек 2'), '6');
+  expect(screen.getByLabelText('Менеджер, человек 1')).toHaveDisplayValue('Первый менеджер');
+  await user.click(screen.getByRole('button', { name: 'Сохранить заезд' }));
+  const people = save.mock.calls[0][1].people!;
+  expect(people[0]).not.toHaveProperty('manager_id');
+  expect(people[1].manager_id).toBe(6);
+  expect(JSON.stringify(people)).not.toContain('Второй менеджер');
+});
+
 it('возвращает прежнего менеджера при отмене замены сотрудника до сохранения', async () => {
   const user = userEvent.setup();
   const existing: ArrivalPlan = {

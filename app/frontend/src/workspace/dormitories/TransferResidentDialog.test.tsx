@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../../api/client';
 import type { Dormitory, Resident, ResidentTransferPreview } from '../../api/client';
 import { defaultColumns, mockTableFetch } from '../../test/tableColumns';
+import { todayDate } from '../dashboard/dates';
 import { ResidentsTable } from './ResidentsTable';
 
 afterEach(() => {
@@ -78,6 +79,32 @@ async function chooseReason(dialog: HTMLElement, user: ReturnType<typeof userEve
   await user.selectOptions(await within(dialog).findByLabelText('Причина оттока'), 'Перевод');
 }
 
+it('требует исправить будущую дату, подставленную из исходной строки', async () => {
+  const { preview, transfer } = setup();
+  const initial = plan(8, false);
+  preview.mockResolvedValue({
+    ...initial,
+    outflow: { ...initial.outflow, departure_date: '2099-12-31' },
+  });
+  const user = userEvent.setup();
+  render(<ResidentsTable dormitoryId="7" />);
+  const row = await screen.findByTestId('resident-3');
+  await user.click(within(row).getByRole('button', { name: 'Перевести' }));
+  const dialog = screen.getByRole('dialog', { name: 'Перевести проживающего' });
+  await user.selectOptions(
+    await within(dialog).findByLabelText('В какое общежитие перевести'),
+    '8',
+  );
+  await chooseReason(dialog, user);
+  const input = within(dialog).getByLabelText('Дата оттока');
+  const submit = within(dialog).getByRole('button', { name: 'Перевести' });
+  expect(input).toHaveValue('2099-12-31');
+  expect(submit).toBeDisabled();
+  expect(transfer).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: todayDate() } });
+  expect(submit).toBeEnabled();
+});
+
 it('выбирает другое активное общежитие, переносит строку только после успеха и блокирует повтор во время запроса', async () => {
   const { transfer } = setup();
   let finish!: (value: typeof transferResult) => void;
@@ -106,9 +133,15 @@ it('выбирает другое активное общежитие, пере�
   expect(within(dialog).queryByLabelText('Дата заселения')).not.toBeInTheDocument();
   const button = within(dialog).getByRole('button', { name: 'Перевести' });
   const departure = prior.getByLabelText('Дата оттока');
+  expect(departure).toHaveAttribute('max', todayDate());
   expect(departure).toHaveValue('2026-10-19');
   expect(button).toBeDisabled();
   await chooseReason(dialog, user);
+  fireEvent.change(departure, { target: { value: '2099-12-31' } });
+  expect(prior.getByRole('alert')).toHaveTextContent('позже сегодняшнего дня');
+  expect(button).toBeDisabled();
+  await user.click(button);
+  expect(transfer).not.toHaveBeenCalled();
   fireEvent.change(departure, { target: { value: '' } });
   expect(button).toBeDisabled();
   fireEvent.change(departure, { target: { value: chosenDeparture } });

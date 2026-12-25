@@ -60,11 +60,26 @@ export function mockPersonnelServer(payload: PersonnelData): void {
     const blocks = frame.preferences.blocks ?? defaultBlocks;
     const count = (filter: Filter): number =>
       filterPeople(frame, { filter, dormitory, days, period, query: '', scope: [] }).length;
+    const endingToday = filterPeople(frame, {
+      filter: 'ending',
+      dormitory,
+      days,
+      period: { from: frame.today, to: frame.today },
+      query: '',
+      scope: [],
+    }).length;
     return {
       ...frame,
       employees: [],
       // Сводка поверхности считается сервером по своим карточкам (#247).
       counts: { all: count('all'), current: count('current'), ending: count('ending') },
+      workspace_summary: frame.workspace_summary ?? {
+        residents: { value: count('current'), series: [count('current')] },
+        directed: { value: 0, series: [0] },
+        directed_today: { value: 0, series: [0] },
+        settled: { value: 0, series: [0] },
+        ending_today: { value: endingToday, series: [endingToday] },
+      },
       block_previews: blocks.map((block) => previewOf(block, frame, dormitory)),
     };
   });

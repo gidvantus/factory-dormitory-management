@@ -57,7 +57,8 @@ export function TransferResidentDialog({
   const [mappingBusy, setMappingBusy] = useState(false);
   const inFlight = useRef(false);
   const outflow = preview?.outflow;
-  const departure = departureOverride ?? outflow?.departure_date ?? todayDate();
+  const today = todayDate();
+  const departure = departureOverride ?? outflow?.departure_date ?? today;
   const hasWarnings = !!(preview?.warnings.length || outflow?.warnings.length);
   const canTransfer =
     preview?.target_dormitory_id === Number(target) &&
@@ -65,6 +66,7 @@ export function TransferResidentDialog({
     !!outflow.fields.departure_column &&
     !!reason.trim() &&
     !!departure &&
+    departure <= today &&
     !checking &&
     !mappingBusy &&
     !saving &&
@@ -223,6 +225,7 @@ export function TransferResidentDialog({
                 fields={outflow.fields}
                 reason={reason}
                 departure={departure}
+                maxDeparture={today}
                 onReason={setReason}
                 onDeparture={setDepartureOverride}
                 disabled={saving || mappingBusy}
