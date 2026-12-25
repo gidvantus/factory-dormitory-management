@@ -24,6 +24,7 @@ MENU_ENABLED = {
             "overview",
             "dormitories",
             "personnel",
+            "crm",
             "statistics",
             "documents",
             "shop",

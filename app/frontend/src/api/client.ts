@@ -1522,7 +1522,48 @@ function tableQuery(filters: Record<string, string> = {}, options?: TablePageOpt
   return params.size ? `?${params}` : '';
 }
 
+/** Вид CRM-карточки: физическое или юридическое лицо. */
+export type CrmCardKind = 'individual' | 'legal_entity';
+
+/** Карточка CRM в списке и на странице просмотра. */
+export interface CrmCard {
+  id: number;
+  kind: CrmCardKind;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  inn: string | null;
+  created_at: string;
+}
+
+/** Тело создания CRM-карточки: организация и автор подставляются сервером. */
+export interface CrmCardInput {
+  kind: CrmCardKind;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  inn: string | null;
+}
+
 export const api = {
+  /** Все CRM-карточки своей организации: свежие сверху. */
+  crmCards(signal?: AbortSignal): Promise<CrmCard[]> {
+    return request<CrmCard[]>('/crm/cards', { signal });
+  },
+
+  /** Одна CRM-карточка организации; чужая карточка — 404. */
+  crmCard(id: string | number, signal?: AbortSignal): Promise<CrmCard> {
+    return request<CrmCard>(`/crm/cards/${encodeURIComponent(String(id))}`, { signal });
+  },
+
+  /** Создать CRM-карточку: ответ — сохранённая карточка. */
+  createCrmCard(payload: CrmCardInput): Promise<CrmCard> {
+    return request<CrmCard>('/crm/cards', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   arrivalInflowMap(id: string, tabId: number, signal: AbortSignal): Promise<ArrivalInflowMap> {
     return request(`/dormitories/${encodeURIComponent(id)}/tabs/${tabId}/arrival-inflow`, {
       signal,

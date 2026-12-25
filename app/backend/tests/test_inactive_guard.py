@@ -207,6 +207,7 @@ def test_me_stays_open_for_inactive_user(client: TestClient, db_session: Session
             "overview_enabled": False,
             "dormitories_enabled": False,
             "personnel_enabled": False,
+            "crm_enabled": False,
             "statistics_enabled": False,
             "documents_enabled": False,
             "shop_enabled": False,

@@ -4,6 +4,7 @@ export const sections = [
   { path: '/cabinet', key: 'overview_enabled', label: 'Обзор' },
   { path: '/cabinet/dormitories', key: 'dormitories_enabled', label: 'Общежития' },
   { path: '/cabinet/personnel', key: 'personnel_enabled', label: 'Персонал' },
+  { path: '/cabinet/crm', key: 'crm_enabled', label: 'CRM' },
   { path: '/cabinet/statistics', key: 'statistics_enabled', label: 'Статистика' },
   { path: '/cabinet/documents', key: 'documents_enabled', label: 'Документы' },
   { path: '/cabinet/shop', key: 'shop_enabled', label: 'Магазин улучшений' },

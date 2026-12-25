@@ -25,6 +25,7 @@ from app.api import (
     auth,
     billing,
     cell_fill,
+    crm,
     custom_tabs,
     dashboard,
     dashboard_blocks,
@@ -363,7 +364,13 @@ def create_app() -> FastAPI:
             request_body=(
                 None
                 if body is None
-                else audit.truncate(audit.mask(audit.redact(body)), settings.audit_body_limit_bytes)
+                else audit.truncate(
+                    audit.mask(
+                        audit.redact(body),
+                        crm_name=request.url.path.startswith(audit.CRM_PATH_PREFIX),
+                    ),
+                    settings.audit_body_limit_bytes,
+                )
             ),
             started=time.perf_counter(),
             # Маршрут хранит путь без префикса включения: он нужен журналу, чтобы
@@ -517,6 +524,9 @@ def create_app() -> FastAPI:
     )
     application.include_router(
         cell_fill.router, prefix=API_PREFIX, dependencies=[Depends(require_section_access)]
+    )
+    application.include_router(
+        crm.router, prefix=API_PREFIX, dependencies=[Depends(require_section_access)]
     )
     application.include_router(
         custom_tabs.router, prefix=API_PREFIX, dependencies=[Depends(require_section_access)]

@@ -131,6 +131,12 @@ FREE_TEXT_KEYS = frozenset(
 )
 MASKED_KEYS = NAME_KEYS | PHONE_KEYS | EMAIL_KEYS | FREE_TEXT_KEYS
 
+# У CRM-карточки `name` — ФИО физлица или наименование юрлица, а не название
+# объекта: в теле CRM-запроса и в снимке `crm_cards` этот ключ маскируется как
+# ФИО. Для остальных таблиц `name` остаётся открытым (общежитие, организация).
+CRM_TABLE = "crm_cards"
+CRM_PATH_PREFIX = "/api/crm"
+
 MASKED_KEY = "_masked"
 LENGTH_KEY = "length"
 FINGERPRINT_KEY = "fp"
@@ -665,7 +671,7 @@ def _masked_field(name: str, value: Any) -> Any:
     return {MASKED_KEY: mask_value, FINGERPRINT_KEY: _fingerprint(value)}
 
 
-def mask(payload: Any) -> Any:
+def mask(payload: Any, *, crm_name: bool = False) -> Any:
     """Заменить персональные данные маской и отпечатком — рекурсивно по ключам.
 
     Применяется после `redact` (секреты уже вырезаны и отпечатка не получают) и
@@ -673,9 +679,12 @@ def mask(payload: Any) -> Any:
     объект в `path_params` не трогаются — иначе журнал перестанет отвечать на
     вопрос «по кому действие».
 
-    Не маскируются намеренно: `name` (название общежития, организации, тарифа —
-    это объект, а не человек), реквизиты (`inn`, `kpp`, `ogrn`, `address`,
-    `buyer_*`), `personnel_number`, `medical_book`, `citizenship`.
+    `crm_name=True` (тело CRM-запроса, снимок строки `crm_cards`) маскирует ключ
+    `name` как ФИО: там это ФИО физлица или наименование контрагента.
+
+    Не маскируются намеренно: `name` вне CRM (название общежития, организации,
+    тарифа — это объект, а не человек), реквизиты (`inn`, `kpp`, `ogrn`,
+    `address`, `buyer_*`), `personnel_number`, `medical_book`, `citizenship`.
     """
     if isinstance(payload, dict):
         masked: dict[Any, Any] = {}
@@ -683,11 +692,13 @@ def mask(payload: Any) -> Any:
             name = key.lower() if isinstance(key, str) else ""
             if name in MASKED_KEYS:
                 masked[key] = _masked_field(name, value)
+            elif crm_name and name == "name":
+                masked[key] = _masked_field("full_name", value)
             else:
-                masked[key] = mask(value)
+                masked[key] = mask(value, crm_name=crm_name)
         return masked
     if isinstance(payload, list):
-        return [mask(item) for item in payload]
+        return [mask(item, crm_name=crm_name) for item in payload]
     return payload
 
 
@@ -805,7 +816,7 @@ def _json_safe(value: Any) -> Any:
     return str(value)
 
 
-def _snapshot_value(field: str, value: Any) -> Any:
+def _snapshot_value(field: str, value: Any, *, crm_name: bool = False) -> Any:
     """Значение колонки для снимка — та же очистка, что у тела запроса.
 
     Порядок тот же — `redact` → `mask` → `truncate`, — поэтому ключи колонок и
@@ -820,8 +831,13 @@ def _snapshot_value(field: str, value: Any) -> Any:
     по имени поля, — а предел длины применяется уже к самому значению: обёртка на
     пределе свернулась бы в заглушку и поля в ней не осталось бы.
     """
-    masked = mask(redact({field: _json_safe(value)}))[field]
+    masked = mask(redact({field: _json_safe(value)}), crm_name=crm_name)[field]
     return truncate(masked, CHANGE_VALUE_LIMIT)
+
+
+def _is_crm_name(state: Any, field: str) -> bool:
+    """Ключ `name` строки CRM-карточки маскируется как ФИО."""
+    return field == "name" and state.mapper.local_table.name == CRM_TABLE
 
 
 def _record(state: Any, op: str, field: str, old: Any, new: Any) -> dict[str, Any]:
@@ -848,7 +864,7 @@ def _row_snapshot(state: Any, op: str) -> list[dict[str, Any]]:
         value = attr.value
         if value is None or value == "":
             continue
-        cleaned = _snapshot_value(attr.key, value)
+        cleaned = _snapshot_value(attr.key, value, crm_name=_is_crm_name(state, attr.key))
         old, new = (cleaned, None) if op == OP_DELETE else (None, cleaned)
         records.append(_record(state, op, attr.key, old, new))
     return records
@@ -867,8 +883,8 @@ def _update_snapshot(state: Any) -> list[dict[str, Any]]:
                 state,
                 OP_UPDATE,
                 attr.key,
-                _snapshot_value(attr.key, old),
-                _snapshot_value(attr.key, new),
+                _snapshot_value(attr.key, old, crm_name=_is_crm_name(state, attr.key)),
+                _snapshot_value(attr.key, new, crm_name=_is_crm_name(state, attr.key)),
             )
         )
     return records

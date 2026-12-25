@@ -17,6 +17,7 @@ ROW.update(
             "overview",
             "dormitories",
             "personnel",
+            "crm",
             "statistics",
             "documents",
             "shop",
@@ -80,6 +81,17 @@ def test_forwards_sidebar_checkbox_without_resetting_other_permissions(
     assert response.json()["personnel_enabled"] is False
     assert response.json()["dormitories_enabled"] is True
     assert json.loads(main_api.requests[-1].content) == {"personnel_enabled": False}
+
+
+def test_forwards_crm_checkbox_and_keeps_it_in_response(
+    client: TestClient, main_api: MainApi
+) -> None:
+    main_api.handler = lambda request: httpx.Response(200, json={**ROW, "crm_enabled": False})
+    login(client)
+    response = client.patch(PATH + "/manager", json={"crm_enabled": False})
+    assert response.status_code == 200
+    assert response.json()["crm_enabled"] is False
+    assert json.loads(main_api.requests[-1].content) == {"crm_enabled": False}
 
 
 def test_keeps_edit_permissions_in_response(client: TestClient, main_api: MainApi) -> None:
