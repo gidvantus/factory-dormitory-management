@@ -355,7 +355,10 @@ def test_block_previews_intersects_the_selection_once_per_block(
 
     assert len(frame["block_previews"]) == 4
     # Три блока по людям (план заездов отбор не спрашивает) и три числа сводки.
-    assert len(calls) == 6, calls
+    # Четыре блока дают 6 вызовов roots(); сводка рабочей поверхности
+    # (workspace_summary) добавляет седьмой — один расчёт текущих для counts.
+    assert len(calls) == 7, calls
+    assert calls[-1] == "current"
 
 
 def test_limited_cards_keep_history_of_merged_members(
