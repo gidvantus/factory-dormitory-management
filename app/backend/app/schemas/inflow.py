@@ -68,9 +68,16 @@ class InflowActionPreview(BaseModel):
     departure_date: date | None
     settlement_date: date | None = None
     transfer_departure_date: date | None = None
+    can_correct_transfer_departure: bool = False
     transfer_hostel_id: int | None = None
     transfer_hostels: list[TransferHostelOption] = Field(default_factory=list)
     column_choices: list[TransferColumnChoice] = Field(default_factory=list)
+
+
+class TransferDepartureCorrection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preview_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    departure_date: date
 
 
 class InflowActionRequest(BaseModel):

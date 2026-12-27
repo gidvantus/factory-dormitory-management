@@ -37,7 +37,8 @@ export type Person = {
   name: string;
   employeeId?: string;
   // При возврате исходного сотрудника в черновике восстанавливаем и его автора.
-  savedRow?: { employeeId?: string; managerName?: string };
+  savedRow?: { employeeId?: string; managerName?: string; managerId?: number };
+  managerId?: number;
   values: Record<string, Value>;
 };
 export type Arrival = {

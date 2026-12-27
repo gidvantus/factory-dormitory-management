@@ -13,6 +13,7 @@ import type { Mutate } from '../Forms';
 import { addDays, dateLabel, message } from '../helpers';
 import { PersonnelBlockIcon as Icon } from '../PersonnelBlockIcon';
 import { DayArrival } from './DayArrival';
+import { PersonActionDialog, type PersonAction } from './PersonActionDialog';
 import { ArrivalDialog } from './ArrivalDialog';
 import { ArrivalDetailsDialog } from './ArrivalDetailsDialog';
 import { SettingsDialog } from './SettingsDialog';
@@ -37,8 +38,12 @@ export function ArrivalPlanningBoard({
   initialDate,
   initialPlanId,
   currentManager,
+  onPlanRemoved,
 }: {
-  data: Pick<PersonnelData, 'today' | 'dormitories' | 'arrival_plans' | 'arrival_settings'>;
+  data: Pick<
+    PersonnelData,
+    'today' | 'dormitories' | 'arrival_plans' | 'arrival_settings' | 'arrival_managers'
+  >;
   dormitory: number | null;
   mutate: Mutate;
   onPeriodChange?: (start: string) => void;
@@ -46,6 +51,7 @@ export function ArrivalPlanningBoard({
   initialDate?: string;
   initialPlanId?: string;
   currentManager?: string;
+  onPlanRemoved?: (id: string) => void;
 }): JSX.Element {
   const [start, setStart] = useState(initialDate ?? data.today);
   const [selectedDate, setSelectedDate] = useState(initialDate ?? data.today);
@@ -59,6 +65,8 @@ export function ArrivalPlanningBoard({
   const [settingsEditor, setSettingsEditor] = useState<SettingsEditor | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [pending, setPending] = useState<PersonAction | null>(null);
+  const [notice, setNotice] = useState('');
   const baseline = useRef<ArrivalDraft | null>(null);
   const confirmDiscard = useUnsavedChanges(
     !!draft &&
@@ -90,7 +98,7 @@ export function ArrivalPlanningBoard({
   const dayTotal = dayPlans.reduce((sum, plan) => sum + expected(plan), 0);
   const dayVisits = dayPlans.flatMap((plan) => Object.values(plan.workflow ?? {}));
   const details = plans.find((plan) => plan.id === detailsId);
-  const modalOpen = !!draft || !!details || !!settingsEditor;
+  const modalOpen = !!draft || !!details || !!settingsEditor || !!pending;
   useEffect(() => {
     if (!modalOpen) return;
     const previous = document.body.style.overflow;
@@ -113,6 +121,7 @@ export function ArrivalPlanningBoard({
     const dorm = dormitories.find((item) => item.id === location);
     if (!dorm) return;
     setError('');
+    setNotice('');
     const next = draftOf(plan, dorm, activeDay, configuration.revision, append);
     baseline.current = { ...next, settings_revision: 0 };
     setDraft(next);
@@ -165,10 +174,61 @@ export function ArrivalPlanningBoard({
     try {
       await mutate(async () => {
         await personnelApi.deleteArrival(draft.id, draft.revision);
+        onPlanRemoved?.(draft.id);
         setPlans((previous) => previous.filter((plan) => plan.id !== draft.id));
       });
       setDetailsId(null);
       setDraft(null);
+    } catch (caught) {
+      setError(message(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+  function chooseAction(next: PersonAction): void {
+    setError('');
+    setNotice('');
+    setPending(next);
+  }
+  async function changePerson(destination?: { date: string; dormitory_id: number }): Promise<void> {
+    if (!pending || busy) return;
+    const { plan, person, action } = pending;
+    setBusy(true);
+    setError('');
+    try {
+      await mutate(async () => {
+        const result = await personnelApi.changeArrivalPerson(plan, person.id, action, destination);
+        const affected = new Set([
+          ...result.deleted_plan_ids,
+          ...result.plans.map((item) => item.id),
+        ]);
+        setPlans((previous) => [
+          ...previous.filter((item) => !affected.has(item.id)),
+          ...result.plans,
+        ]);
+        if (
+          result.deleted_plan_ids.includes(plan.id) ||
+          result.plans.some((item) => item.id === plan.id && !item.count)
+        ) {
+          setDetailsId(null);
+          onPlanRemoved?.(plan.id);
+        }
+      });
+      setPending(null);
+      if (destination) {
+        setDetailsId(null);
+        setNotice(
+          `Приезд перенесён · ${dormName(destination.dormitory_id)} · ${dateLabel(destination.date, true)}`,
+        );
+        if (allowed.has(destination.dormitory_id)) {
+          setSelectedDate(destination.date);
+          if (!days.includes(destination.date)) setStart(destination.date);
+        }
+      } else {
+        setNotice(
+          action === 'delete' ? 'Строка удалена из плана заездов.' : 'Отмена приезда сохранена.',
+        );
+      }
     } catch (caught) {
       setError(message(caught));
     } finally {
@@ -206,7 +266,8 @@ export function ArrivalPlanningBoard({
       aria-busy={loading}
     >
       {loading && <p role="status">Обновляем план заездов…</p>}
-      {error && !draft && !details && <p role="alert">{error}</p>}
+      {error && !draft && !details && !pending && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
       <fieldset
         disabled={loading || busy}
         style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
@@ -336,6 +397,12 @@ export function ArrivalPlanningBoard({
                     <dt>Не приехали</dt>
                     <dd>{dayVisits.filter((visit) => visit.status === 'no_show').length}</dd>
                   </div>
+                  {dayVisits.some((visit) => visit.status === 'cancelled') && (
+                    <div>
+                      <dt>Отменили</dt>
+                      <dd>{dayVisits.filter((visit) => visit.status === 'cancelled').length}</dd>
+                    </div>
+                  )}
                 </dl>
               )}
               {dormitories.map((dorm) => {
@@ -352,6 +419,9 @@ export function ArrivalPlanningBoard({
                     onEdit={(item) => open(dorm.id, item)}
                     busy={busy || loading}
                     onOpenPerson={openPerson}
+                    onPersonAction={(person, action) =>
+                      plan && chooseAction({ plan, person, action })
+                    }
                   />
                 );
               })}
@@ -365,10 +435,24 @@ export function ArrivalPlanningBoard({
           добавит строку в план на выбранную дату.
         </p>
       </fieldset>
+      {pending && (
+        <PersonActionDialog
+          pending={pending}
+          dormitories={data.dormitories}
+          busy={busy || loading}
+          error={error}
+          onConfirm={changePerson}
+          onClose={() => {
+            setPending(null);
+            setError('');
+          }}
+        />
+      )}
       {draft && !settingsEditor && (
         <ArrivalDialog
           draft={draft}
           currentManager={currentManager}
+          managers={data.arrival_managers}
           settings={configuration}
           dormitories={dormitories}
           busy={busy}
@@ -383,7 +467,7 @@ export function ArrivalPlanningBoard({
           onDelete={remove}
         />
       )}
-      {details && !draft && !settingsEditor && !employeeProfile && (
+      {details && !pending && !draft && !settingsEditor && !employeeProfile && (
         <ArrivalDetailsDialog
           resizeKey="personnel/arrivals/details"
           arrival={viewOf(details, dormName(details.dormitory_id))}
@@ -398,6 +482,7 @@ export function ArrivalPlanningBoard({
           busy={busy || loading}
           error={error}
           onOpenPerson={(person) => openPerson(details, person)}
+          onPersonAction={(person, action) => chooseAction({ plan: details, person, action })}
         />
       )}
       {employeeProfile && (

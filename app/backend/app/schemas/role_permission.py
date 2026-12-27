@@ -13,6 +13,7 @@ class ExchangePermissions(BaseModel):
     overview_enabled: bool = True
     dormitories_enabled: bool = True
     personnel_enabled: bool = True
+    crm_enabled: bool = True
     statistics_enabled: bool = True
     documents_enabled: bool = True
     shop_enabled: bool = True
@@ -44,6 +45,7 @@ class UpdateRolePermissionRequest(BaseModel):
     overview_enabled: StrictBool = True
     dormitories_enabled: StrictBool = True
     personnel_enabled: StrictBool = True
+    crm_enabled: StrictBool = True
     statistics_enabled: StrictBool = True
     documents_enabled: StrictBool = True
     shop_enabled: StrictBool = True

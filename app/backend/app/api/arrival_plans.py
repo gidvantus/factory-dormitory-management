@@ -21,6 +21,7 @@ from app.api.organization import Membership
 from app.arrival_plans import active_arrivals, employee_is_planned, plans_response
 from app.arrival_settings import (
     active_people,
+    arrival_managers,
     effective_people,
     lock_configuration,
     manager_snapshot,
@@ -46,6 +47,7 @@ from app.personnel import (
     today,
 )
 from app.schemas.arrival_settings import ArrivalSettingsInput
+from app.schemas.arrival_workflow import ArrivalPersonAction, RescheduleArrival
 from app.schemas.personnel import ArrivalInput, ArrivalUpdate, EmployeeArrivalInput
 from app.table_data import lock_dormitory
 
@@ -82,6 +84,7 @@ def list_arrivals(
         ],
         "arrival_plans": active_arrivals(db, ids, start, end),
         "arrival_settings": settings_response(db, membership.organization_id),
+        "arrival_managers": arrival_managers(db, membership.organization_id),
     }
 
 
@@ -260,7 +263,7 @@ def create_arrival(
         names=[],
         custom_values={},
     )
-    values = plan_values(payload, plan, config, user)
+    values = plan_values(payload, plan, config, user, db, membership.organization_id)
     apply_employee_cards(db, membership, values["people"])
     validate_plan_volume(values["people"], values["custom_values"])
     ensure_people_free(db, values["people"], payload.dormitory_id)
@@ -357,7 +360,7 @@ def update_arrival(
     db.refresh(plan, with_for_update=True)
     if plan.revision != payload.revision:
         raise HTTPException(409, "План уже изменён. Закройте окно и откройте запись заново.")
-    values = plan_values(payload, plan, config, user)
+    values = plan_values(payload, plan, config, user, db, membership.organization_id)
     # Сначала проверяем историю заезда, затем обновляем данные из карточек.
     workflow.guard_edit(plan, values)
     apply_employee_cards(db, membership, values["people"])
@@ -367,7 +370,7 @@ def update_arrival(
     completed = {
         visit.person_id
         for visit in plan.visits
-        if visit.status in ("arrived", "no_show", "settled")
+        if visit.status in ("arrived", "no_show", "settled", "cancelled")
     }
     ensure_people_free(
         db,
@@ -375,6 +378,11 @@ def update_arrival(
         payload.dormitory_id,
         exclude_plan_id=plan.id,
     )
+    # У перенесённого пустого места карточка появляется только после выбора сотрудника.
+    by_id = {person["id"]: person for person in values["people"]}
+    for visit in plan.visits:
+        if visit.status == "expected" and not visit.employee_id:
+            visit.employee_id = by_id[visit.person_id].get("employee_id")
     # Сохраняем исходные строки исторических переносов.
     moved_ids = {visit.person_id for visit in plan.visits if visit.status == "moved"}
     values["people"].extend(
@@ -386,6 +394,114 @@ def update_arrival(
         setattr(plan, field, value)
     plan.revision += 1
     return commit_plan(db, plan)
+
+
+def person_plan(
+    db: Session, membership: Membership, plan_id: UUID, target_dormitory_id: int | None = None
+) -> ArrivalPlan:
+    lock_configuration(db, membership.organization_id)
+    plan = get_plan(db, plan_id, membership)
+    for dormitory_id in sorted({plan.dormitory_id, target_dormitory_id or plan.dormitory_id}):
+        writable_dormitory(db, dormitory_id, membership)
+    return plan
+
+
+def finish_person_action(
+    db: Session,
+    source: ArrivalPlan,
+    *,
+    remove_id: str | None = None,
+    destination: ArrivalPlan | None = None,
+) -> dict[str, Any]:
+    plans = [destination] if destination else []
+    deleted = []
+    if remove_id and workflow.remove_person(source, remove_id):
+        deleted.append(source.id)
+        db.delete(source)
+    else:
+        plans.append(source)
+    try:
+        db.flush()
+        result = {"plans": plans_response(db, plans), "deleted_plan_ids": deleted}
+        db.commit()
+        return result
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Заезд изменился. Обновите план и повторите действие.") from exc
+
+
+@router.delete("/{plan_id}/people/{person_id}")
+def remove_arrival_person(
+    plan_id: UUID,
+    person_id: UUID,
+    revision: Annotated[int, Query(ge=0)],
+    _user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> dict[str, Any]:
+    plan = person_plan(db, membership, plan_id)
+    workflow.editable_person(plan, str(person_id), revision)
+    return finish_person_action(db, plan, remove_id=str(person_id))
+
+
+@router.post("/{plan_id}/people/{person_id}/cancel")
+def cancel_arrival_person(
+    plan_id: UUID,
+    person_id: UUID,
+    payload: ArrivalPersonAction,
+    user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> dict[str, Any]:
+    plan = person_plan(db, membership, plan_id)
+    workflow.editable_person(plan, str(person_id), payload.revision)
+    workflow.cancel_person(plan, str(person_id), user.id)
+    return finish_person_action(db, plan)
+
+
+@router.post("/{plan_id}/people/{person_id}/reschedule")
+def reschedule_arrival_person(
+    plan_id: UUID,
+    person_id: UUID,
+    payload: RescheduleArrival,
+    user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> dict[str, Any]:
+    plan = person_plan(db, membership, plan_id, payload.dormitory_id)
+    person = dict(workflow.editable_person(plan, str(person_id), payload.revision))
+    if plan.dormitory_id == payload.dormitory_id and plan.date == payload.date:
+        raise HTTPException(422, "Выберите другую дату заезда или общежитие.")
+    target = db.scalar(
+        select(ArrivalPlan)
+        .where(
+            ArrivalPlan.dormitory_id == payload.dormitory_id,
+            ArrivalPlan.date == payload.date,
+        )
+        .with_for_update()
+    )
+    if target and len(active_people(target)) >= 10000:
+        raise HTTPException(422, "В заезде уже 10 000 человек")
+    if person.get("employee_id"):
+        apply_employee_cards(db, membership, [person])
+        employee_id = person["employee_id"]
+        if target and employee_is_planned(target, group_ids(db, employee_id)):
+            raise HTTPException(409, "Этот сотрудник уже есть в выбранном заезде.")
+        require_not_occupied(db, employee_id, payload.dormitory_id, exclude_plan_id=plan.id)
+    if target is None:
+        target = ArrivalPlan(
+            id=str(uuid4()),
+            dormitory_id=payload.dormitory_id,
+            date=payload.date,
+            count=0,
+            names=[],
+            people=[],
+            custom_values=dict(plan.custom_values or {}),
+            revision=0,
+        )
+        db.add(target)
+    workflow.append_rescheduled(plan, target, person, user.id)
+    return finish_person_action(db, plan, remove_id=str(person_id), destination=target)
 
 
 @router.delete("/{plan_id}", status_code=204)

@@ -30,6 +30,7 @@ export interface RolePermission {
   overview_enabled: boolean;
   dormitories_enabled: boolean;
   personnel_enabled: boolean;
+  crm_enabled: boolean;
   statistics_enabled: boolean;
   documents_enabled: boolean;
   shop_enabled: boolean;

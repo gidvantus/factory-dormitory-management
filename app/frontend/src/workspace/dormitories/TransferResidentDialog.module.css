@@ -73,8 +73,13 @@
   flex-shrink: 0;
   margin-top: 4px;
 }
-.error {
+.error,
+.field small.error {
   color: var(--color-danger);
+}
+.correctDate {
+  justify-self: start;
+  color: var(--mint-600);
 }
 .actions {
   display: flex;

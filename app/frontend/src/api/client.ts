@@ -875,6 +875,7 @@ export interface InflowActionPreview {
   departure_date: string | null;
   settlement_date?: string | null;
   transfer_departure_date?: string | null;
+  can_correct_transfer_departure?: boolean;
   transfer_hostel_id?: number | null;
   transfer_hostels?: {
     id: number;
@@ -1489,7 +1490,7 @@ export type DormitoryArrivalRow = {
   plan_id?: string;
   person_id?: string;
   revision?: number;
-  status?: 'expected' | 'arrived' | 'no_show';
+  status?: 'expected' | 'arrived' | 'no_show' | 'cancelled';
   has_name?: boolean;
   employee_id?: string | null;
   employee_columns?: string[];
@@ -1522,7 +1523,48 @@ function tableQuery(filters: Record<string, string> = {}, options?: TablePageOpt
   return params.size ? `?${params}` : '';
 }
 
+/** Вид CRM-карточки: физическое или юридическое лицо. */
+export type CrmCardKind = 'individual' | 'legal_entity';
+
+/** Карточка CRM в списке и на странице просмотра. */
+export interface CrmCard {
+  id: number;
+  kind: CrmCardKind;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  inn: string | null;
+  created_at: string;
+}
+
+/** Тело создания CRM-карточки: организация и автор подставляются сервером. */
+export interface CrmCardInput {
+  kind: CrmCardKind;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  inn: string | null;
+}
+
 export const api = {
+  /** Все CRM-карточки своей организации: свежие сверху. */
+  crmCards(signal?: AbortSignal): Promise<CrmCard[]> {
+    return request<CrmCard[]>('/crm/cards', { signal });
+  },
+
+  /** Одна CRM-карточка организации; чужая карточка — 404. */
+  crmCard(id: string | number, signal?: AbortSignal): Promise<CrmCard> {
+    return request<CrmCard>(`/crm/cards/${encodeURIComponent(String(id))}`, { signal });
+  },
+
+  /** Создать CRM-карточку: ответ — сохранённая карточка. */
+  createCrmCard(payload: CrmCardInput): Promise<CrmCard> {
+    return request<CrmCard>('/crm/cards', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   arrivalInflowMap(id: string, tabId: number, signal: AbortSignal): Promise<ArrivalInflowMap> {
     return request(`/dormitories/${encodeURIComponent(id)}/tabs/${tabId}/arrival-inflow`, {
       signal,
@@ -2627,6 +2669,18 @@ export const api = {
     return request(`/dormitories/${encodeURIComponent(id)}/inflow/entries`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  correctTransferDeparture(
+    id: string,
+    rowId: number,
+    previewToken: string,
+    departureDate: string,
+  ): Promise<void> {
+    return request(`/dormitories/${encodeURIComponent(id)}/inflow/${rowId}/transfer-departure`, {
+      method: 'PATCH',
+      body: JSON.stringify({ preview_token: previewToken, departure_date: departureDate }),
     });
   },
 

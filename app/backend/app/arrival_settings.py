@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models.arrival_plan import ArrivalPlan, ArrivalSettings
 from app.models.dormitory import Dormitory
-from app.models.organization import Organization
+from app.models.organization import Organization, OrganizationMember
 from app.models.user import User
 from app.schemas.arrival_settings import ArrivalField, ArrivalSettingsInput
 from app.schemas.personnel import ArrivalInput, ArrivalUpdate
@@ -368,12 +368,32 @@ def validate_plan_volume(people: list[dict[str, Any]], values: dict[str, Any]) -
 
 
 def manager_snapshot(user: User) -> dict[str, int | str]:
-    """ФИО на момент добавления человека, даже если аккаунт позднее изменят."""
+    """ФИО на момент назначения, даже если аккаунт позднее изменят."""
     return {"id": user.id, "full_name": user.full_name}
 
 
+def arrival_managers(db: Session, organization_id: int) -> list[dict[str, int | str]]:
+    # У прежних участников с ролью member те же права, что у менеджеров.
+    rows = db.execute(
+        select(User.id, User.full_name)
+        .join(OrganizationMember, OrganizationMember.user_id == User.id)
+        .where(
+            OrganizationMember.organization_id == organization_id,
+            OrganizationMember.role.in_(("manager", "member")),
+            User.is_active.is_(True),
+        )
+        .order_by(User.full_name, User.id)
+    )
+    return [{"id": user_id, "full_name": name} for user_id, name in rows]
+
+
 def plan_values(
-    payload: ArrivalInput, plan: ArrivalPlan, config: ArrivalSettings | None, user: User
+    payload: ArrivalInput,
+    plan: ArrivalPlan,
+    config: ArrivalSettings | None,
+    user: User,
+    db: Session,
+    organization_id: int,
 ) -> dict[str, Any]:
     revision = config.revision if config else 0
     if payload.people is not None and payload.settings_revision != revision:
@@ -403,13 +423,21 @@ def plan_values(
     else:
         people = []
         for item in payload.people:
-            dumped = item.model_dump(mode="json", exclude={"employee_id"})
+            dumped = item.model_dump(mode="json", exclude={"employee_id", "manager_id"})
             if item.employee_id is not None:
                 dumped["employee_id"] = str(item.employee_id)
             people.append(dumped)
     validate_values(payload.custom_values, fields, "arrival")
     previous = effective_people(plan) if isinstance(payload, ArrivalUpdate) else []
     previous_ids = {person["id"]: person for person in previous}
+    assigned = {
+        str(item.id): item.manager_id
+        for item in payload.people or []
+        if item.manager_id is not None
+    }
+    managers = (
+        {item["id"]: item for item in arrival_managers(db, organization_id)} if assigned else {}
+    )
     for index, person in enumerate(people):
         old = previous_ids.get(person["id"])
         if payload.people is None and index < len(previous):
@@ -441,6 +469,11 @@ def plan_values(
             )
         else:
             person["manager"] = manager_snapshot(user)
+        if person["id"] in assigned:
+            manager = managers.get(assigned[person["id"]])
+            if not manager:
+                raise HTTPException(422, "Выберите действующего менеджера вашей организации.")
+            person["manager"] = manager
         person["custom_values"] = values
     return {
         "dormitory_id": payload.dormitory_id,

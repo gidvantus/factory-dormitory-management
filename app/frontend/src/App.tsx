@@ -13,6 +13,7 @@ import { Impersonate } from './pages/Impersonate';
 import { Landing } from './pages/Landing';
 import { NotFound } from './pages/NotFound';
 import { Pricing } from './pages/Pricing';
+import { Crm } from './workspace/Crm';
 import { Dormitories } from './workspace/Dormitories';
 import { DormitoryDetails } from './workspace/dormitories/DormitoryDetails';
 import { Documents } from './workspace/Documents';
@@ -383,6 +384,8 @@ export function App(): JSX.Element {
               </Suspense>
             }
           />
+          <Route path="crm" element={<Crm />} />
+          <Route path="crm/:cardId" element={<Crm />} />
           <Route
             path="statistics"
             element={

@@ -4,7 +4,7 @@ import type { Arrival, Field, Person, Settings, Value } from './data';
 import { isEmpty, namesOf, personCount, printable } from './data';
 import s from './Arrivals.module.css';
 import type { ArrivalVisit } from '../../../api/personnel';
-import { WorkflowPeople } from './WorkflowPeople';
+import { WorkflowPeople, type PersonActionHandler } from './WorkflowPeople';
 
 export function FieldControl({
   field,
@@ -91,6 +91,7 @@ type ArrivalCardProps = {
   editLabel?: string;
   workflow?: Record<string, ArrivalVisit>;
   onOpenPerson?: (person: Person) => void;
+  onPersonAction?: PersonActionHandler;
   busy?: boolean;
   resizeKey?: string;
 };
@@ -139,6 +140,7 @@ export function ArrivalCardContents({
   editLabel,
   workflow,
   onOpenPerson,
+  onPersonAction,
   busy,
   resizeKey,
 }: ArrivalCardProps): JSX.Element {
@@ -186,6 +188,7 @@ export function ArrivalCardContents({
                       fields={personalFields}
                       workflow={workflow ?? {}}
                       onOpenPerson={onOpenPerson}
+                      onPersonAction={onPersonAction}
                       busy={busy}
                       showNames={showNames}
                       hideEmpty={display.hideEmpty}

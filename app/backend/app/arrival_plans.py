@@ -32,10 +32,12 @@ def plan_response(
     exposed = []
     employee_ids: dict[str, str] = {}
     manager_names: dict[str, str] = {}
+    manager_ids: dict[str, int] = {}
     for person in people:
         item = dict(person)
         if manager := item.pop("manager", None):
             manager_names[person["id"]] = manager["full_name"]
+            manager_ids[person["id"]] = manager["id"]
         employee_id = item.pop("employee_id", None)
         if employee_id and employee_id in cards:
             card = cards[employee_id]
@@ -62,6 +64,7 @@ def plan_response(
         "people": exposed,
         "employee_ids": employee_ids,
         "manager_names": manager_names,
+        "manager_ids": manager_ids,
         "custom_values": plan.custom_values or {},
         "revision": plan.revision,
         "workflow": {
@@ -143,10 +146,10 @@ def active_arrivals(
 
 
 def report_arrivals(db: Session, dormitory_id: int, start: date, end: date) -> dict[date, int]:
-    # Считаем и безымянные строки. Перенос и неявка исключаются; снимки людей не загружаем.
+    # Безымянные места учитываются. Исключаем неявки, отмены и старые переносы.
     excluded = (
         select(ArrivalVisit.plan_id, func.count().label("count"))
-        .where(ArrivalVisit.status.in_(("moved", "no_show")))
+        .where(ArrivalVisit.status.in_(("moved", "no_show", "cancelled")))
         .group_by(ArrivalVisit.plan_id)
         .subquery()
     )

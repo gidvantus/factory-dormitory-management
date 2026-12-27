@@ -6,7 +6,7 @@ import type { Arrival, Field, Person, Value } from './data';
 import { PEOPLE_PAGE_SIZE, isEmpty, namesOf, personCount, printable } from './data';
 import s from './Arrivals.module.css';
 import type { ArrivalVisit } from '../../../api/personnel';
-import { WorkflowPeople } from './WorkflowPeople';
+import { WorkflowPeople, type PersonActionHandler } from './WorkflowPeople';
 
 function isFilled(value: Value | undefined): boolean {
   return !isEmpty(value) && (typeof value !== 'string' || !!value.trim());
@@ -19,6 +19,7 @@ export function ArrivalDetailsDialog({
   onEdit,
   workflow,
   onOpenPerson,
+  onPersonAction,
   busy,
   error,
   readOnly = false,
@@ -30,6 +31,7 @@ export function ArrivalDetailsDialog({
   onEdit: () => void;
   workflow?: Record<string, ArrivalVisit>;
   onOpenPerson?: (person: Person) => void;
+  onPersonAction?: PersonActionHandler;
   busy?: boolean;
   error?: string;
   readOnly?: boolean;
@@ -49,7 +51,9 @@ export function ArrivalDetailsDialog({
     .map((person, index) => ({ person, index }))
     .filter(
       ({ person }) =>
-        !!person.name.trim() || personalFields.some((field) => isFilled(person.values[field.id])),
+        !!onPersonAction ||
+        !!person.name.trim() ||
+        personalFields.some((field) => isFilled(person.values[field.id])),
     );
   const pages = Math.max(1, Math.ceil(people.length / PEOPLE_PAGE_SIZE));
   const currentPage = Math.min(page, pages - 1);
@@ -119,6 +123,7 @@ export function ArrivalDetailsDialog({
               fields={personalFields}
               workflow={workflow ?? {}}
               onOpenPerson={onOpenPerson}
+              onPersonAction={readOnly ? undefined : onPersonAction}
               busy={busy}
               full
             />

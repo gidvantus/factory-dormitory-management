@@ -10,18 +10,48 @@
 }
 .personHeading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--gap-8);
 }
-.personHeading > button {
+.personName,
+.personActions {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-8);
+  min-width: 0;
+  max-width: 100%;
+}
+.personName {
+  flex: 1 1 15rem;
+}
+.personActions {
+  flex-wrap: wrap;
+  margin-left: auto;
+  justify-content: flex-end;
+}
+.personActions :global(.btn) {
+  min-height: 34px;
+  font-size: var(--text-xs);
+  padding: var(--gap-6) var(--gap-10);
+}
+.personName .remove {
+  flex: none;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  color: var(--clay-700);
+}
+.personName .textAction {
   font-weight: 800;
   text-align: left;
   color: var(--color-text);
 }
 .textAction {
   min-height: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   white-space: normal;
 }
 .badge {
@@ -36,7 +66,8 @@
   background: var(--mint-100);
   color: var(--mint-700);
 }
-.badge[data-state='no_show'] {
+.badge[data-state='no_show'],
+.badge[data-state='cancelled'] {
   background: var(--peach-100);
   color: var(--clay-700);
 }
@@ -77,7 +108,7 @@
 }
 .metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
   gap: var(--gap-10);
   margin: var(--gap-20) 0;
 }

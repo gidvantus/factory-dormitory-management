@@ -194,6 +194,12 @@ export function ArrivalPlanningPage({
           loading={loading || !!error}
           initialDate={start ?? data.today}
           initialPlanId={params.get('arrival') ?? undefined}
+          onPlanRemoved={(id) => {
+            if (sourcePlanId !== id) return;
+            const next = new URLSearchParams(params);
+            next.delete('arrival');
+            setParams(next, { replace: true });
+          }}
         />
       )}
     </section>

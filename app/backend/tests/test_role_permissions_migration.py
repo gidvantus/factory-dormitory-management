@@ -184,3 +184,86 @@ def test_edit_permissions_migration_sets_defaults_and_reverts() -> None:
             *action.FIELDS,
         }
     engine.dispose()
+
+
+def test_crm_migration_adds_table_and_permission_and_preserves_existing_rights() -> None:
+    from tests.migration_support import assert_on_previous_head
+
+    def read_migration(filename: str) -> Any:
+        spec = importlib.util.spec_from_file_location(
+            filename, Path(__file__).parents[1] / "alembic/versions" / filename
+        )
+        assert spec is not None and spec.loader is not None
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        return migration
+
+    original = read_migration("0069_role_permissions.py")
+    sidebar = read_migration("0070_sidebar_permissions.py")
+    crm = read_migration("0102_crm_cards.py")
+    assert_on_previous_head(crm, "0102_crm_cards", "0101_push_event_settings")
+
+    engine = sa.create_engine("sqlite:///:memory:")
+    with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+        metadata = sa.MetaData()
+        sa.Table("users", metadata, sa.Column("id", sa.Integer(), primary_key=True))
+        sa.Table("organizations", metadata, sa.Column("id", sa.Integer(), primary_key=True))
+        metadata.create_all(connection)
+        original.upgrade()
+        sidebar.upgrade()
+        connection.execute(
+            sa.text("UPDATE role_permissions SET overview_enabled = false WHERE role = 'manager'")
+        )
+
+        crm.upgrade()
+
+        inspector = sa.inspect(connection)
+        assert "crm_cards" in inspector.get_table_names()
+        assert {column["name"] for column in inspector.get_columns("crm_cards")} == {
+            "id",
+            "organization_id",
+            "created_by_id",
+            "kind",
+            "name",
+            "inn",
+            "phone",
+            "email",
+            "created_at",
+        }
+        assert {index["name"] for index in inspector.get_indexes("crm_cards")} >= {
+            "ix_crm_cards_organization_id",
+            "ix_crm_cards_organization_created_id",
+        }
+        rows = connection.execute(sa.text("SELECT * FROM role_permissions")).mappings().all()
+        assert len(rows) == 3 and all(row["crm_enabled"] == 1 for row in rows)
+        manager = next(row for row in rows if row["role"] == "manager")
+        assert manager["overview_enabled"] == 0
+
+        connection.execute(sa.text("INSERT INTO organizations (id) VALUES (1)"))
+        connection.execute(sa.text("INSERT INTO users (id) VALUES (1)"))
+        connection.execute(
+            sa.text(
+                "INSERT INTO crm_cards (organization_id, created_by_id, kind, name) "
+                "VALUES (1, 1, 'individual', 'Иван')"
+            )
+        )
+        with pytest.raises(sa.exc.IntegrityError):
+            connection.execute(
+                sa.text(
+                    "INSERT INTO crm_cards (organization_id, kind, name) "
+                    "VALUES (1, 'unknown', 'Плохой вид')"
+                )
+            )
+
+        crm.downgrade()
+
+        inspector = sa.inspect(connection)
+        assert "crm_cards" not in inspector.get_table_names()
+        assert "crm_enabled" not in {
+            column["name"] for column in inspector.get_columns("role_permissions")
+        }
+        rows = connection.execute(sa.text("SELECT * FROM role_permissions")).mappings().all()
+        assert len(rows) == 3
+        manager = next(row for row in rows if row["role"] == "manager")
+        assert manager["overview_enabled"] == 0
+    engine.dispose()
