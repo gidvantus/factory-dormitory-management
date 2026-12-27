@@ -44,6 +44,7 @@ SECTION_LABELS = {
     "overview": "Обзор",
     "dormitories": "Общежития",
     "personnel": "Персонал",
+    "crm": "CRM",
     "statistics": "Статистика",
     "documents": "Документы",
     "shop": "Магазин улучшений",
@@ -72,6 +73,8 @@ def request_sections(path: str, method: str) -> tuple[str, ...]:
         return ("dormitories", "personnel")
     if path.startswith("/api/personnel"):
         return ("personnel",)
+    if path.startswith("/api/crm"):
+        return ("crm",)
     if path.startswith("/api/dashboard"):
         return ("overview",)
     if path.startswith("/api/statistics"):

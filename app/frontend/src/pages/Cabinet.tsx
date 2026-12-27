@@ -3,7 +3,7 @@ import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react
 
 import { api, type PlatformAnnouncement as PlatformAnnouncementDTO } from '../api/client';
 import { useSession } from '../auth/SessionProvider';
-import { hasSectionAccess, sectionForPath } from '../auth/sectionPermissions';
+import { hasSectionAccess, sectionForPath, sections } from '../auth/sectionPermissions';
 import { SubscriptionProvider } from '../auth/SubscriptionProvider';
 import { TrialProvider, useTrial } from '../auth/TrialProvider';
 import { subscribeToTrialExpired } from '../auth/trial';
@@ -28,6 +28,7 @@ const sectionTitles: Record<string, string> = {
   '/cabinet/organization': 'Организация',
   '/cabinet/organization/members': 'Сотрудники',
   '/cabinet/personnel': 'Персонал',
+  '/cabinet/crm': 'CRM',
   '/cabinet/statistics': 'Статистика',
   '/cabinet/journal': 'Журнал',
   '/cabinet/profile': 'Личные данные',
@@ -50,6 +51,7 @@ const sectionTitles: Record<string, string> = {
 const CLOSED_SECTIONS = [
   '/cabinet/dormitories',
   '/cabinet/personnel',
+  '/cabinet/crm',
   '/cabinet/statistics',
   '/cabinet/organization/members',
   '/cabinet/journal',
@@ -379,6 +381,24 @@ function CabinetShell(): JSX.Element {
                 </NavLink>
               </li>
             )}
+            {canOpen('crm_enabled') && (
+              <li>
+                <NavLink
+                  className={styles['nav-link']}
+                  to="/cabinet/crm"
+                  aria-disabled={locked || undefined}
+                  tabIndex={locked ? -1 : undefined}
+                  onClick={(event) => {
+                    if (locked) event.preventDefault();
+                    closeMenu();
+                  }}
+                  data-testid="workspace-nav-crm"
+                >
+                  <WorkspaceIcon name="profile" />
+                  CRM
+                </NavLink>
+              </li>
+            )}
             {canOpen('statistics_enabled') && (
               <li>
                 <NavLink
@@ -570,13 +590,19 @@ function CabinetShell(): JSX.Element {
               );
             }
             const section = sectionForPath(trimmedPath);
-            if (section && !canOpen(section.key))
+            if (section && !canOpen(section.key)) {
+              if (section.key === 'crm_enabled') {
+                const fallback =
+                  sections.find((item) => canOpen(item.key))?.path ?? '/cabinet/profile';
+                return <Navigate to={fallback} replace />;
+              }
               return (
                 <section role="alert">
                   <h1>Раздел недоступен</h1>
                   <p>Доступ к разделу «{section.label}» отключён для вашей должности.</p>
                 </section>
               );
+            }
             return locked && isClosedSection(trimmedPath) ? (
               <Navigate to="/cabinet" replace />
             ) : (

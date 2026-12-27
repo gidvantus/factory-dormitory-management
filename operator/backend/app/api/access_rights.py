@@ -29,6 +29,7 @@ class RolePermissionResponse(BaseModel):
     overview_enabled: bool = True
     dormitories_enabled: bool = True
     personnel_enabled: bool = True
+    crm_enabled: bool = True
     statistics_enabled: bool = True
     documents_enabled: bool = True
     shop_enabled: bool = True
