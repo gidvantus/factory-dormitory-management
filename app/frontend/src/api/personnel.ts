@@ -99,6 +99,9 @@ export type Plan = {
   confirmed: boolean;
   comment: string;
 };
+export type ArrivalManager = { id: number; full_name: string };
+export type ArrivalChange = { plans: ArrivalPlan[]; deleted_plan_ids: string[] };
+export type ArrivalPersonAction = 'delete' | 'cancel' | 'reschedule';
 export type ArrivalPlan = {
   dormitory_name?: string;
   is_archived?: boolean;
@@ -111,17 +114,19 @@ export type ArrivalPlan = {
     id: string;
     full_name: string;
     employee_id?: string;
+    manager_id?: number;
     custom_values: Record<string, Value>;
   }[];
   employee_ids?: Record<string, string>;
   manager_names?: Record<string, string>;
+  manager_ids?: Record<string, number>;
   custom_values?: Record<string, Value>;
   revision: number;
   workflow?: Record<string, ArrivalVisit>;
 };
 export type ArrivalRef = { plan_id: string; person_id: string; date: string; dormitory_id: number };
 export type ArrivalVisit = {
-  status: 'expected' | 'arrived' | 'no_show' | 'moved' | 'settled';
+  status: 'expected' | 'arrived' | 'no_show' | 'moved' | 'settled' | 'cancelled';
   arrived_on: string | null;
   origin: ArrivalRef | null;
   destination: ArrivalRef | null;
@@ -153,6 +158,7 @@ export type ArrivalInput = Omit<
   | 'workflow'
   | 'employee_ids'
   | 'manager_names'
+  | 'manager_ids'
   | 'dormitory_name'
   | 'is_archived'
 > & {
@@ -250,6 +256,10 @@ export type BlockPreview = {
   }[];
   missing_list: boolean;
 };
+export type PersonnelSummaryData = Record<
+  'residents' | 'directed' | 'directed_today' | 'settled' | 'ending_today',
+  { value: number; series: number[] }
+>;
 export type PersonnelData = {
   today: string;
   dormitories: { id: number; name: string; client_name: string; is_archived: boolean }[];
@@ -257,6 +267,7 @@ export type PersonnelData = {
   source_columns?: PersonnelSourceColumn[];
   plans: Plan[];
   arrival_plans: ArrivalPlan[];
+  arrival_managers?: ArrivalManager[];
   arrival_settings?: ArrivalConfiguration;
   preferences: Preferences;
   /** Есть только при `employees=none`: так `Personnel.tsx` рисует блоки без полного списка. */
@@ -267,11 +278,12 @@ export type PersonnelData = {
    * всему массиву карточек. Срок вахты задаётся `days` того же запроса.
    */
   counts?: Partial<Record<Filter, number>>;
+  workspace_summary?: PersonnelSummaryData;
   directory_counts?: Partial<Record<Filter, number>>;
 };
 export type ArrivalPlanningData = Pick<
   PersonnelData,
-  'today' | 'dormitories' | 'arrival_plans' | 'arrival_settings'
+  'today' | 'dormitories' | 'arrival_plans' | 'arrival_settings' | 'arrival_managers'
 > & { from: string; to: string };
 export type CardFieldConflict = {
   field: keyof IdentityFields;
@@ -534,6 +546,20 @@ export const personnelApi = {
     send<ArrivalPlan>(`/arrivals/${id}`, 'PUT', values),
   deleteArrival: (id: string, revision: number) =>
     send<void>(`/arrivals/${id}?revision=${revision}`, 'DELETE'),
+  changeArrivalPerson: (
+    plan: ArrivalPlan,
+    personId: string,
+    action: ArrivalPersonAction,
+    destination?: { date: string; dormitory_id: number },
+  ) => {
+    const path = `/arrivals/${encodeURIComponent(plan.id)}/people/${encodeURIComponent(personId)}`;
+    return action === 'delete'
+      ? send<ArrivalChange>(`${path}?revision=${plan.revision}`, 'DELETE')
+      : send<ArrivalChange>(`${path}/${action}`, 'POST', {
+          revision: plan.revision,
+          ...destination,
+        });
+  },
   arrival: (id: string, signal?: AbortSignal) =>
     request<ArrivalPlan>(`/personnel/arrivals/${id}`, { signal }),
   undoMerge: (id: string) => send(`/merges/${id}/undo`, 'POST'),

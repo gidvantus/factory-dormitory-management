@@ -1,4 +1,4 @@
-import type { ArrivalVisit } from '../../../api/personnel';
+import type { ArrivalPersonAction, ArrivalVisit } from '../../../api/personnel';
 import type { Field, Person } from './data';
 import { isEmpty, printable } from './data';
 import { dateLabel } from '../helpers';
@@ -8,12 +8,13 @@ const labels = {
   expected: 'Ожидается',
   arrived: 'Приехал',
   no_show: 'Не приехал',
+  cancelled: 'Отменил',
   moved: 'Перенесён',
 };
 const historyLabels: Record<string, string> = {
   ...labels,
   settled: 'Заселён (прежняя отметка)',
-  rescheduled_from: 'Перенесён из другой даты',
+  rescheduled_from: 'Приезд перенесён',
   undo_move: 'Перенос отменён',
 };
 
@@ -47,11 +48,14 @@ export function WorkflowValues({
     </dl>
   );
 }
+export type PersonActionHandler = (person: Person, action: ArrivalPersonAction) => void;
+
 export function WorkflowPeople({
   people,
   fields,
   workflow,
   onOpenPerson,
+  onPersonAction,
   busy = false,
   showNames = true,
   hideEmpty = true,
@@ -61,6 +65,7 @@ export function WorkflowPeople({
   fields: Field[];
   workflow: Record<string, ArrivalVisit>;
   onOpenPerson: (person: Person) => void;
+  onPersonAction?: PersonActionHandler;
   busy?: boolean;
   showNames?: boolean;
   hideEmpty?: boolean;
@@ -74,6 +79,8 @@ export function WorkflowPeople({
           const visit = workflow[person.id];
           const status = visit?.status === 'settled' ? 'arrived' : (visit?.status ?? 'expected');
           const named = !!person.name.trim();
+          const canChange = onPersonAction && status !== 'arrived';
+          const label = showNames && named ? person.name : `Человек ${index + 1}`;
           const statusHistory = visit?.history ?? [];
           return (
             <li
@@ -83,24 +90,62 @@ export function WorkflowPeople({
               data-status={status}
             >
               <div className={s.personHeading}>
-                {showNames && named ? (
-                  <button
-                    type="button"
-                    className={`btn link-button ${s.textAction}`}
-                    disabled={busy}
-                    onClick={() => onOpenPerson(person)}
-                  >
-                    {person.name}
-                  </button>
-                ) : (
-                  <strong>
-                    Человек {index + 1}
-                    {showNames && ' — ФИО не указано'}
-                  </strong>
-                )}
-                <span className={s.badge} data-state={status}>
-                  {labels[status]}
-                </span>
+                <div className={s.personName}>
+                  {showNames && named ? (
+                    <button
+                      type="button"
+                      className={`btn link-button ${s.textAction}`}
+                      disabled={busy}
+                      onClick={() => onOpenPerson(person)}
+                    >
+                      {person.name}
+                    </button>
+                  ) : (
+                    <strong>
+                      Человек {index + 1}
+                      {showNames && ' — ФИО не указано'}
+                    </strong>
+                  )}
+                  {canChange && (
+                    <button
+                      type="button"
+                      className={`btn btn--quiet btn--compact ${s.remove}`}
+                      aria-label={`Удалить из плана: ${label}`}
+                      title="Удалить из плана"
+                      disabled={busy}
+                      onClick={() => onPersonAction(person, 'delete')}
+                    >
+                      <svg aria-hidden="true" viewBox="0 0 24 24">
+                        <path d="M3 6h18M9 6V3h6v3m-10 0 1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14m-9 4v7m4-7v7" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+                <div className={s.personActions}>
+                  {canChange && status !== 'cancelled' && (
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--compact"
+                      disabled={busy}
+                      onClick={() => onPersonAction(person, 'cancel')}
+                    >
+                      Отменил приезд
+                    </button>
+                  )}
+                  {canChange && (
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--compact"
+                      disabled={busy}
+                      onClick={() => onPersonAction(person, 'reschedule')}
+                    >
+                      Перенес приезд
+                    </button>
+                  )}
+                  <span className={s.badge} data-state={status}>
+                    {labels[status]}
+                  </span>
+                </div>
               </div>
               <WorkflowValues
                 fields={fields}

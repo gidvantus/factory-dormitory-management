@@ -33,6 +33,7 @@ export function InflowActionDialog({
   const [reason, setReason] = useState('');
   const [departureOverride, setDepartureOverride] = useState<string>();
   const [settlementOverride, setSettlementOverride] = useState<string>();
+  const [correction, setCorrection] = useState<string | null>(null);
   const [hostelOverride, setHostelOverride] = useState<number | null>();
   const today = todayDate();
   const departure = departureOverride ?? preview?.departure_date ?? today;
@@ -90,6 +91,32 @@ export function InflowActionDialog({
       });
     return () => controller.abort();
   }, [dormitoryId, row.id, action, attempt]);
+  const canCorrect = !!correction && correction <= today && correction !== transferDeparture;
+  async function saveCorrection(): Promise<void> {
+    if (!preview?.can_correct_transfer_departure || !canCorrect || !correction || inFlight.current)
+      return;
+    inFlight.current = true;
+    setSaving(true);
+    setError('');
+    try {
+      await api.correctTransferDeparture(dormitoryId, row.id, preview.preview_token, correction);
+      setSettlementOverride(undefined);
+      setHostelOverride(undefined);
+      setCorrection(null);
+      setPreview(null);
+      setAttempt((value) => value + 1);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'Не удалось исправить дату выезда.');
+      if (caught instanceof ApiError && caught.status === 409) {
+        setCorrection(null);
+        setPreview(null);
+        setAttempt((value) => value + 1);
+      }
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  }
   async function submit(): Promise<void> {
     if (
       !preview ||
@@ -120,6 +147,70 @@ export function InflowActionDialog({
       inFlight.current = false;
       setSaving(false);
     }
+  }
+  if (correction !== null && transferDeparture) {
+    return createPortal(
+      <Modal
+        title="Исправить дату выезда"
+        testId="transfer-departure-modal"
+        onClose={onClose}
+        closeDisabled={saving}
+      >
+        <form
+          className={styles.form}
+          aria-busy={saving}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveCorrection();
+          }}
+        >
+          <p>
+            {row.full_name || `Строка № ${row.id}`} · Выезд {formatDate(transferDeparture)}
+          </p>
+          <label className={styles.field}>
+            Фактическая дата выезда
+            <input
+              type="date"
+              required
+              max={today}
+              value={correction}
+              disabled={saving}
+              onChange={(event) => setCorrection(event.target.value)}
+            />
+          </label>
+          {correction > today && (
+            <p className={styles.error} role="alert">
+              Дата выезда не может быть позже сегодняшнего дня.
+            </p>
+          )}
+          <p>
+            Дата изменится в «Оттоке» прежнего общежития и в «Притоке» нового. День выезда войдёт в
+            проживание в прежнем общежитии. Заселение нужно подтвердить отдельно.
+          </p>
+          {error && (
+            <p role="alert" className={styles.error}>
+              {error}
+            </p>
+          )}
+          <div className={styles.actions}>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setCorrection(null);
+                setError('');
+              }}
+            >
+              Назад
+            </button>
+            <button type="submit" disabled={saving || !canCorrect}>
+              {saving ? 'Сохраняем…' : 'Сохранить дату'}
+            </button>
+          </div>
+        </form>
+      </Modal>,
+      document.body,
+    );
   }
   return createPortal(
     <Modal
@@ -190,6 +281,24 @@ export function InflowActionDialog({
           <p role="alert" className={styles.warning}>
             Заселение станет доступно с даты выезда из прежнего общежития —{' '}
             {formatDate(transferDeparture)}.
+          </p>
+        )}
+        {transferDeparture && !checking && preview?.can_correct_transfer_departure && (
+          <button
+            type="button"
+            className={styles.correctDate}
+            disabled={saving || mappingBusy}
+            onClick={() => {
+              setCorrection('');
+              setError('');
+            }}
+          >
+            Исправить дату выезда
+          </button>
+        )}
+        {settlementInFuture && preview?.can_correct_transfer_departure === false && (
+          <p>
+            Если дата ошибочна, обратитесь к сотруднику с доступом к обоим действующим общежитиям.
           </p>
         )}
         {!checking && validSettlement && hostels.length > 0 && (

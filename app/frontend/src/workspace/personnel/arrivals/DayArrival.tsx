@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import type { ArrivalPlan } from '../../../api/personnel';
 import { ArrivalCardContents } from './ArrivalFields';
+import type { PersonActionHandler } from './WorkflowPeople';
 import { viewOf } from './adapter';
 import { MAX_PEOPLE } from './data';
 import type { Person, Settings } from './data';
@@ -16,6 +17,7 @@ export function DayArrival({
   onOpen,
   onEdit,
   onOpenPerson,
+  onPersonAction,
 }: {
   dorm: string;
   date: string;
@@ -26,6 +28,7 @@ export function DayArrival({
   onOpen: (plan: ArrivalPlan) => void;
   onEdit: (plan: ArrivalPlan) => void;
   onOpenPerson: (plan: ArrivalPlan, person: Person) => void;
+  onPersonAction: PersonActionHandler;
 }): JSX.Element {
   const [expanded, setExpanded] = useState(false);
   const contentId = useId();
@@ -84,6 +87,7 @@ export function DayArrival({
               workflow={plan.workflow}
               busy={busy}
               onOpenPerson={(person) => onOpenPerson(plan, person)}
+              onPersonAction={onPersonAction}
             />
           )}
         </div>

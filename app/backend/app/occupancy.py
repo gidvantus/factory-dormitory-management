@@ -31,8 +31,12 @@ REASONS: tuple[tuple[str, str, str], ...] = (
 
 
 def _plan_employee_ids(plan: ArrivalPlan) -> set[str]:
-    """Ссылки на карточки в активных людях плана: без `moved` и `no_show`."""
-    excluded = {visit.person_id for visit in plan.visits if visit.status in ("moved", "no_show")}
+    """Переносы, отмены и неявки не занимают сотрудника в этом общежитии."""
+    excluded = {
+        visit.person_id
+        for visit in plan.visits
+        if visit.status in ("moved", "no_show", "cancelled")
+    }
     people = [person for person in effective_people(plan) if person["id"] not in excluded]
     active_ids = {person["id"] for person in people}
     employee_ids = {str(person["employee_id"]) for person in people if person.get("employee_id")}

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { EmployeeCardLink } from '../EmployeeCardLink';
-import type { Employee } from '../../../api/personnel';
+import type { ArrivalManager, Employee } from '../../../api/personnel';
 import { WorkingTable } from '../../../components/WorkingTable';
 import { FieldControl } from './ArrivalFields';
 import type { Field, Person } from './data';
@@ -13,6 +13,7 @@ export function PeopleEditor({
   fields,
   showNames = true,
   currentManager,
+  managers = [],
   focusRow,
   onAddRow,
   page,
@@ -27,6 +28,7 @@ export function PeopleEditor({
   fields: Field[];
   showNames?: boolean;
   currentManager?: string;
+  managers?: ArrivalManager[];
   focusRow?: number;
   onAddRow?: () => void;
   page: number;
@@ -84,7 +86,7 @@ export function PeopleEditor({
                 id: 'system:manager',
                 label: 'Менеджер',
                 kind: 'text',
-                minWidth: 180,
+                minWidth: 220,
                 fixedEnd: true,
               },
             ]}
@@ -106,10 +108,11 @@ export function PeopleEditor({
               {people.slice(offset, end).map((person, index) => {
                 const number = offset + index;
                 const selected = Boolean(person.name.trim() || person.employeeId);
-                const manager =
+                const original =
                   person.savedRow && person.savedRow.employeeId === person.employeeId
-                    ? person.savedRow.managerName
-                    : currentManager;
+                    ? person.savedRow
+                    : undefined;
+                const manager = original ? original.managerName : currentManager;
                 const name = showNames
                   ? person.name.trim() || 'ФИО не указано'
                   : 'Сотрудник выбран';
@@ -171,7 +174,37 @@ export function PeopleEditor({
                         />
                       </td>
                     ))}
-                    <td className={s.managerName}>{manager || '—'}</td>
+                    <td className={s.managerName}>
+                      {managers.length ? (
+                        <select
+                          aria-label={`Менеджер, человек ${number + 1}`}
+                          value={person.managerId ?? ''}
+                          onChange={(event) =>
+                            onChange(number, {
+                              ...person,
+                              managerId: Number(event.target.value) || undefined,
+                            })
+                          }
+                        >
+                          <option value="">
+                            {manager || 'Выберите менеджера'}
+                            {!original && manager && ' (вы)'}
+                          </option>
+                          {managers
+                            .filter(
+                              (item) =>
+                                item.id !== original?.managerId || item.id === person.managerId,
+                            )
+                            .map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.full_name}
+                              </option>
+                            ))}
+                        </select>
+                      ) : (
+                        manager || '—'
+                      )}
+                    </td>
                   </tr>
                 );
               })}

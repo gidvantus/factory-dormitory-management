@@ -319,7 +319,7 @@ export function DormitoryArrivalTable({
                   })}
                   {tab.is_active && (
                     <td>
-                      {row.status === 'arrived' ? (
+                      {row.status === 'arrived' || row.status === 'cancelled' ? (
                         '—'
                       ) : !row.has_name ? (
                         <span className={s.hint}>Укажите сотрудника в плане</span>

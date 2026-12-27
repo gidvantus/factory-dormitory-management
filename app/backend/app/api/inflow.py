@@ -14,10 +14,12 @@ from app.access import (
     SUBSCRIBED_USER_RESPONSES,
     OwnDormitory,
     SubscribedUser,
+    own_dormitory,
     scoped_dormitories,
 )
 from app.api.organization import Membership
 from app.db import get_db
+from app.dormitory_curator import curator_scope_blocks
 from app.dormitory_operation_conflict import log_preview_conflict
 from app.employee_card_columns import CARD_COLUMN_KINDS, configured_fields
 from app.hostel_occupancy import occupancy_today
@@ -26,6 +28,7 @@ from app.inflow_actions import InflowAction, InflowPlan, prepare_inflow_action
 from app.inflow_entry import copy_entry_to_inflow, entry_form, resident_data
 from app.inflow_settlement_cancellation import cancel_settlement, prepare_cancellation
 from app.inflow_status import residence_ids_in_outflow
+from app.models.dormitory import Dormitory
 from app.models.inflow import PersonnelInflow
 from app.models.outflow import PersonnelOutflow
 from app.models.resident import Resident
@@ -51,6 +54,7 @@ from app.schemas.inflow import (
     InflowResponse,
     SettlementCancellationPreview,
     SettlementCancellationRequest,
+    TransferDepartureCorrection,
     UpdateInflowRequest,
 )
 from app.schemas.resident import UpdateResidentRequest
@@ -65,6 +69,7 @@ from app.table_data import (
     record_value,
 )
 from app.table_pagination import Paging, TablePage, record_page
+from app.transfer_departure import correct_transfer_departure
 
 router = APIRouter(
     prefix="/dormitories/{dormitory_id}/inflow",
@@ -217,12 +222,49 @@ def preview_action(
     row_id: InflowId,
     action: InflowAction,
     _user: SubscribedUser,
+    membership: Membership,
     db: DbSession,
     _dormitory: OwnDormitory,
 ) -> InflowActionPreview:
     plan = prepare_inflow_action(db, dormitory_id, row_id, action)
+    if plan.preview.transfer_departure_date:
+        source_id = plan.source.resident_values["transfer"].get("source_dormitory_id")
+        source = db.get(Dormitory, source_id) if isinstance(source_id, int) else None
+        plan.preview.can_correct_transfer_departure = (
+            source is not None
+            and source.organization_id == membership.organization_id
+            and not curator_scope_blocks(membership, source)
+            and not source.is_archived
+            and not _dormitory.is_archived
+        )
     db.commit()
     return plan.preview
+
+
+@router.patch("/{row_id}/transfer-departure", status_code=204)
+def change_transfer_departure(
+    dormitory_id: DormitoryId,
+    row_id: InflowId,
+    payload: TransferDepartureCorrection,
+    user: SubscribedUser,
+    membership: Membership,
+    dormitory: OwnDormitory,
+    db: DbSession,
+) -> None:
+    inflow = get_inflow(db, dormitory_id, row_id)
+    source_id = ((inflow.resident_values or {}).get("transfer") or {}).get("source_dormitory_id")
+    if not isinstance(source_id, int):
+        raise HTTPException(409, "Запись притока не связана с переводом")
+    source = own_dormitory(db, source_id, membership)
+    outflow = correct_transfer_departure(db, source, dormitory, row_id, payload, user.id)
+    outflow_id = outflow.id
+    db.commit()
+    notification_rules.notify_row_written(
+        db, dormitory_id=source_id, table_key="outflow", row_id=outflow_id, actor_id=user.id
+    )
+    notification_rules.notify_row_written(
+        db, dormitory_id=dormitory_id, table_key="inflow", row_id=row_id, actor_id=user.id
+    )
 
 
 @router.get("/entry-form", response_model=InflowEntryForm)

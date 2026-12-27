@@ -38,6 +38,9 @@ BODY_GUARDED: dict[tuple[str, str], str] = {
     ("put", "/api/personnel/arrivals/{plan_id}"): (
         "writable_dormitory → own_dormitory и для общежития плана, и для нового"
     ),
+    ("post", "/api/personnel/arrivals/{plan_id}/people/{person_id}/reschedule"): (
+        "person_plan → writable_dormitory → own_dormitory для обоих общежитий"
+    ),
     ("post", "/api/personnel/arrivals/from-employee/{employee_id}"): (
         "writable_dormitory → own_dormitory(db, payload.dormitory_id, membership)"
     ),
@@ -338,6 +341,7 @@ ACTION_ALLOWED: set[tuple[str, str]] = {
     ("POST", "/api/dormitories/{dormitory_id}/inflow/entries"),
     ("DELETE", "/api/dormitories/{dormitory_id}/inflow/{row_id}"),
     ("PATCH", "/api/dormitories/{dormitory_id}/inflow/{row_id}"),
+    ("PATCH", "/api/dormitories/{dormitory_id}/inflow/{row_id}/transfer-departure"),
     ("POST", "/api/dormitories/{dormitory_id}/inflow/{row_id}/settlement/cancel"),
     ("POST", "/api/dormitories/{dormitory_id}/inflow/{row_id}/settlement/cancel/preview"),
     ("POST", "/api/dormitories/{dormitory_id}/inflow/{row_id}/{action}"),

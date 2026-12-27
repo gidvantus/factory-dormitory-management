@@ -281,6 +281,18 @@ it('позволяет коменданту отметить неявку и з�
   expect(screen.getByText('Приехал')).toBeInTheDocument();
 });
 
+it('показывает отмену из Персонала без действий коменданта', async () => {
+  renderArrivalTable([
+    {
+      ...linkedRow,
+      status: 'cancelled',
+      custom_values: { ...linkedRow.custom_values, '3': 'Отменил приезд' },
+    },
+  ]);
+  expect(await screen.findByText('Отменил приезд')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /^(Приехал|Не приехал)$/ })).toBeNull();
+});
+
 it('сохраняет соответствие перед повторной отправкой приезда', async () => {
   const mark = vi
     .spyOn(api, 'markDormitoryArrival')
