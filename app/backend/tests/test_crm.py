@@ -38,6 +38,28 @@ def set_role(db_session: Session, user_id: int, role: str) -> None:
     db_session.commit()
 
 
+def create_valid_card(client: TestClient, kind: str) -> dict[str, object]:
+    if kind == "individual":
+        payload: dict[str, object] = {
+            "kind": "individual",
+            "name": "Иванов Иван",
+            "phone": "+7 (921) 555-18-42",
+            "email": "ivanov@example.com",
+            "inn": None,
+        }
+    else:
+        payload = {
+            "kind": "legal_entity",
+            "name": "ООО «Ромашка»",
+            "phone": "+7 (495) 123-45-67",
+            "email": "office@example.com",
+            "inn": "7707083893",
+        }
+    response = client.post(API, json=payload)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
 def test_creates_both_kinds_and_returns_them_without_client_owned_fields(
     client: TestClient, db_session: Session
 ) -> None:
@@ -61,6 +83,7 @@ def test_creates_both_kinds_and_returns_them_without_client_owned_fields(
     assert body["phone"] == "+7 (921) 555-18-42"
     assert body["email"] == "ivanov@example.com"
     assert body["inn"] is None
+    assert body["is_archived"] is False
     assert isinstance(body["created_at"], str)
 
     legal = client.post(
@@ -76,6 +99,7 @@ def test_creates_both_kinds_and_returns_them_without_client_owned_fields(
     assert legal.status_code == 201, legal.text
     assert legal.json()["kind"] == "legal_entity"
     assert legal.json()["inn"] == "7707083893"
+    assert legal.json()["is_archived"] is False
 
     card = db_session.get(CrmCard, body["id"])
     assert card is not None
@@ -287,6 +311,12 @@ def test_disabled_crm_returns_403_exact_detail_and_me_reflects_the_flag(
 ) -> None:
     user = sign_in(client, db_session)
     set_role(db_session, user.id, "manager")
+    existing = client.post(
+        API,
+        json={"kind": "individual", "name": "Иван", "phone": "+79990000000"},
+    )
+    assert existing.status_code == 201, existing.text
+    card_id = existing.json()["id"]
 
     assert client.get("/api/me").json()["permissions"]["crm_enabled"] is True
     patched = client.patch(f"{PLATFORM}/manager", headers=HEADERS, json={"crm_enabled": False})
@@ -304,6 +334,14 @@ def test_disabled_crm_returns_403_exact_detail_and_me_reflects_the_flag(
     )
     assert created.status_code == 403, created.text
     assert created.json() == {"detail": FORBIDDEN_DETAIL}
+
+    read = client.get(f"{API}/{card_id}")
+    assert read.status_code == 403, read.text
+    assert read.json() == {"detail": FORBIDDEN_DETAIL}
+
+    updated = client.patch(f"{API}/{card_id}", json={"is_archived": True})
+    assert updated.status_code == 403, updated.text
+    assert updated.json() == {"detail": FORBIDDEN_DETAIL}
 
     enabled = client.patch(f"{PLATFORM}/manager", headers=HEADERS, json={"crm_enabled": True})
     assert enabled.status_code == 200, enabled.text
@@ -365,3 +403,329 @@ def test_audit_masks_crm_name_phone_and_email(client: TestClient, db_session: Se
     name_record = next(r for r in records if r["field"] == "name")
     assert name_record["new"]["_masked"] == "И*** И***"
     assert "Иванов Иван" not in str(event.changes)
+
+
+def test_patch_updates_fields_of_both_kinds_and_keeps_unspecified(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    individual = create_valid_card(client, "individual")
+
+    patched = client.patch(
+        f"{API}/{individual['id']}",
+        json={"name": "  Иванов   Пётр "},
+    )
+    assert patched.status_code == 200, patched.text
+    data = patched.json()
+    assert data["kind"] == "individual"
+    assert data["name"] == "Иванов Пётр"
+    assert data["phone"] == individual["phone"]
+    assert data["email"] == individual["email"]
+    assert data["inn"] is None
+    assert data["is_archived"] is False
+    assert data["created_at"] == individual["created_at"]
+    assert client.get(f"{API}/{individual['id']}").json() == data
+
+    cleared = client.patch(f"{API}/{individual['id']}", json={"email": "   "})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["email"] is None
+    assert cleared.json()["name"] == "Иванов Пётр"
+    assert cleared.json()["phone"] == individual["phone"]
+
+    legal = create_valid_card(client, "legal_entity")
+    renamed = client.patch(
+        f"{API}/{legal['id']}",
+        json={"name": "ООО «Ромашка Плюс»"},
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "ООО «Ромашка Плюс»"
+    assert renamed.json()["inn"] == legal["inn"]
+    assert renamed.json()["phone"] == legal["phone"]
+    assert renamed.json()["email"] == legal["email"]
+
+    updated = client.patch(
+        f"{API}/{legal['id']}",
+        json={
+            "phone": "  +7 (495) 999-00-11  ",
+            "email": "",
+            "inn": "123456789012",
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["name"] == "ООО «Ромашка Плюс»"
+    assert updated.json()["phone"] == "+7 (495) 999-00-11"
+    assert updated.json()["email"] is None
+    assert updated.json()["inn"] == "123456789012"
+
+    no_phone = client.patch(f"{API}/{legal['id']}", json={"phone": None})
+    assert no_phone.status_code == 200, no_phone.text
+    assert no_phone.json()["phone"] is None
+
+
+def test_patch_empty_body_returns_card_unchanged(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session)
+    card = create_valid_card(client, "legal_entity")
+
+    response = client.patch(f"{API}/{card['id']}", json={})
+
+    assert response.status_code == 200, response.text
+    assert response.json() == card
+
+
+@pytest.mark.parametrize(
+    "kind,payload,detail",
+    [
+        ("individual", {"name": "   "}, "Укажите ФИО или наименование"),
+        ("individual", {"name": None}, "Укажите ФИО или наименование"),
+        (
+            "individual",
+            {"name": "x" * 256},
+            "ФИО или наименование не длиннее 255 символов",
+        ),
+        ("individual", {"phone": ""}, "Укажите телефон для физического лица"),
+        ("individual", {"phone": None}, "Укажите телефон для физического лица"),
+        ("individual", {"phone": "123"}, "Укажите номер телефона из 10–15 цифр"),
+        ("legal_entity", {"inn": ""}, "Укажите ИНН для юридического лица"),
+        ("legal_entity", {"inn": None}, "Укажите ИНН для юридического лица"),
+        ("legal_entity", {"inn": "12345"}, "ИНН должен состоять из 10 или 12 цифр"),
+        ("legal_entity", {"inn": "1234567890123"}, "ИНН должен состоять из 10 или 12 цифр"),
+        (
+            "individual",
+            {"inn": "7707083893"},
+            "ИНН указывается только для юридического лица",
+        ),
+        ("individual", {"email": "bad"}, "Укажите корректный email"),
+        ("legal_entity", {"email": "bad@example"}, "Укажите корректный email"),
+        ("individual", {"is_archived": None}, "Укажите статус архива"),
+        ("legal_entity", {"is_archived": None}, "Укажите статус архива"),
+    ],
+)
+def test_patch_validation_returns_exact_detail_text(
+    client: TestClient,
+    db_session: Session,
+    kind: str,
+    payload: dict[str, object],
+    detail: str,
+) -> None:
+    sign_in(client, db_session)
+    card = create_valid_card(client, kind)
+
+    response = client.patch(f"{API}/{card['id']}", json=payload)
+
+    assert response.status_code == 422, response.text
+    assert response.json() == {"detail": detail}
+    assert client.get(f"{API}/{card['id']}").json() == card
+
+
+def test_patch_validation_error_does_not_change_any_field(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    card = create_valid_card(client, "individual")
+
+    response = client.patch(
+        f"{API}/{card['id']}",
+        json={"name": "Новое имя", "phone": "123"},
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json() == {"detail": "Укажите номер телефона из 10–15 цифр"}
+    assert client.get(f"{API}/{card['id']}").json() == card
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"kind": "legal_entity"},
+        {"kind": "individual"},
+        {"id": 2},
+        {"organization_id": 1},
+        {"created_by_id": 1},
+        {"unexpected": "поле"},
+        {"is_archived": "true"},
+        {"is_archived": 1},
+    ],
+)
+def test_patch_rejects_kind_and_extra_fields(
+    client: TestClient, db_session: Session, extra: dict[str, object]
+) -> None:
+    sign_in(client, db_session)
+    card = create_valid_card(client, "individual")
+
+    response = client.patch(
+        f"{API}/{card['id']}",
+        json={"name": "Новое имя", **extra},
+    )
+
+    assert response.status_code == 422, response.text
+    assert client.get(f"{API}/{card['id']}").json() == card
+
+
+def test_patch_foreign_and_missing_cards_return_404(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    card = create_valid_card(client, "individual")
+
+    sign_in(client, db_session, email="other@example.com")
+
+    foreign = client.patch(f"{API}/{card['id']}", json={"is_archived": True})
+    assert foreign.status_code == 404, foreign.text
+    assert foreign.json() == {"detail": NOT_FOUND_DETAIL}
+
+    missing = client.patch(f"{API}/99999", json={"name": "Иван"})
+    assert missing.status_code == 404, missing.text
+    assert missing.json() == {"detail": NOT_FOUND_DETAIL}
+
+
+def test_patch_archives_and_restores_card_and_archive_stays_readable(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    card = create_valid_card(client, "individual")
+
+    archived = client.patch(f"{API}/{card['id']}", json={"is_archived": True})
+    assert archived.status_code == 200, archived.text
+    assert archived.json() == {**card, "is_archived": True}
+    read = client.get(f"{API}/{card['id']}")
+    assert read.status_code == 200, read.text
+    assert read.json() == archived.json()
+
+    restored = client.patch(f"{API}/{card['id']}", json={"is_archived": False})
+    assert restored.status_code == 200, restored.text
+    assert restored.json() == card
+    assert client.get(f"{API}/{card['id']}").json() == card
+
+
+def test_list_orders_active_first_then_archived_newest_first(
+    client: TestClient, db_session: Session
+) -> None:
+    user = sign_in(client, db_session)
+    assert user.active_organization_id is not None
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+    rows = [
+        CrmCard(
+            organization_id=user.active_organization_id,
+            created_by_id=user.id,
+            kind="individual",
+            name="Активная старая",
+            phone="+79990000001",
+            is_archived=False,
+            created_at=now - timedelta(days=2),
+        ),
+        CrmCard(
+            organization_id=user.active_organization_id,
+            created_by_id=user.id,
+            kind="individual",
+            name="Активная новая первая",
+            phone="+79990000002",
+            is_archived=False,
+            created_at=now,
+        ),
+        CrmCard(
+            organization_id=user.active_organization_id,
+            created_by_id=user.id,
+            kind="legal_entity",
+            name="Активная новая вторая",
+            inn="7707083893",
+            is_archived=False,
+            created_at=now,
+        ),
+        CrmCard(
+            organization_id=user.active_organization_id,
+            created_by_id=user.id,
+            kind="individual",
+            name="Архивная старая",
+            phone="+79990000003",
+            is_archived=True,
+            created_at=now - timedelta(days=2),
+        ),
+        CrmCard(
+            organization_id=user.active_organization_id,
+            created_by_id=user.id,
+            kind="individual",
+            name="Архивная новая первая",
+            phone="+79990000004",
+            is_archived=True,
+            created_at=now,
+        ),
+        CrmCard(
+            organization_id=user.active_organization_id,
+            created_by_id=user.id,
+            kind="legal_entity",
+            name="Архивная новая вторая",
+            inn="7707083894",
+            is_archived=True,
+            created_at=now,
+        ),
+    ]
+    db_session.add_all(rows)
+    db_session.commit()
+    for row in rows:
+        db_session.refresh(row)
+
+    response = client.get(API)
+
+    assert response.status_code == 200, response.text
+    assert [item["id"] for item in response.json()] == [
+        rows[2].id,
+        rows[1].id,
+        rows[0].id,
+        rows[5].id,
+        rows[4].id,
+        rows[3].id,
+    ]
+    assert [item["is_archived"] for item in response.json()] == [
+        False,
+        False,
+        False,
+        True,
+        True,
+        True,
+    ]
+
+
+def test_audit_masks_crm_patch_body_and_changes(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session)
+    card = create_valid_card(client, "individual")
+
+    updated = client.patch(
+        f"{API}/{card['id']}",
+        json={
+            "name": "Петров Пётр",
+            "phone": "+7 (921) 555-00-11",
+            "email": "petrov@example.com",
+            "is_archived": True,
+        },
+    )
+    assert updated.status_code == 200, updated.text
+
+    db_session.expire_all()
+    event = db_session.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.method == "PATCH", AuditEvent.path.like(f"{API}%"))
+        .order_by(AuditEvent.id.desc())
+        .limit(1)
+    ).first()
+    assert event is not None
+
+    body = event.request_body
+    assert isinstance(body, dict)
+    assert body["name"]["_masked"] == "П*** П***"
+    assert body["phone"]["_masked"] == "+7***11"
+    assert body["email"]["_masked"] == "p***@example.com"
+    assert "Петров Пётр" not in str(body)
+    assert "+7 (921) 555-00-11" not in str(body)
+    assert "petrov@example.com" not in str(body)
+
+    records = [r for r in (event.changes or []) if r.get("entity") == "crm_cards"]
+    for field, masked in (
+        ("name", "П*** П***"),
+        ("phone", "+7***11"),
+        ("email", "p***@example.com"),
+    ):
+        record = next(r for r in records if r["field"] == field)
+        assert record["new"]["_masked"] == masked
+    assert "Петров Пётр" not in str(event.changes)
+    assert "+7 (921) 555-00-11" not in str(event.changes)
+    assert "petrov@example.com" not in str(event.changes)

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 CrmCardKind = Literal["individual", "legal_entity"]
 
@@ -17,6 +17,7 @@ INN_REQUIRED_MESSAGE = "Укажите ИНН для юридического л
 INN_FORMAT_MESSAGE = "ИНН должен состоять из 10 или 12 цифр"
 INN_INDIVIDUAL_MESSAGE = "ИНН указывается только для юридического лица"
 EMAIL_INVALID_MESSAGE = "Укажите корректный email"
+ARCHIVE_STATUS_MESSAGE = "Укажите статус архива"
 
 NAME_MAX_LENGTH = 255
 PHONE_MAX_LENGTH = 30
@@ -48,6 +49,23 @@ class CrmCardCreate(BaseModel):
     inn: str | None = None
 
 
+class CrmCardUpdate(BaseModel):
+    """Тело частичной правки карточки.
+
+    `kind` не редактируется: переданный отдельно, как и `id`,
+    `organization_id`, `created_by_id` и любые лишние поля, отклоняется
+    `extra="forbid"`. Применяются только поля из `model_fields_set`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    phone: str | None = None
+    email: str | None = None
+    inn: str | None = None
+    is_archived: StrictBool | None = None
+
+
 class CrmCardResponse(BaseModel):
     """Карточка организации в списке и при чтении."""
 
@@ -59,6 +77,7 @@ class CrmCardResponse(BaseModel):
     phone: str | None
     email: str | None
     inn: str | None
+    is_archived: bool
     created_at: datetime
 
 
@@ -71,6 +90,7 @@ class CrmCardData:
     phone: str | None
     email: str | None
     inn: str | None
+    is_archived: bool = False
 
 
 def _normalize_name(value: str | None) -> str:
@@ -143,3 +163,55 @@ def validate_card(payload: CrmCardCreate) -> CrmCardData:
     if inn is None:
         raise CrmCardValidationError(INN_REQUIRED_MESSAGE)
     return CrmCardData(kind="legal_entity", name=name, phone=phone, email=email, inn=inn)
+
+
+def validate_card_update(current: CrmCardData, payload: CrmCardUpdate) -> CrmCardData:
+    """Проверить только переданные поля правки по текущему виду карточки.
+
+    Непереданные поля сохраняют прежние значения; ошибка до записи в базу
+    гарантирует, что частично валидное тело ничего не меняет.
+    """
+    fields = payload.model_fields_set
+    name = current.name
+    phone = current.phone
+    email = current.email
+    inn = current.inn
+    is_archived = current.is_archived
+
+    if "name" in fields:
+        name = _normalize_name(payload.name)
+    if "phone" in fields:
+        phone = _normalize_phone(payload.phone)
+    if "email" in fields:
+        email = _normalize_email(payload.email)
+    if "inn" in fields:
+        inn = _normalize_inn(payload.inn)
+    if "is_archived" in fields:
+        if payload.is_archived is None:
+            raise CrmCardValidationError(ARCHIVE_STATUS_MESSAGE)
+        is_archived = payload.is_archived
+
+    if current.kind == "individual":
+        if inn is not None:
+            raise CrmCardValidationError(INN_INDIVIDUAL_MESSAGE)
+        if phone is None:
+            raise CrmCardValidationError(PHONE_REQUIRED_MESSAGE)
+        return CrmCardData(
+            kind="individual",
+            name=name,
+            phone=phone,
+            email=email,
+            inn=None,
+            is_archived=is_archived,
+        )
+
+    if inn is None:
+        raise CrmCardValidationError(INN_REQUIRED_MESSAGE)
+    return CrmCardData(
+        kind="legal_entity",
+        name=name,
+        phone=phone,
+        email=email,
+        inn=inn,
+        is_archived=is_archived,
+    )

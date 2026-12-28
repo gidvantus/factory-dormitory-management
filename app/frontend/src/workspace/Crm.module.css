@@ -54,6 +54,83 @@
   background: var(--color-bg-page);
 }
 
+.archivedRow {
+  background: var(--color-bg-alt);
+  color: var(--color-text-muted);
+}
+
+.statusInline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.archiveBadge,
+.cardArchiveBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-alt);
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.emptyActive {
+  display: grid;
+  gap: 4px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.emptyActive strong {
+  color: var(--color-text);
+  font-size: 14px;
+}
+
+.archive {
+  border-top: 1px solid var(--color-border);
+}
+
+.archiveSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 20px;
+  cursor: pointer;
+  color: var(--color-text-body);
+  font-size: 13px;
+  font-weight: 800;
+  list-style: none;
+}
+
+.archiveSummary::-webkit-details-marker {
+  display: none;
+}
+
+.archiveSummary::before {
+  content: '›';
+  display: inline-block;
+  color: var(--color-text-muted);
+  transition: transform 0.15s ease;
+}
+
+.archive[open] .archiveSummary::before {
+  transform: rotate(90deg);
+}
+
+.archiveSummary:focus-visible {
+  outline: var(--focus-outline-width) solid var(--color-focus);
+  outline-offset: -2px;
+}
+
 .person {
   display: flex;
   align-items: center;
@@ -207,12 +284,54 @@
   font-size: 13px;
 }
 
+.cardTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.cardTitleWrap {
+  min-width: 0;
+}
+
+.cardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.cardMeta .cardKind {
+  margin-bottom: 0;
+}
+
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .cardName {
   margin-bottom: 18px;
   overflow-wrap: anywhere;
   font-size: 22px;
   font-weight: 800;
   line-height: 1.25;
+}
+
+.editKind {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.confirmText {
+  margin: 0;
+  color: var(--color-text-body);
+  font-size: 14px;
 }
 
 .details {
@@ -259,9 +378,43 @@
     padding-top: 6px;
   }
 
+  .statusInline {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    align-self: start;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding-top: 6px;
+  }
+
+  .statusInline .date {
+    grid-column: auto;
+    grid-row: auto;
+    padding-top: 0;
+  }
+
+  .archiveSummary {
+    padding: 12px 16px;
+  }
+
+  .emptyActive {
+    padding: 16px;
+  }
+
   .formPanel,
   .cardPanel {
     padding: 16px;
+  }
+
+  .cardActions {
+    width: 100%;
+  }
+
+  .cardActions :global(.btn) {
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
   }
 
   .choice {
