@@ -1,6 +1,6 @@
 """CRM-карточки физических и юридических лиц организации."""
 
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Path
 from sqlalchemy import select
@@ -12,9 +12,13 @@ from app.db import get_db
 from app.models.crm import CrmCard
 from app.schemas.crm import (
     CrmCardCreate,
+    CrmCardData,
+    CrmCardKind,
     CrmCardResponse,
+    CrmCardUpdate,
     CrmCardValidationError,
     validate_card,
+    validate_card_update,
 )
 from app.schemas.user import ErrorResponse
 
@@ -36,11 +40,15 @@ NOT_FOUND_RESPONSES: dict[int | str, dict[str, object]] = {
 def list_cards(
     _user: SubscribedUser, membership: Membership, db: DbSession
 ) -> list[CrmCardResponse]:
-    """Все карточки организации из сессии: свежие сверху."""
+    """Все карточки организации из сессии: сначала активные, затем архивные."""
     cards = db.scalars(
         select(CrmCard)
         .where(CrmCard.organization_id == membership.organization_id)
-        .order_by(CrmCard.created_at.desc(), CrmCard.id.desc())
+        .order_by(
+            CrmCard.is_archived.asc(),
+            CrmCard.created_at.desc(),
+            CrmCard.id.desc(),
+        )
     )
     return [CrmCardResponse.model_validate(card) for card in cards]
 
@@ -90,4 +98,53 @@ def read_card(
     )
     if card is None:
         raise HTTPException(404, CARD_NOT_FOUND_DETAIL)
+    return card
+
+
+def _card_data(card: CrmCard) -> CrmCardData:
+    return CrmCardData(
+        kind=cast(CrmCardKind, card.kind),
+        name=card.name,
+        phone=card.phone,
+        email=card.email,
+        inn=card.inn,
+        is_archived=card.is_archived,
+    )
+
+
+@router.patch(
+    "/{card_id}",
+    response_model=CrmCardResponse,
+    responses={
+        **NOT_FOUND_RESPONSES,
+        422: {"model": ErrorResponse, "description": "Ошибка проверки карточки"},
+    },
+)
+def update_card(
+    card_id: EntityId,
+    payload: CrmCardUpdate,
+    _user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> CrmCard:
+    """Изменить переданные поля карточки и/или архивировать, восстановить её."""
+    card = db.scalar(
+        select(CrmCard).where(
+            CrmCard.id == card_id,
+            CrmCard.organization_id == membership.organization_id,
+        )
+    )
+    if card is None:
+        raise HTTPException(404, CARD_NOT_FOUND_DETAIL)
+    try:
+        data = validate_card_update(_card_data(card), payload)
+    except CrmCardValidationError as error:
+        raise HTTPException(422, str(error)) from None
+    card.name = data.name
+    card.phone = data.phone
+    card.email = data.email
+    card.inn = data.inn
+    card.is_archived = data.is_archived
+    db.commit()
+    db.refresh(card)
     return card
