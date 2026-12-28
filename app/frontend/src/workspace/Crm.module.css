@@ -302,7 +302,7 @@
   }
 
   .drawer {
-    width: calc(100% - 22px) !important;
+    width: min(570px, calc(100vw - 22px)) !important;
     border-radius: 14px 0 0 14px !important;
   }
 
