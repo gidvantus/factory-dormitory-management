@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
@@ -49,6 +51,35 @@ function renderCrm(...initial: string[]): ReturnType<typeof render> {
         <Route path="/cabinet/crm" element={<Crm />} />
         <Route path="/cabinet/crm/:cardId" element={<Crm />} />
       </Routes>
+    </MemoryRouter>,
+  );
+}
+
+/**
+ * Оболочка кабинета ведёт себя как `Cabinet.tsx`: на каждую смену pathname
+ * переводит фокус на заголовок раздела в `main`.
+ */
+function FocusStealingShell({ children }: { children: ReactNode }): JSX.Element {
+  const { pathname } = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    mainRef.current
+      ?.querySelector<HTMLElement>('h1, [data-workspace-focus]')
+      ?.focus({ preventScroll: true });
+  }, [pathname]);
+  return <main ref={mainRef}>{children}</main>;
+}
+
+function renderCrmInShell(...initial: string[]): ReturnType<typeof render> {
+  return render(
+    <MemoryRouter initialEntries={initial}>
+      <LocationProbe />
+      <FocusStealingShell>
+        <Routes>
+          <Route path="/cabinet/crm" element={<Crm />} />
+          <Route path="/cabinet/crm/:cardId" element={<Crm />} />
+        </Routes>
+      </FocusStealingShell>
     </MemoryRouter>,
   );
 }
@@ -179,6 +210,49 @@ describe('карточка CRM в правом окне поверх списк�
     expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
     expect(screen.getByTestId('crm-list')).toBeInTheDocument();
     expect(row).toHaveFocus();
+  });
+
+  it('оставляет фокус в окне после эффекта оболочки и удерживает Tab внутри диалога', async () => {
+    mockFetch(listRoutes);
+    const user = userEvent.setup();
+
+    renderCrmInShell('/cabinet/crm');
+    await screen.findByTestId('crm-list');
+    await user.click(screen.getByTestId('crm-card-1'));
+
+    const drawer = await screen.findByTestId('crm-card-drawer');
+    const heading = screen.getByRole('heading', { level: 1, name: 'CRM' });
+    await waitFor(() => expect(drawer).toHaveFocus());
+    expect(heading).not.toHaveFocus();
+
+    await user.tab();
+    expect(drawer.contains(document.activeElement)).toBe(true);
+    await user.tab();
+    expect(drawer.contains(document.activeElement)).toBe(true);
+  });
+
+  it('возвращает фокус строке после закрытия, хотя оболочка переводит его на заголовок', async () => {
+    mockFetch(listRoutes);
+    const user = userEvent.setup();
+
+    renderCrmInShell('/cabinet/crm');
+    await screen.findByTestId('crm-list');
+    const first = screen.getByTestId('crm-card-1');
+    await user.click(first);
+    expect(await screen.findByTestId('crm-card-drawer')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('crm-card-drawer-close'));
+    await waitFor(() => expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument());
+    await waitFor(() => expect(first).toHaveFocus());
+
+    const second = screen.getByTestId('crm-card-2');
+    await user.click(second);
+    expect(await screen.findByTestId('crm-card-drawer')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument());
+    await waitFor(() => expect(second).toHaveFocus());
+    expect(screen.getByRole('heading', { level: 1, name: 'CRM' })).not.toHaveFocus();
   });
 
   it('открывает карточку по прямому URL над списком и закрывается к списку', async () => {

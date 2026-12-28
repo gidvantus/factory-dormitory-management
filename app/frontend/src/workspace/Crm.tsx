@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 
@@ -380,12 +380,50 @@ function CrmForm({
   );
 }
 
+const DRAWER_TEST_ID = 'crm-card-drawer';
+
 function CrmCardDrawer({ cardId }: { cardId: string }): JSX.Element {
   const navigate = useNavigate();
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'not-found'>('loading');
   const [card, setCard] = useState<CrmCard | null>(null);
   const [loadError, setLoadError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const triggerRef = useRef<HTMLElement | null | undefined>(undefined);
+
+  // Оболочка кабинета на каждую смену pathname переводит фокус на заголовок
+  // раздела (`Cabinet.tsx`): при открытии это уводит фокус из диалога, а при
+  // закрытии — со строки списка. Запоминаем строку-источник до того, как Modal
+  // начнёт управлять фокусом, а сам фокус восстанавливаем после эффекта
+  // оболочки — отдельным кадром.
+  useLayoutEffect(() => {
+    if (triggerRef.current !== undefined) return;
+    triggerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }, []);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const panel = document.querySelector<HTMLElement>(`[data-testid="${DRAWER_TEST_ID}"]`);
+      if (panel === null) return;
+      const active = document.activeElement;
+      if (active !== null && panel.contains(active)) return;
+      panel.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [cardId]);
+
+  useEffect(
+    () => () => {
+      const trigger = triggerRef.current;
+      window.requestAnimationFrame(() => {
+        if (!trigger?.isConnected) return;
+        const page = document.querySelector('[data-testid="crm-page"]');
+        if (!page?.contains(trigger)) return;
+        trigger.focus({ preventScroll: true });
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -414,7 +452,7 @@ function CrmCardDrawer({ cardId }: { cardId: string }): JSX.Element {
   return (
     <Modal
       title="Карточка CRM"
-      testId="crm-card-drawer"
+      testId={DRAWER_TEST_ID}
       initialFocus="panel"
       onClose={() => navigate('/cabinet/crm', { replace: true })}
       panelClassName={styles.drawer}
