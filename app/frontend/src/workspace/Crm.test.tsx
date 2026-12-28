@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { mockFetch } from '../test/mockFetch';
@@ -28,15 +28,29 @@ const LEGAL = {
   created_at: '2026-12-23T09:00:00Z',
 };
 
+function LocationProbe(): JSX.Element {
+  const location = useLocation();
+  return <span data-testid="location">{location.pathname}</span>;
+}
+
 function renderCrm(initial: string): ReturnType<typeof render> {
   return render(
     <MemoryRouter initialEntries={[initial]}>
+      <LocationProbe />
       <Routes>
         <Route path="/cabinet/crm" element={<Crm />} />
         <Route path="/cabinet/crm/:cardId" element={<Crm />} />
       </Routes>
     </MemoryRouter>,
   );
+}
+
+/** Список организации и обе карточки по их адресам. */
+function listRoutes(url: string): { status: number; body: unknown } {
+  if (url.endsWith('/api/crm/cards')) return { status: 200, body: [INDIVIDUAL, LEGAL] };
+  if (url.endsWith(`/api/crm/cards/${INDIVIDUAL.id}`)) return { status: 200, body: INDIVIDUAL };
+  if (url.endsWith(`/api/crm/cards/${LEGAL.id}`)) return { status: 200, body: LEGAL };
+  return { status: 404, body: { detail: 'Карточка не найдена' } };
 }
 
 describe('список CRM', () => {
@@ -59,6 +73,7 @@ describe('список CRM', () => {
     expect(screen.getByTestId('crm-card-1')).toHaveAccessibleName(
       /Мария Ковальчук.*Физическое лицо.*\+7 \(921\) 555-18-42.*maria@example\.com/,
     );
+    expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument();
   });
 
   it('склоняет счётчик контактов по числу', async () => {
@@ -102,8 +117,152 @@ describe('список CRM', () => {
   });
 });
 
+describe('карточка CRM в правом окне поверх списка', () => {
+  it('открывает карточку по клику на строку, оставляет список и закрывается кнопкой', async () => {
+    mockFetch(listRoutes);
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm');
+    const list = await screen.findByTestId('crm-list');
+    const row = screen.getByTestId('crm-card-1');
+
+    await user.click(row);
+
+    const drawer = await screen.findByTestId('crm-card-drawer');
+    expect(drawer).toHaveAttribute('role', 'dialog');
+    expect(drawer).toHaveAccessibleName('Карточка CRM');
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/1');
+    // Список остался тем же смонтированным элементом, а не перерисовался заново.
+    expect(screen.getByTestId('crm-list')).toBe(list);
+    expect(screen.getByTestId('crm-card-1')).toHaveAttribute('aria-current', 'true');
+    expect(within(drawer).getByTestId('crm-card')).toBeInTheDocument();
+    expect(within(drawer).getByTestId('crm-card-name')).toHaveTextContent('Мария Ковальчук');
+    expect(within(drawer).getByTestId('crm-card-kind')).toHaveTextContent('Физическое лицо');
+    expect(within(drawer).getByTestId('crm-card-phone')).toHaveTextContent('+7 (921) 555-18-42');
+    expect(within(drawer).getByTestId('crm-card-email')).toHaveTextContent('maria@example.com');
+    expect(within(drawer).getByTestId('crm-card-inn')).toHaveTextContent('Не указан');
+
+    await user.click(screen.getByTestId('crm-card-drawer-close'));
+
+    await waitFor(() => expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument());
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
+    expect(screen.getByTestId('crm-list')).toBe(list);
+    expect(screen.getByTestId('crm-card-1')).not.toHaveAttribute('aria-current');
+  });
+
+  it('закрывает карточку по Escape и возвращает фокус к строке списка', async () => {
+    mockFetch(listRoutes);
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm');
+    await screen.findByTestId('crm-list');
+    const row = screen.getByTestId('crm-card-2');
+    row.focus();
+    await user.click(row);
+
+    const drawer = await screen.findByTestId('crm-card-drawer');
+    expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
+    expect(within(drawer).getByTestId('crm-card-inn')).toHaveTextContent('7707083893');
+    expect(screen.getByTestId('crm-list')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument());
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
+    expect(screen.getByTestId('crm-list')).toBeInTheDocument();
+    expect(row).toHaveFocus();
+  });
+
+  it('открывает карточку по прямому URL над списком и закрывается к списку', async () => {
+    mockFetch(listRoutes);
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm/2');
+
+    const drawer = await screen.findByTestId('crm-card-drawer');
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/2');
+    expect(await within(drawer).findByTestId('crm-card-name')).toHaveTextContent(
+      'ООО «Вектор Фасад»',
+    );
+    expect(within(drawer).getByTestId('crm-card-kind')).toHaveTextContent('Юридическое лицо');
+    const list = await screen.findByTestId('crm-list');
+    expect(list).toContainElement(screen.getByTestId('crm-card-1'));
+    expect(list).toContainElement(screen.getByTestId('crm-card-2'));
+
+    await user.click(screen.getByTestId('crm-card-drawer-close'));
+
+    await waitFor(() => expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument());
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
+    expect(screen.getByTestId('crm-list')).toBe(list);
+  });
+
+  it('показывает загрузку карточки внутри окна, оставляя список на месте', async () => {
+    mockFetch(listRoutes);
+
+    renderCrm('/cabinet/crm/1');
+
+    const drawer = screen.getByTestId('crm-card-drawer');
+    expect(within(drawer).getByTestId('crm-status')).toHaveTextContent('Загружаем карточку…');
+    expect(screen.getByTestId('crm-page')).toBeInTheDocument();
+    expect(await screen.findByTestId('crm-list')).toBeInTheDocument();
+    expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
+    expect(screen.getByTestId('crm-list')).toBeInTheDocument();
+  });
+
+  it('показывает ошибку загрузки карточки в окне и повторяет запрос', async () => {
+    let cardCalls = 0;
+    mockFetch((url) => {
+      if (url.endsWith('/api/crm/cards/2')) {
+        cardCalls += 1;
+        return cardCalls === 1 ? { status: 500, body: {} } : { status: 200, body: LEGAL };
+      }
+      return { status: 200, body: [INDIVIDUAL, LEGAL] };
+    });
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm/2');
+
+    const drawer = await screen.findByTestId('crm-card-drawer');
+    expect(await within(drawer).findByTestId('crm-error')).toHaveTextContent(
+      'Запрос не удался (500)',
+    );
+    expect(await screen.findByTestId('crm-list')).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/2');
+
+    await user.click(within(drawer).getByTestId('crm-retry'));
+
+    expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
+    expect(within(drawer).getByTestId('crm-card-inn')).toHaveTextContent('7707083893');
+    await waitFor(() => expect(cardCalls).toBe(2));
+    expect(screen.getByTestId('crm-list')).toBeInTheDocument();
+  });
+
+  it('показывает 404 в окне, не предлагает повтор и ведёт к списку', async () => {
+    mockFetch((url) => {
+      if (url.endsWith('/api/crm/cards/999')) {
+        return { status: 404, body: { detail: 'Карточка не найдена' } };
+      }
+      return { status: 200, body: [INDIVIDUAL, LEGAL] };
+    });
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm/999');
+
+    const drawer = await screen.findByTestId('crm-card-drawer');
+    expect(await within(drawer).findByTestId('crm-error')).toHaveTextContent('Карточка не найдена');
+    expect(within(drawer).queryByTestId('crm-retry')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('crm-list')).toBeInTheDocument();
+
+    await user.click(within(drawer).getByTestId('crm-back'));
+
+    await waitFor(() => expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument());
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
+    expect(screen.getByTestId('crm-list')).toBeInTheDocument();
+  });
+});
+
 describe('создание CRM-карточки', () => {
-  it('по умолчанию выбирает физлицо, отправляет поля и уводит на карточку', async () => {
+  it('по умолчанию выбирает физлицо, отправляет поля и открывает карточку в окне', async () => {
     const requests: { url: string; body: unknown }[] = [];
     const created = {
       ...INDIVIDUAL,
@@ -135,9 +294,14 @@ describe('создание CRM-карточки', () => {
     await user.type(screen.getByTestId('crm-email'), 'maria@example.com');
     await user.click(screen.getByTestId('crm-submit'));
 
-    expect(await screen.findByTestId('crm-card')).toBeInTheDocument();
-    expect(screen.getByTestId('crm-card-name')).toHaveTextContent('Мария Ковальчук');
-    expect(screen.getByTestId('crm-card-kind')).toHaveTextContent('Физическое лицо');
+    const drawer = await screen.findByTestId('crm-card-drawer');
+    expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
+    expect(within(drawer).getByTestId('crm-card-name')).toHaveTextContent('Мария Ковальчук');
+    expect(within(drawer).getByTestId('crm-card-kind')).toHaveTextContent('Физическое лицо');
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/7');
+    // Форма создания закрылась, а список остался под окном.
+    expect(screen.queryByTestId('crm-submit')).not.toBeInTheDocument();
+    expect(screen.getByTestId('crm-empty')).toBeInTheDocument();
     expect(requests).toEqual([
       {
         url: '/api/crm/cards',
@@ -175,9 +339,11 @@ describe('создание CRM-карточки', () => {
     await user.type(screen.getByTestId('crm-inn'), '7707083893');
     await user.click(screen.getByTestId('crm-submit'));
 
-    expect(await screen.findByTestId('crm-card')).toBeInTheDocument();
-    expect(screen.getByTestId('crm-card-kind')).toHaveTextContent('Юридическое лицо');
-    expect(screen.getByTestId('crm-card-inn')).toHaveTextContent('7707083893');
+    const drawer = await screen.findByTestId('crm-card-drawer');
+    expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
+    expect(within(drawer).getByTestId('crm-card-kind')).toHaveTextContent('Юридическое лицо');
+    expect(within(drawer).getByTestId('crm-card-inn')).toHaveTextContent('7707083893');
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/9');
     expect(requests).toEqual([
       {
         kind: 'legal_entity',
@@ -208,7 +374,7 @@ describe('создание CRM-карточки', () => {
       'Укажите телефон для физического лица',
     );
     expect(screen.getByTestId('crm-submit')).toBeEnabled();
-    expect(screen.queryByTestId('crm-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument();
   });
 
   it('закрывает форму по «Отмена»', async () => {
@@ -222,48 +388,5 @@ describe('создание CRM-карточки', () => {
 
     await user.click(screen.getByTestId('crm-cancel'));
     expect(screen.queryByTestId('crm-submit')).not.toBeInTheDocument();
-  });
-});
-
-describe('страница CRM-карточки', () => {
-  it('показывает поля физлица и дату создания', async () => {
-    mockFetch(() => ({ status: 200, body: INDIVIDUAL }));
-
-    renderCrm('/cabinet/crm/1');
-
-    expect(screen.getByTestId('crm-back')).toHaveAttribute('href', '/cabinet/crm');
-    expect(screen.getByTestId('crm-back')).toHaveTextContent('К списку');
-    expect(await screen.findByTestId('crm-card')).toBeInTheDocument();
-    expect(screen.getByTestId('crm-card-name')).toHaveTextContent('Мария Ковальчук');
-    expect(screen.getByTestId('crm-card-kind')).toHaveTextContent('Физическое лицо');
-    expect(screen.getByTestId('crm-card-phone')).toHaveTextContent('+7 (921) 555-18-42');
-    expect(screen.getByTestId('crm-card-email')).toHaveTextContent('maria@example.com');
-    expect(screen.getByTestId('crm-card-inn')).toHaveTextContent('Не указан');
-  });
-
-  it('показывает 404 дословно и не предлагает повтор', async () => {
-    mockFetch(() => ({ status: 404, body: { detail: 'Карточка не найдена' } }));
-
-    renderCrm('/cabinet/crm/999');
-
-    expect(await screen.findByTestId('crm-error')).toHaveTextContent('Карточка не найдена');
-    expect(screen.queryByTestId('crm-retry')).not.toBeInTheDocument();
-  });
-
-  it('повторяет загрузку карточки после ошибки', async () => {
-    let calls = 0;
-    mockFetch(() => {
-      calls += 1;
-      return calls === 1 ? { status: 500, body: {} } : { status: 200, body: LEGAL };
-    });
-    const user = userEvent.setup();
-
-    renderCrm('/cabinet/crm/2');
-
-    expect(await screen.findByTestId('crm-error')).toHaveTextContent('Запрос не удался (500)');
-    await user.click(screen.getByTestId('crm-retry'));
-    expect(await screen.findByTestId('crm-card')).toBeInTheDocument();
-    expect(screen.getByTestId('crm-card-inn')).toHaveTextContent('7707083893');
-    await waitFor(() => expect(calls).toBe(2));
   });
 });

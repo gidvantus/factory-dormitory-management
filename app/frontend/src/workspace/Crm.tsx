@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import { api, ApiError } from '../api/client';
 import type { CrmCard, CrmCardKind } from '../api/client';
+import { Modal } from '../components/Modal';
 import pageStyles from './Workspace.module.css';
 import styles from './Crm.module.css';
 
@@ -62,24 +63,34 @@ function contactsLabel(count: number): string {
 }
 
 /**
- * Раздел «CRM»: список карточек организации, форма создания и страница карточки.
+ * Раздел «CRM»: список карточек организации, форма создания и карточка в
+ * правом модальном окне поверх списка.
  *
- * Маршруты `/cabinet/crm` и `/cabinet/crm/:cardId` ведут в этот модуль: без
- * `cardId` показывается реестр с формой создания, с ним — отдельная страница
- * карточки. Право раздела и пробный период проверяет оболочка кабинета, а
- * тексты отказов сервера экран показывает дословно (`ApiError.message`).
+ * Маршруты `/cabinet/crm` и `/cabinet/crm/:cardId` ведут в этот модуль: реестр
+ * смонтирован на обоих, а `cardId` открывает выбранную карточку в drawer.
+ * Право раздела и пробный период проверяет оболочка кабинета, а тексты
+ * отказов сервера экран показывает дословно (`ApiError.message`).
  */
 export function Crm(): JSX.Element {
   const { cardId } = useParams<{ cardId?: string }>();
-  return cardId ? <CrmCardPage cardId={cardId} /> : <CrmList />;
+  return (
+    <>
+      <CrmList selectedId={cardId} />
+      {cardId && <CrmCardDrawer cardId={cardId} />}
+    </>
+  );
 }
 
-function CrmList(): JSX.Element {
+function CrmList({ selectedId }: { selectedId?: string }): JSX.Element {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [cards, setCards] = useState<CrmCard[]>([]);
   const [loadError, setLoadError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [formOpen, setFormOpen] = useState(false);
+
+  useEffect(() => {
+    if (selectedId) setFormOpen(false);
+  }, [selectedId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -160,36 +171,40 @@ function CrmList(): JSX.Element {
             <span className={styles.count}>{contactsLabel(cards.length)}</span>
           </div>
           <div className={styles.list} data-testid="crm-list">
-            {cards.map((card) => (
-              <Link
-                className={styles.row}
-                key={card.id}
-                to={`/cabinet/crm/${card.id}`}
-                data-testid={`crm-card-${card.id}`}
-              >
-                <span className={styles.person}>
-                  <span
-                    className={`${styles.avatar} ${
-                      card.kind === 'legal_entity' ? styles.avatarLegal : ''
-                    }`}
-                    aria-hidden="true"
-                  >
-                    {initials(card.name)}
+            {cards.map((card) => {
+              const active = selectedId === String(card.id);
+              return (
+                <Link
+                  className={`${styles.row} ${active ? styles.rowActive : ''}`}
+                  key={card.id}
+                  to={`/cabinet/crm/${card.id}`}
+                  aria-current={active ? 'true' : undefined}
+                  data-testid={`crm-card-${card.id}`}
+                >
+                  <span className={styles.person}>
+                    <span
+                      className={`${styles.avatar} ${
+                        card.kind === 'legal_entity' ? styles.avatarLegal : ''
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {initials(card.name)}
+                    </span>
+                    <span className={styles.nameWrap}>
+                      <span className={styles.name}>{card.name}</span>
+                      <span className={styles.kind}>{KIND_LABELS[card.kind]}</span>
+                    </span>
                   </span>
-                  <span className={styles.nameWrap}>
-                    <span className={styles.name}>{card.name}</span>
-                    <span className={styles.kind}>{KIND_LABELS[card.kind]}</span>
+                  <span className={styles.value}>
+                    {card.kind === 'individual' ? (card.phone ?? '—') : (card.inn ?? '—')}
                   </span>
-                </span>
-                <span className={styles.value}>
-                  {card.kind === 'individual' ? (card.phone ?? '—') : (card.inn ?? '—')}
-                </span>
-                <span className={styles.value}>{card.email ?? '—'}</span>
-                <time className={styles.date} dateTime={card.created_at}>
-                  {dateLabel(card.created_at)}
-                </time>
-              </Link>
-            ))}
+                  <span className={styles.value}>{card.email ?? '—'}</span>
+                  <time className={styles.date} dateTime={card.created_at}>
+                    {dateLabel(card.created_at)}
+                  </time>
+                </Link>
+              );
+            })}
           </div>
         </section>
       )}
@@ -356,7 +371,8 @@ function CrmForm({ onCancel }: { onCancel: () => void }): JSX.Element {
   );
 }
 
-function CrmCardPage({ cardId }: { cardId: string }): JSX.Element {
+function CrmCardDrawer({ cardId }: { cardId: string }): JSX.Element {
+  const navigate = useNavigate();
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'not-found'>('loading');
   const [card, setCard] = useState<CrmCard | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -387,22 +403,14 @@ function CrmCardPage({ cardId }: { cardId: string }): JSX.Element {
   }, [cardId, attempt]);
 
   return (
-    <section aria-labelledby="crm-card-page-title" data-testid="crm-page">
-      <div className={pageStyles['page-heading']}>
-        <div>
-          <p className={pageStyles.eyebrow}>Рабочее пространство</p>
-          <h1 id="crm-card-page-title" tabIndex={-1}>
-            Карточка CRM
-          </h1>
-        </div>
-      </div>
-
-      <div className={styles.backRow}>
-        <Link className="btn btn--ghost btn--compact" to="/cabinet/crm" data-testid="crm-back">
-          ← К списку
-        </Link>
-      </div>
-
+    <Modal
+      title="Карточка CRM"
+      testId="crm-card-drawer"
+      initialFocus="panel"
+      onClose={() => navigate('/cabinet/crm')}
+      panelClassName={styles.drawer}
+      containerClassName={styles.drawerContainer}
+    >
       {status === 'loading' && (
         <p className={pageStyles['view-note']} role="status" data-testid="crm-status">
           Загружаем карточку…
@@ -416,6 +424,11 @@ function CrmCardPage({ cardId }: { cardId: string }): JSX.Element {
             <button type="button" data-testid="crm-retry" onClick={() => setAttempt((n) => n + 1)}>
               Повторить
             </button>
+          )}
+          {status === 'not-found' && (
+            <Link className="btn btn--ghost btn--compact" to="/cabinet/crm" data-testid="crm-back">
+              К списку контактов
+            </Link>
           )}
         </div>
       )}
@@ -440,6 +453,6 @@ function CrmCardPage({ cardId }: { cardId: string }): JSX.Element {
           </dl>
         </article>
       )}
-    </section>
+    </Modal>
   );
 }
