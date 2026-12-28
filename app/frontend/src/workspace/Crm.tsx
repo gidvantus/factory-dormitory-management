@@ -794,7 +794,9 @@ function CrmCardDrawer({
         title="Карточка CRM"
         testId={DRAWER_TEST_ID}
         initialFocus="panel"
-        onClose={() => navigate('/cabinet/crm', { replace: true })}
+        onClose={() => {
+          if (dialog === null) navigate('/cabinet/crm', { replace: true });
+        }}
         panelClassName={styles.drawer}
         containerClassName={styles.drawerContainer}
       >

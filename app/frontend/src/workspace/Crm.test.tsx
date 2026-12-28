@@ -131,7 +131,6 @@ function listRoutes(url: string): { status: number; body: unknown } {
  */
 function mutableCrm(cards: TestCard[]): {
   patches: { url: string; body: Partial<TestCard> }[];
-  current: () => TestCard[];
 } {
   let state = cards.map((card) => ({ ...card }));
   const patches: { url: string; body: Partial<TestCard> }[] = [];
@@ -153,7 +152,7 @@ function mutableCrm(cards: TestCard[]): {
     if (url.endsWith('/api/crm/cards')) return { status: 200, body: state };
     return { status: 404, body: {} };
   });
-  return { patches, current: () => state };
+  return { patches };
 }
 
 describe('список CRM', () => {
@@ -808,6 +807,29 @@ describe('редактирование CRM-карточки', () => {
     expect(await screen.findByTestId('crm-edit-error')).toHaveTextContent(
       'Не удалось сохранить карточку. Проверьте соединение и попробуйте ещё раз.',
     );
+  });
+
+  it('закрывает по Escape только модалку правки, оставляя карточку в окне', async () => {
+    const { patches } = mutableCrm([INDIVIDUAL]);
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm/1');
+    await screen.findByTestId('crm-card');
+    await user.click(screen.getByTestId('crm-edit'));
+    await user.type(screen.getByTestId('crm-edit-name'), '!');
+    // Клик мимо поля уводит фокус на body: вложенный диалог всё равно
+    // должен закрыть только свой обработчик Esc.
+    await user.click(screen.getByText('Редактировать карточку'));
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.body).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByTestId('crm-edit-modal')).not.toBeInTheDocument());
+    expect(screen.getByTestId('crm-card-drawer')).toBeInTheDocument();
+    expect(screen.getByTestId('crm-card-name')).toHaveTextContent('Мария Ковальчук');
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/1');
+    expect(patches).toEqual([]);
   });
 
   it('закрывает модалку правки по «Отмена» без запроса', async () => {
