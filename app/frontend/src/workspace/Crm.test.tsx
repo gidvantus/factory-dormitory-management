@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { mockFetch } from '../test/mockFetch';
@@ -30,12 +30,20 @@ const LEGAL = {
 
 function LocationProbe(): JSX.Element {
   const location = useLocation();
-  return <span data-testid="location">{location.pathname}</span>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <span data-testid="location">{location.pathname}</span>
+      <button type="button" data-testid="history-back" onClick={() => navigate(-1)}>
+        Назад
+      </button>
+    </>
+  );
 }
 
-function renderCrm(initial: string): ReturnType<typeof render> {
+function renderCrm(...initial: string[]): ReturnType<typeof render> {
   return render(
-    <MemoryRouter initialEntries={[initial]}>
+    <MemoryRouter initialEntries={initial}>
       <LocationProbe />
       <Routes>
         <Route path="/cabinet/crm" element={<Crm />} />
@@ -202,7 +210,11 @@ describe('карточка CRM в правом окне поверх списк�
     renderCrm('/cabinet/crm/1');
 
     const drawer = screen.getByTestId('crm-card-drawer');
-    expect(within(drawer).getByTestId('crm-status')).toHaveTextContent('Загружаем карточку…');
+    expect(within(drawer).getByTestId('crm-card-drawer-status')).toHaveTextContent(
+      'Загружаем карточку…',
+    );
+    // У списка и окна разные test id: в документе не два crm-status одновременно.
+    expect(screen.getAllByTestId('crm-status')).toHaveLength(1);
     expect(screen.getByTestId('crm-page')).toBeInTheDocument();
     expect(await screen.findByTestId('crm-list')).toBeInTheDocument();
     expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
@@ -223,13 +235,13 @@ describe('карточка CRM в правом окне поверх списк�
     renderCrm('/cabinet/crm/2');
 
     const drawer = await screen.findByTestId('crm-card-drawer');
-    expect(await within(drawer).findByTestId('crm-error')).toHaveTextContent(
+    expect(await within(drawer).findByTestId('crm-card-drawer-error')).toHaveTextContent(
       'Запрос не удался (500)',
     );
     expect(await screen.findByTestId('crm-list')).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/2');
 
-    await user.click(within(drawer).getByTestId('crm-retry'));
+    await user.click(within(drawer).getByTestId('crm-card-drawer-retry'));
 
     expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
     expect(within(drawer).getByTestId('crm-card-inn')).toHaveTextContent('7707083893');
@@ -249,8 +261,10 @@ describe('карточка CRM в правом окне поверх списк�
     renderCrm('/cabinet/crm/999');
 
     const drawer = await screen.findByTestId('crm-card-drawer');
-    expect(await within(drawer).findByTestId('crm-error')).toHaveTextContent('Карточка не найдена');
-    expect(within(drawer).queryByTestId('crm-retry')).not.toBeInTheDocument();
+    expect(await within(drawer).findByTestId('crm-card-drawer-error')).toHaveTextContent(
+      'Карточка не найдена',
+    );
+    expect(within(drawer).queryByTestId('crm-card-drawer-retry')).not.toBeInTheDocument();
     expect(await screen.findByTestId('crm-list')).toBeInTheDocument();
 
     await user.click(within(drawer).getByTestId('crm-back'));
@@ -259,11 +273,71 @@ describe('карточка CRM в правом окне поверх списк�
     expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
     expect(screen.getByTestId('crm-list')).toBeInTheDocument();
   });
+
+  it('не смешивает test id списка и окна, если список не загрузился', async () => {
+    mockFetch((url) => {
+      if (url.endsWith('/api/crm/cards/2')) return { status: 200, body: LEGAL };
+      if (url.endsWith('/api/crm/cards')) return { status: 500, body: {} };
+      return { status: 404, body: {} };
+    });
+
+    renderCrm('/cabinet/crm/2');
+
+    const drawer = await screen.findByTestId('crm-card-drawer');
+    expect(await within(drawer).findByTestId('crm-card-name')).toHaveTextContent(
+      'ООО «Вектор Фасад»',
+    );
+    expect(await screen.findByTestId('crm-error')).toHaveTextContent('Запрос не удался (500)');
+    expect(screen.getAllByTestId('crm-error')).toHaveLength(1);
+    expect(screen.getAllByTestId('crm-retry')).toHaveLength(1);
+    expect(within(drawer).queryByTestId('crm-error')).not.toBeInTheDocument();
+  });
+
+  it('закрытие окна заменяет запись истории, и «Назад» не открывает карточку снова', async () => {
+    mockFetch(listRoutes);
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm');
+    await screen.findByTestId('crm-list');
+    await user.click(screen.getByTestId('crm-card-1'));
+    expect(await screen.findByTestId('crm-card-drawer')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('crm-card-drawer-close'));
+    await waitFor(() => expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument());
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
+
+    await user.click(screen.getByTestId('history-back'));
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
+    expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument();
+  });
+
+  it('ссылка из 404 заменяет запись истории и не возвращает на несуществующую карточку', async () => {
+    mockFetch((url) => {
+      if (url.endsWith('/api/crm/cards/999')) {
+        return { status: 404, body: { detail: 'Карточка не найдена' } };
+      }
+      return { status: 200, body: [INDIVIDUAL, LEGAL] };
+    });
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm', '/cabinet/crm/999');
+
+    const drawer = await screen.findByTestId('crm-card-drawer');
+    await within(drawer).findByTestId('crm-card-drawer-error');
+    await user.click(within(drawer).getByTestId('crm-back'));
+    await waitFor(() => expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument());
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
+
+    await user.click(screen.getByTestId('history-back'));
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
+    expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument();
+  });
 });
 
 describe('создание CRM-карточки', () => {
   it('по умолчанию выбирает физлицо, отправляет поля и открывает карточку в окне', async () => {
     const requests: { url: string; body: unknown }[] = [];
+    let listCalls = 0;
     const created = {
       ...INDIVIDUAL,
       id: 7,
@@ -277,7 +351,11 @@ describe('создание CRM-карточки', () => {
         return { status: 201, body: created };
       }
       if (url.endsWith('/api/crm/cards/7')) return { status: 200, body: created };
-      return { status: 200, body: [] };
+      if (url.endsWith('/api/crm/cards')) {
+        listCalls += 1;
+        return { status: 200, body: listCalls === 1 ? [] : [created] };
+      }
+      return { status: 404, body: {} };
     });
     const user = userEvent.setup();
 
@@ -299,9 +377,17 @@ describe('создание CRM-карточки', () => {
     expect(within(drawer).getByTestId('crm-card-name')).toHaveTextContent('Мария Ковальчук');
     expect(within(drawer).getByTestId('crm-card-kind')).toHaveTextContent('Физическое лицо');
     expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/7');
-    // Форма создания закрылась, а список остался под окном.
+    // Форма создания закрылась, а список под окном перезагрузился с новой карточкой.
     expect(screen.queryByTestId('crm-submit')).not.toBeInTheDocument();
-    expect(screen.getByTestId('crm-empty')).toBeInTheDocument();
+    expect(await screen.findByTestId('crm-card-7')).toBeInTheDocument();
+    expect(screen.queryByTestId('crm-empty')).not.toBeInTheDocument();
+    expect(listCalls).toBe(2);
+
+    // После закрытия окна созданная карточка остаётся в списке.
+    await user.click(screen.getByTestId('crm-card-drawer-close'));
+    await waitFor(() => expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument());
+    expect(screen.getByTestId('crm-list')).toContainElement(screen.getByTestId('crm-card-7'));
+    expect(screen.queryByTestId('crm-empty')).not.toBeInTheDocument();
     expect(requests).toEqual([
       {
         url: '/api/crm/cards',

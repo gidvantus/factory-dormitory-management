@@ -209,12 +209,20 @@ function CrmList({ selectedId }: { selectedId?: string }): JSX.Element {
         </section>
       )}
 
-      {formOpen && status !== 'error' && <CrmForm onCancel={() => setFormOpen(false)} />}
+      {formOpen && status !== 'error' && (
+        <CrmForm onCancel={() => setFormOpen(false)} onCreated={() => setAttempt((n) => n + 1)} />
+      )}
     </section>
   );
 }
 
-function CrmForm({ onCancel }: { onCancel: () => void }): JSX.Element {
+function CrmForm({
+  onCancel,
+  onCreated,
+}: {
+  onCancel: () => void;
+  onCreated: () => void;
+}): JSX.Element {
   const navigate = useNavigate();
   const [kind, setKind] = useState<CrmCardKind>('individual');
   const [name, setName] = useState('');
@@ -247,6 +255,7 @@ function CrmForm({ onCancel }: { onCancel: () => void }): JSX.Element {
         email: email.trim() || null,
         inn: kind === 'legal_entity' ? inn.trim() || null : null,
       });
+      onCreated();
       navigate(`/cabinet/crm/${card.id}`);
     } catch (caught: unknown) {
       setError(errorMessage(caught, CREATE_ERROR));
@@ -407,26 +416,39 @@ function CrmCardDrawer({ cardId }: { cardId: string }): JSX.Element {
       title="Карточка CRM"
       testId="crm-card-drawer"
       initialFocus="panel"
-      onClose={() => navigate('/cabinet/crm')}
+      onClose={() => navigate('/cabinet/crm', { replace: true })}
       panelClassName={styles.drawer}
       containerClassName={styles.drawerContainer}
     >
       {status === 'loading' && (
-        <p className={pageStyles['view-note']} role="status" data-testid="crm-status">
+        <p className={pageStyles['view-note']} role="status" data-testid="crm-card-drawer-status">
           Загружаем карточку…
         </p>
       )}
 
       {(status === 'not-found' || status === 'error') && (
-        <div className={pageStyles['organization-error']} role="alert" data-testid="crm-status">
-          <p data-testid="crm-error">{loadError}</p>
+        <div
+          className={pageStyles['organization-error']}
+          role="alert"
+          data-testid="crm-card-drawer-status"
+        >
+          <p data-testid="crm-card-drawer-error">{loadError}</p>
           {status === 'error' && (
-            <button type="button" data-testid="crm-retry" onClick={() => setAttempt((n) => n + 1)}>
+            <button
+              type="button"
+              data-testid="crm-card-drawer-retry"
+              onClick={() => setAttempt((n) => n + 1)}
+            >
               Повторить
             </button>
           )}
           {status === 'not-found' && (
-            <Link className="btn btn--ghost btn--compact" to="/cabinet/crm" data-testid="crm-back">
+            <Link
+              className="btn btn--ghost btn--compact"
+              to="/cabinet/crm"
+              replace
+              data-testid="crm-back"
+            >
               К списку контактов
             </Link>
           )}
