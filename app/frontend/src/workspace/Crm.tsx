@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -64,24 +64,50 @@ function contactsLabel(count: number): string {
   return `${count} контактов`;
 }
 
+function orderCards(cards: CrmCard[]): CrmCard[] {
+  return [...cards].sort((left, right) => {
+    if (left.is_archived !== right.is_archived) return left.is_archived ? 1 : -1;
+    const byCreated = right.created_at.localeCompare(left.created_at);
+    return byCreated !== 0 ? byCreated : right.id - left.id;
+  });
+}
+
 /**
- * Раздел «CRM»: список карточек организации, форма создания и страница карточки.
+ * Раздел «CRM»: список карточек организации, форма создания и карточка в
+ * правом модальном окне поверх списка.
  *
- * Маршруты `/cabinet/crm` и `/cabinet/crm/:cardId` ведут в этот модуль: без
- * `cardId` показывается реестр с формой создания, с ним — отдельная страница
- * карточки. Право раздела и пробный период проверяет оболочка кабинета, а
- * тексты отказов сервера экран показывает дословно (`ApiError.message`).
+ * Маршруты `/cabinet/crm` и `/cabinet/crm/:cardId` ведут в этот модуль: реестр
+ * смонтирован на обоих, а `cardId` открывает выбранную карточку в drawer.
+ * Право раздела и пробный период проверяет оболочка кабинета, а тексты
+ * отказов сервера экран показывает дословно (`ApiError.message`).
  */
 export function Crm(): JSX.Element {
   const { cardId } = useParams<{ cardId?: string }>();
-  return cardId ? <CrmCardPage cardId={cardId} /> : <CrmList />;
+  const [updatedCard, setUpdatedCard] = useState<CrmCard | null>(null);
+  return (
+    <>
+      <CrmList selectedId={cardId} updatedCard={updatedCard} />
+      {cardId && <CrmCardDrawer cardId={cardId} onCardChanged={(card) => setUpdatedCard(card)} />}
+    </>
+  );
 }
 
-function CrmListRow({ card, archived }: { card: CrmCard; archived: boolean }): JSX.Element {
+function CrmListRow({
+  card,
+  archived,
+  active,
+}: {
+  card: CrmCard;
+  archived: boolean;
+  active: boolean;
+}): JSX.Element {
   return (
     <Link
-      className={`${styles.row} ${archived ? styles.archivedRow : ''}`}
+      className={`${styles.row} ${active ? styles.rowActive : ''} ${
+        archived ? styles.archivedRow : ''
+      }`}
       to={`/cabinet/crm/${card.id}`}
+      aria-current={active ? 'true' : undefined}
       data-testid={`crm-card-${card.id}`}
       data-archived={archived ? 'true' : undefined}
     >
@@ -117,13 +143,23 @@ function CrmListRow({ card, archived }: { card: CrmCard; archived: boolean }): J
   );
 }
 
-function CrmList(): JSX.Element {
+function CrmList({
+  selectedId,
+  updatedCard,
+}: {
+  selectedId?: string;
+  updatedCard: CrmCard | null;
+}): JSX.Element {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [cards, setCards] = useState<CrmCard[]>([]);
   const [loadError, setLoadError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [formOpen, setFormOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
+
+  useEffect(() => {
+    if (selectedId) setFormOpen(false);
+  }, [selectedId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -144,8 +180,14 @@ function CrmList(): JSX.Element {
     return () => controller.abort();
   }, [attempt]);
 
-  const activeCards = cards.filter((card) => !card.is_archived);
-  const archivedCards = cards.filter((card) => card.is_archived);
+  useEffect(() => {
+    if (!updatedCard) return;
+    setCards((current) => current.map((card) => (card.id === updatedCard.id ? updatedCard : card)));
+  }, [updatedCard]);
+
+  const ordered = orderCards(cards);
+  const activeCards = ordered.filter((card) => !card.is_archived);
+  const archivedCards = ordered.filter((card) => card.is_archived);
 
   useEffect(() => {
     if (status === 'ready' && activeCards.length === 0 && archivedCards.length > 0) {
@@ -225,7 +267,12 @@ function CrmList(): JSX.Element {
           ) : (
             <div className={styles.list} data-testid="crm-list">
               {activeCards.map((card) => (
-                <CrmListRow key={card.id} card={card} archived={false} />
+                <CrmListRow
+                  key={card.id}
+                  card={card}
+                  archived={false}
+                  active={selectedId === String(card.id)}
+                />
               ))}
             </div>
           )}
@@ -244,7 +291,12 @@ function CrmList(): JSX.Element {
               </summary>
               <div className={styles.list}>
                 {archivedCards.map((card) => (
-                  <CrmListRow key={card.id} card={card} archived />
+                  <CrmListRow
+                    key={card.id}
+                    card={card}
+                    archived
+                    active={selectedId === String(card.id)}
+                  />
                 ))}
               </div>
             </details>
@@ -252,12 +304,20 @@ function CrmList(): JSX.Element {
         </section>
       )}
 
-      {formOpen && status !== 'error' && <CrmForm onCancel={() => setFormOpen(false)} />}
+      {formOpen && status !== 'error' && (
+        <CrmForm onCancel={() => setFormOpen(false)} onCreated={() => setAttempt((n) => n + 1)} />
+      )}
     </section>
   );
 }
 
-function CrmForm({ onCancel }: { onCancel: () => void }): JSX.Element {
+function CrmForm({
+  onCancel,
+  onCreated,
+}: {
+  onCancel: () => void;
+  onCreated: () => void;
+}): JSX.Element {
   const navigate = useNavigate();
   const [kind, setKind] = useState<CrmCardKind>('individual');
   const [name, setName] = useState('');
@@ -290,6 +350,7 @@ function CrmForm({ onCancel }: { onCancel: () => void }): JSX.Element {
         email: email.trim() || null,
         inn: kind === 'legal_entity' ? inn.trim() || null : null,
       });
+      onCreated();
       navigate(`/cabinet/crm/${card.id}`);
     } catch (caught: unknown) {
       setError(errorMessage(caught, CREATE_ERROR));
@@ -625,7 +686,16 @@ function CrmArchiveModal({
   );
 }
 
-function CrmCardPage({ cardId }: { cardId: string }): JSX.Element {
+const DRAWER_TEST_ID = 'crm-card-drawer';
+
+function CrmCardDrawer({
+  cardId,
+  onCardChanged,
+}: {
+  cardId: string;
+  onCardChanged: (card: CrmCard) => void;
+}): JSX.Element {
+  const navigate = useNavigate();
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'not-found'>('loading');
   const [card, setCard] = useState<CrmCard | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -633,6 +703,47 @@ function CrmCardPage({ cardId }: { cardId: string }): JSX.Element {
   const [dialog, setDialog] = useState<'edit' | 'archive' | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [actionError, setActionError] = useState('');
+  const triggerRef = useRef<HTMLElement | null | undefined>(undefined);
+
+  // Оболочка кабинета на каждую смену pathname переводит фокус на заголовок
+  // раздела (`Cabinet.tsx`): при открытии это уводит фокус из диалога, а при
+  // закрытии — со строки списка. Запоминаем строку-источник до того, как Modal
+  // начнёт управлять фокусом, а сам фокус восстанавливаем после эффекта
+  // оболочки — отдельным кадром.
+  useLayoutEffect(() => {
+    if (triggerRef.current !== undefined) return;
+    triggerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }, []);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const panel = document.querySelector<HTMLElement>(`[data-testid="${DRAWER_TEST_ID}"]`);
+      if (panel === null) return;
+      const active = document.activeElement;
+      if (active !== null && panel.contains(active)) return;
+      panel.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [cardId]);
+
+  useEffect(
+    () => () => {
+      const trigger = triggerRef.current;
+      window.requestAnimationFrame(() => {
+        if (!trigger?.isConnected) return;
+        const page = document.querySelector('[data-testid="crm-page"]');
+        if (!page?.contains(trigger)) return;
+        trigger.focus({ preventScroll: true });
+      });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    setDialog(null);
+    setActionError('');
+  }, [cardId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -658,13 +769,18 @@ function CrmCardPage({ cardId }: { cardId: string }): JSX.Element {
     return () => controller.abort();
   }, [cardId, attempt]);
 
+  function applyCard(updated: CrmCard): void {
+    setCard(updated);
+    onCardChanged(updated);
+  }
+
   async function restore(): Promise<void> {
     if (!card || restoring) return;
     setRestoring(true);
     setActionError('');
     try {
       const updated = await api.updateCrmCard(card.id, { is_archived: false });
-      setCard(updated);
+      applyCard(updated);
     } catch (caught: unknown) {
       setActionError(errorMessage(caught, SAVE_ERROR));
     } finally {
@@ -673,120 +789,132 @@ function CrmCardPage({ cardId }: { cardId: string }): JSX.Element {
   }
 
   return (
-    <section aria-labelledby="crm-card-page-title" data-testid="crm-page">
-      <div className={pageStyles['page-heading']}>
-        <div>
-          <p className={pageStyles.eyebrow}>Рабочее пространство</p>
-          <h1 id="crm-card-page-title" tabIndex={-1}>
-            Карточка CRM
-          </h1>
-        </div>
-      </div>
+    <>
+      <Modal
+        title="Карточка CRM"
+        testId={DRAWER_TEST_ID}
+        initialFocus="panel"
+        onClose={() => navigate('/cabinet/crm', { replace: true })}
+        panelClassName={styles.drawer}
+        containerClassName={styles.drawerContainer}
+      >
+        {status === 'loading' && (
+          <p className={pageStyles['view-note']} role="status" data-testid="crm-card-drawer-status">
+            Загружаем карточку…
+          </p>
+        )}
 
-      <div className={styles.backRow}>
-        <Link className="btn btn--ghost btn--compact" to="/cabinet/crm" data-testid="crm-back">
-          ← К списку
-        </Link>
-      </div>
+        {(status === 'not-found' || status === 'error') && (
+          <div
+            className={pageStyles['organization-error']}
+            role="alert"
+            data-testid="crm-card-drawer-status"
+          >
+            <p data-testid="crm-card-drawer-error">{loadError}</p>
+            {status === 'error' && (
+              <button
+                type="button"
+                data-testid="crm-card-drawer-retry"
+                onClick={() => setAttempt((n) => n + 1)}
+              >
+                Повторить
+              </button>
+            )}
+            {status === 'not-found' && (
+              <Link
+                className="btn btn--ghost btn--compact"
+                to="/cabinet/crm"
+                replace
+                data-testid="crm-back"
+              >
+                К списку контактов
+              </Link>
+            )}
+          </div>
+        )}
 
-      {status === 'loading' && (
-        <p className={pageStyles['view-note']} role="status" data-testid="crm-status">
-          Загружаем карточку…
-        </p>
-      )}
-
-      {(status === 'not-found' || status === 'error') && (
-        <div className={pageStyles['organization-error']} role="alert" data-testid="crm-status">
-          <p data-testid="crm-error">{loadError}</p>
-          {status === 'error' && (
-            <button type="button" data-testid="crm-retry" onClick={() => setAttempt((n) => n + 1)}>
-              Повторить
-            </button>
-          )}
-        </div>
-      )}
-
-      {status === 'ready' && card && (
-        <article className={styles.cardPanel} data-testid="crm-card">
-          <div className={styles.cardTop}>
-            <div className={styles.cardTitleWrap}>
-              <div className={styles.cardMeta}>
-                <p className={styles.cardKind}>{KIND_LABELS[card.kind]}</p>
-                {card.is_archived && (
-                  <span className={styles.cardArchiveBadge} data-testid="crm-card-archive-badge">
-                    Архив
-                  </span>
-                )}
+        {status === 'ready' && card && (
+          <article className={styles.cardPanel} data-testid="crm-card">
+            <div className={styles.cardTop}>
+              <div className={styles.cardTitleWrap}>
+                <div className={styles.cardMeta}>
+                  <p className={styles.cardKind}>{KIND_LABELS[card.kind]}</p>
+                  {card.is_archived && (
+                    <span className={styles.cardArchiveBadge} data-testid="crm-card-archive-badge">
+                      Архив
+                    </span>
+                  )}
+                </div>
+                <h2 className={styles.cardName} data-testid="crm-card-name">
+                  {card.name}
+                </h2>
               </div>
-              <h2 className={styles.cardName} data-testid="crm-card-name">
-                {card.name}
-              </h2>
-            </div>
-            <div className={styles.cardActions}>
-              {card.is_archived ? (
-                <button
-                  className="btn btn--outline btn--compact"
-                  type="button"
-                  data-testid="crm-restore"
-                  onClick={() => void restore()}
-                  disabled={restoring}
-                >
-                  {restoring ? 'Восстанавливаем…' : 'Восстановить'}
-                </button>
-              ) : (
-                <>
+              <div className={styles.cardActions}>
+                {card.is_archived ? (
                   <button
                     className="btn btn--outline btn--compact"
                     type="button"
-                    data-testid="crm-edit"
-                    onClick={() => {
-                      setActionError('');
-                      setDialog('edit');
-                    }}
+                    data-testid="crm-restore"
+                    onClick={() => void restore()}
+                    disabled={restoring}
                   >
-                    Редактировать
+                    {restoring ? 'Восстанавливаем…' : 'Восстановить'}
                   </button>
-                  <button
-                    className="btn btn--danger btn--compact"
-                    type="button"
-                    data-testid="crm-archive"
-                    onClick={() => {
-                      setActionError('');
-                      setDialog('archive');
-                    }}
-                  >
-                    В архив
-                  </button>
-                </>
-              )}
+                ) : (
+                  <>
+                    <button
+                      className="btn btn--outline btn--compact"
+                      type="button"
+                      data-testid="crm-edit"
+                      onClick={() => {
+                        setActionError('');
+                        setDialog('edit');
+                      }}
+                    >
+                      Редактировать
+                    </button>
+                    <button
+                      className="btn btn--danger btn--compact"
+                      type="button"
+                      data-testid="crm-archive"
+                      onClick={() => {
+                        setActionError('');
+                        setDialog('archive');
+                      }}
+                    >
+                      В архив
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-          <dl className={styles.details}>
-            <dt>Вид</dt>
-            <dd data-testid="crm-card-kind">{KIND_LABELS[card.kind]}</dd>
-            <dt>Телефон</dt>
-            <dd data-testid="crm-card-phone">{card.phone ?? 'Не указан'}</dd>
-            <dt>Email</dt>
-            <dd data-testid="crm-card-email">{card.email ?? 'Не указан'}</dd>
-            <dt>ИНН</dt>
-            <dd data-testid="crm-card-inn">{card.inn ?? 'Не указан'}</dd>
-            <dt>Создана</dt>
-            <dd>{momentLabel(card.created_at)}</dd>
-          </dl>
-          {actionError && (
-            <p className={styles.formError} role="alert" data-testid="crm-action-error">
-              {actionError}
-            </p>
-          )}
-        </article>
-      )}
+            <dl className={styles.details}>
+              <dt>Вид</dt>
+              <dd data-testid="crm-card-kind">{KIND_LABELS[card.kind]}</dd>
+              <dt>Телефон</dt>
+              <dd data-testid="crm-card-phone">{card.phone ?? 'Не указан'}</dd>
+              <dt>Email</dt>
+              <dd data-testid="crm-card-email">{card.email ?? 'Не указан'}</dd>
+              <dt>ИНН</dt>
+              <dd data-testid="crm-card-inn">{card.inn ?? 'Не указан'}</dd>
+              <dt>Создана</dt>
+              <dd>{momentLabel(card.created_at)}</dd>
+            </dl>
+            {actionError && (
+              <p className={styles.formError} role="alert" data-testid="crm-action-error">
+                {actionError}
+              </p>
+            )}
+          </article>
+        )}
+      </Modal>
 
       {dialog === 'edit' && card && (
         <CrmEditModal
           card={card}
           onClose={() => setDialog(null)}
           onSaved={(updated) => {
-            setCard(updated);
+            applyCard(updated);
             setDialog(null);
             setActionError('');
           }}
@@ -797,12 +925,12 @@ function CrmCardPage({ cardId }: { cardId: string }): JSX.Element {
           card={card}
           onClose={() => setDialog(null)}
           onArchived={(updated) => {
-            setCard(updated);
+            applyCard(updated);
             setDialog(null);
             setActionError('');
           }}
         />
       )}
-    </section>
+    </>
   );
 }

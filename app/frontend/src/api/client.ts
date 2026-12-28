@@ -1557,7 +1557,7 @@ export interface CrmCardUpdateInput {
 }
 
 export const api = {
-  /** Все CRM-карточки своей организации: свежие сверху. */
+  /** Все CRM-карточки своей организации: сначала активные, затем архивные; внутри — свежие сверху. */
   crmCards(signal?: AbortSignal): Promise<CrmCard[]> {
     return request<CrmCard[]>('/crm/cards', { signal });
   },
