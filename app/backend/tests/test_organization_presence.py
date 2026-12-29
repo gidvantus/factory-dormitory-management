@@ -101,7 +101,12 @@ def test_heartbeat_works_even_when_the_organization_and_members_sections_are_clo
     user = create_user(db_session)
     _, member = organizations_for(db_session, user, role="manager")
     db_session.add(
-        RolePermission(role="manager", organization_enabled=False, members_enabled=False)
+        RolePermission(
+            organization_id=member.organization_id,
+            role="manager",
+            organization_enabled=False,
+            members_enabled=False,
+        )
     )
     db_session.commit()
     assert login(client, user.email).status_code == 200

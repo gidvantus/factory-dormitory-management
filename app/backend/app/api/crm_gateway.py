@@ -119,7 +119,9 @@ def _context_token(
         "sub": str(user.id),
         "org_id": membership.organization_id,
         "role": membership.role,
-        "permissions": permissions_for(db, membership.role).model_dump(),
+        "permissions": permissions_for(
+            db, membership.organization_id, membership.role
+        ).model_dump(),
         "impersonated": bool(getattr(request.state, "impersonated_session", False)),
         "iat": now,
         "exp": now + timedelta(seconds=settings.crm_context_ttl_seconds),

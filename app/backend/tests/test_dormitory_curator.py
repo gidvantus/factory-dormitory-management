@@ -278,6 +278,7 @@ def test_commandant_sees_only_curated_dormitories(client: TestClient, db_session
     # PATCH у коменданта закрыт раньше принадлежности — гейтом действия (403).
     db_session.add(
         RolePermission(
+            organization_id=organization_id,
             role="commandant",
             dormitory_manage_enabled=False,
             hostel_manage_enabled=False,

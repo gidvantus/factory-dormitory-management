@@ -1,8 +1,8 @@
 import { Link, useLocation } from 'react-router-dom';
 
 /**
- * Навигация кабинета: организации, счета, тарифы, решения, пользователи,
- * права доступа и реквизиты поставщика.
+ * Навигация кабинета: организации, счета, тарифы, решения, пользователи и
+ * реквизиты поставщика.
  *
  * Активный раздел помечен `aria-current="page"` и подчёркиванием на линии шапки:
  * цвет в метке не участвует, а скринридер читает «текущая страница». Раздел
@@ -24,7 +24,6 @@ export function OperatorNav(): JSX.Element {
   const onInvoices = pathname === '/invoices' || pathname.startsWith('/invoices/');
   const onJournal = pathname === '/journal' || pathname.startsWith('/journal/');
   const onCompany = pathname === '/company' || pathname.startsWith('/company/');
-  const onAccessRights = pathname === '/access-rights' || pathname.startsWith('/access-rights/');
   const onDuplicates =
     pathname === '/personnel-duplicates' || pathname.startsWith('/personnel-duplicates/');
   const onOrganizations = pathname === '/' || pathname.startsWith('/organizations/');
@@ -78,14 +77,6 @@ export function OperatorNav(): JSX.Element {
         data-testid="operator-nav-announcements"
       >
         Объявления
-      </Link>
-      <Link
-        className="nav__link"
-        to="/access-rights"
-        aria-current={onAccessRights ? 'page' : undefined}
-        data-testid="operator-nav-access-rights"
-      >
-        Права доступа
       </Link>
       <Link
         className="nav__link"

@@ -190,6 +190,8 @@ def can_read(session: Session, key: str | None, user: User | None = None) -> boo
         return False
     from app.role_permissions import permissions_for
 
-    if not permissions_for(session, membership.role).dormitories_enabled:
+    if not permissions_for(
+        session, membership.organization_id, membership.role
+    ).dormitories_enabled:
         return False
     return _import_file_organization_id(session, normalized) == user.active_organization_id

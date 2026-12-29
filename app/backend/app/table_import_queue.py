@@ -177,7 +177,9 @@ def run_next_import() -> bool:
                     raise HTTPException(403, "Доступ к организации изменился")
                 membership = require_organization_membership(require_active_user(user), db)
                 require_import_user(require_subscribed_user(user, db), membership, db)
-                if not permissions_for(db, membership.role).dormitories_enabled:
+                if not permissions_for(
+                    db, membership.organization_id, membership.role
+                ).dormitories_enabled:
                     raise HTTPException(403, "Доступ к разделу «Общежития» отключён")
                 dormitory = locked_dormitory(db, job.dormitory_id)
                 if dormitory.organization_id != job.organization_id:

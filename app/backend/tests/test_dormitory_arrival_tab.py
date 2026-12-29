@@ -98,7 +98,13 @@ def test_live_tab_follows_status_date_and_extra_fields_without_copying(
     stored = db_session.get(Dormitory, dorm)
     assert stored is not None
     stored.curator_id = user.id
-    db_session.add(RolePermission(role="commandant", personnel_enabled=False))
+    db_session.add(
+        RolePermission(
+            organization_id=member.organization_id,
+            role="commandant",
+            personnel_enabled=False,
+        )
+    )
     db_session.commit()
     assert client.get(API).status_code == 403
     assert len(client.get(base + "/arrival-rows" + query).json()) == 2

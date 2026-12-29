@@ -69,8 +69,6 @@ def test_openapi_documents_the_contract(client: TestClient) -> None:
         # Дубли персонала операторки: список групп и слияние карточек (#423).
         "/api/personnel-duplicates",
         "/api/personnel-duplicates/merge",
-        "/api/access-rights",
-        "/api/access-rights/{role}",
         # Объявления платформы (#414): прокси в основной API — список, создание
         # и снятие с публикации.
         "/api/announcements",

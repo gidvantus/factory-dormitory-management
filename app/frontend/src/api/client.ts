@@ -42,6 +42,35 @@ export const MEMBER_LIMIT_HEADER_VALUE = 'seats';
  */
 export type OrganizationRole = 'owner' | 'admin' | 'manager' | 'commandant' | 'member';
 
+/** Должности, чьи права владелец настраивает в организации. */
+export type AccessRole = 'manager' | 'admin' | 'commandant';
+
+/** Права должности в организации: два обмена, разделы и действия. */
+export interface RolePermission {
+  role: AccessRole;
+  import_enabled: boolean;
+  export_enabled: boolean;
+  overview_enabled: boolean;
+  dormitories_enabled: boolean;
+  personnel_enabled: boolean;
+  crm_individual_enabled: boolean;
+  crm_legal_entity_enabled: boolean;
+  statistics_enabled: boolean;
+  documents_enabled: boolean;
+  shop_enabled: boolean;
+  organization_enabled: boolean;
+  members_enabled: boolean;
+  profile_enabled: boolean;
+  dormitory_manage_enabled: boolean;
+  hostel_manage_enabled: boolean;
+  table_settings_enabled: boolean;
+  overview_edit_enabled: boolean;
+  personnel_edit_enabled: boolean;
+  statistics_edit_enabled: boolean;
+  personnel_card_edit_enabled: boolean;
+  report_structure_enabled: boolean;
+}
+
 export interface UserProfile {
   email: string;
   full_name: string;
@@ -2113,6 +2142,32 @@ export const api = {
   activateMember(memberId: number): Promise<OrganizationMember> {
     return request<OrganizationMember>(`/organization/members/${memberId}/activate`, {
       method: 'POST',
+    });
+  },
+
+  /**
+   * Права должностей своей организации — раздел владельца «Права и доступы».
+   *
+   * 403 приходит не-владельцу («Недостаточно прав»), 404 — пользователю без
+   * организации. Текст отказа показывается на экране дословно.
+   */
+  accessRights(): Promise<RolePermission[]> {
+    return request<RolePermission[]>('/organization/access-rights');
+  },
+
+  /**
+   * Изменить присланные права должности своей организации.
+   *
+   * Меняются только переданные поля; ответ — сохранённая строка целиком.
+   * Непустое тело и допустимые значения проверяет сервер.
+   */
+  updateAccessRights(
+    role: AccessRole,
+    rights: Partial<Omit<RolePermission, 'role'>>,
+  ): Promise<RolePermission> {
+    return request<RolePermission>(`/organization/access-rights/${role}`, {
+      method: 'PATCH',
+      body: JSON.stringify(rights),
     });
   },
 

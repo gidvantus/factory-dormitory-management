@@ -20,6 +20,7 @@ from starlette.requests import ClientDisconnect
 from app import audit, dormitory_history, metrics, push_events, sql_diagnostics
 from app import db as db_module
 from app.api import (
+    access_rights,
     activation,
     arrival_plans,
     auth,
@@ -43,7 +44,6 @@ from app.api import (
     personnel,
     personnel_builder,
     personnel_card_columns,
-    platform_access_rights,
     platform_announcements,
     platform_company,
     platform_invoices,
@@ -426,6 +426,9 @@ def create_app() -> FastAPI:
     application.include_router(
         organization.router, prefix=API_PREFIX, dependencies=[Depends(require_section_access)]
     )
+    application.include_router(
+        access_rights.router, prefix=API_PREFIX, dependencies=[Depends(require_section_access)]
+    )
     # Платформенный контур кабинета оператора: отдельный префикс и отдельный
     # сервисный токен, cookie основного кабинета его не открывает.
     application.include_router(platform_organizations.router, prefix=API_PREFIX)
@@ -464,7 +467,6 @@ def create_app() -> FastAPI:
     # Дубли карточек персонала (#423): список групп и объединение карточек в
     # одну. Тот же сервисный токен и та же зависимость на роутере.
     application.include_router(platform_personnel.router, prefix=API_PREFIX)
-    application.include_router(platform_access_rights.router, prefix=API_PREFIX)
     application.include_router(journal_router, prefix=API_PREFIX)
     application.include_router(
         dashboard.router, prefix=API_PREFIX, dependencies=[Depends(require_section_access)]
