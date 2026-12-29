@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { api, ApiError } from '../api/client';
 import type { UserProfile } from '../api/client';
+import { subscribeToAccessDisabled } from './accessDisabled';
 import { openActivation, subscribeToActivationRequired } from './activation';
 import { ExchangePermissionsContext, NO_EXCHANGE_PERMISSIONS } from './exchangePermissions';
 
@@ -91,6 +92,13 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     // загрузить», а повод открыть экран активации.
     () => subscribeToActivationRequired(() => openActivation(navigate)),
     [navigate],
+  );
+
+  useEffect(
+    // 403 «Доступ отключён» с рабочей ручки: перечитываем `/api/me`, чтобы
+    // экран сразу показал `access-disabled`, без ручного обновления.
+    () => subscribeToAccessDisabled(() => void refresh()),
+    [refresh],
   );
 
   const value = useMemo<SessionValue>(

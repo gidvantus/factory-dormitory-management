@@ -1,3 +1,4 @@
+import { MEMBER_ACCESS_DISABLED_DETAIL, notifyAccessDisabled } from '../auth/accessDisabled';
 import { ACTIVATION_REQUIRED_DETAIL, notifyActivationRequired } from '../auth/activation';
 import { notifyTrialExpired } from '../auth/trial';
 import type { ExchangePermissions } from '../auth/exchangePermissions';
@@ -56,6 +57,11 @@ export interface UserProfile {
   role?: OrganizationRole | null;
   /** Эффективные права на обмен данными из GET /api/me. */
   permissions?: ExchangePermissions;
+  /**
+   * Доступ сотрудника отключён владельцем или администратором организации.
+   * Приходит только из `GET /api/me`: экран показывает `access-disabled`.
+   */
+  is_deactivated?: boolean;
 }
 
 /**
@@ -616,6 +622,10 @@ export interface OrganizationMember {
   role: string;
   /** false — приглашение отправлено, пароль по ссылке ещё не задан. */
   is_active: boolean;
+  /** true — доступ к кабинету отключён; членство, роль и данные сохранены. */
+  is_deactivated: boolean;
+  /** Момент отключения доступа; `null` — доступ открыт. */
+  deactivated_at: string | null;
   created_at: string;
 }
 
@@ -1078,6 +1088,10 @@ async function sendRequest<T>(path: string, init: RequestInit = {}, blob = false
     // важнее, чем «не удалось загрузить» на конкретной странице.
     if (response.status === 403 && message === ACTIVATION_REQUIRED_DETAIL) {
       notifyActivationRequired();
+    }
+    // 403 «Доступ отключён»: сотрудника деактивировали — перечитываем профиль.
+    if (response.status === 403 && message === MEMBER_ACCESS_DISABLED_DETAIL) {
+      notifyAccessDisabled();
     }
     // Второй смысл того же 403 — «пробный период закончился». Обработку
     // активации он не подменяет: тексты у отказов разные.
@@ -2067,11 +2081,37 @@ export const api = {
    * Отправить приглашение неактивному сотруднику ещё раз. Тела у запроса нет.
    *
    * 403 — «Недостаточно прав», 404 — «Участник не найден», 409 — «Сотрудник уже
-   * активирован», 429 — «Повторно отправить приглашение можно не чаще раза в 5
-   * минут». Тексты показываются дословно.
+   * активирован» или «Сотрудник деактивирован», 429 — «Повторно отправить
+   * приглашение можно не чаще раза в 5 минут». Тексты показываются дословно.
    */
   resendInvitation(memberId: number): Promise<OrganizationMember> {
     return request<OrganizationMember>(`/organization/members/${memberId}/invitation/resend`, {
+      method: 'POST',
+    });
+  },
+
+  /**
+   * Деактивировать сотрудника: доступ к кабинету закрывается, членство и роль
+   * остаются. Тела у запроса нет.
+   *
+   * 403 — «Недостаточно прав», «Владельца деактивировать нельзя» или «Себя
+   * деактивировать нельзя»; 404 — «Участник не найден»; 409 — «Сотрудник уже
+   * деактивирован». Тексты показываются дословно.
+   */
+  deactivateMember(memberId: number): Promise<OrganizationMember> {
+    return request<OrganizationMember>(`/organization/members/${memberId}/deactivate`, {
+      method: 'POST',
+    });
+  },
+
+  /**
+   * Вернуть доступ деактивированному сотруднику. Тела у запроса нет.
+   *
+   * 403 — «Недостаточно прав»; 404 — «Участник не найден»; 409 — «Сотрудник не
+   * деактивирован». Тексты показываются дословно.
+   */
+  activateMember(memberId: number): Promise<OrganizationMember> {
+    return request<OrganizationMember>(`/organization/members/${memberId}/activate`, {
       method: 'POST',
     });
   },
@@ -3094,6 +3134,9 @@ export function uploadPlacesImport(
       const message = errorText(xhr.status, body);
       if (xhr.status === 403 && message === ACTIVATION_REQUIRED_DETAIL) {
         notifyActivationRequired();
+      }
+      if (xhr.status === 403 && message === MEMBER_ACCESS_DISABLED_DETAIL) {
+        notifyAccessDisabled();
       }
       // Тот же 403 у закрытого кабинета: разбор отказов здесь свой, потому что
       // `uploadPlacesImport` идёт мимо `request()`.

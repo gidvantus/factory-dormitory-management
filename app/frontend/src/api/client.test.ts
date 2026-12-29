@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { subscribeToAccessDisabled } from '../auth/accessDisabled';
 import { ApiError, request } from './client';
 import { mockFetch } from '../test/mockFetch';
 
@@ -63,4 +64,22 @@ it('не выдумывает текст, если сервер не объяс�
 
   expect(error.status).toBe(500);
   expect(error.message).toBe('Запрос не удался (500)');
+});
+
+it('403 «Доступ отключён» уведомляет подписчиков экрана закрытого доступа', async () => {
+  let notified = 0;
+  const unsubscribe = subscribeToAccessDisabled(() => {
+    notified += 1;
+  });
+  try {
+    mockFetch(() => ({ status: 403, body: { detail: 'Доступ отключён' } }));
+
+    const error = await failure();
+
+    expect(error.status).toBe(403);
+    expect(error.message).toBe('Доступ отключён');
+    expect(notified).toBe(1);
+  } finally {
+    unsubscribe();
+  }
 });

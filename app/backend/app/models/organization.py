@@ -127,6 +127,13 @@ class OrganizationMember(Base):
     )
     role: Mapped[str] = mapped_column(String(30), nullable=False)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Когда владелец или администратор отключил доступ сотрудника к кабинету.
+    # `NULL` — доступ открыт; строка членства, роль и данные сохраняются.
+    deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+    @property
+    def is_deactivated(self) -> bool:
+        return self.deactivated_at is not None

@@ -37,6 +37,7 @@ const OWNER_ROLE = 'owner';
 
 const STATUS_ACTIVE = 'Активирован';
 const STATUS_INVITED = 'Приглашение отправлено';
+const STATUS_DEACTIVATED = 'Доступ отключён';
 const PRESENCE_REFRESH_MS = 30_000;
 const PRESENCE_LABELS = {
   online: 'Онлайн',
@@ -49,6 +50,7 @@ function roleLabel(role: string): string {
 }
 
 function statusLabel(member: OrganizationMember): string {
+  if (member.is_deactivated) return STATUS_DEACTIVATED;
   return member.is_active ? STATUS_ACTIVE : STATUS_INVITED;
 }
 
@@ -109,6 +111,11 @@ function OrganizationMembers(): JSX.Element {
     Record<number, { ok: boolean; message: string }>
   >({});
   const resendingRef = useRef<Set<number>>(new Set());
+  // Деактивация и активация строки: состояние по строке, чтобы запрос одной
+  // строки не блокировал кнопки соседних.
+  const [accessing, setAccessing] = useState<ReadonlySet<number>>(() => new Set());
+  const [accessErrors, setAccessErrors] = useState<Record<number, string>>({});
+  const accessingRef = useRef<Set<number>>(new Set());
   // 409 по пределу мест сервер помечает заголовком `X-Member-Limit`: текст
   // показывает та же плашка, а признак отличает этот отказ от конфликта по email.
   const [limitError, setLimitError] = useState(false);
@@ -143,7 +150,9 @@ function OrganizationMembers(): JSX.Element {
   // `_employee_count` (`role != 'owner'`), а владелец в списке участников есть.
   // Счёт по длине списка врал бы в обе стороны — писал «мест нет», когда одно
   // свободно, и «6 из 5» на пяти местах.
-  const seatsUsed = members.filter((member) => member.role !== OWNER_ROLE).length;
+  const seatsUsed = members.filter(
+    (member) => member.role !== OWNER_ROLE && !member.is_deactivated,
+  ).length;
   const seatsFull = memberLimit !== null && seatsUsed >= memberLimit;
 
   useEffect(() => {
@@ -321,6 +330,43 @@ function OrganizationMembers(): JSX.Element {
     }
   }
 
+  async function changeMemberAccess(member: OrganizationMember): Promise<void> {
+    if (accessingRef.current.has(member.id)) return;
+    const deactivating = !member.is_deactivated;
+    if (
+      deactivating &&
+      !window.confirm(
+        `Деактивировать сотрудника «${member.full_name}»? Он потеряет доступ к кабинету.`,
+      )
+    ) {
+      return;
+    }
+    accessingRef.current.add(member.id);
+    setAccessing(new Set(accessingRef.current));
+    setAccessErrors((current) => {
+      const next = { ...current };
+      delete next[member.id];
+      return next;
+    });
+    try {
+      const updated = deactivating
+        ? await api.deactivateMember(member.id)
+        : await api.activateMember(member.id);
+      setMembers((current) => current.map((row) => (row.id === updated.id ? updated : row)));
+    } catch (error) {
+      setAccessErrors((current) => ({
+        ...current,
+        [member.id]: messageFor(
+          error,
+          'Не удалось изменить доступ. Проверьте соединение и попробуйте ещё раз.',
+        ),
+      }));
+    } finally {
+      accessingRef.current.delete(member.id);
+      setAccessing(new Set(accessingRef.current));
+    }
+  }
+
   // Плашка успеха стоит над таблицей и берёт ФИО и роль из уже обновлённой строки.
   const savedMember =
     roleSavedId === null ? undefined : members.find((member) => member.id === roleSavedId);
@@ -410,6 +456,9 @@ function OrganizationMembers(): JSX.Element {
                   {members.map((member) => {
                     const resendResult = resendResults[member.id];
                     const isResending = resending.has(member.id);
+                    const isDeactivated = member.is_deactivated;
+                    const isAccessing = accessing.has(member.id);
+                    const accessError = accessErrors[member.id];
                     return (
                       <tr
                         key={member.id}
@@ -418,7 +467,11 @@ function OrganizationMembers(): JSX.Element {
                       >
                         <td data-testid="member-name">
                           <span className={styles.person}>
-                            <PresenceDot online={onlineMembers?.has(member.id) ?? null} />
+                            <PresenceDot
+                              online={
+                                isDeactivated ? null : (onlineMembers?.has(member.id) ?? null)
+                              }
+                            />
                             <span>{member.full_name}</span>
                           </span>
                         </td>
@@ -498,13 +551,46 @@ function OrganizationMembers(): JSX.Element {
                         <td className={styles['invite-cell']}>
                           <div className={styles['invite-status']}>
                             <span
-                              className={`tag ${member.is_active ? 'tag--ok' : 'tag--wait'}`}
+                              className={`tag ${
+                                isDeactivated
+                                  ? 'tag--out'
+                                  : member.is_active
+                                    ? 'tag--ok'
+                                    : 'tag--wait'
+                              }`}
                               data-testid="member-status"
-                              data-active={String(member.is_active)}
+                              data-active={String(!isDeactivated && member.is_active)}
+                              data-deactivated={String(isDeactivated)}
                             >
                               {statusLabel(member)}
                             </span>
-                            {!member.is_active && canManage && (
+                            {canManage &&
+                              member.role !== OWNER_ROLE &&
+                              member.email !== user?.email &&
+                              (isDeactivated ? (
+                                <button
+                                  type="button"
+                                  className="btn btn--ghost btn--compact"
+                                  data-testid="member-activate"
+                                  disabled={isAccessing}
+                                  aria-busy={isAccessing}
+                                  onClick={() => void changeMemberAccess(member)}
+                                >
+                                  Активировать
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn--ghost btn--compact"
+                                  data-testid="member-deactivate"
+                                  disabled={isAccessing}
+                                  aria-busy={isAccessing}
+                                  onClick={() => void changeMemberAccess(member)}
+                                >
+                                  Деактивировать
+                                </button>
+                              ))}
+                            {!member.is_active && !isDeactivated && canManage && (
                               <button
                                 type="button"
                                 className="btn btn--ghost btn--compact"
@@ -515,6 +601,15 @@ function OrganizationMembers(): JSX.Element {
                               >
                                 Отправить ещё раз
                               </button>
+                            )}
+                            {accessError && (
+                              <p
+                                className={styles['member-access-error']}
+                                role="alert"
+                                data-testid="member-access-error"
+                              >
+                                {accessError}
+                              </p>
                             )}
                             {resendResult?.ok && (
                               <p

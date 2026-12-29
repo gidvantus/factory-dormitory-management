@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.membership_access import ensure_membership_enabled
 from app.schemas.trial import TrialResponse
 from app.schemas.user import ErrorResponse
 from app.security import ACTIVE_USER_RESPONSES, ActiveUser
@@ -31,6 +32,7 @@ DbSession = Annotated[Session, Depends(get_db)]
 @router.get("", response_model=TrialResponse, summary="Пробный период кабинета")
 def read_trial(user: ActiveUser, db: DbSession) -> TrialResponse:
     """Сколько дней осталось и закрыт ли кабинет."""
+    ensure_membership_enabled(db, user)
     state = trial_state(db, user)
     return TrialResponse(
         ends_at=state.ends_at,

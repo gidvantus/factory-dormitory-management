@@ -22,6 +22,7 @@ from app.api.platform_users import USER_NOT_FOUND_DETAIL
 from app.consent import record_consent, record_terms_acceptance
 from app.db import get_db
 from app.mail import activation_email_ready, send_activation_email_task
+from app.membership_access import MEMBER_ACCESS_DISABLED_DETAIL, ensure_membership_enabled
 from app.models.user import User, email_condition
 from app.schemas.user import (
     ErrorResponse,
@@ -143,6 +144,10 @@ def register(
             "model": ErrorResponse,
             "description": "Неверный email или пароль",
         },
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": MEMBER_ACCESS_DISABLED_DETAIL,
+        },
     },
 )
 def login(payload: LoginRequest, response: Response, db: DbSession) -> UserResponse:
@@ -156,6 +161,10 @@ def login(payload: LoginRequest, response: Response, db: DbSession) -> UserRespo
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Неверный email или пароль",
         )
+
+    # Отключённый доступ — отказ до выдачи cookie: пароль верный, но кабинет
+    # закрыт владельцем или администратором организации.
+    ensure_membership_enabled(db, user)
 
     # Неактивный вход разрешён: сессия нужна, чтобы фронт увидел `is_active: false`
     # и увёл на экран активации. Рабочие ручки закрыты `ActiveUser` и отвечают 403.

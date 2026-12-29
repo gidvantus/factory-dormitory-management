@@ -32,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.membership_access import MEMBER_ACCESS_DISABLED_DETAIL, ensure_membership_enabled
 from app.models.organization import OrganizationMember
 from app.models.solution import OrganizationSolution, Solution
 from app.models.user import User
@@ -252,6 +253,7 @@ def require_solution(code: str) -> Callable[..., User]:
     """
 
     def dependency(user: ActiveUser, db: DbSession) -> User:
+        ensure_membership_enabled(db, user)
         require_solution_access(db, user.active_organization_id, code)
         return user
 
@@ -273,6 +275,7 @@ def require_owner_solution_access(
         select(OrganizationMember).where(
             OrganizationMember.organization_id == organization_id,
             OrganizationMember.user_id == user_id,
+            OrganizationMember.deactivated_at.is_(None),
         )
     )
     if member is None or member.role != "owner":
@@ -290,6 +293,7 @@ def require_owner_solution(code: str) -> Callable[..., User]:
     """
 
     def dependency(user: ActiveUser, db: DbSession) -> User:
+        ensure_membership_enabled(db, user)
         require_owner_solution_access(db, user.active_organization_id, user.id, code)
         return user
 
@@ -303,6 +307,7 @@ SOLUTION_REQUIRED_RESPONSES: dict[int | str, dict[str, Any]] = {
         "model": ErrorResponse,
         "description": (
             f"{ACTIVATION_REQUIRED_DETAIL} — кабинет не активирован; "
+            f"{MEMBER_ACCESS_DISABLED_DETAIL} — доступ сотрудника отключён; "
             f"{TRIAL_EXPIRED_DETAIL} — нет действующего тарифа; "
             f"{SOLUTION_REQUIRED_DETAIL} — решение не подключено"
         ),

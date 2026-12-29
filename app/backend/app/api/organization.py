@@ -43,6 +43,7 @@ from app import dadata, push_events
 from app.config import get_settings
 from app.db import get_db
 from app.mail import send_invitation_email_task
+from app.membership_access import MEMBER_ACCESS_DISABLED_DETAIL
 from app.models.activation import ActivationToken
 from app.models.organization import Organization, OrganizationMember
 from app.models.tariff import Tariff
@@ -95,6 +96,11 @@ OWNER_ROLE_IMMUTABLE_DETAIL = "Роль владельца изменить не
 SELF_ROLE_IMMUTABLE_DETAIL = "Свою роль изменить нельзя"
 MEMBER_ALREADY_ACTIVE_DETAIL = "Сотрудник уже активирован"
 INVITATION_RESEND_TOO_SOON_DETAIL = "Повторно отправить приглашение можно не чаще раза в 5 минут"
+OWNER_DEACTIVATE_FORBIDDEN_DETAIL = "Владельца деактивировать нельзя"
+SELF_DEACTIVATE_FORBIDDEN_DETAIL = "Себя деактивировать нельзя"
+MEMBER_ALREADY_DEACTIVATED_DETAIL = "Сотрудник уже деактивирован"
+MEMBER_NOT_DEACTIVATED_DETAIL = "Сотрудник не деактивирован"
+MEMBER_DEACTIVATED_DETAIL = "Сотрудник деактивирован"
 
 # Длина служебного пароля приглашённого (в байтах): он нужен только чтобы у
 # неактивной строки был хеш, а пользователь задаёт свой пароль по ссылке.
@@ -183,6 +189,8 @@ def require_organization_membership(user: ActiveUser, db: DbSession) -> Organiza
         )
         if membership is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, ORGANIZATION_NOT_FOUND_DETAIL)
+        if membership.deactivated_at is not None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, MEMBER_ACCESS_DISABLED_DETAIL)
         return membership
 
 
@@ -238,6 +246,9 @@ def membership_role(user: User, db: Session) -> str | None:
         select(OrganizationMember.role).where(
             OrganizationMember.organization_id == user.active_organization_id,
             OrganizationMember.user_id == user.id,
+            # Деактивированное членство роли не даёт: отказ отдаёт ручка
+            # (`403 «Доступ отключён»`), а не проверка раздела.
+            OrganizationMember.deactivated_at.is_(None),
         )
     )
 
@@ -277,6 +288,7 @@ def _employee_count(db: Session, organization_id: int) -> int:
             .where(
                 OrganizationMember.organization_id == organization_id,
                 OrganizationMember.role != OWNER_ROLE,
+                OrganizationMember.deactivated_at.is_(None),
             )
         )
         or 0
@@ -504,6 +516,8 @@ def _member_response(member: OrganizationMember, user: User) -> OrganizationMemb
         full_name=user.full_name,
         role=member.role,
         is_active=user.is_active,
+        is_deactivated=member.deactivated_at is not None,
+        deactivated_at=member.deactivated_at,
         created_at=member.created_at,
     )
 
@@ -630,6 +644,136 @@ def update_member_role(
     return _member_response(member, user)
 
 
+DEACTIVATE_MEMBER_RESPONSES: dict[int | str, dict[str, object]] = {
+    **NOT_FOUND_RESPONSES,
+    status.HTTP_403_FORBIDDEN: {
+        "model": ErrorResponse,
+        "description": (
+            f"{ACTIVATION_REQUIRED_DETAIL}, {MEMBER_ACCESS_DISABLED_DETAIL}, "
+            f"{ORGANIZATION_EDIT_FORBIDDEN_DETAIL}, {OWNER_DEACTIVATE_FORBIDDEN_DETAIL} "
+            f"или {SELF_DEACTIVATE_FORBIDDEN_DETAIL}"
+        ),
+    },
+    status.HTTP_404_NOT_FOUND: {
+        "model": ErrorResponse,
+        "description": f"{ORGANIZATION_NOT_FOUND_DETAIL} или {MEMBER_NOT_FOUND_DETAIL}",
+    },
+    status.HTTP_409_CONFLICT: {
+        "model": ErrorResponse,
+        "description": MEMBER_ALREADY_DEACTIVATED_DETAIL,
+    },
+}
+
+ACTIVATE_MEMBER_RESPONSES: dict[int | str, dict[str, object]] = {
+    **NOT_FOUND_RESPONSES,
+    status.HTTP_403_FORBIDDEN: {
+        "model": ErrorResponse,
+        "description": (
+            f"{ACTIVATION_REQUIRED_DETAIL}, {MEMBER_ACCESS_DISABLED_DETAIL} "
+            f"или {ORGANIZATION_EDIT_FORBIDDEN_DETAIL}"
+        ),
+    },
+    status.HTTP_404_NOT_FOUND: {
+        "model": ErrorResponse,
+        "description": f"{ORGANIZATION_NOT_FOUND_DETAIL} или {MEMBER_NOT_FOUND_DETAIL}",
+    },
+    status.HTTP_409_CONFLICT: {
+        "model": ErrorResponse,
+        "description": MEMBER_NOT_DEACTIVATED_DETAIL,
+    },
+}
+
+
+@router.post(
+    "/members/{member_id}/deactivate",
+    response_model=OrganizationMemberResponse,
+    summary="Деактивировать сотрудника организации",
+    responses=DEACTIVATE_MEMBER_RESPONSES,
+)
+def deactivate_member(
+    member_id: Annotated[int, Path(ge=1)],
+    membership: EditableMembership,
+    db: DbSession,
+) -> OrganizationMemberResponse:
+    """Закрыть доступ сотрудника к кабинету, сохранив членство, роль и данные.
+
+    Доступно `owner`/`admin` (`EditableMembership`). Участник ищется только в
+    своей организации: чужой или несуществующий даёт `404`. Владельца и себя
+    деактивировать нельзя (`403`), повторная деактивация — `409`. Живые токены
+    пользователя гасятся, чтобы ссылка из письма не открыла кабинет в обход
+    отключённого доступа.
+    """
+    member = db.scalar(
+        select(OrganizationMember)
+        .where(
+            OrganizationMember.id == member_id,
+            OrganizationMember.organization_id == membership.organization_id,
+        )
+        .with_for_update()
+    )
+    if member is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
+    if member.role == OWNER_ROLE:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, OWNER_DEACTIVATE_FORBIDDEN_DETAIL)
+    if member.id == membership.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, SELF_DEACTIVATE_FORBIDDEN_DETAIL)
+    if member.deactivated_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, MEMBER_ALREADY_DEACTIVATED_DETAIL)
+
+    now = datetime.now(UTC)
+    member.deactivated_at = now
+    db.execute(
+        update(ActivationToken)
+        .where(ActivationToken.user_id == member.user_id, ActivationToken.used_at.is_(None))
+        .values(used_at=now)
+    )
+    db.commit()
+    db.refresh(member)
+    user = db.get(User, member.user_id)
+    if user is None:  # pragma: no cover - строка членства без пользователя невозможна
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
+    return _member_response(member, user)
+
+
+@router.post(
+    "/members/{member_id}/activate",
+    response_model=OrganizationMemberResponse,
+    summary="Активировать сотрудника организации",
+    responses=ACTIVATE_MEMBER_RESPONSES,
+)
+def activate_member(
+    member_id: Annotated[int, Path(ge=1)],
+    membership: EditableMembership,
+    db: DbSession,
+) -> OrganizationMemberResponse:
+    """Вернуть доступ сотруднику организации.
+
+    Доступно `owner`/`admin` (`EditableMembership`). Участник ищется только в
+    своей организации: чужой или несуществующий даёт `404`. Активация не
+    деактивированного сотрудника — `409`: снимать нечего.
+    """
+    member = db.scalar(
+        select(OrganizationMember)
+        .where(
+            OrganizationMember.id == member_id,
+            OrganizationMember.organization_id == membership.organization_id,
+        )
+        .with_for_update()
+    )
+    if member is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
+    if member.deactivated_at is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, MEMBER_NOT_DEACTIVATED_DETAIL)
+
+    member.deactivated_at = None
+    db.commit()
+    db.refresh(member)
+    user = db.get(User, member.user_id)
+    if user is None:  # pragma: no cover - строка членства без пользователя невозможна
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
+    return _member_response(member, user)
+
+
 @router.post(
     "/members/{member_id}/invitation/resend",
     response_model=OrganizationMemberResponse,
@@ -646,7 +790,7 @@ def update_member_role(
         },
         status.HTTP_409_CONFLICT: {
             "model": ErrorResponse,
-            "description": MEMBER_ALREADY_ACTIVE_DETAIL,
+            "description": f"{MEMBER_ALREADY_ACTIVE_DETAIL} или {MEMBER_DEACTIVATED_DETAIL}",
         },
         status.HTTP_429_TOO_MANY_REQUESTS: {
             "model": ErrorResponse,
@@ -679,6 +823,8 @@ def resend_member_invitation(
     )
     if member is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
+    if member.deactivated_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, MEMBER_DEACTIVATED_DETAIL)
     # Блокируем строку учётной записи сотрудника до чтения последнего токена:
     # иначе два одновременных запроса прочитали бы одно и то же состояние и оба
     # выпустили новый токен в обход паузы (гонка check-then-write). Блокировка
@@ -761,6 +907,7 @@ def read_presence(
             OrganizationMember.organization_id == membership.organization_id,
             User.active_organization_id == membership.organization_id,
             User.is_active.is_(True),
+            OrganizationMember.deactivated_at.is_(None),
             OrganizationMember.last_seen_at > datetime.now(UTC) - PRESENCE_TTL,
         )
         .order_by(OrganizationMember.id)

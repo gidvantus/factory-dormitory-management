@@ -157,10 +157,15 @@ class MeResponse(UserResponse):
     пользователя нет: так выглядит и неактивированный кабинет. Значения роли —
     `ORGANIZATION_ROLES` (`app.models.organization`), за их подстановку отвечает
     не схема, а база.
+
+    `is_deactivated: true` — доступ сотрудника отключён владельцем или
+    администратором организации: роль не отдаётся (`role = None`), все права
+    выключены, а экран показывает «Доступ отключён».
     """
 
     role: str | None
     permissions: ExchangePermissions
+    is_deactivated: bool
 
 
 class UpdateMeRequest(BaseModel):
