@@ -24,6 +24,11 @@ from app.consent import (
 )
 from app.db import get_db
 from app.mail import send_activation_email_task
+from app.membership_access import (
+    MEMBER_ACCESS_DISABLED_DETAIL,
+    ensure_membership_enabled,
+    membership_disabled,
+)
 from app.models.activation import ActivationToken
 from app.models.organization import OrganizationMember
 from app.models.user import User, email_condition
@@ -113,6 +118,10 @@ def read_activation(
     summary="Задать пароль по ссылке и открыть кабинет",
     responses={
         **GONE_RESPONSES,
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": MEMBER_ACCESS_DISABLED_DETAIL,
+        },
         status.HTTP_422_UNPROCESSABLE_ENTITY: {
             "model": ErrorResponse,
             "description": (
@@ -124,6 +133,8 @@ def read_activation(
 )
 def activate(payload: ActivateRequest, response: Response, db: DbSession) -> UserResponse:
     record, user = load_activation_token(db, payload.token)
+    # Отключённый доступ закрывает активацию до любых правок пользователя.
+    ensure_membership_enabled(db, user)
 
     # Приглашённый сотрудник регистрацию не проходил — ни согласия, ни принятия
     # правил у него нет, и требует их именно эта ручка. Обе проверки стоят до
@@ -226,7 +237,7 @@ def resend_activation(
     """Ответ всегда 200: по коду нельзя узнать, зарегистрирована ли почта."""
     user = db.scalar(select(User).where(email_condition(payload.email)))
 
-    if user is not None and not user.is_active:
+    if user is not None and not user.is_active and not membership_disabled(db, user):
         # Общий с лимитом восстановления счётчик: чередованием двух ручек его не обойти.
         if not try_consume_request(db, payload.email):
             logger.info("%s: %s", RECOVERY_LIMIT_LOG, identifier_hash(payload.email))

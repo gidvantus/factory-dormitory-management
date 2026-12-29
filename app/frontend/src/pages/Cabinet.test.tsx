@@ -7,6 +7,7 @@ import { SessionProvider } from '../auth/SessionProvider';
 import type { UserProfile } from '../api/client';
 import { mockFetch } from '../test/mockFetch';
 import type { MockResponse } from '../test/mockFetch';
+import { renderApp } from '../test/renderApp';
 import { Notifications } from '../workspace/Notifications';
 import { Cabinet } from './Cabinet';
 
@@ -196,6 +197,24 @@ describe('пункты меню учётной записи', () => {
     expect(members).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('workspace-nav-organization')).not.toHaveAttribute('aria-current');
   });
+});
+
+it('деактивированный не шлёт presence, потому что видит access-disabled', async () => {
+  const fetchMock = mockFetch((url) =>
+    url.includes('/api/me')
+      ? {
+          status: 200,
+          body: { ...INACTIVE, is_active: true, is_deactivated: true, role: 'manager' },
+        }
+      : { status: 404, body: { detail: 'Не найдено' } },
+  );
+  renderApp('/cabinet');
+
+  expect(await screen.findByTestId('access-disabled')).toBeInTheDocument();
+  expect(screen.queryByTestId('cabinet-page')).not.toBeInTheDocument();
+  expect(
+    fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/organization/presence')),
+  ).toHaveLength(0);
 });
 
 describe('пункт меню «Push-уведомления»', () => {

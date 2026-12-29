@@ -207,6 +207,31 @@ def test_success_statuses_stay_documented(client: TestClient) -> None:
     assert "200" in documented_statuses(client, "/api/me", "get")
 
 
+def test_member_deactivation_documents_every_status_it_returns(client: TestClient) -> None:
+    """Новые ручки деактивации и активации: 200, 401, 403, 404 и 409."""
+    for status in ("200", "401", "403", "404", "409"):
+        assert status in documented_statuses(
+            client, "/api/organization/members/{member_id}/deactivate", "post"
+        )
+        assert status in documented_statuses(
+            client, "/api/organization/members/{member_id}/activate", "post"
+        )
+
+
+def test_login_documents_403_for_disabled_member(client: TestClient) -> None:
+    assert "403" in documented_statuses(client, "/api/auth/login", "post")
+
+
+def test_patch_me_documents_403_for_disabled_member(client: TestClient) -> None:
+    assert "403" in documented_statuses(client, "/api/me", "patch")
+
+
+def test_invitation_resend_documents_deactivated_conflict(client: TestClient) -> None:
+    assert "409" in documented_statuses(
+        client, "/api/organization/members/{member_id}/invitation/resend", "post"
+    )
+
+
 # --- Тарифы (issue #26, #34) -------------------------------------------------
 #
 # Тарифы теперь только читают: ручки создания, правки, удаления, выбора тарифа

@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
 
+import { AccessDisabledScreen } from './AccessDisabledScreen';
 import { ACTIVATION_ROUTE } from './activation';
 import { useSession } from './SessionProvider';
 
@@ -23,6 +24,10 @@ export function RequireAuth({ children }: { children: ReactNode }): JSX.Element 
 
   if (status === 'anonymous') {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
+
+  if (user?.is_deactivated === true) {
+    return <AccessDisabledScreen />;
   }
 
   if (user?.is_active === false) {

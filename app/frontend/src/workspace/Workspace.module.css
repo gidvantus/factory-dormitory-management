@@ -1628,6 +1628,14 @@
 .shell .invite-feedback--ok {
   color: var(--mint-700);
 }
+.shell .member-access-error {
+  margin: 0;
+  max-width: 230px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--color-danger);
+}
 /* Открытая в правке строка подсвечивается фоном и полосой слева. */
 .shell .row-editing td {
   background: var(--color-bg-alt);
