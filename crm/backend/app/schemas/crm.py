@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 CrmCardKind = Literal["individual", "legal_entity"]
 
@@ -44,6 +44,7 @@ class CrmCardCreate(BaseModel):
 
     kind: CrmCardKind
     name: str | None = None
+    custom_values: dict[str, str] = Field(default_factory=dict)
     phone: str | None = None
     email: str | None = None
     inn: str | None = None
@@ -64,6 +65,8 @@ class CrmCardUpdate(BaseModel):
     email: str | None = None
     inn: str | None = None
     is_archived: StrictBool | None = None
+    custom_values: dict[str, str] = Field(default_factory=dict)
+    revision: int | None = Field(default=None, ge=1, strict=True)
 
 
 class CrmCardResponse(BaseModel):
@@ -79,6 +82,8 @@ class CrmCardResponse(BaseModel):
     inn: str | None
     is_archived: bool
     created_at: datetime
+    custom_values: dict[str, str]
+    revision: int
 
 
 @dataclass(frozen=True)

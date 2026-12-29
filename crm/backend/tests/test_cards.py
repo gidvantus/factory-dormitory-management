@@ -1,6 +1,7 @@
 """CRM-карточки: оба вида, изоляция организаций, права видов и тексты 422."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,7 +26,7 @@ ORG_ID = 101
 
 
 def headers(**kwargs: object) -> dict[str, str]:
-    values: dict[str, object] = {"user_id": USER_ID, "organization_id": ORG_ID, "role": "manager"}
+    values: dict[str, Any] = {"user_id": USER_ID, "organization_id": ORG_ID, "role": "manager"}
     values.update(kwargs)
     return make_headers(**values)
 
@@ -628,15 +629,15 @@ def test_patch_archives_and_restores_card_and_archive_stays_readable(
 
     archived = client.patch(f"{API}/{card['id']}", headers=ctx, json={"is_archived": True})
     assert archived.status_code == 200, archived.text
-    assert archived.json() == {**card, "is_archived": True}
+    assert archived.json() == {**card, "is_archived": True, "revision": 2}
     read = client.get(f"{API}/{card['id']}", headers=ctx)
     assert read.status_code == 200, read.text
     assert read.json() == archived.json()
 
     restored = client.patch(f"{API}/{card['id']}", headers=ctx, json={"is_archived": False})
     assert restored.status_code == 200, restored.text
-    assert restored.json() == card
-    assert client.get(f"{API}/{card['id']}", headers=ctx).json() == card
+    assert restored.json() == {**card, "revision": 3}
+    assert client.get(f"{API}/{card['id']}", headers=ctx).json() == restored.json()
 
 
 def test_list_orders_active_first_then_archived_newest_first(

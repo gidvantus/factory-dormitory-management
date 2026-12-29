@@ -117,6 +117,7 @@ def _context_token(
         "iss": CRM_CONTEXT_ISSUER,
         "aud": CRM_CONTEXT_AUDIENCE,
         "sub": str(user.id),
+        "author": user.full_name,
         "org_id": membership.organization_id,
         "role": membership.role,
         "permissions": permissions_for(db, membership.role).model_dump(),

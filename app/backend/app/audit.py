@@ -700,6 +700,9 @@ def mask(payload: Any, *, crm_name: bool = False) -> Any:
                 masked[key] = _masked_field(name, value)
             elif crm_name and name == "name":
                 masked[key] = _masked_field("full_name", value)
+            elif crm_name and name in {"text", "fields", "custom_values"}:
+                # В сообщениях, пользовательских полях и вариантах списков возможны ПДн.
+                masked[key] = _masked_field("custom_values", value)
             else:
                 masked[key] = mask(value, crm_name=crm_name)
         return masked

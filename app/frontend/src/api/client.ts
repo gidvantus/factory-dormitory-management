@@ -2,6 +2,7 @@ import { MEMBER_ACCESS_DISABLED_DETAIL, notifyAccessDisabled } from '../auth/acc
 import { ACTIVATION_REQUIRED_DETAIL, notifyActivationRequired } from '../auth/activation';
 import { notifyTrialExpired } from '../auth/trial';
 import type { ExchangePermissions } from '../auth/exchangePermissions';
+import type { Entry, Field, Values } from '../crm/cards/model';
 import type {
   BuiltinBlockConfig,
   BuiltinMetric,
@@ -1542,6 +1543,8 @@ export type CrmCardKind = 'individual' | 'legal_entity';
 
 /** Карточка CRM в списке и на странице просмотра. */
 export interface CrmCard {
+  custom_values: Values;
+  revision: number;
   id: number;
   kind: CrmCardKind;
   name: string;
@@ -1554,6 +1557,7 @@ export interface CrmCard {
 
 /** Тело создания CRM-карточки: организация и автор подставляются сервером. */
 export interface CrmCardInput {
+  custom_values?: Values;
   kind: CrmCardKind;
   name: string;
   phone: string | null;
@@ -1563,6 +1567,8 @@ export interface CrmCardInput {
 
 /** Тело правки CRM-карточки: отправляются только изменённые поля, без `kind`. */
 export interface CrmCardUpdateInput {
+  custom_values?: Values;
+  revision?: number;
   name?: string;
   phone?: string | null;
   email?: string | null;
@@ -1570,7 +1576,29 @@ export interface CrmCardUpdateInput {
   is_archived?: boolean;
 }
 
+export interface CrmSettings {
+  fields: Field[];
+  tile_field_ids: string[];
+  revision: number;
+  author: string;
+}
+
 export const api = {
+  crmSettings(signal?: AbortSignal): Promise<CrmSettings> {
+    return request<CrmSettings>('/crm/settings', { signal });
+  },
+  saveCrmSettings(payload: Omit<CrmSettings, 'author'>): Promise<CrmSettings> {
+    return request<CrmSettings>('/crm/settings', { method: 'PUT', body: JSON.stringify(payload) });
+  },
+  crmHistory(id: number, signal?: AbortSignal): Promise<Entry[]> {
+    return request<Entry[]>(`/crm/cards/${id}/history`, { signal });
+  },
+  sendCrmMessage(id: number, text: string): Promise<Entry> {
+    return request<Entry>(`/crm/cards/${id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    });
+  },
   /** Все CRM-карточки своей организации: сначала активные, затем архивные; внутри — свежие сверху. */
   crmCards(signal?: AbortSignal): Promise<CrmCard[]> {
     return request<CrmCard[]>('/crm/cards', { signal });
