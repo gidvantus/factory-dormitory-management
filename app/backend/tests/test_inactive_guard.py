@@ -214,7 +214,7 @@ def test_me_stays_open_for_inactive_user(client: TestClient, db_session: Session
             "members_enabled": False,
             "profile_enabled": False,
             # Действия внутри общежития (#346): у неактивного кабинета их нет,
-            # как и разделов — `permissions_for(db, None)` отдаёт все флаги False.
+            # как и разделов — `permissions_for(db, None, None)` отдаёт все флаги False.
             "dormitory_manage_enabled": False,
             "hostel_manage_enabled": False,
             "table_settings_enabled": False,

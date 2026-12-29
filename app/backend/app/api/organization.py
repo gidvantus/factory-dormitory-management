@@ -235,26 +235,6 @@ def require_organization_owner(
     return membership
 
 
-def membership_role(user: User, db: Session) -> str | None:
-    """Роль текущего пользователя в его организации. `None` — организации нет.
-
-    Проверяются те же два условия, что и в `require_organization_membership`, но
-    без 404: роль нужна и там, где пользователь ещё не активировал кабинет и
-    отказ был бы неверным ответом (`GET /api/me`).
-    """
-    if user.active_organization_id is None:
-        return None
-    return db.scalar(
-        select(OrganizationMember.role).where(
-            OrganizationMember.organization_id == user.active_organization_id,
-            OrganizationMember.user_id == user.id,
-            # Деактивированное членство роли не даёт: отказ отдаёт ручка
-            # (`403 «Доступ отключён»`), а не проверка раздела.
-            OrganizationMember.deactivated_at.is_(None),
-        )
-    )
-
-
 Membership = Annotated[OrganizationMember, Depends(require_organization_membership)]
 EditableMembership = Annotated[OrganizationMember, Depends(require_organization_edit)]
 OwnerMembership = Annotated[OrganizationMember, Depends(require_organization_owner)]

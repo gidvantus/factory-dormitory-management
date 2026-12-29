@@ -2151,8 +2151,8 @@ export const api = {
    * 403 приходит не-владельцу («Недостаточно прав»), 404 — пользователю без
    * организации. Текст отказа показывается на экране дословно.
    */
-  accessRights(signal?: AbortSignal): Promise<RolePermission[]> {
-    return request<RolePermission[]>('/organization/access-rights', { signal });
+  accessRights(): Promise<RolePermission[]> {
+    return request<RolePermission[]>('/organization/access-rights');
   },
 
   /**
