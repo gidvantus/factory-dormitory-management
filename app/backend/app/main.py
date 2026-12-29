@@ -25,7 +25,7 @@ from app.api import (
     auth,
     billing,
     cell_fill,
-    crm,
+    crm_gateway,
     custom_tabs,
     dashboard,
     dashboard_blocks,
@@ -525,8 +525,10 @@ def create_app() -> FastAPI:
     application.include_router(
         cell_fill.router, prefix=API_PREFIX, dependencies=[Depends(require_section_access)]
     )
+    # Раздел CRM живёт в отдельном сервисе `crm-api`: основной `api` — его шлюз
+    # и единственная проверка сессии, организации, подписки и прав раздела.
     application.include_router(
-        crm.router, prefix=API_PREFIX, dependencies=[Depends(require_section_access)]
+        crm_gateway.router, prefix=API_PREFIX, dependencies=[Depends(require_section_access)]
     )
     application.include_router(
         custom_tabs.router, prefix=API_PREFIX, dependencies=[Depends(require_section_access)]

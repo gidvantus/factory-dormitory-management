@@ -13,7 +13,6 @@ import { Impersonate } from './pages/Impersonate';
 import { Landing } from './pages/Landing';
 import { NotFound } from './pages/NotFound';
 import { Pricing } from './pages/Pricing';
-import { Crm } from './workspace/Crm';
 import { Dormitories } from './workspace/Dormitories';
 import { DormitoryDetails } from './workspace/dormitories/DormitoryDetails';
 import { Documents } from './workspace/Documents';
@@ -122,6 +121,7 @@ const ConstructorWindows = lazy(() =>
 const Statistics = lazy(() =>
   import('./workspace/Statistics').then((module) => ({ default: module.Statistics })),
 );
+const Crm = lazy(() => import('./crm/Crm').then((module) => ({ default: module.Crm })));
 const PersonnelDesignPreview = lazy(() =>
   import('./pages/personnel-preview/PersonnelDesignPreview').then((module) => ({
     default: module.PersonnelDesignPreview,
@@ -384,8 +384,22 @@ export function App(): JSX.Element {
               </Suspense>
             }
           />
-          <Route path="crm" element={<Crm />} />
-          <Route path="crm/:cardId" element={<Crm />} />
+          <Route
+            path="crm"
+            element={
+              <Suspense fallback={<p role="status">Загружаем карточки…</p>}>
+                <Crm />
+              </Suspense>
+            }
+          />
+          <Route
+            path="crm/:cardId"
+            element={
+              <Suspense fallback={<p role="status">Загружаем карточки…</p>}>
+                <Crm />
+              </Suspense>
+            }
+          />
           <Route
             path="statistics"
             element={

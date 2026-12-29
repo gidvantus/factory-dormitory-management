@@ -1,8 +1,9 @@
-# Стенд CRM Dormitory: db + api + web, плюс кабинет оператора —
+# Стенд CRM Dormitory: db + api + web, плюс отдельный сервис CRM —
+# crm-api (crm/backend) со своей базой crm-db, и кабинет оператора —
 # operator-api (operator/backend) и operator-web (operator/frontend).
 #
 # Исходники лежат в app/: app/backend — FastAPI, app/frontend — React + nginx;
-# кабинет оператора — отдельное приложение в operator/.
+# отдельный сервис CRM — crm/backend; кабинет оператора — operator/.
 #
 # Стенд этой рабочей копии (клон человека) — имя проекта `crm-dormitory`,
 # рабочая ветка `develop-m`. У отдела разработки свой стенд по этому же
@@ -57,6 +58,52 @@ services:
       timeout: 3s
       retries: 20
       start_period: 5s
+
+  # ---------- Отдельный сервис CRM: своя база и свои миграции ---------------
+  # Портов на хост у crm-db нет: база доступна только в сети compose.
+  # Postgres-образ читает только POSTGRES_*; значения берутся из CRM_*
+  # переменных .env/.env.example, чтобы у базы CRM были свои логин и пароль.
+  crm-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *logging
+    env_file: *env-files
+    environment:
+      POSTGRES_USER: ${CRM_POSTGRES_USER:-crm}
+      POSTGRES_PASSWORD: ${CRM_POSTGRES_PASSWORD:-crm}
+      POSTGRES_DB: ${CRM_POSTGRES_DB:-crm}
+    volumes:
+      - crm_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${CRM_POSTGRES_USER}\" -d \"$${CRM_POSTGRES_DB}\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  # crm-api не публикуется на хост и доступен только по сети compose
+  # (`crm-api:8000`): наружу его открывает шлюз основного api. Основной api не
+  # зависит от crm-api: падение CRM не должно ронять весь Домовой, а `--wait`
+  # деплоя проверяет healthcheck crm-api сам.
+  crm-api:
+    build: ./crm/backend
+    restart: unless-stopped
+    logging: *logging
+    env_file: *env-files
+    depends_on:
+      crm-db:
+        condition: service_healthy
+    healthcheck:
+      # curl в slim-образе нет: проверяем тем же Python, которым запущен сервис.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
 
   api:
     build: ./app/backend
@@ -235,6 +282,8 @@ services:
 
 volumes:
   pgdata:
+  # Своя база отдельного сервиса CRM: свой том, отдельный от основной базы.
+  crm_pgdata:
   # Файлы локального хранилища: переживают пересборку контейнера `api`.
   uploads:
   # Сертификаты и аккаунт ACME: том удалять нельзя (см. docs/ssl.md).

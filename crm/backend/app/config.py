@@ -1,0 +1,37 @@
+"""Настройки сервиса CRM.
+
+Секреты приходят только из окружения: сервисный токен и секрет подписи
+служебного контекста в коде не хранятся. Пустой токен и короткий секрет роняют
+старт сервиса, как у кабинета оператора.
+"""
+
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Минимальная длина секрета подписи контекста: короткий секрет подбирается.
+MIN_CONTEXT_SECRET_LENGTH = 16
+
+
+class Settings(BaseSettings):
+    """Конфигурация приложения, собранная из переменных окружения."""
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    # Своя база CRM: у сервиса отдельный том и отдельные миграции.
+    crm_database_url: str = Field(min_length=1)
+    # Сервисный токен шлюза основного API: заголовок `X-CRM-Service-Token`.
+    crm_service_token: str = Field(min_length=1)
+    # Секрет подписи служебного контекста `X-CRM-Context`.
+    crm_context_secret: str = Field(min_length=MIN_CONTEXT_SECRET_LENGTH)
+    crm_context_algorithm: str = "HS256"
+    crm_context_ttl_seconds: int = 60
+    crm_context_issuer: str = "domovoy"
+    crm_context_audience: str = "crm"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Настройки читаются один раз на процесс."""
+    return Settings()

@@ -8,7 +8,7 @@ import type { CrmCard, CrmCardKind, CrmCardUpdateInput } from '../api/client';
 import { useExchangePermissions } from '../auth/exchangePermissions';
 import type { ExchangePermissions } from '../auth/exchangePermissions';
 import { Modal } from '../components/Modal';
-import pageStyles from './Workspace.module.css';
+import pageStyles from '../workspace/Workspace.module.css';
 import styles from './Crm.module.css';
 
 const LIST_LOAD_ERROR = 'Не удалось загрузить карточки. Проверьте соединение и попробуйте ещё раз.';
