@@ -563,7 +563,8 @@ describe('пункт меню «CRM»', () => {
   };
 
   function renderCrmNav(options: {
-    enabled?: boolean;
+    individualEnabled?: boolean;
+    legalEnabled?: boolean;
     route?: string;
     profile?: typeof ACTIVE;
     locked?: boolean;
@@ -582,7 +583,8 @@ describe('пункт меню «CRM»', () => {
             permissions: {
               import_enabled: true,
               export_enabled: true,
-              crm_enabled: options.enabled ?? true,
+              crm_individual_enabled: options.individualEnabled ?? true,
+              crm_legal_entity_enabled: options.legalEnabled ?? true,
             },
           },
         };
@@ -609,7 +611,7 @@ describe('пункт меню «CRM»', () => {
 
   it('стоит между «Персоналом» и «Статистикой» и ведёт на свой адрес', async () => {
     const user = userEvent.setup();
-    renderCrmNav({ enabled: true });
+    renderCrmNav({ individualEnabled: true, legalEnabled: true });
 
     const crm = await screen.findByTestId('workspace-nav-crm');
     expect(crm).toHaveTextContent('CRM');
@@ -624,8 +626,21 @@ describe('пункт меню «CRM»', () => {
     expect(await screen.findByText('Страница CRM')).toBeInTheDocument();
   });
 
-  it('скрыт без права, а прямой адрес уводит на доступный раздел', async () => {
-    renderCrmNav({ enabled: false, route: '/cabinet/crm' });
+  it.each([
+    ['только физлица', { individualEnabled: true, legalEnabled: false }],
+    ['только юрлица', { individualEnabled: false, legalEnabled: true }],
+    ['оба вида', { individualEnabled: true, legalEnabled: true }],
+  ])('виден при праве CRM (%s) и ведёт на свой адрес', async (_label, rights) => {
+    const user = userEvent.setup();
+    renderCrmNav(rights);
+
+    const crm = await screen.findByTestId('workspace-nav-crm');
+    await user.click(crm);
+    expect(await screen.findByText('Страница CRM')).toBeInTheDocument();
+  });
+
+  it('скрыт без обоих прав, а прямой адрес уводит на доступный раздел', async () => {
+    renderCrmNav({ individualEnabled: false, legalEnabled: false, route: '/cabinet/crm' });
 
     expect(await screen.findByText('Обзор кабинета')).toBeInTheDocument();
     expect(screen.queryByTestId('workspace-nav-crm')).not.toBeInTheDocument();
@@ -633,7 +648,7 @@ describe('пункт меню «CRM»', () => {
   });
 
   it('на закрытом пробном периоде помечен недоступным', async () => {
-    renderCrmNav({ enabled: true, locked: true });
+    renderCrmNav({ locked: true });
 
     const crm = await screen.findByTestId('workspace-nav-crm');
     expect(crm).toHaveAttribute('aria-disabled', 'true');
@@ -641,7 +656,7 @@ describe('пункт меню «CRM»', () => {
   });
 
   it('на закрытом пробном периоде уводит с прямого адреса CRM на обзор', async () => {
-    renderCrmNav({ enabled: true, locked: true, route: '/cabinet/crm' });
+    renderCrmNav({ locked: true, route: '/cabinet/crm' });
 
     expect(await screen.findByText('Обзор кабинета')).toBeInTheDocument();
     expect(screen.queryByText('Страница CRM')).not.toBeInTheDocument();

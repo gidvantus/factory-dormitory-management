@@ -32,7 +32,10 @@ class RolePermission(Base):
     personnel_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
-    crm_enabled: Mapped[bool] = mapped_column(
+    crm_individual_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    crm_legal_entity_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
     statistics_enabled: Mapped[bool] = mapped_column(

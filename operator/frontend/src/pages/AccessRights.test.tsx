@@ -15,7 +15,8 @@ const ROWS = ['manager', 'admin', 'commandant'].map((role) => ({
   overview_enabled: true,
   dormitories_enabled: true,
   personnel_enabled: true,
-  crm_enabled: true,
+  crm_individual_enabled: true,
+  crm_legal_entity_enabled: true,
   statistics_enabled: true,
   documents_enabled: true,
   shop_enabled: true,
@@ -51,8 +52,12 @@ describe('Права доступа', () => {
       { status: 200, body: { ...ROWS[0], import_enabled: false } },
     ]);
     const checkbox = await screen.findByRole('checkbox', { name: 'Менеджер: импорт' });
-    expect(screen.getAllByRole('checkbox')).toHaveLength(60);
-    expect(screen.getByRole('checkbox', { name: 'Менеджер: crm' })).toBeChecked();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(63);
+    expect(screen.getByRole('checkbox', { name: 'Менеджер: crm — физические лица' })).toBeChecked();
+    expect(
+      screen.getByRole('checkbox', { name: 'Менеджер: crm — юридические лица' }),
+    ).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: 'Менеджер: crm' })).not.toBeInTheDocument();
     expect(
       screen.getByRole('checkbox', { name: 'Менеджер: карточка сотрудника — изменение' }),
     ).toBeChecked();
@@ -67,6 +72,31 @@ describe('Права доступа', () => {
     expect(network.calls[1].url).toBe('/api/access-rights/manager');
     expect(network.calls[1].init.method).toBe('PATCH');
     expect(JSON.parse(String(network.calls[1].init.body))).toEqual({ import_enabled: false });
+  });
+
+  it.each([
+    ['Менеджер: crm — физические лица', 'crm_individual_enabled', 'crm_legal_entity_enabled'],
+    ['Менеджер: crm — юридические лица', 'crm_legal_entity_enabled', 'crm_individual_enabled'],
+  ])('переключает галочку «%s» отдельно и шлёт только её поле', async (name, field, otherField) => {
+    const network = show([
+      { status: 200, body: ROWS },
+      { status: 200, body: { ...ROWS[0], [field]: false } },
+    ]);
+    const checkbox = await screen.findByRole('checkbox', { name });
+    await userEvent.setup().click(checkbox);
+
+    await screen.findByText('Изменения сохранены');
+    expect(checkbox).not.toBeChecked();
+    expect(
+      screen.getByRole('checkbox', {
+        name:
+          field === 'crm_individual_enabled'
+            ? 'Менеджер: crm — юридические лица'
+            : 'Менеджер: crm — физические лица',
+      }),
+    ).toBeChecked();
+    expect(JSON.parse(String(network.calls[1].init.body))).toEqual({ [field]: false });
+    expect(JSON.parse(String(network.calls[1].init.body))).not.toHaveProperty(otherField);
   });
 
   it('возвращает прежнюю галочку при ошибке сохранения', async () => {
@@ -86,6 +116,6 @@ describe('Права доступа', () => {
     await userEvent
       .setup()
       .click(await screen.findByRole('button', { name: 'Повторить загрузку' }));
-    await waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(60));
+    await waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(63));
   });
 });

@@ -17,7 +17,6 @@ ROW.update(
             "overview",
             "dormitories",
             "personnel",
-            "crm",
             "statistics",
             "documents",
             "shop",
@@ -27,6 +26,7 @@ ROW.update(
         )
     }
 )
+ROW.update({"crm_individual_enabled": True, "crm_legal_entity_enabled": True})
 ROW.update(
     dict.fromkeys(
         (
@@ -83,15 +83,33 @@ def test_forwards_sidebar_checkbox_without_resetting_other_permissions(
     assert json.loads(main_api.requests[-1].content) == {"personnel_enabled": False}
 
 
-def test_forwards_crm_checkbox_and_keeps_it_in_response(
-    client: TestClient, main_api: MainApi
+@pytest.mark.parametrize(
+    "field",
+    ["crm_individual_enabled", "crm_legal_entity_enabled"],
+)
+def test_forwards_each_crm_kind_checkbox_and_keeps_both_in_response(
+    client: TestClient, main_api: MainApi, field: str
 ) -> None:
-    main_api.handler = lambda request: httpx.Response(200, json={**ROW, "crm_enabled": False})
+    other = (
+        "crm_legal_entity_enabled"
+        if field == "crm_individual_enabled"
+        else "crm_individual_enabled"
+    )
+    main_api.handler = lambda request: httpx.Response(
+        200, json=[ROW] if request.method == "GET" else {**ROW, field: False}
+    )
     login(client)
-    response = client.patch(PATH + "/manager", json={"crm_enabled": False})
+    response = client.get(PATH)
     assert response.status_code == 200
-    assert response.json()["crm_enabled"] is False
-    assert json.loads(main_api.requests[-1].content) == {"crm_enabled": False}
+    assert response.json()[0]["crm_individual_enabled"] is True
+    assert response.json()[0]["crm_legal_entity_enabled"] is True
+    assert "crm_enabled" not in response.json()[0]
+
+    response = client.patch(PATH + "/manager", json={field: False})
+    assert response.status_code == 200
+    assert response.json()[field] is False
+    assert response.json()[other] is True
+    assert json.loads(main_api.requests[-1].content) == {field: False}
 
 
 def test_keeps_edit_permissions_in_response(client: TestClient, main_api: MainApi) -> None:

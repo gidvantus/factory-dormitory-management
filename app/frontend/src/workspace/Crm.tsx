@@ -5,6 +5,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import { api, ApiError } from '../api/client';
 import type { CrmCard, CrmCardKind, CrmCardUpdateInput } from '../api/client';
+import { useExchangePermissions } from '../auth/exchangePermissions';
+import type { ExchangePermissions } from '../auth/exchangePermissions';
 import { Modal } from '../components/Modal';
 import pageStyles from './Workspace.module.css';
 import styles from './Crm.module.css';
@@ -19,6 +21,33 @@ const KIND_LABELS: Record<CrmCardKind, string> = {
   individual: 'Физическое лицо',
   legal_entity: 'Юридическое лицо',
 };
+
+interface CrmKindAccess {
+  individual: boolean;
+  legal: boolean;
+}
+
+/** Отсутствие поля в старом ответе — право включено, как принято в проекте. */
+function crmKindAccess(permissions: ExchangePermissions): CrmKindAccess {
+  return {
+    individual: permissions.crm_individual_enabled !== false,
+    legal: permissions.crm_legal_entity_enabled !== false,
+  };
+}
+
+function crmSubtitle(access: CrmKindAccess): string {
+  if (access.individual && access.legal) return 'Карточки физических и юридических лиц';
+  if (access.individual) return 'Карточки физических лиц';
+  return 'Карточки юридических лиц';
+}
+
+function crmEmptyText(access: CrmKindAccess): string {
+  if (access.individual && access.legal) {
+    return 'Добавьте первую карточку физического или юридического лица.';
+  }
+  if (access.individual) return 'Добавьте первую карточку физического лица.';
+  return 'Добавьте первую карточку юридического лица.';
+}
 
 const DATE_FORMAT = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'Europe/Moscow',
@@ -156,6 +185,8 @@ function CrmList({
   const [attempt, setAttempt] = useState(0);
   const [formOpen, setFormOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const permissions = useExchangePermissions();
+  const access = crmKindAccess(permissions);
 
   useEffect(() => {
     if (selectedId) setFormOpen(false);
@@ -208,7 +239,7 @@ function CrmList({
           <h1 id="crm-title" tabIndex={-1}>
             CRM
           </h1>
-          <p className={pageStyles.subtitle}>Карточки физических и юридических лиц</p>
+          <p className={pageStyles.subtitle}>{crmSubtitle(access)}</p>
         </div>
         <button
           className="btn btn--primary btn--compact"
@@ -239,7 +270,7 @@ function CrmList({
       {status === 'ready' && cards.length === 0 && (
         <div className={pageStyles['empty-state']} data-testid="crm-empty">
           <h2>Карточек пока нет</h2>
-          <p>Добавьте первую карточку физического или юридического лица.</p>
+          <p>{crmEmptyText(access)}</p>
           <button
             className="btn btn--primary btn--sm"
             type="button"
@@ -319,7 +350,17 @@ function CrmForm({
   onCreated: () => void;
 }): JSX.Element {
   const navigate = useNavigate();
-  const [kind, setKind] = useState<CrmCardKind>('individual');
+  const permissions = useExchangePermissions();
+  const access = crmKindAccess(permissions);
+  const lockedKind: CrmCardKind | null =
+    access.individual && access.legal
+      ? null
+      : access.individual
+        ? 'individual'
+        : access.legal
+          ? 'legal_entity'
+          : null;
+  const [kind, setKind] = useState<CrmCardKind>(lockedKind ?? 'individual');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -368,24 +409,21 @@ function CrmForm({
           <p className={pageStyles.subtitle}>Вид контакта определяет обязательные поля</p>
         </div>
         <div className={styles.choice} role="group" aria-label="Вид карточки">
-          <button
-            className="btn btn--choice"
-            type="button"
-            aria-pressed={kind === 'individual'}
-            data-testid="crm-kind-individual"
-            onClick={() => chooseKind('individual')}
-          >
-            Физическое лицо
-          </button>
-          <button
-            className="btn btn--choice"
-            type="button"
-            aria-pressed={kind === 'legal_entity'}
-            data-testid="crm-kind-legal"
-            onClick={() => chooseKind('legal_entity')}
-          >
-            Юридическое лицо
-          </button>
+          {(lockedKind === null
+            ? (['individual', 'legal_entity'] as const)
+            : ([lockedKind] as const)
+          ).map((option) => (
+            <button
+              key={option}
+              className="btn btn--choice"
+              type="button"
+              aria-pressed={kind === option}
+              data-testid={option === 'individual' ? 'crm-kind-individual' : 'crm-kind-legal'}
+              onClick={() => chooseKind(option)}
+            >
+              {KIND_LABELS[option]}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -696,7 +734,9 @@ function CrmCardDrawer({
   onCardChanged: (card: CrmCard) => void;
 }): JSX.Element {
   const navigate = useNavigate();
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'not-found'>('loading');
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'not-found' | 'forbidden'>(
+    'loading',
+  );
   const [card, setCard] = useState<CrmCard | null>(null);
   const [loadError, setLoadError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -762,6 +802,11 @@ function CrmCardDrawer({
           setStatus('not-found');
           return;
         }
+        if (error instanceof ApiError && error.status === 403) {
+          setLoadError(error.message);
+          setStatus('forbidden');
+          return;
+        }
         setLoadError(errorMessage(error, CARD_LOAD_ERROR));
         setStatus('error');
       },
@@ -806,7 +851,7 @@ function CrmCardDrawer({
           </p>
         )}
 
-        {(status === 'not-found' || status === 'error') && (
+        {(status === 'not-found' || status === 'error' || status === 'forbidden') && (
           <div
             className={pageStyles['organization-error']}
             role="alert"
