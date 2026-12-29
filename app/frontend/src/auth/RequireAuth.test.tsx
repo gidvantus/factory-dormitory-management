@@ -212,4 +212,74 @@ describe('страница входа', () => {
     expect(await screen.findByTestId('login-error')).toHaveTextContent('Неверный email или пароль');
     expect(screen.queryByTestId('cabinet-full-name')).not.toBeInTheDocument();
   });
+
+  it('на 403 входа печатает «Доступ отключён» дословно в login-error', async () => {
+    mockFetch((url) => {
+      if (url.endsWith('/api/me')) {
+        return { status: 401, body: { detail: 'Требуется авторизация' } };
+      }
+      if (url.endsWith('/api/auth/login')) {
+        return { status: 403, body: { detail: 'Доступ отключён' } };
+      }
+      return { status: 404, body: { detail: 'Не найдено' } };
+    });
+    const user = userEvent.setup();
+    renderApp('/login');
+
+    await user.type(await screen.findByTestId('login-email'), PROFILE.email);
+    await user.type(screen.getByTestId('login-password'), 's3cret-generated-password');
+    await user.click(screen.getByTestId('login-submit'));
+
+    const error = await screen.findByTestId('login-error');
+    expect(error.textContent).toBe('Доступ отключён');
+    expect(error).toHaveAttribute('role', 'alert');
+    expect(screen.queryByTestId('workspace-overview')).not.toBeInTheDocument();
+  });
+});
+
+describe('деактивированный сотрудник', () => {
+  const DEACTIVATED_PROFILE = { ...PROFILE, role: 'manager', is_deactivated: true };
+
+  it('видит access-disabled вместо кабинета, кнопка «Выйти» ведёт на вход', async () => {
+    mockFetch((url) => {
+      if (url.endsWith('/api/me')) return { status: 200, body: DEACTIVATED_PROFILE };
+      if (url.endsWith('/api/auth/logout')) return { status: 204 };
+      return { status: 404, body: { detail: 'Не найдено' } };
+    });
+    const user = userEvent.setup();
+    renderApp('/cabinet');
+
+    const screenOff = await screen.findByTestId('access-disabled');
+    expect(screenOff).toHaveTextContent('Доступ отключён');
+    expect(screenOff).toHaveTextContent(
+      'Администратор организации отключил ваш доступ к кабинету. Обратитесь к владельцу или администратору организации.',
+    );
+    expect(screen.queryByTestId('workspace-overview')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('access-disabled-logout'));
+
+    expect(await screen.findByTestId('login-submit')).toBeInTheDocument();
+    expect(screen.queryByTestId('access-disabled')).not.toBeInTheDocument();
+  });
+
+  it('после 403 «Доступ отключён» на рабочей ручке экран появляется без обновления', async () => {
+    let meCalls = 0;
+    mockFetch((url) => {
+      if (url.endsWith('/api/me')) {
+        meCalls += 1;
+        return meCalls === 1
+          ? { status: 200, body: PROFILE }
+          : { status: 200, body: DEACTIVATED_PROFILE };
+      }
+      if (url.endsWith('/api/trial') || url.endsWith('/api/tariffs/current')) {
+        return { status: 403, body: { detail: 'Доступ отключён' } };
+      }
+      return { status: 404, body: { detail: 'Не найдено' } };
+    });
+    renderApp('/cabinet');
+
+    expect(await screen.findByTestId('access-disabled')).toBeInTheDocument();
+    expect(meCalls).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByTestId('workspace-overview')).not.toBeInTheDocument();
+  });
 });

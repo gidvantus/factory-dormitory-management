@@ -26,6 +26,7 @@ from app.db import get_db
 from app.employee_card_columns import employee_card_conflicts, resolve_card_field
 from app.employee_profile import load_profile
 from app.finished_shifts import finished_shifts
+from app.membership_access import ensure_membership_enabled
 from app.models.custom_tab import CustomTabEntry
 from app.models.dormitory import Dormitory
 from app.models.inflow import PersonnelInflow
@@ -1518,7 +1519,12 @@ def undo_merge(
     return {"ok": True}
 
 
-@router.put("/preferences")
+def require_preferences_access(user: SubscribedUser, db: DbSession) -> None:
+    """Деактивированному отказ приходит до разбора тела запроса."""
+    ensure_membership_enabled(db, user)
+
+
+@router.put("/preferences", dependencies=[Depends(require_preferences_access)])
 def preferences(payload: PreferencesInput, user: SubscribedUser, db: DbSession) -> dict[str, Any]:
     db.scalar(select(User).where(User.id == user.id).with_for_update())
     item = db.get(PersonnelPreferences, user.id)

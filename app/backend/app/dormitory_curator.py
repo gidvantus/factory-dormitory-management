@@ -58,6 +58,7 @@ def curator_views(db: Session, dormitories: list[Dormitory]) -> dict[int, Curato
                 OrganizationMember.organization_id.in_(organization_ids),
                 OrganizationMember.user_id.in_(user_ids),
                 OrganizationMember.role == CURATOR_ROLE,
+                OrganizationMember.deactivated_at.is_(None),
             )
         ).all()
     }
@@ -87,6 +88,7 @@ def validate_curator(db: Session, organization_id: int, user_id: int) -> None:
             OrganizationMember.organization_id == organization_id,
             OrganizationMember.user_id == user_id,
             OrganizationMember.role == CURATOR_ROLE,
+            OrganizationMember.deactivated_at.is_(None),
             User.is_active.is_(True),
         )
     )
@@ -109,6 +111,7 @@ def curator_candidates(db: Session, organization_id: int) -> list[CuratorCandida
         .where(
             OrganizationMember.organization_id == organization_id,
             OrganizationMember.role == CURATOR_ROLE,
+            OrganizationMember.deactivated_at.is_(None),
             User.is_active.is_(True),
         )
         .order_by(User.full_name, User.id)

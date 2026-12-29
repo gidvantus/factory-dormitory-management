@@ -112,6 +112,7 @@ def require_owner_solution_user(user: SolutionUser, db: DbSession) -> User:
         select(OrganizationMember).where(
             OrganizationMember.organization_id == user.active_organization_id,
             OrganizationMember.user_id == user.id,
+            OrganizationMember.deactivated_at.is_(None),
         )
     )
     if member is None or member.role != "owner":

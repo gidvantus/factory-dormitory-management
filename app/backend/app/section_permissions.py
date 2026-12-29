@@ -35,11 +35,13 @@ PERSONNEL_WRITE_EXEMPT = frozenset(
 PERSONNEL_IMPORT_PREFIX = "/api/personnel/import/jobs"
 EMPLOYEE_CARD = re.compile(r"^/api/personnel/employees/[^/]+$")
 EMPLOYEE_CARD_FIELD_CHOICE = re.compile(r"^/api/personnel/employees/[^/]+/card-field-choice$")
-# Повторная отправка приглашения сама закрыта ролью (`EditableMembership`:
-# только `owner`/`admin`) и отвечает контрактным `403 «Недостаточно прав»`.
-# Право раздела «Сотрудники» у `manager`/`commandant` выключено и дало бы
-# другой текст отказа раньше проверки роли.
-MEMBER_INVITATION_RESEND = re.compile(r"^/api/organization/members/[^/]+/invitation/resend$")
+# Повторная отправка приглашения, деактивация и активация сами закрыты ролью
+# (`EditableMembership`: только `owner`/`admin`) и отвечают контрактным
+# `403 «Недостаточно прав»`. Право раздела «Сотрудники» у `manager`/`commandant`
+# выключено и дало бы другой текст отказа раньше проверки роли.
+MEMBER_ROLE_ACTIONS = re.compile(
+    r"^/api/organization/members/[^/]+/(?:invitation/resend|deactivate|activate)$"
+)
 
 SECTION_LABELS = {
     "overview": "Обзор",
@@ -69,7 +71,7 @@ def _section_allowed(permissions: ExchangePermissions, section: str) -> bool:
 def request_sections(path: str, method: str) -> tuple[str, ...]:
     if path == "/api/solutions/entitlements" or is_presence_heartbeat(path, method):
         return ()
-    if method == "POST" and MEMBER_INVITATION_RESEND.fullmatch(path):
+    if method == "POST" and MEMBER_ROLE_ACTIONS.fullmatch(path):
         return ()
     if path.startswith("/api/personnel/bindings/"):
         return ("dormitories", "personnel")

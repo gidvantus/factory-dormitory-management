@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.api.organization import require_organization_membership
 from app.db import get_db
+from app.membership_access import ensure_membership_enabled
 from app.models.platform_announcement import PlatformAnnouncement, PlatformAnnouncementRead
 from app.models.user import User
 from app.schemas.platform_announcement import (
@@ -230,6 +231,7 @@ def list_announcements(
     показывается, пока флаг включён, наступило время начала, не наступил конец
     (или конца нет) и оно адресовано всем или организации пользователя.
     """
+    ensure_membership_enabled(db, user)
     now = _active_now()
     rows = (
         db.execute(
@@ -370,6 +372,7 @@ def mark_announcement_read(
     db: DbSession,
 ) -> None:
     """Зафиксировать прочтение пользователем. Идемпотентно: повторное чтение — без ошибки."""
+    ensure_membership_enabled(db, user)
     announcement = db.get(PlatformAnnouncement, announcement_id)
     if announcement is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, ANNOUNCEMENT_NOT_FOUND_DETAIL)
