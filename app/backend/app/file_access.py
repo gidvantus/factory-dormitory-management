@@ -181,10 +181,12 @@ def can_read(session: Session, key: str | None, user: User | None = None) -> boo
         select(OrganizationMember).where(
             OrganizationMember.organization_id == user.active_organization_id,
             OrganizationMember.user_id == user.id,
+            OrganizationMember.deactivated_at.is_(None),
         )
     )
     if membership is None:
-        # Ссылка на организацию без строки членства правом не является.
+        # Ссылка на организацию без строки членства или с отключённым доступом
+        # правом не является.
         return False
     from app.role_permissions import permissions_for
 

@@ -45,6 +45,9 @@ export function Login(): JSX.Element {
       // Сервер не сообщает, что именно неверно, и экран тоже.
       if (error instanceof ApiError && error.status === 401) {
         setRequestError('Неверный email или пароль');
+      } else if (error instanceof ApiError && error.status === 403) {
+        // 403 входа — отключённый доступ: текст сервера печатается дословно.
+        setRequestError(error.message);
       } else {
         setRequestError('Не удалось войти. Попробуйте ещё раз');
       }

@@ -114,6 +114,8 @@ const OWNER: OrganizationMember = {
   full_name: 'Иванов Иван Иванович',
   role: 'owner',
   is_active: true,
+  is_deactivated: false,
+  deactivated_at: null,
   created_at: '2026-10-01T00:00:00Z',
 };
 
@@ -123,6 +125,8 @@ const INVITED: OrganizationMember = {
   full_name: 'Петров Пётр',
   role: 'commandant',
   is_active: false,
+  is_deactivated: false,
+  deactivated_at: null,
   created_at: '2026-10-02T00:00:00Z',
 };
 
@@ -132,6 +136,8 @@ const ADMIN_MEMBER: OrganizationMember = {
   full_name: 'Сидорова Анна',
   role: 'admin',
   is_active: true,
+  is_deactivated: false,
+  deactivated_at: null,
   created_at: '2026-10-03T00:00:00Z',
 };
 
@@ -165,6 +171,9 @@ function mountMembers(
     }
     if (init?.method === 'POST' && url.endsWith('/invitation/resend')) {
       return extra?.(url, init) ?? { status: 200, body: INVITED };
+    }
+    if (init?.method === 'POST' && /\/(deactivate|activate)$/.test(url)) {
+      return extra?.(url, init) ?? { status: 404, body: { detail: 'Не найдено' } };
     }
     if (url.endsWith('/api/organization/members')) {
       return extra?.(url, init) ?? membersResponse;
@@ -1030,5 +1039,269 @@ describe('повторная отправка приглашения', () => {
     expect(error).toHaveAttribute('role', 'alert');
     expect(screen.queryByTestId('member-resend-success')).not.toBeInTheDocument();
     expect(within(rowFor(INVITED.email)).getByTestId('member-resend-invite')).toBeEnabled();
+  });
+});
+
+describe('деактивация и активация сотрудника', () => {
+  const DEACTIVATED: OrganizationMember = {
+    ...ADMIN_MEMBER,
+    is_deactivated: true,
+    deactivated_at: '2026-10-05T00:00:00Z',
+  };
+
+  it('показывает три статуса строки и не рисует присутствие деактивированного', async () => {
+    mountMembers({ status: 200, body: [OWNER, INVITED, DEACTIVATED] }, (url) =>
+      url.endsWith('/presence')
+        ? { status: 200, body: { online_member_ids: [OWNER.id, INVITED.id, DEACTIVATED.id] } }
+        : null,
+    );
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(3));
+
+    const active = within(rowFor(OWNER.email)).getByTestId('member-status');
+    expect(active).toHaveTextContent('Активирован');
+    expect(active).toHaveAttribute('data-active', 'true');
+    expect(active).toHaveAttribute('data-deactivated', 'false');
+
+    const invited = within(rowFor(INVITED.email)).getByTestId('member-status');
+    expect(invited).toHaveTextContent('Приглашение отправлено');
+    expect(invited).toHaveAttribute('data-active', 'false');
+    expect(invited).toHaveAttribute('data-deactivated', 'false');
+
+    const offRow = rowFor(DEACTIVATED.email);
+    const off = within(offRow).getByTestId('member-status');
+    expect(off).toHaveTextContent('Доступ отключён');
+    expect(off).toHaveClass('tag--out');
+    expect(off).toHaveAttribute('data-active', 'false');
+    expect(off).toHaveAttribute('data-deactivated', 'true');
+    expect(within(offRow).getByRole('img')).toHaveAttribute('data-presence', 'unknown');
+  });
+
+  it('показывает «Деактивировать» и «Активировать» по праву, кроме владельца и себя', async () => {
+    const deactivated = { ...DEACTIVATED, id: 4, email: 'off@example.com' };
+    mountMembers(
+      { status: 200, body: [OWNER, ADMIN_MEMBER, INVITED, deactivated] },
+      undefined,
+      TRIAL_ACTIVE,
+      { status: 200, body: EMPTY_SUBSCRIPTION },
+      ADMIN_SESSION,
+    );
+    const page = renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    // Владелец и собственная строка администратора — без кнопок доступа.
+    expect(within(rowFor(OWNER.email)).queryByTestId('member-deactivate')).not.toBeInTheDocument();
+    expect(within(rowFor(OWNER.email)).queryByTestId('member-activate')).not.toBeInTheDocument();
+    expect(
+      within(rowFor(ADMIN_MEMBER.email)).queryByTestId('member-deactivate'),
+    ).not.toBeInTheDocument();
+    expect(
+      within(rowFor(ADMIN_MEMBER.email)).queryByTestId('member-activate'),
+    ).not.toBeInTheDocument();
+    // Активной строке — деактивация, отключённой — активация вместо повторного письма.
+    expect(within(rowFor(INVITED.email)).getByTestId('member-deactivate')).toHaveTextContent(
+      'Деактивировать',
+    );
+    expect(within(rowFor(INVITED.email)).getByTestId('member-resend-invite')).toBeInTheDocument();
+    expect(within(rowFor(deactivated.email)).getByTestId('member-activate')).toHaveTextContent(
+      'Активировать',
+    );
+    expect(
+      within(rowFor(deactivated.email)).queryByTestId('member-resend-invite'),
+    ).not.toBeInTheDocument();
+    page.unmount();
+
+    for (const role of ['manager', 'commandant']) {
+      const email = `${role}@example.com`;
+      mountMembers(
+        { status: 200, body: [OWNER, ADMIN_MEMBER, deactivated] },
+        undefined,
+        TRIAL_ACTIVE,
+        { status: 200, body: EMPTY_SUBSCRIPTION },
+        { status: 200, body: { ...USER, email, role } },
+      );
+      const restricted = renderApp('/cabinet/organization/members');
+      await waitFor(() => expect(rows()).toHaveLength(3));
+      expect(screen.queryByTestId('member-deactivate')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('member-activate')).not.toBeInTheDocument();
+      restricted.unmount();
+    }
+  });
+
+  it('спрашивает подтверждение и при отмене не шлёт запрос', async () => {
+    const fetchMock = mountMembers({ status: 200, body: [OWNER, ADMIN_MEMBER] });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const user = userEvent.setup();
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await user.click(within(rowFor(ADMIN_MEMBER.email)).getByTestId('member-deactivate'));
+
+    expect(confirm).toHaveBeenCalledWith(
+      'Деактивировать сотрудника «Сидорова Анна»? Он потеряет доступ к кабинету.',
+    );
+    expect(
+      fetchMock.mock.calls.filter(
+        ([url, init]) => init?.method === 'POST' && String(url).endsWith('/deactivate'),
+      ),
+    ).toHaveLength(0);
+    expect(within(rowFor(ADMIN_MEMBER.email)).getByTestId('member-status')).toHaveTextContent(
+      'Активирован',
+    );
+  });
+
+  it('обновляет строку, статус и счётчик мест после деактивации', async () => {
+    const fetchMock = mountMembers(
+      { status: 200, body: [OWNER, ADMIN_MEMBER] },
+      (_url, init) =>
+        init?.method === 'POST'
+          ? { status: 200, body: { ...ADMIN_MEMBER, ...DEACTIVATED, id: ADMIN_MEMBER.id } }
+          : null,
+      TRIAL_ACTIVE,
+      subscriptionWith(5),
+    );
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const user = userEvent.setup();
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(await screen.findByTestId('members-seat-limit')).toHaveTextContent('Занято 1 из 5');
+
+    await user.click(within(rowFor(ADMIN_MEMBER.email)).getByTestId('member-deactivate'));
+
+    await waitFor(() =>
+      expect(within(rowFor(ADMIN_MEMBER.email)).getByTestId('member-status')).toHaveTextContent(
+        'Доступ отключён',
+      ),
+    );
+    const row = rowFor(ADMIN_MEMBER.email);
+    expect(within(row).getByTestId('member-status')).toHaveAttribute('data-deactivated', 'true');
+    expect(within(row).getByTestId('member-status')).toHaveAttribute('data-active', 'false');
+    expect(within(row).getByTestId('member-activate')).toBeInTheDocument();
+    expect(within(row).queryByTestId('member-deactivate')).not.toBeInTheDocument();
+    expect(within(row).getByRole('img')).toHaveAttribute('data-presence', 'unknown');
+    expect(screen.getByTestId('members-seat-limit')).toHaveTextContent('Занято 0 из 5');
+
+    const post = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        init?.method === 'POST' &&
+        String(url).endsWith(`/api/organization/members/${ADMIN_MEMBER.id}/deactivate`),
+    );
+    expect(post).toBeDefined();
+    expect(post?.[1]?.body).toBeUndefined();
+  });
+
+  it('активирует сотрудника без подтверждения и возвращает статус «Активирован»', async () => {
+    const fetchMock = mountMembers({ status: 200, body: [OWNER, DEACTIVATED] }, (_url, init) =>
+      init?.method === 'POST'
+        ? { status: 200, body: { ...DEACTIVATED, is_deactivated: false, deactivated_at: null } }
+        : null,
+    );
+    const confirm = vi.spyOn(window, 'confirm');
+    const user = userEvent.setup();
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await user.click(within(rowFor(DEACTIVATED.email)).getByTestId('member-activate'));
+
+    await waitFor(() =>
+      expect(within(rowFor(DEACTIVATED.email)).getByTestId('member-status')).toHaveTextContent(
+        'Активирован',
+      ),
+    );
+    expect(confirm).not.toHaveBeenCalled();
+    expect(within(rowFor(DEACTIVATED.email)).getByTestId('member-deactivate')).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.find(
+        ([url, init]) =>
+          init?.method === 'POST' &&
+          String(url).endsWith(`/api/organization/members/${DEACTIVATED.id}/activate`),
+      ),
+    ).toBeDefined();
+  });
+
+  it('после активации приглашённый снова показывает «Приглашение отправлено»', async () => {
+    const offInvited: OrganizationMember = {
+      ...INVITED,
+      is_deactivated: true,
+      deactivated_at: '2026-10-05T00:00:00Z',
+    };
+    mountMembers({ status: 200, body: [OWNER, offInvited] }, (_url, init) =>
+      init?.method === 'POST'
+        ? { status: 200, body: { ...INVITED, is_deactivated: false, deactivated_at: null } }
+        : null,
+    );
+    const user = userEvent.setup();
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await user.click(within(rowFor(INVITED.email)).getByTestId('member-activate'));
+
+    await waitFor(() =>
+      expect(within(rowFor(INVITED.email)).getByTestId('member-status')).toHaveTextContent(
+        'Приглашение отправлено',
+      ),
+    );
+    expect(within(rowFor(INVITED.email)).getByTestId('member-resend-invite')).toBeInTheDocument();
+  });
+
+  it.each([
+    { status: 409, detail: 'Сотрудник уже деактивирован' },
+    { status: 403, detail: 'Недостаточно прав' },
+  ])('печатает отказ $status дословно и не меняет строку', async ({ status, detail }) => {
+    mountMembers({ status: 200, body: [OWNER, ADMIN_MEMBER] }, (_url, init) =>
+      init?.method === 'POST' ? { status, body: { detail } } : null,
+    );
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const user = userEvent.setup();
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await user.click(within(rowFor(ADMIN_MEMBER.email)).getByTestId('member-deactivate'));
+
+    const error = await screen.findByTestId('member-access-error');
+    expect(error.textContent).toBe(detail);
+    expect(error).toHaveAttribute('role', 'alert');
+    const row = rowFor(ADMIN_MEMBER.email);
+    expect(within(row).getByTestId('member-status')).toHaveTextContent('Активирован');
+    expect(within(row).getByTestId('member-deactivate')).toBeEnabled();
+  });
+
+  it('блокирует кнопку строки на время запроса и не трогает соседние', async () => {
+    const second: OrganizationMember = {
+      ...ADMIN_MEMBER,
+      id: 4,
+      email: 'second@example.com',
+      full_name: 'Второй Сотрудник',
+    };
+    mountMembers({ status: 200, body: [OWNER, ADMIN_MEMBER, second] });
+    let resolveDeactivate!: (value: OrganizationMember) => void;
+    const deactivateMember = vi.spyOn(api, 'deactivateMember').mockImplementation(
+      () =>
+        new Promise<OrganizationMember>((resolve) => {
+          resolveDeactivate = resolve;
+        }),
+    );
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const user = userEvent.setup();
+    renderApp('/cabinet/organization/members');
+
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    const button = within(rowFor(ADMIN_MEMBER.email)).getByTestId('member-deactivate');
+    await user.click(button);
+
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(within(rowFor(second.email)).getByTestId('member-deactivate')).toBeEnabled();
+    await user.click(button);
+    expect(deactivateMember).toHaveBeenCalledTimes(1);
+
+    resolveDeactivate({
+      ...ADMIN_MEMBER,
+      is_deactivated: true,
+      deactivated_at: '2026-10-06T00:00:00Z',
+    });
+    expect(await within(rowFor(ADMIN_MEMBER.email)).findByTestId('member-activate')).toBeEnabled();
   });
 });

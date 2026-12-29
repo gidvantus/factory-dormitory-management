@@ -264,6 +264,7 @@ def _membership(db: Session, organization_id: int, user_id: int) -> Organization
         select(OrganizationMember).where(
             OrganizationMember.organization_id == organization_id,
             OrganizationMember.user_id == user_id,
+            OrganizationMember.deactivated_at.is_(None),
         )
     )
 
@@ -285,6 +286,7 @@ def organization_employees(db: Session, organization_id: int) -> list[tuple[User
         .join(OrganizationMember, OrganizationMember.user_id == User.id)
         .where(
             OrganizationMember.organization_id == organization_id,
+            OrganizationMember.deactivated_at.is_(None),
             User.is_active.is_(True),
         )
         .order_by(User.full_name, User.id)
@@ -300,6 +302,7 @@ def active_employee(db: Session, organization_id: int, employee_id: int) -> tupl
         .where(
             OrganizationMember.organization_id == organization_id,
             OrganizationMember.user_id == employee_id,
+            OrganizationMember.deactivated_at.is_(None),
             User.is_active.is_(True),
         )
     ).first()
@@ -394,6 +397,7 @@ def _active_members_with_roles(
         .join(OrganizationMember, OrganizationMember.user_id == User.id)
         .where(
             OrganizationMember.organization_id == organization_id,
+            OrganizationMember.deactivated_at.is_(None),
             User.is_active.is_(True),
             OrganizationMember.role.in_(db_roles),
         )
@@ -594,7 +598,11 @@ def process_due_events(db: Session, now: datetime | None = None) -> int:
         if organization_id is None:
             continue
         membership = memberships.get((organization_id, user.id))
-        if membership is None or not event_for_role(event, membership.role):
+        if (
+            membership is None
+            or membership.deactivated_at is not None
+            or not event_for_role(event, membership.role)
+        ):
             continue
         occurrence = today.isoformat()
         key = event_key(event.code, occurrence)

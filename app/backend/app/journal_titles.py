@@ -89,6 +89,7 @@ FIELD_TITLES: dict[str, str] = {
     "updated_at": "Обновлено",
     "created_at": "Создано",
     "last_seen_at": "Последняя активность",
+    "deactivated_at": "Доступ отключён с",
     "resident_id": "Проживающий",
     "day": "День",
     "men": "Мужчин",

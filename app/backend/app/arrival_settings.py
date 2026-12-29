@@ -381,6 +381,7 @@ def arrival_managers(db: Session, organization_id: int) -> list[dict[str, int | 
         .where(
             OrganizationMember.organization_id == organization_id,
             OrganizationMember.role.in_(("manager", "member")),
+            OrganizationMember.deactivated_at.is_(None),
             User.is_active.is_(True),
         )
         .order_by(User.full_name, User.id)

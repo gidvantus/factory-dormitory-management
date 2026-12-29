@@ -118,6 +118,42 @@ jobs:
       - name: pytest
         run: pytest -q
 
+  crm-backend:
+    name: crm/backend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crm/backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: crm/backend/pyproject.toml
+
+      - name: Установить зависимости
+        run: pip install -e ".[dev]"
+
+      - name: ruff
+        run: ruff check .
+
+      - name: mypy
+        run: mypy app
+
+      - name: pytest
+        run: pytest -q
+
+      - name: alembic — ровно одна голова
+        run: |
+          heads="$(alembic heads)"
+          echo "$heads"
+          if [ "$(printf '%s\n' "$heads" | wc -l)" -ne 1 ]; then
+            echo "::error::В дереве alembic сервиса CRM несколько голов: сведите их merge-ревизией"
+            exit 1
+          fi
+
   frontend-app:
     name: app/frontend
     runs-on: ubuntu-latest

@@ -11,6 +11,11 @@ import os
 # выставляем здесь — до первых импортов app.*.
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 os.environ.setdefault("JWT_SECRET", "unit-test-secret-value-0123456789")
+# Шлюз CRM в юнит-прогоне не ходит в отдельный сервис: секреты контура заданы,
+# а HTTP-транспорт подменён заглушкой в фикстуре `client`. Жёстко, а не
+# setdefault: тесты проверяют контракт шлюза, а не настройки стенда.
+os.environ["CRM_SERVICE_TOKEN"] = "unit-test-crm-service-token"
+os.environ["CRM_CONTEXT_SECRET"] = "unit-test-crm-context-secret-0123456789"
 # Жёстко, а не setdefault: на стенде SMTP_HOST приходит из compose, и тесты
 # не должны из-за этого стучаться в настоящий smtp.timeweb.ru.
 os.environ["SMTP_HOST"] = ""
@@ -34,6 +39,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -46,6 +52,7 @@ from app import invoice_files as invoice_files_module
 from app import main as main_module
 from app import solutions
 from app.api import hostels as hostels_api
+from app.api.crm_gateway import crm_http_client
 from app.config import get_settings
 from app.db import get_db
 from app.main import app
@@ -162,6 +169,23 @@ def db_session(db_engine: Engine) -> Iterator[Session]:
         session.close()
 
 
+TEST_CRM_SERVICE_TOKEN = "unit-test-crm-service-token"
+TEST_CRM_CONTEXT_SECRET = "unit-test-crm-context-secret-0123456789"
+
+
+def _default_crm_client() -> Iterator[httpx.Client]:
+    """Заглушка crm-api для тестов, которым важен не ответ CRM, а статус шлюза."""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[])
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler),
+        base_url="http://crm-api.test",
+    ) as client:
+        yield client
+
+
 @pytest.fixture
 def client(db_session: Session) -> Iterator[TestClient]:
     """Клиент API с подменённой базой. Cookie он хранит сам."""
@@ -170,6 +194,7 @@ def client(db_session: Session) -> Iterator[TestClient]:
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[crm_http_client] = _default_crm_client
     try:
         with TestClient(app) as test_client:
             yield test_client
