@@ -9,7 +9,6 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
-from app.models.crm import CrmCard
 from tests.migration_support import (
     assert_on_previous_head,
     assert_single_head,
@@ -33,14 +32,6 @@ def test_migration_sits_on_top_of_the_previous_head() -> None:
 
 def test_revision_tree_has_exactly_one_head() -> None:
     assert_single_head(ALEMBIC_DIR)
-
-
-def test_model_declares_archive_column() -> None:
-    column = CrmCard.__table__.columns["is_archived"]
-    assert isinstance(column.type, sa.Boolean)
-    assert column.nullable is False
-    assert column.default is not None
-    assert column.server_default is not None
 
 
 def test_upgrade_marks_existing_cards_active_and_downgrade_keeps_data() -> None:

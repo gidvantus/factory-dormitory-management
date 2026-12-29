@@ -199,7 +199,10 @@ jobs:
           # ниже он проверяется на заглушку: длина заглушки из .env.example
           # проходит минимум кода (app/backend/app/config.py:19 — 16 символов),
           # поэтому код её не отличит от боевого секрета.
-          for key in SITE_DOMAIN ACME_EMAIL CADDY_ACME_CA FRONTEND_PORT API_PORT FRONTEND_BASE_URL JWT_SECRET OPERATOR_USERNAME OPERATOR_PASSWORD OPERATOR_TOKEN_SECRET; do
+          # CRM_SERVICE_TOKEN и CRM_CONTEXT_SECRET обязательны: без них crm-api
+          # не стартует (пустой токен/короткий секрет роняют старт), а шлюз
+          # отвечал бы 503 на весь раздел CRM.
+          for key in SITE_DOMAIN ACME_EMAIL CADDY_ACME_CA FRONTEND_PORT API_PORT FRONTEND_BASE_URL JWT_SECRET OPERATOR_USERNAME OPERATOR_PASSWORD OPERATOR_TOKEN_SECRET CRM_SERVICE_TOKEN CRM_CONTEXT_SECRET; do
             if [ -z "$(env_get "$key")" ]; then
               missing="$missing $key"
             fi
@@ -249,11 +252,13 @@ jobs:
           # local-stand-only-secret-change-me-32-chars длиннее минимума кода
           # (app/backend/app/config.py:19 — 16 символов), значит api подпишет
           # crm_session публично известным ключом и пустит в кабинет под любым
-          # пользователем. OPERATOR_TOKEN_SECRET — тот же класс дыры.
-          for key in JWT_SECRET OPERATOR_TOKEN_SECRET; do
+          # пользователем. OPERATOR_TOKEN_SECRET — тот же класс дыры. CRM_* —
+          # секреты контура «основной api → crm-api»: по заглушке из .env.example
+          # подписанный контекст и сервисный токен стали бы публично известны.
+          for key in JWT_SECRET OPERATOR_TOKEN_SECRET CRM_SERVICE_TOKEN CRM_CONTEXT_SECRET; do
             case "$(env_get "$key")" in
               *local-stand-only*|*change-me*)
-                echo "::error::$key в $REMOTE_DIR/.env содержит заглушку из .env.example ('local-stand-only…' или 'change-me'). Секрет подписи сессии обязан быть боевым — чек-лист переменных основного кабинета в docs/ssl.md, кабинета оператора — docs/deploy.md."
+                echo "::error::$key в $REMOTE_DIR/.env содержит заглушку из .env.example ('local-stand-only…' или 'change-me'). Секрет подписи сессии / контура CRM обязан быть боевым — чек-лист переменных основного кабинета в docs/ssl.md, кабинета оператора и CRM — docs/deploy.md."
                 exit 1
                 ;;
             esac
@@ -308,6 +313,33 @@ jobs:
             ls -lh $REMOTE_DIR/backups/crm_\$TS.dump >&2
             echo crm_\$TS.dump" | tail -n 1)"
           echo "dump=$DUMP_NAME" >> "$GITHUB_OUTPUT"
+          # Дамп базы CRM — страховка перед миграциями crm-api: они идут на шаге
+          # запуска стека так же, как миграции основного api. На сервере,
+          # обновляемом с версии без CRM, контейнера crm-db ещё нет — это не
+          # ошибка: данных CRM там тоже нет, пишем предупреждение и идём дальше.
+          CRM_DB_CONTAINER="$(remote "cd $REMOTE_DIR && docker compose ps -aq crm-db 2>/dev/null || true")"
+          if [ -z "$CRM_DB_CONTAINER" ]; then
+            echo "::warning::Контейнер crm-db не найден — это первый деплой CRM на этом сервере. Дамп crm-db пропущен: откатывать пока нечего."
+            echo "crm_dump=" >> "$GITHUB_OUTPUT"
+          else
+            CRM_RUNNING="$(remote "docker inspect -f '{{.State.Running}}' $CRM_DB_CONTAINER 2>/dev/null || true")"
+            if [ "$CRM_RUNNING" != "true" ]; then
+              echo "::error::Контейнер crm-db $CRM_DB_CONTAINER существует, но не запущен (State.Running=$CRM_RUNNING). Бэкап базы CRM снять нельзя, а миграции crm-api поехали бы без страховки. Поднимите базу (docker compose --profile tls up -d crm-db) и запустите деплой снова — docs/deploy.md."
+              exit 1
+            fi
+            CRM_DUMP_NAME="$(remote "set -e
+              cd $REMOTE_DIR
+              mkdir -p $REMOTE_DIR/backups
+              DB_USER=\$(docker exec $CRM_DB_CONTAINER printenv CRM_POSTGRES_USER)
+              DB_NAME=\$(docker exec $CRM_DB_CONTAINER printenv CRM_POSTGRES_DB)
+              TS=\$(date -u +%Y%m%d_%H%M%S)
+              docker exec $CRM_DB_CONTAINER pg_dump -U \"\$DB_USER\" -d \"\$DB_NAME\" -Fc -f /tmp/crm_db_backup.dump
+              docker cp $CRM_DB_CONTAINER:/tmp/crm_db_backup.dump $REMOTE_DIR/backups/crm_db_\$TS.dump
+              docker exec $CRM_DB_CONTAINER rm -f /tmp/crm_db_backup.dump
+              ls -lh $REMOTE_DIR/backups/crm_db_\$TS.dump >&2
+              echo crm_db_\$TS.dump" | tail -n 1)"
+            echo "crm_dump=$CRM_DUMP_NAME" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: "Архив: упаковать и передать на сервер"
         run: |
@@ -391,10 +423,11 @@ jobs:
           # Миграции применяет сам api при старте (app/backend/entrypoint.sh:
           # alembic upgrade head, затем uvicorn), поэтому отдельного шага
           # миграций нет. Ошибка alembic роняет api и этот шаг.
-          # --wait проверяет db, caddy, operator-api, operator-web и api: у api
-          # теперь есть healthcheck (docker-compose.yml), поэтому упавшая
-          # миграция краснит ЭТОТ шаг, а не превращается в 502 на проверке
-          # HTTPS. У web healthcheck'а нет: web — статика nginx за живым api.
+          # --wait проверяет db, crm-db, caddy, operator-api, operator-web, api и
+          # crm-api: у api и crm-api есть healthcheck (docker-compose.yml),
+          # поэтому упавшая миграция краснит ЭТОТ шаг, а не превращается в 502
+          # на проверке HTTPS. У web healthcheck'а нет: web — статика nginx за
+          # живым api.
           # Настоящие проверки — шаги /healthz и /api/health ниже.
           # --wait-timeout 300: у api start_period 120 с (миграции на чистом
           # сервере идут дольше старта приложения) плюс до пяти retry по 15 с.
@@ -418,6 +451,14 @@ jobs:
             exit 1
           fi
           remote "cd $REMOTE_DIR && DB_USER=\$(docker exec $DB_CONTAINER printenv POSTGRES_USER) && DB_NAME=\$(docker exec $DB_CONTAINER printenv POSTGRES_DB) && docker exec $DB_CONTAINER psql -U \"\$DB_USER\" -d \"\$DB_NAME\" -c 'ANALYZE' && echo analyze-ok"
+          # Та же статистика нужна базе CRM: её схема обновляется миграциями
+          # crm-api на шаге запуска стека.
+          CRM_DB_CONTAINER="$(remote "cd $REMOTE_DIR && docker compose ps -q crm-db")"
+          if [ -z "$CRM_DB_CONTAINER" ]; then
+            echo "::error::Контейнер crm-db не найден через 'docker compose ps -q crm-db' — стек не поднялся, ANALYZE базы CRM не выполнен."
+            exit 1
+          fi
+          remote "cd $REMOTE_DIR && DB_USER=\$(docker exec $CRM_DB_CONTAINER printenv CRM_POSTGRES_USER) && DB_NAME=\$(docker exec $CRM_DB_CONTAINER printenv CRM_POSTGRES_DB) && docker exec $CRM_DB_CONTAINER psql -U \"\$DB_USER\" -d \"\$DB_NAME\" -c 'ANALYZE' && echo analyze-crm-ok"
 
       - name: "Сервер: перечитать конфиг caddy"
         run: |
