@@ -33,6 +33,7 @@ from app.api.organization import (
 )
 from app.db import get_db
 from app.dormitory_curator import CURATOR_ROLE, curator_scope_blocks
+from app.membership_access import MEMBER_ACCESS_DISABLED_DETAIL, ensure_membership_enabled
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
 from app.models.user import User
@@ -59,6 +60,9 @@ def require_subscribed_user(user: ActiveUser, db: DbSession) -> User:
     """
     with stage("auth_subscription"):
         if trial_state(db, user).locked:
+            # Деактивированный сотрудник получает контрактный «Доступ отключён»
+            # раньше текста про тариф; запрос членства — только на этом отказе.
+            ensure_membership_enabled(db, user)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=TRIAL_EXPIRED_DETAIL,
@@ -74,6 +78,7 @@ SUBSCRIBED_USER_RESPONSES: dict[int | str, dict[str, Any]] = {
         "model": ErrorResponse,
         "description": (
             f"{ACTIVATION_REQUIRED_DETAIL} — кабинет не активирован; "
+            f"{MEMBER_ACCESS_DISABLED_DETAIL} — доступ сотрудника отключён; "
             f"{TRIAL_EXPIRED_DETAIL} — пробный период закончился"
         ),
     }

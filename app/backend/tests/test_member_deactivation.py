@@ -22,6 +22,7 @@ from app.models.activation import ActivationToken
 from app.models.audit import AuditEvent
 from app.models.organization import Organization, OrganizationMember
 from app.models.push import PushEventSetting
+from app.models.role_permission import RolePermission
 from app.models.telegram import NotificationDelivery
 from app.models.user import User
 from app.security import create_access_token, issue_activation_token
@@ -164,6 +165,10 @@ def test_manager_and_commandant_cannot_change_access(
     target = add_colleague(db_session, organization.id, TARGET_EMAIL, role="manager")
     target_member = member_of(db_session, target)
     employee = add_colleague(db_session, organization.id, MANAGER_EMAIL, role=role)
+    # Как после миграции 0097: право раздела «Сотрудники» у должности закрыто,
+    # и проверка раздела не должна перехватить ручку раньше проверки роли.
+    db_session.add(RolePermission(role=role, members_enabled=False))
+    db_session.commit()
     assert login(client, employee.email).status_code == 200
 
     refused = deactivate(client, target_member.id)
@@ -275,6 +280,25 @@ def test_deactivated_existing_session_reads_me_but_working_handles_refuse(
     me_again = client.get("/api/me").json()
     assert me_again["is_deactivated"] is False
     assert me_again["role"] == "manager"
+
+
+def test_deactivated_on_closed_trial_gets_access_disabled_before_tariff(
+    client: TestClient, db_session: Session
+) -> None:
+    _owner, organization, _owner_member = owner_with_org(client, db_session)
+    target = add_colleague(db_session, organization.id, TARGET_EMAIL, role="manager")
+    target_member = member_of(db_session, target)
+    # Кабинет закрыт истёкшим пробным периодом: проверка тарифа срабатывает
+    # раньше гейта членства, но текст отказа обязан остаться про доступ.
+    target.trial_ends_at = None
+    db_session.commit()
+    assert deactivate(client, target_member.id).status_code == 200
+    set_session(client, target)
+
+    refused = client.get("/api/dormitories")
+
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == MEMBER_ACCESS_DISABLED_DETAIL
 
 
 # --- Приглашение деактивированного ------------------------------------------
