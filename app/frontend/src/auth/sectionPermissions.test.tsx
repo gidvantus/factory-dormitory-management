@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RequireAuth } from './RequireAuth';
 import { SessionProvider } from './SessionProvider';
-import { sections } from './sectionPermissions';
+import { sectionForPath, sections } from './sectionPermissions';
 import { Cabinet } from '../pages/Cabinet';
 import { mockFetch } from '../test/mockFetch';
 
@@ -119,6 +119,41 @@ it('без обоих прав CRM прямой адрес уводит на д�
   expect(await screen.findByText('Обзор кабинета')).toBeInTheDocument();
   expect(screen.queryByTestId('workspace-nav-crm')).not.toBeInTheDocument();
   expect(crmPage).not.toHaveBeenCalled();
+});
+
+it('путь «Прав и доступов» не перехватывается разделом «Организация»', () => {
+  expect(sectionForPath('/cabinet/organization/access-rights')).toBeUndefined();
+  expect(sectionForPath('/cabinet/organization/access-rights/')).toBeUndefined();
+  expect(sectionForPath('/cabinet/organization')).toMatchObject({ key: 'organization_enabled' });
+});
+
+it('прямая ссылка не-владельца на права доходит до страницы, а не до «Раздел недоступен»', async () => {
+  const page = vi.fn(() => <p>Страница прав</p>);
+  mockProfile({ overview_enabled: true, organization_enabled: false });
+  const Page = page;
+  render(
+    <MemoryRouter initialEntries={['/cabinet/organization/access-rights']}>
+      <SessionProvider>
+        <Routes>
+          <Route
+            path="/cabinet"
+            element={
+              <RequireAuth>
+                <Cabinet />
+              </RequireAuth>
+            }
+          >
+            <Route index element={<p>Обзор кабинета</p>} />
+            <Route path="organization/access-rights" element={<Page />} />
+          </Route>
+        </Routes>
+      </SessionProvider>
+    </MemoryRouter>,
+  );
+
+  expect(await screen.findByText('Страница прав')).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Раздел недоступен' })).not.toBeInTheDocument();
+  expect(page).toHaveBeenCalled();
 });
 
 it.each([
