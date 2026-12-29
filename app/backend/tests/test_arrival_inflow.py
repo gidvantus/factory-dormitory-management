@@ -71,7 +71,14 @@ def test_commandant_confirm_once_without_personnel_or_settings(
     stored = db.get(Dormitory, dorm)
     assert stored
     stored.curator_id = member.user_id
-    db.add(RolePermission(role="commandant", personnel_enabled=False, table_settings_enabled=False))
+    db.add(
+        RolePermission(
+            organization_id=member.organization_id,
+            role="commandant",
+            personnel_enabled=False,
+            table_settings_enabled=False,
+        )
+    )
     db.commit()
     assert client.get(API).status_code == 403
     assert client.put(base + "/arrival-inflow", json={}).status_code == 403

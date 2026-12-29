@@ -46,6 +46,7 @@ from app.mail import send_invitation_email_task
 from app.membership_access import MEMBER_ACCESS_DISABLED_DETAIL
 from app.models.activation import ActivationToken
 from app.models.organization import Organization, OrganizationMember
+from app.models.role_permission import seed_role_permissions
 from app.models.tariff import Tariff
 from app.models.user import User, email_condition
 from app.schemas.organization import (
@@ -154,8 +155,9 @@ def create_organization_for_user(db: Session, user: User) -> Organization:
     """
     organization = Organization(name=None, inn=None)
     db.add(organization)
-    # `flush` нужен, чтобы получить `id` организации до вставки строки членства.
+    # `flush` нужен, чтобы получить `id` организации до вставки строк членства и прав.
     db.flush()
+    seed_role_permissions(db, organization.id)
     db.add(
         OrganizationMember(
             organization_id=organization.id,

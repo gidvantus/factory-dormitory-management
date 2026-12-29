@@ -26,6 +26,7 @@ def _me_response(user: User, db: Session) -> MeResponse:
     # Деактивированное членство не даёт ни роли, ни прав: отказ отдаёт ручка,
     # а экран по `is_deactivated` показывает «Доступ отключён».
     role = None if membership is None or is_deactivated else membership.role
+    organization_id = membership.organization_id if membership is not None else None
     return MeResponse(
         email=user.email,
         full_name=user.full_name,
@@ -33,7 +34,7 @@ def _me_response(user: User, db: Session) -> MeResponse:
         is_active=user.is_active,
         is_deactivated=is_deactivated,
         role=role,
-        permissions=permissions_for(db, role),
+        permissions=permissions_for(db, organization_id, role),
     )
 
 

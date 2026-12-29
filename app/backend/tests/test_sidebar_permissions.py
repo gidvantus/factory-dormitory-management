@@ -4,8 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.models.role_permission import RolePermission
-from tests.test_role_permissions import HEADERS, PLATFORM, setup_role
+from tests.conftest import set_role_permissions
+from tests.test_role_permissions import setup_role
 
 
 def section_permission_keys(section: str) -> tuple[str, ...]:
@@ -32,87 +32,63 @@ def section_permission_keys(section: str) -> tuple[str, ...]:
 def test_closed_section_is_denied_and_can_be_enabled(
     client: TestClient,
     db_session: Session,
-    monkeypatch: pytest.MonkeyPatch,
     role: str,
     section: str,
     path: str,
 ) -> None:
-    from app.config import get_settings
-
-    monkeypatch.setenv("OPERATOR_SERVICE_TOKEN", HEADERS["X-Operator-Token"])
-    get_settings.cache_clear()
     keys = section_permission_keys(section)
-    try:
-        dorm, _ = setup_role(client, db_session, role)
-        response = client.patch(
-            f"{PLATFORM}/{role}", headers=HEADERS, json=dict.fromkeys(keys, False)
-        )
-        assert response.status_code == 200, response.text
-        assert client.get(path).status_code == 403
-        permissions = client.get("/api/me").json()["permissions"]
-        assert all(permissions[key] is False for key in keys)
-        # Выключение одного раздела не выключает другой.
-        alternate = "/api/organization" if section != "organization" else "/api/dormitories"
-        assert client.get(alternate).status_code == 200
-        if section == "dormitories":
-            assert client.get(f"/api/dormitories/{dorm}/settings").status_code == 403
-            assert (
-                client.post(
-                    "/api/dormitories", json={"name": "Новый", "client_name": "Клиент"}
-                ).status_code
-                == 403
-            )
-        if section == "shop":
-            assert client.get("/api/solutions/entitlements").status_code == 200
+    dorm, organization_id = setup_role(client, db_session, role)
+    set_role_permissions(db_session, organization_id, role, **dict.fromkeys(keys, False))
+    assert client.get(path).status_code == 403
+    permissions = client.get("/api/me").json()["permissions"]
+    assert all(permissions[key] is False for key in keys)
+    # Выключение одного раздела не выключает другой.
+    alternate = "/api/organization" if section != "organization" else "/api/dormitories"
+    assert client.get(alternate).status_code == 200
+    if section == "dormitories":
+        assert client.get(f"/api/dormitories/{dorm}/settings").status_code == 403
         assert (
-            client.patch(
-                f"{PLATFORM}/{role}", headers=HEADERS, json=dict.fromkeys(keys, True)
+            client.post(
+                "/api/dormitories", json={"name": "Новый", "client_name": "Клиент"}
             ).status_code
-            == 200
+            == 403
         )
+    if section == "shop":
+        assert client.get("/api/solutions/entitlements").status_code == 200
+    set_role_permissions(db_session, organization_id, role, **dict.fromkeys(keys, True))
+    assert client.get(path).status_code == 200
+    if section == "crm":
+        # Одного права вида достаточно, чтобы раздел открылся.
+        set_role_permissions(db_session, organization_id, role, crm_individual_enabled=False)
         assert client.get(path).status_code == 200
-        if section == "crm":
-            # Одного права вида достаточно, чтобы раздел открылся.
-            assert (
-                client.patch(
-                    f"{PLATFORM}/{role}",
-                    headers=HEADERS,
-                    json={"crm_individual_enabled": False},
-                ).status_code
-                == 200
-            )
-            assert client.get(path).status_code == 200
-    finally:
-        get_settings.cache_clear()
 
 
 def test_owner_and_session_keep_access_when_all_sections_disabled(
     client: TestClient, db_session: Session
 ) -> None:
-    setup_role(client, db_session, "owner")
+    _, organization_id = setup_role(client, db_session, "owner")
     for role in ("manager", "admin", "commandant"):
-        db_session.add(
-            RolePermission(
-                role=role,
-                **{
-                    section + "_enabled": False
-                    for section in (
-                        "overview",
-                        "dormitories",
-                        "personnel",
-                        "statistics",
-                        "documents",
-                        "shop",
-                        "organization",
-                        "members",
-                        "profile",
-                    )
-                },
-                crm_individual_enabled=False,
-                crm_legal_entity_enabled=False,
-            )
+        set_role_permissions(
+            db_session,
+            organization_id,
+            role,
+            **{
+                section + "_enabled": False
+                for section in (
+                    "overview",
+                    "dormitories",
+                    "personnel",
+                    "statistics",
+                    "documents",
+                    "shop",
+                    "organization",
+                    "members",
+                    "profile",
+                )
+            },
+            crm_individual_enabled=False,
+            crm_legal_entity_enabled=False,
         )
-    db_session.commit()
     assert all(client.get("/api/me").json()["permissions"].values())
     assert client.get("/api/dormitories").status_code == 200
     assert client.get("/api/organization").status_code == 200
@@ -124,10 +100,9 @@ def test_closed_personnel_does_not_block_adding_a_dormitory_resident(
 ) -> None:
     from tests.test_personnel import create
 
-    dorm, _ = setup_role(client, db_session, "commandant")
+    dorm, organization_id = setup_role(client, db_session, "commandant")
     employee_id = create(client, dorm)["employee_id"]
-    db_session.add(RolePermission(role="commandant", personnel_enabled=False))
-    db_session.commit()
+    set_role_permissions(db_session, organization_id, "commandant", personnel_enabled=False)
     assert client.get("/api/personnel").status_code == 403
     assert client.get("/api/personnel/lookup?query=Иванов").status_code == 200
     row = create(client, dorm, employee=employee_id)

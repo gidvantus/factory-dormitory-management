@@ -1,56 +1,28 @@
-"""Права оператора, независимость галочек и запрет обхода через прямые запросы."""
+"""Права должностей организации: владелец, изоляция организаций и отказы."""
 
-from collections.abc import Iterator
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.models.dormitory import Dormitory
-from app.models.organization import OrganizationMember
-from app.models.role_permission import ACCESS_ROLES, RolePermission
+from app.models.organization import Organization, OrganizationMember
+from app.models.role_permission import ACCESS_ROLES, PERMISSION_FIELDS, RolePermission
 from app.role_permissions import EXPORT_FORBIDDEN_DETAIL, IMPORT_FORBIDDEN_DETAIL
-from tests.conftest import add_colleague, login, sign_in
+from app.security import issue_activation_token
+from tests.conftest import (
+    add_colleague,
+    create_user,
+    login,
+    organizations_for,
+    set_role_permissions,
+    sign_in,
+)
 
-PLATFORM = "/api/platform/access-rights"
-HEADERS = {"X-Operator-Token": "unit-test-permissions-token"}
-MENU_ENABLED = {
-    **{
-        section + "_enabled": True
-        for section in (
-            "overview",
-            "dormitories",
-            "personnel",
-            "statistics",
-            "documents",
-            "shop",
-            "organization",
-            "members",
-            "profile",
-        )
-    },
-    "crm_individual_enabled": True,
-    "crm_legal_entity_enabled": True,
-    "dormitory_manage_enabled": True,
-    "hostel_manage_enabled": True,
-    "table_settings_enabled": True,
-    "overview_edit_enabled": True,
-    "personnel_edit_enabled": True,
-    "statistics_edit_enabled": True,
-    "personnel_card_edit_enabled": True,
-    "report_structure_enabled": True,
-}
-
-
-@pytest.fixture(autouse=True)
-def operator_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setenv("OPERATOR_SERVICE_TOKEN", HEADERS["X-Operator-Token"])
-    get_settings.cache_clear()
-    yield
-    get_settings.cache_clear()
+ACCESS_RIGHTS = "/api/organization/access-rights"
+ALL_TRUE = dict.fromkeys(PERMISSION_FIELDS, True)
 
 
 def setup_role(client: TestClient, db: Session, role: str) -> tuple[int, int]:
@@ -72,38 +44,64 @@ def setup_role(client: TestClient, db: Session, role: str) -> tuple[int, int]:
     return dorm, user.active_organization_id
 
 
-def test_only_operator_can_read_or_change_rights(client: TestClient, db_session: Session) -> None:
+def activate_owner(client: TestClient, db: Session, email: str) -> tuple[int, Organization]:
+    user = create_user(db, email=email, is_active=False)
+    token = issue_activation_token(db, user.id)
+    db.commit()
+    response = client.post(
+        "/api/auth/activate",
+        json={
+            "token": token,
+            "password": "new-password-123",
+            "consent": True,
+            "terms_accepted": True,
+        },
+    )
+    assert response.status_code == 200, response.text
+    db.refresh(user)
+    assert user.active_organization_id is not None
+    organization = db.get(Organization, user.active_organization_id)
+    assert organization is not None
+    return user.id, organization
+
+
+def test_only_owner_of_organization_can_read_and_change_rights(
+    client: TestClient, db_session: Session
+) -> None:
+    assert client.get(ACCESS_RIGHTS).status_code == 401
+    assert (
+        client.patch(ACCESS_RIGHTS + "/manager", json={"import_enabled": False}).status_code == 401
+    )
+
     sign_in(client, db_session)
-    for headers in ({}, {"X-Operator-Token": "wrong"}):
-        assert client.get(PLATFORM, headers=headers).status_code == 401
-        assert (
-            client.patch(
-                PLATFORM + "/admin", headers=headers, json={"import_enabled": False}
-            ).status_code
-            == 401
-        )
-    body = client.get(PLATFORM, headers=HEADERS).json()
+    body = client.get(ACCESS_RIGHTS).json()
     assert [item["role"] for item in body] == list(ACCESS_ROLES)
-    assert all(item["import_enabled"] and item["export_enabled"] for item in body)
+    assert all(
+        item == {"role": item["role"], **ALL_TRUE} and "organization_id" not in item
+        for item in body
+    )
 
 
-def test_checkbox_patch_preserves_other_right_and_other_roles(client: TestClient) -> None:
-    response = client.patch(PLATFORM + "/manager", headers=HEADERS, json={"import_enabled": False})
+def test_checkbox_patch_preserves_other_rights_and_other_roles(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    response = client.patch(ACCESS_RIGHTS + "/manager", json={"import_enabled": False})
     assert response.status_code == 200, response.text
     assert response.json() == {
-        **MENU_ENABLED,
+        **ALL_TRUE,
         "role": "manager",
         "import_enabled": False,
-        "export_enabled": True,
     }
-    response = client.patch(PLATFORM + "/manager", headers=HEADERS, json={"export_enabled": False})
+    assert "organization_id" not in response.json()
+    response = client.patch(ACCESS_RIGHTS + "/manager", json={"export_enabled": False})
     assert response.json() == {
-        **MENU_ENABLED,
+        **ALL_TRUE,
         "role": "manager",
         "import_enabled": False,
         "export_enabled": False,
     }
-    loaded = client.get(PLATFORM, headers=HEADERS).json()
+    loaded = client.get(ACCESS_RIGHTS).json()
     assert loaded[0] == response.json()
     assert all(item["import_enabled"] and item["export_enabled"] for item in loaded[1:])
 
@@ -116,36 +114,114 @@ def test_checkbox_patch_preserves_other_right_and_other_roles(client: TestClient
         {"export_enabled": 0},
         {"export_enabled": None},
         {"role": "owner"},
+        {"organization_id": 1},
+        {"unknown_enabled": True},
     ],
 )
-def test_invalid_changes_are_rejected(client: TestClient, payload: dict[str, object]) -> None:
-    assert client.patch(PLATFORM + "/manager", headers=HEADERS, json=payload).status_code == 422
-    assert client.get(PLATFORM, headers=HEADERS).json()[0]["import_enabled"] is True
+def test_invalid_changes_are_rejected(
+    client: TestClient, db_session: Session, payload: dict[str, object]
+) -> None:
+    sign_in(client, db_session)
+    assert client.patch(ACCESS_RIGHTS + "/manager", json=payload).status_code == 422
+    assert client.get(ACCESS_RIGHTS).json()[0]["import_enabled"] is True
 
 
 @pytest.mark.parametrize("role", ["owner", "member", "unknown"])
-def test_cannot_configure_other_roles(client: TestClient, role: str) -> None:
+def test_cannot_configure_other_roles(client: TestClient, db_session: Session, role: str) -> None:
+    sign_in(client, db_session)
     assert (
-        client.patch(
-            PLATFORM + "/" + role, headers=HEADERS, json={"import_enabled": False}
-        ).status_code
-        == 422
+        client.patch(f"{ACCESS_RIGHTS}/{role}", json={"import_enabled": False}).status_code == 422
     )
+
+
+@pytest.mark.parametrize("role", ["admin", "manager", "commandant"])
+def test_non_owner_gets_forbidden(client: TestClient, db_session: Session, role: str) -> None:
+    _, organization_id = setup_role(client, db_session, role)
+    set_role_permissions(db_session, organization_id, role, organization_enabled=False)
+    for response in (
+        client.get(ACCESS_RIGHTS),
+        client.patch(ACCESS_RIGHTS + "/manager", json={"import_enabled": False}),
+    ):
+        assert response.status_code == 403, response.text
+        assert response.json() == {"detail": "Недостаточно прав"}
+
+
+def test_user_without_organization_gets_not_found(client: TestClient, db_session: Session) -> None:
+    sign_in(client, db_session, organization=False)
+    for response in (
+        client.get(ACCESS_RIGHTS),
+        client.patch(ACCESS_RIGHTS + "/manager", json={"import_enabled": False}),
+    ):
+        assert response.status_code == 404, response.text
+        assert response.json() == {"detail": "Организация не найдена"}
+
+
+def test_two_organizations_do_not_share_role_rights(
+    client: TestClient, db_session: Session
+) -> None:
+    owner_a = sign_in(client, db_session, email="owner-a@example.com")
+    organization_a = owner_a.active_organization_id
+    assert organization_a is not None
+    response = client.patch(ACCESS_RIGHTS + "/manager", json={"import_enabled": False})
+    assert response.status_code == 200, response.text
+    manager_a = add_colleague(
+        db_session, organization_a, email="manager-a@example.com", role="manager"
+    )
+
+    owner_b = sign_in(client, db_session, email="owner-b@example.com")
+    organization_b = owner_b.active_organization_id
+    assert organization_b is not None and organization_b != organization_a
+    loaded_b = client.get(ACCESS_RIGHTS).json()
+    assert loaded_b[0]["import_enabled"] is True
+    response = client.patch(ACCESS_RIGHTS + "/manager", json={"export_enabled": False})
+    assert response.status_code == 200, response.text
+    manager_b = add_colleague(
+        db_session, organization_b, email="manager-b@example.com", role="manager"
+    )
+
+    assert login(client, manager_a.email).status_code == 200
+    permissions_a = client.get("/api/me").json()["permissions"]
+    assert permissions_a["import_enabled"] is False
+    assert permissions_a["export_enabled"] is True
+
+    assert login(client, manager_b.email).status_code == 200
+    permissions_b = client.get("/api/me").json()["permissions"]
+    assert permissions_b["import_enabled"] is True
+    assert permissions_b["export_enabled"] is False
+
+
+def test_switching_active_organization_changes_effective_rights(
+    client: TestClient, db_session: Session
+) -> None:
+    user = create_user(db_session, email="switcher@example.com")
+    organization_a, _member_a = organizations_for(db_session, user, role="manager")
+    organization_b, _member_b = organizations_for(db_session, user, role="manager")
+    user.active_organization_id = organization_a.id
+    db_session.commit()
+    set_role_permissions(db_session, organization_a.id, "manager", import_enabled=False)
+    set_role_permissions(db_session, organization_b.id, "manager", import_enabled=True)
+
+    assert login(client, user.email).status_code == 200
+    assert client.get("/api/me").json()["permissions"]["import_enabled"] is False
+    user.active_organization_id = organization_b.id
+    db_session.commit()
+    assert client.get("/api/me").json()["permissions"]["import_enabled"] is True
 
 
 @pytest.mark.parametrize("role", [*ACCESS_ROLES, "member"])
 def test_denied_roles_cannot_use_any_exchange_endpoint(
     client: TestClient, db_session: Session, role: str
 ) -> None:
-    dorm, _ = setup_role(client, db_session, role)
-    db_session.add(
-        RolePermission(
-            role="manager" if role == "member" else role, import_enabled=False, export_enabled=False
-        )
+    dorm, organization_id = setup_role(client, db_session, role)
+    set_role_permissions(
+        db_session,
+        organization_id,
+        "manager" if role == "member" else role,
+        import_enabled=False,
+        export_enabled=False,
     )
-    db_session.commit()
     assert client.get("/api/me").json()["permissions"] == {
-        **MENU_ENABLED,
+        **ALL_TRUE,
         "import_enabled": False,
         "export_enabled": False,
     }
@@ -174,65 +250,103 @@ def test_denied_roles_cannot_use_any_exchange_endpoint(
 def test_import_and_export_are_independent_and_revoked_in_active_session(
     client: TestClient, db_session: Session
 ) -> None:
-    dorm, _ = setup_role(client, db_session, "admin")
+    dorm, organization_id = setup_role(client, db_session, "admin")
     exchange = f"/api/dormitories/{dorm}/data-transfer/residents"
     # Импорт отключён для всех ролей (#350), экспорт подчиняется своему праву.
     assert client.get(exchange + "/template").status_code == 403
-    client.patch(PLATFORM + "/admin", headers=HEADERS, json={"import_enabled": False})
+    set_role_permissions(db_session, organization_id, "admin", import_enabled=False)
     assert client.get(exchange + "/template").status_code == 403
     assert client.get(exchange + "/export").status_code == 200
-    client.patch(
-        PLATFORM + "/admin", headers=HEADERS, json={"import_enabled": True, "export_enabled": False}
+    set_role_permissions(
+        db_session, organization_id, "admin", import_enabled=True, export_enabled=False
     )
     assert client.get(exchange + "/template").status_code == 403
     assert client.get(exchange + "/export").status_code == 403
 
 
 def test_owner_always_keeps_both_rights(client: TestClient, db_session: Session) -> None:
-    dorm, _ = setup_role(client, db_session, "owner")
+    dorm, organization_id = setup_role(client, db_session, "owner")
     for role in ACCESS_ROLES:
-        db_session.add(RolePermission(role=role, import_enabled=False, export_enabled=False))
-    db_session.commit()
-    assert client.get("/api/me").json()["permissions"] == {
-        **MENU_ENABLED,
-        "import_enabled": True,
-        "export_enabled": True,
-    }
+        set_role_permissions(
+            db_session, organization_id, role, import_enabled=False, export_enabled=False
+        )
+    assert client.get("/api/me").json()["permissions"] == ALL_TRUE
     exchange = f"/api/dormitories/{dorm}/data-transfer/residents"
     assert client.get(exchange + "/template").status_code == 403
     assert client.get(exchange + "/export").status_code == 200
 
 
-def test_edit_permissions_are_partial_and_independent(client: TestClient) -> None:
-    response = client.patch(
-        PLATFORM + "/manager", headers=HEADERS, json={"overview_edit_enabled": False}
-    )
+def test_edit_permissions_are_partial_and_independent(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    response = client.patch(ACCESS_RIGHTS + "/manager", json={"overview_edit_enabled": False})
     assert response.status_code == 200, response.text
     assert response.json()["overview_edit_enabled"] is False
     assert response.json()["personnel_edit_enabled"] is True
-    response = client.patch(
-        PLATFORM + "/manager", headers=HEADERS, json={"report_structure_enabled": False}
-    )
+    response = client.patch(ACCESS_RIGHTS + "/manager", json={"report_structure_enabled": False})
     assert response.json()["overview_edit_enabled"] is False
     assert response.json()["personnel_edit_enabled"] is True
     assert response.json()["report_structure_enabled"] is False
 
 
-def test_permission_belongs_to_role_across_organizations(
+def test_activation_seeds_three_role_rows_with_all_rights(
     client: TestClient, db_session: Session
 ) -> None:
-    _, organization_id = setup_role(client, db_session, "manager")
-    admin = add_colleague(db_session, organization_id, role="admin")
-    client.patch(PLATFORM + "/manager", headers=HEADERS, json={"export_enabled": False})
-    assert client.get("/api/me").json()["permissions"]["export_enabled"] is False
-    assert login(client, admin.email).status_code == 200
-    assert client.get("/api/me").json()["permissions"]["export_enabled"] is True
-    other = sign_in(client, db_session, email="other-organization@example.com")
-    membership = db_session.scalar(
-        select(OrganizationMember).where(OrganizationMember.user_id == other.id)
+    _user_id, organization = activate_owner(client, db_session, "new-owner@example.com")
+    rows = list(
+        db_session.scalars(
+            select(RolePermission).where(RolePermission.organization_id == organization.id)
+        )
     )
-    assert membership is not None
-    membership.role = "manager"
+    assert len(rows) == len(ACCESS_ROLES)
+    assert {row.role for row in rows} == set(ACCESS_ROLES)
+    for row in rows:
+        assert {field: getattr(row, field) for field in PERMISSION_FIELDS} == ALL_TRUE
+
+
+def test_invited_employee_activation_does_not_seed_role_rows(
+    client: TestClient, db_session: Session
+) -> None:
+    _owner_id, organization = activate_owner(client, db_session, "seed-owner@example.com")
+    invited = create_user(db_session, email="invited@example.com", is_active=False)
+    db_session.add(
+        OrganizationMember(
+            organization_id=organization.id,
+            user_id=invited.id,
+            role="manager",
+        )
+    )
+    invited.active_organization_id = organization.id
+    token = issue_activation_token(db_session, invited.id)
     db_session.commit()
-    assert other.active_organization_id != organization_id
-    assert client.get("/api/me").json()["permissions"]["export_enabled"] is False
+
+    response = client.post(
+        "/api/auth/activate",
+        json={
+            "token": token,
+            "password": "new-password-123",
+            "consent": True,
+            "terms_accepted": True,
+        },
+    )
+    assert response.status_code == 200, response.text
+    count = db_session.scalar(
+        select(func.count())
+        .select_from(RolePermission)
+        .where(RolePermission.organization_id == organization.id)
+    )
+    assert count == len(ACCESS_ROLES)
+    assert db_session.scalar(select(func.count()).select_from(Organization)) == 1
+
+
+def test_removed_platform_routes_no_longer_answer_200(client: TestClient) -> None:
+    for response in (
+        client.get("/api/platform/access-rights"),
+        client.patch(
+            "/api/platform/access-rights/manager",
+            json={"import_enabled": False},
+        ),
+    ):
+        assert response.status_code != 200
+        assert response.status_code == 404

@@ -6,7 +6,8 @@ from fastapi import HTTPException, Request
 
 from app.access import DbSession
 from app.action_permissions import ACTION_DETAILS, required_action
-from app.api.organization import is_presence_heartbeat, membership_role
+from app.api.organization import is_presence_heartbeat
+from app.membership_access import membership_for_user
 from app.role_permissions import permissions_for
 from app.schemas.role_permission import ExchangePermissions
 from app.security import CurrentUser
@@ -95,6 +96,12 @@ def request_sections(path: str, method: str) -> tuple[str, ...]:
         return ("statistics",)
     if path.startswith(("/api/organization/members", "/api/organization/invitations")):
         return ("members",)
+    if path == "/api/organization/access-rights" or path.startswith(
+        "/api/organization/access-rights/"
+    ):
+        # Доступ к правам должностей проверяет только `OwnerMembership`:
+        # не-владелец обязан получить «Недостаточно прав», а не отказ раздела.
+        return ()
     if path.startswith("/api/organization"):
         return ("organization",)
     if path.startswith("/api/billing/invoices"):
@@ -148,11 +155,11 @@ def require_section_access(request: Request, user: CurrentUser, db: DbSession) -
     sections = request_sections(request.url.path, request.method)
     if not sections:
         return
-    role = membership_role(user, db)
-    if role is None:
+    membership = membership_for_user(db, user)
+    if membership is None or membership.deactivated_at is not None:
         # Сохраняем штатный отказ членства/активации нижележащей ручки.
         return
-    permissions = permissions_for(db, role)
+    permissions = permissions_for(db, membership.organization_id, membership.role)
     if not any(_section_allowed(permissions, section) for section in sections):
         labels = ", ".join(SECTION_LABELS[section] for section in sections)
         raise HTTPException(403, f"Доступ к разделу «{labels}» отключён для вашей должности")

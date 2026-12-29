@@ -9,7 +9,7 @@ from app.action_permissions import (
     HOSTEL_FORBIDDEN_DETAIL,
     TABLE_SETTINGS_FORBIDDEN_DETAIL,
 )
-from app.models.role_permission import RolePermission
+from tests.conftest import set_role_permissions
 from tests.test_role_permissions import setup_role
 
 DORM = "/api/dormitories/{id}"
@@ -99,16 +99,15 @@ ALLOWED_REQUESTS = [
 
 
 def commandant(client: TestClient, db: Session) -> int:
-    dorm, _ = setup_role(client, db, "commandant")
-    db.add(
-        RolePermission(
-            role="commandant",
-            dormitory_manage_enabled=False,
-            hostel_manage_enabled=False,
-            table_settings_enabled=False,
-        )
+    dorm, organization_id = setup_role(client, db, "commandant")
+    set_role_permissions(
+        db,
+        organization_id,
+        "commandant",
+        dormitory_manage_enabled=False,
+        hostel_manage_enabled=False,
+        table_settings_enabled=False,
     )
-    db.commit()
     return int(dorm)
 
 
@@ -159,17 +158,16 @@ def test_commandant_keeps_row_actions(
 def test_owner_keeps_every_action_even_with_flags_off(
     client: TestClient, db_session: Session, role: str
 ) -> None:
-    dorm, _ = setup_role(client, db_session, role)
+    dorm, organization_id = setup_role(client, db_session, role)
     for action_role in ("manager", "admin", "commandant"):
-        db_session.add(
-            RolePermission(
-                role=action_role,
-                dormitory_manage_enabled=False,
-                hostel_manage_enabled=False,
-                table_settings_enabled=False,
-            )
+        set_role_permissions(
+            db_session,
+            organization_id,
+            action_role,
+            dormitory_manage_enabled=False,
+            hostel_manage_enabled=False,
+            table_settings_enabled=False,
         )
-    db_session.commit()
     assert (
         client.post("/api/dormitories", json={"name": "Новое", "client_name": "К"}).status_code
         == 201
@@ -178,9 +176,8 @@ def test_owner_keeps_every_action_even_with_flags_off(
 
 
 def test_manager_actions_follow_its_own_flags(client: TestClient, db_session: Session) -> None:
-    dorm, _ = setup_role(client, db_session, "manager")
-    db_session.add(RolePermission(role="manager", table_settings_enabled=False))
-    db_session.commit()
+    dorm, organization_id = setup_role(client, db_session, "manager")
+    set_role_permissions(db_session, organization_id, "manager", table_settings_enabled=False)
     assert (
         client.post("/api/dormitories", json={"name": "Н", "client_name": "К"}).status_code == 201
     )

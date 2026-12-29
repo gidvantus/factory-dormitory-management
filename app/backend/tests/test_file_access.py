@@ -42,7 +42,13 @@ def test_disabled_dormitory_section_denies_import_file_download(db_session: Sess
     )
     assert member is not None
     member.role = "manager"
-    db_session.add(RolePermission(role="manager", dormitories_enabled=False))
+    db_session.add(
+        RolePermission(
+            organization_id=member.organization_id,
+            role="manager",
+            dormitories_enabled=False,
+        )
+    )
     db_session.commit()
     assert not can_read(db_session, KEY, user)
     member.role = "owner"
