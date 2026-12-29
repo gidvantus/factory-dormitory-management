@@ -10,6 +10,7 @@ from app.access import SUBSCRIBED_USER_RESPONSES, SubscribedUser
 from app.api.organization import Membership
 from app.db import get_db
 from app.models.crm import CrmCard
+from app.role_permissions import permissions_for
 from app.schemas.crm import (
     CrmCardCreate,
     CrmCardData,
@@ -31,19 +32,42 @@ DbSession = Annotated[Session, Depends(get_db)]
 EntityId = Annotated[int, Path(ge=1, le=2147483647)]
 
 CARD_NOT_FOUND_DETAIL = "Карточка не найдена"
+KIND_PERMISSION_FIELDS: dict[CrmCardKind, str] = {
+    "individual": "crm_individual_enabled",
+    "legal_entity": "crm_legal_entity_enabled",
+}
+KIND_FORBIDDEN_DETAILS: dict[CrmCardKind, str] = {
+    "individual": "Доступ к карточкам физических лиц отключён для вашей должности",
+    "legal_entity": "Доступ к карточкам юридических лиц отключён для вашей должности",
+}
+KIND_ORDER: tuple[CrmCardKind, ...] = ("individual", "legal_entity")
 NOT_FOUND_RESPONSES: dict[int | str, dict[str, object]] = {
     404: {"model": ErrorResponse, "description": CARD_NOT_FOUND_DETAIL},
 }
+
+
+def _allowed_kinds(db: Session, role: str) -> list[CrmCardKind]:
+    permissions = permissions_for(db, role)
+    return [kind for kind in KIND_ORDER if getattr(permissions, KIND_PERMISSION_FIELDS[kind])]
+
+
+def _require_kind_access(db: Session, role: str, kind: CrmCardKind) -> None:
+    permissions = permissions_for(db, role)
+    if not getattr(permissions, KIND_PERMISSION_FIELDS[kind]):
+        raise HTTPException(403, KIND_FORBIDDEN_DETAILS[kind])
 
 
 @router.get("", response_model=list[CrmCardResponse])
 def list_cards(
     _user: SubscribedUser, membership: Membership, db: DbSession
 ) -> list[CrmCardResponse]:
-    """Все карточки организации из сессии: сначала активные, затем архивные."""
+    """Разрешённые виды карточек организации: сначала активные, затем архивные."""
     cards = db.scalars(
         select(CrmCard)
-        .where(CrmCard.organization_id == membership.organization_id)
+        .where(
+            CrmCard.organization_id == membership.organization_id,
+            CrmCard.kind.in_(_allowed_kinds(db, membership.role)),
+        )
         .order_by(
             CrmCard.is_archived.asc(),
             CrmCard.created_at.desc(),
@@ -66,6 +90,7 @@ def create_card(
     db: DbSession,
 ) -> CrmCard:
     """Создать карточку в организации из сессии; автора и организацию ставит сервер."""
+    _require_kind_access(db, membership.role, payload.kind)
     try:
         data = validate_card(payload)
     except CrmCardValidationError as error:
@@ -98,6 +123,7 @@ def read_card(
     )
     if card is None:
         raise HTTPException(404, CARD_NOT_FOUND_DETAIL)
+    _require_kind_access(db, membership.role, cast(CrmCardKind, card.kind))
     return card
 
 
@@ -136,6 +162,7 @@ def update_card(
     )
     if card is None:
         raise HTTPException(404, CARD_NOT_FOUND_DETAIL)
+    _require_kind_access(db, membership.role, cast(CrmCardKind, card.kind))
     try:
         data = validate_card_update(_card_data(card), payload)
     except CrmCardValidationError as error:

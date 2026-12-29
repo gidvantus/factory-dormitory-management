@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ExchangePermissionsContext } from '../auth/exchangePermissions';
+import type { ExchangePermissions } from '../auth/exchangePermissions';
 import { mockFetch } from '../test/mockFetch';
 import { Crm } from './Crm';
 
@@ -85,6 +87,25 @@ function renderCrm(...initial: string[]): ReturnType<typeof render> {
         <Route path="/cabinet/crm/:cardId" element={<Crm />} />
       </Routes>
     </MemoryRouter>,
+  );
+}
+
+function renderCrmWithPermissions(
+  permissions: Partial<ExchangePermissions>,
+  ...initial: string[]
+): ReturnType<typeof render> {
+  return render(
+    <ExchangePermissionsContext.Provider
+      value={{ import_enabled: true, export_enabled: true, ...permissions }}
+    >
+      <MemoryRouter initialEntries={initial}>
+        <LocationProbe />
+        <Routes>
+          <Route path="/cabinet/crm" element={<Crm />} />
+          <Route path="/cabinet/crm/:cardId" element={<Crm />} />
+        </Routes>
+      </MemoryRouter>
+    </ExchangePermissionsContext.Provider>,
   );
 }
 
@@ -960,6 +981,90 @@ describe('архивирование и восстановление CRM-кар�
     expect(screen.getByTestId('crm-restore')).toBeEnabled();
   });
 
+  it('показывает 403 вида при правке дословно в crm-edit-error', async () => {
+    mockFetch((url, init) => {
+      if (url.endsWith('/api/crm/cards/1') && init?.method === 'PATCH') {
+        return {
+          status: 403,
+          body: { detail: 'Доступ к карточкам физических лиц отключён для вашей должности' },
+        };
+      }
+      if (url.endsWith('/api/crm/cards/1')) return { status: 200, body: INDIVIDUAL };
+      if (url.endsWith('/api/crm/cards')) return { status: 200, body: [INDIVIDUAL] };
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+
+    renderCrmWithPermissions(
+      { crm_individual_enabled: true, crm_legal_entity_enabled: true },
+      '/cabinet/crm/1',
+    );
+    await screen.findByTestId('crm-card');
+    await user.click(screen.getByTestId('crm-edit'));
+    await user.type(screen.getByTestId('crm-edit-name'), '!');
+    await user.click(screen.getByTestId('crm-edit-submit'));
+
+    expect(await screen.findByTestId('crm-edit-error')).toHaveTextContent(
+      'Доступ к карточкам физических лиц отключён для вашей должности',
+    );
+    expect(screen.getByTestId('crm-edit-modal')).toBeInTheDocument();
+  });
+
+  it('показывает 403 вида при архивации дословно в crm-archive-error', async () => {
+    mockFetch((url, init) => {
+      if (url.endsWith('/api/crm/cards/1') && init?.method === 'PATCH') {
+        return {
+          status: 403,
+          body: { detail: 'Доступ к карточкам физических лиц отключён для вашей должности' },
+        };
+      }
+      if (url.endsWith('/api/crm/cards/1')) return { status: 200, body: INDIVIDUAL };
+      if (url.endsWith('/api/crm/cards')) return { status: 200, body: [INDIVIDUAL] };
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+
+    renderCrmWithPermissions(
+      { crm_individual_enabled: true, crm_legal_entity_enabled: true },
+      '/cabinet/crm/1',
+    );
+    await screen.findByTestId('crm-card');
+    await user.click(screen.getByTestId('crm-archive'));
+    await user.click(screen.getByTestId('crm-archive-confirm'));
+
+    expect(await screen.findByTestId('crm-archive-error')).toHaveTextContent(
+      'Доступ к карточкам физических лиц отключён для вашей должности',
+    );
+    expect(screen.getByTestId('crm-archive-modal')).toBeInTheDocument();
+  });
+
+  it('показывает 403 вида при восстановлении дословно в crm-action-error', async () => {
+    mockFetch((url, init) => {
+      if (url.endsWith('/api/crm/cards/4') && init?.method === 'PATCH') {
+        return {
+          status: 403,
+          body: { detail: 'Доступ к карточкам юридических лиц отключён для вашей должности' },
+        };
+      }
+      if (url.endsWith('/api/crm/cards/4')) return { status: 200, body: ARCHIVED_LEGAL };
+      if (url.endsWith('/api/crm/cards')) return { status: 200, body: [ARCHIVED_LEGAL] };
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+
+    renderCrmWithPermissions(
+      { crm_individual_enabled: true, crm_legal_entity_enabled: true },
+      '/cabinet/crm/4',
+    );
+    await screen.findByTestId('crm-card');
+    await user.click(screen.getByTestId('crm-restore'));
+
+    expect(await screen.findByTestId('crm-action-error')).toHaveTextContent(
+      'Доступ к карточкам юридических лиц отключён для вашей должности',
+    );
+    expect(screen.getByTestId('crm-card-archive-badge')).toBeInTheDocument();
+  });
+
   it('пересчитывает счётчики списка после архивации и восстановления', async () => {
     const { patches } = mutableCrm([INDIVIDUAL, ARCHIVED_INDIVIDUAL]);
     const user = userEvent.setup();
@@ -992,4 +1097,172 @@ describe('архивирование и восстановление CRM-кар�
       { url: '/api/crm/cards/1', body: { is_archived: false } },
     ]);
   });
+});
+
+describe('права на виды CRM', () => {
+  const KIND_CASES: [string, Partial<ExchangePermissions>, string, string][] = [
+    [
+      'оба вида',
+      { crm_individual_enabled: true, crm_legal_entity_enabled: true },
+      'Карточки физических и юридических лиц',
+      'Добавьте первую карточку физического или юридического лица.',
+    ],
+    [
+      'только физлица',
+      { crm_individual_enabled: true, crm_legal_entity_enabled: false },
+      'Карточки физических лиц',
+      'Добавьте первую карточку физического лица.',
+    ],
+    [
+      'только юрлица',
+      { crm_individual_enabled: false, crm_legal_entity_enabled: true },
+      'Карточки юридических лиц',
+      'Добавьте первую карточку юридического лица.',
+    ],
+  ];
+
+  it.each(KIND_CASES)(
+    'подзаголовок и пустой текст соответствуют доступным видам (%s)',
+    async (_label, rights, subtitle, emptyText) => {
+      mockFetch(() => ({ status: 200, body: [] }));
+
+      renderCrmWithPermissions(rights, '/cabinet/crm');
+
+      const empty = await screen.findByTestId('crm-empty');
+      expect(screen.getByText(subtitle)).toBeInTheDocument();
+      expect(empty).toHaveTextContent(emptyText);
+    },
+  );
+
+  it('при праве только физлица форма показывает только кнопку физлица и отправляет individual', async () => {
+    const requests: unknown[] = [];
+    const created = { ...INDIVIDUAL, id: 7 };
+    mockFetch((url, init) => {
+      if (url.endsWith('/api/crm/cards') && init?.method === 'POST') {
+        requests.push(JSON.parse(String(init.body)));
+        return { status: 201, body: created };
+      }
+      if (url.endsWith('/api/crm/cards/7')) return { status: 200, body: created };
+      return { status: 200, body: [] };
+    });
+    const user = userEvent.setup();
+
+    renderCrmWithPermissions(
+      { crm_individual_enabled: true, crm_legal_entity_enabled: false },
+      '/cabinet/crm',
+    );
+    await screen.findByTestId('crm-empty');
+    await user.click(screen.getByTestId('crm-add'));
+
+    expect(screen.getByTestId('crm-kind-individual')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTestId('crm-kind-legal')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('crm-inn')).not.toBeInTheDocument();
+    await user.type(screen.getByTestId('crm-name'), 'Мария Ковальчук');
+    await user.type(screen.getByTestId('crm-phone'), '+7 (921) 555-18-42');
+    await user.click(screen.getByTestId('crm-submit'));
+
+    await screen.findByTestId('crm-card-drawer');
+    expect(requests).toEqual([
+      {
+        kind: 'individual',
+        name: 'Мария Ковальчук',
+        phone: '+7 (921) 555-18-42',
+        email: null,
+        inn: null,
+      },
+    ]);
+  });
+
+  it('при праве только юрлица форма показывает только юрлицо и ИНН сразу', async () => {
+    const requests: unknown[] = [];
+    const created = { ...LEGAL, id: 9 };
+    mockFetch((url, init) => {
+      if (url.endsWith('/api/crm/cards') && init?.method === 'POST') {
+        requests.push(JSON.parse(String(init.body)));
+        return { status: 201, body: created };
+      }
+      if (url.endsWith('/api/crm/cards/9')) return { status: 200, body: created };
+      return { status: 200, body: [] };
+    });
+    const user = userEvent.setup();
+
+    renderCrmWithPermissions(
+      { crm_individual_enabled: false, crm_legal_entity_enabled: true },
+      '/cabinet/crm',
+    );
+    await screen.findByTestId('crm-empty');
+    await user.click(screen.getByTestId('crm-add'));
+
+    expect(screen.getByTestId('crm-kind-legal')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTestId('crm-kind-individual')).not.toBeInTheDocument();
+    expect(screen.getByTestId('crm-inn')).toBeInTheDocument();
+    await user.type(screen.getByTestId('crm-name'), 'ООО «Вектор Фасад»');
+    await user.type(screen.getByTestId('crm-inn'), '7707083893');
+    await user.type(screen.getByTestId('crm-email'), 'office@example.com');
+    await user.click(screen.getByTestId('crm-submit'));
+
+    await screen.findByTestId('crm-card-drawer');
+    expect(requests).toEqual([
+      {
+        kind: 'legal_entity',
+        name: 'ООО «Вектор Фасад»',
+        phone: null,
+        email: 'office@example.com',
+        inn: '7707083893',
+      },
+    ]);
+  });
+
+  it('при обоих правах форма оставляет обе кнопки и позволяет выбрать юрлицо', async () => {
+    mockFetch(() => ({ status: 200, body: [] }));
+    const user = userEvent.setup();
+
+    renderCrmWithPermissions(
+      { crm_individual_enabled: true, crm_legal_entity_enabled: true },
+      '/cabinet/crm',
+    );
+    await screen.findByTestId('crm-empty');
+    await user.click(screen.getByTestId('crm-add'));
+
+    expect(screen.getByTestId('crm-kind-individual')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('crm-kind-legal')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('crm-inn')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('crm-kind-legal'));
+    expect(screen.getByTestId('crm-kind-legal')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('crm-kind-individual')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('crm-inn')).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      'физлицами',
+      { crm_individual_enabled: true, crm_legal_entity_enabled: false },
+      LEGAL,
+      'Доступ к карточкам юридических лиц отключён для вашей должности',
+    ],
+    [
+      'юрлицами',
+      { crm_individual_enabled: false, crm_legal_entity_enabled: true },
+      INDIVIDUAL,
+      'Доступ к карточкам физических лиц отключён для вашей должности',
+    ],
+  ])(
+    'прямой адрес карточки запрещённого вида показывает 403 (%s) без повтора',
+    async (_label, rights, card, detail) => {
+      mockFetch((url) => {
+        if (url.endsWith(`/api/crm/cards/${card.id}`)) {
+          return { status: 403, body: { detail } };
+        }
+        if (url.endsWith('/api/crm/cards')) return { status: 200, body: [card] };
+        return { status: 404, body: {} };
+      });
+
+      renderCrmWithPermissions(rights, `/cabinet/crm/${card.id}`);
+
+      const drawer = await screen.findByTestId('crm-card-drawer');
+      expect(await within(drawer).findByTestId('crm-card-drawer-error')).toHaveTextContent(detail);
+      expect(within(drawer).queryByTestId('crm-card-drawer-retry')).not.toBeInTheDocument();
+      expect(within(drawer).queryByTestId('crm-card')).not.toBeInTheDocument();
+    },
+  );
 });
