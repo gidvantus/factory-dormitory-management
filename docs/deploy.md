@@ -3,8 +3,9 @@
 Ручной деплой: GitHub Actions → «Деплой на боевой сервер» → «Run workflow».
 Один workflow — `.github/workflows/deploy.yml`, один сервер, один каталог
 `/srv/crm-dormitory`. Образец — `.github/workflows/deploy.yml` проекта Vahta,
-переписанный под этот стек: `db + api + web` (+ `caddy` по профилю `tls`,
-плюс кабинет оператора — `operator-api` и `operator-web`).
+переписанный под этот стек: `db + api + web`, отдельный сервис CRM
+(`crm-api` со своей базой `crm-db`) (+ `caddy` по профилю `tls`, плюс кабинет
+оператора — `operator-api` и `operator-web`).
 
 ## Что делает workflow и почему только он
 
@@ -33,14 +34,18 @@ workflow ходят на один сервер, и деплой монитори
 шага миграций нет. Отката миграций не существует ни в коде, ни в workflow:
 `alembic downgrade` в деплое не вызывается.
 
-Страховка одна — шаг «Сервер: бэкап БД перед обновлением» (`pg_dump -Fc` в
-`/srv/crm-dormitory/backups/`). Она спасает только на существующей базе и только
-если дамп снялся успешно: на первом деплое (пустая база) бэкап пропускается с
-предупреждением, откатывать там нечего. Если деплой дошёл до зелёных
-health-check, шаг «Сервер: дамп в S3 и ротация» выгружает этот дамп в
-`crmdormitory-prod/backup/db/`, оставляет в папке последние 10 дампов и удаляет
-локальную копию. Если деплой упал раньше — S3-шаг не выполняется, и локальный
-дамп остаётся в `backups/` для отката.
+Страховка — шаг «Сервер: бэкап БД перед обновлением»: `pg_dump -Fc` обеих баз в
+`/srv/crm-dormitory/backups/` — основной (`crm_<TS>.dump`) и базы CRM
+(`crm_db_<TS>.dump`, своя база у `crm-api`, свои миграции в `crm/backend/entrypoint.sh`).
+Она спасает только на существующей базе и только если дамп снялся успешно: на
+первом деплое (пустая база) бэкап пропускается с предупреждением, откатывать
+там нечего. На сервере, обновляемом с версии без CRM, контейнера `crm-db` ещё
+нет — дамп CRM пропускается с предупреждением, данных CRM там тоже нет. Если
+деплой дошёл до зелёных health-check, шаг «Сервер: дамп в S3 и ротация»
+выгружает основной дамп в `crmdormitory-prod/backup/db/`, оставляет в папке
+последние 10 дампов и удаляет локальную копию; дамп CRM остаётся локально в
+`backups/crm_db_<TS>.dump`. Если деплой упал раньше — S3-шаг не выполняется, и
+основной дамп тоже остаётся в `backups/` для отката.
 
 Первое «да» на запуск даёт человек: пока доступов к серверу нет, workflow
 падает на шаге «Проверка: секреты деплоя заданы» и до SSH не доходит.
@@ -111,14 +116,37 @@ Windows-машины, приходит с `\r`, ssh такой файл не ч�
    Порты кабинета обязаны начинаться с `127.0.0.1`: `caddy/Caddyfile` проксирует
    и `web:80`, и `operator-web:80` (site-блок поддомена), поэтому опубликованный
    на всех интерфейсах кабинет был бы доступен снаружи по HTTP в обход TLS.
-6. `COMPOSE_PROJECT_NAME=crm-dormitory-prod` в том же `.env`: имя проекта
+6. **Отдельный сервис CRM** (`crm/backend`, сервисы `crm-db` и `crm-api`).
+   У него своя база (`crm_pgdata`), свои миграции (`crm/backend/alembic`) и
+   свой healthcheck `/api/health`. Порты `crm-db` и `crm-api` не публикуются:
+   на хост их нет, наружу раздел CRM открывает только шлюз основного `api` по
+   `/api/crm/*`; основной `api` ходит в `crm-api:8000` по сети compose с
+   подписанным служебным контекстом. В `.env` сервера обязательны:
+
+   | Переменная | Значение на сервере | Почему |
+   |---|---|---|
+   | `CRM_POSTGRES_USER` | пользователь базы CRM | от него зависит init `crm-db` и healthcheck |
+   | `CRM_POSTGRES_PASSWORD` | боевой пароль базы CRM | слагается в `CRM_DATABASE_URL`; не `crm` из примера |
+   | `CRM_POSTGRES_DB` | имя базы (обычно `crm`) | от него зависит init `crm-db` и healthcheck |
+   | `CRM_DATABASE_URL` | `postgresql+psycopg://<user>:<password>@crm-db:5432/<db>` | строка подключения `crm-api`; пароль обязан совпадать с `CRM_POSTGRES_PASSWORD` |
+   | `CRM_SERVICE_TOKEN` | боевой секрет, **не** `local-stand-only-…` | им шлюз доказывает `crm-api`, что он шлюз (`X-CRM-Service-Token`); шаг 8 отбивает заглушку |
+   | `CRM_CONTEXT_SECRET` | боевой секрет, **не** `local-stand-only-…`, не короче 16 символов | им подписывается `X-CRM-Context`; короткий секрет роняет старт `crm-api`, заглушку шаг 8 отбивает |
+   | `CRM_CONTEXT_TTL_SECONDS` | `60` | срок жизни подписанного контекста |
+
+   `CRM_SERVICE_TOKEN` и `CRM_CONTEXT_SECRET` не должны совпадать с
+   `JWT_SECRET` и `OPERATOR_TOKEN_SECRET`: это разные контуры. Пустые или
+   короткие значения роняют старт `crm-api`, а без них шлюз отвечает `503` на
+   весь раздел CRM. Ответ `502 «CRM-сервис недоступен»` при живом остальном
+   кабинете означает, что лёг `crm-api` или `crm-db` — основной кабинет от него
+   не зависит.
+7. `COMPOSE_PROJECT_NAME=crm-dormitory-prod` в том же `.env`: имя проекта
    фиксируется, иначе оно зависело бы от имени каталога. Из `.env` же его берёт
    `docker compose`, поэтому в workflow флаг `-p` не передаётся.
-7. DNS: A-запись домена на адрес сервера, `www` и `operator` — на тот же адрес,
+8. DNS: A-запись домена на адрес сервера, `www` и `operator` — на тот же адрес,
    без AAAA и без прокси/CDN — ACME должен получить прямой ответ на портах 80 и
    443 (`docs/ssl.md`). Без `operator.<домен>` деплой красный на шаге 18:
    сертификат на поддомен не выпустится.
-8. Порты 80/443 на машине должны быть свободны: стенд Vahta занимает их на
+9. Порты 80/443 на машине должны быть свободны: стенд Vahta занимает их на
    своём сервере, CRMDormitory нужен отдельный сервер или своя цепочка прокси.
 
 ## Диагностика: шаг → что делает → типичная ошибка
@@ -134,14 +162,14 @@ Windows-машины, приходит с `\r`, ssh такой файл не ч�
 | 5 | `Проверка: одна голова миграций alembic` | запускает `python3 _tools/alembic-heads.py`: разбирает `app/backend/alembic/versions` и требует ровно одну голову; alembic и зависимости api на раннере не нужны | в дереве две головы: параллельно слили develop-s и develop-m (`#169`, `#170`) или две ветки независимо добавили сводящую ревизию. `api` на таком дереве уходит в цикл перезапуска на `alembic upgrade head`, а сайт отдаёт 502 — поэтому шаг красный ДО SSH и до бэкапа. Лечится одной командой `python _tools/alembic-heads.py --merge` (вручную — образец `0063_merge_main_heads.py`) |
 | 6 | `SSH: настроить ключ доступа` | пишет ключ в `~/.ssh/id_ed25519`, чистит CRLF, проверяет читаемость `ssh-keygen -y` и заводит псевдоним `crm-deploy` в `~/.ssh/config` (ключ, порт, `BatchMode`, `ConnectTimeout`) — дальше все шаги обращаются к серверу только по нему | ключ скопирован с CRLF или обрезан (нет `-----END`): `ssh-keygen` не читает файл |
 | 7 | `SSH: проверка подключения` | `ssh` с `BatchMode=yes`, печатает `===SSH-OK===`, `hostname`, `whoami` | публичная часть ключа не в `authorized_keys`, не тот пользователь, закрыт порт, `CRM_SSH_HOST` указывает не туда — `Permission denied (publickey)` или таймаут |
-| 8 | `Сервер: проверка .env по чек-листу TLS` | читает `.env` сервера и требует непустые `SITE_DOMAIN`, `ACME_EMAIL`, `CADDY_ACME_CA`, `FRONTEND_PORT`, `API_PORT`, `FRONTEND_BASE_URL`, `JWT_SECRET`, `OPERATOR_USERNAME`, `OPERATOR_PASSWORD`, `OPERATOR_TOKEN_SECRET`, `SESSION_COOKIE_SECURE=true`, `OPERATOR_SESSION_COOKIE_SECURE=true`; порты `FRONTEND_PORT`, `API_PORT`, `OPERATOR_API_PORT`, `OPERATOR_FRONTEND_PORT` обязаны начинаться с `127.0.0.1`; заглушки `.env.example` (`OPERATOR_PASSWORD=change-me`, `JWT_SECRET` и `OPERATOR_TOKEN_SECRET` с `local-stand-only` или `change-me`) отклоняются | файла нет, ключ пуст, `FRONTEND_PORT=8080` без `127.0.0.1` (тогда caddy не получит порт 80), `OPERATOR_FRONTEND_PORT=8081` без `127.0.0.1` или `OPERATOR_API_PORT=0.0.0.0:8002`, `SESSION_COOKIE_SECURE` или `OPERATOR_SESSION_COOKIE_SECURE` не `true`, не заданы `JWT_SECRET`/`OPERATOR_USERNAME`/`OPERATOR_PASSWORD`/`OPERATOR_TOKEN_SECRET`, оставлены заглушки `change-me` или `local-stand-only-…` — сообщение называет конкретный ключ и отправляет в `docs/ssl.md` и `docs/deploy.md` |
-| 9 | `Сервер: бэкап БД перед обновлением` | ищет контейнер через `docker compose ps -aq db` (ошибка «нет compose-файла» на первом деплое глушится), снимает `pg_dump -Fc` в `backups/crm_<TS>.dump`; имя — UTC и шаблон `crm_ГГГГММДД_ЧЧММСС.dump`, оно уходит в output шага; контейнера нет — `::warning::` и дальше, контейнер есть но остановлен — ошибка и стоп | нет места на диске, `POSTGRES_USER`/`POSTGRES_DB` пусты в окружении контейнера — `pg_dump` возвращает ошибку и шаг красный; «БД существует, но не запущена» значит, что база остановлена, а деплой пошёл бы с миграциями без страховки — поднять `docker compose --profile tls up -d db` и повторить |
+| 8 | `Сервер: проверка .env по чек-листу TLS` | читает `.env` сервера и требует непустые `SITE_DOMAIN`, `ACME_EMAIL`, `CADDY_ACME_CA`, `FRONTEND_PORT`, `API_PORT`, `FRONTEND_BASE_URL`, `JWT_SECRET`, `OPERATOR_USERNAME`, `OPERATOR_PASSWORD`, `OPERATOR_TOKEN_SECRET`, `CRM_SERVICE_TOKEN`, `CRM_CONTEXT_SECRET`, `SESSION_COOKIE_SECURE=true`, `OPERATOR_SESSION_COOKIE_SECURE=true`; порты `FRONTEND_PORT`, `API_PORT`, `OPERATOR_API_PORT`, `OPERATOR_FRONTEND_PORT` обязаны начинаться с `127.0.0.1`; заглушки `.env.example` (`OPERATOR_PASSWORD=change-me`, `JWT_SECRET`, `OPERATOR_TOKEN_SECRET`, `CRM_SERVICE_TOKEN`, `CRM_CONTEXT_SECRET` с `local-stand-only` или `change-me`) отклоняются | файла нет, ключ пуст, `FRONTEND_PORT=8080` без `127.0.0.1` (тогда caddy не получит порт 80), `OPERATOR_FRONTEND_PORT=8081` без `127.0.0.1` или `OPERATOR_API_PORT=0.0.0.0:8002`, `SESSION_COOKIE_SECURE` или `OPERATOR_SESSION_COOKIE_SECURE` не `true`, не заданы `JWT_SECRET`/`OPERATOR_USERNAME`/`OPERATOR_PASSWORD`/`OPERATOR_TOKEN_SECRET`/`CRM_SERVICE_TOKEN`/`CRM_CONTEXT_SECRET`, оставлены заглушки `change-me` или `local-stand-only-…` — сообщение называет конкретный ключ и отправляет в `docs/ssl.md` и `docs/deploy.md` |
+| 9 | `Сервер: бэкап БД перед обновлением` | ищет контейнеры через `docker compose ps -aq db` и `crm-db` (ошибка «нет compose-файла» на первом деплое глушится), снимает `pg_dump -Fc` основной базы в `backups/crm_<TS>.dump` (шаблон `crm_ГГГГММДД_ЧЧММСС.dump`, имя уходит в output шага) и базы CRM в `backups/crm_db_<TS>.dump` (output `crm_dump`); контейнера `db` нет — `::warning::` и дальше, контейнер есть но остановлен — ошибка и стоп; отсутствие `crm-db` на старом сервере — `::warning::` и пропуск дампа CRM, остановленный `crm-db` — ошибка и стоп | нет места на диске, `POSTGRES_USER`/`POSTGRES_DB` или `CRM_POSTGRES_USER`/`CRM_POSTGRES_DB` пусты в окружении контейнера — `pg_dump` возвращает ошибку и шаг красный; «БД существует, но не запущена» значит, что база остановлена, а деплой пошёл бы с миграциями без страховки — поднять `docker compose --profile tls up -d db` (или `crm-db`) и повторить |
 | 10 | `Архив: упаковать и передать на сервер` | `git archive` в `/tmp/deploy.tar` и `scp` на сервер | архив не собрался из-за автоконвертации строк (`core.autocrlf` уже отключён) или `scp` упёрся в квоту и место в `/tmp` сервера |
 | 11 | `Сервер: распаковка в $REMOTE_DIR` | `tar -xf` в `/tmp/crm-deploy-stage` и `rsync -a --delete` с исключениями `.env` и `backups/` | нет прав на `/srv/crm-dormitory` (каталог принадлежит другому пользователю); исключения сломаны — тогда уехали бы `.env` и дампы, поэтому их ровно два и `.env*` исключать нельзя (`.env.example` обязателен compose) |
 | 12 | `Сервер: остановить мониторинг` | если есть `monitor/.env` — `docker compose -f monitor/docker-compose.monitor.yml --env-file monitor/.env stop` и `ps -a` состава стека в лог (без `-a` остановленные контейнеры не видны). `stop` тома не удаляет; `down`, `rm` и `-v` здесь не используются | файла `monitor/.env` нет — `::warning::` «стек мониторинга на этом сервере не развёрнут», шаг зелёный, деплой идёт дальше; `stop` упал — тоже `::warning::` и зелёный шаг (деплой не блокируется, но алерты в Telegram могут шуметь) |
-| 13 | `Сервер: сборка образов` | `docker compose --profile tls build` в `/srv/crm-dormitory`; собираются четыре образа — `api`, `web`, `operator-api`, `operator-web` | кончилось место под образы, долгая сборка фронта по памяти, ошибка в `Dockerfile` — старый контейнер при этом ещё работает, простой не начался |
-| 14 | `Сервер: запуск стека (здесь же миграции)` | `docker compose --profile tls up -d --no-build --remove-orphans --wait --wait-timeout 300`; миграции применяет `api` при старте, а перед ними `app/backend/entrypoint.sh` требует ровно одну голову и падает с русской причиной в логах | упавшая миграция роняет `api` и теперь краснит ЭТОТ шаг (у `api` есть healthcheck), а не превращается в 502 на шаге 18; «ОШИБКА: в дереве миграций 2 головы» в логах — сводите головы (`--merge`, шаг 5 не пропустил бы такое в `main`); `bind: address already in use` на `8081` — это `OPERATOR_FRONTEND_PORT` по умолчанию занял порт `FRONTEND_PORT`, задайте `OPERATOR_FRONTEND_PORT=127.0.0.1:8082`; `operator-api` в рестарте из-за пустого `OPERATOR_PASSWORD` (смотрите `docker compose logs operator-api`); `--wait` проверяет `db`, `api`, `caddy` и оба сервиса кабинета оператора, а у `web` healthcheck'а нет — настоящие проверки работоспособности ниже, шаги 17 и 18 |
-| 15 | `Сервер: ANALYZE после миграций` | находит контейнер БД через `docker compose ps -q db` и выполняет `psql -c 'ANALYZE'` | контейнер БД не найден (стек не поднялся) или `psql` недоступен в образе БД — шаг красный, деплой остановлен |
+| 13 | `Сервер: сборка образов` | `docker compose --profile tls build` в `/srv/crm-dormitory`; собираются пять образов — `api`, `web`, `crm-api`, `operator-api`, `operator-web` | кончилось место под образы, долгая сборка фронта по памяти, ошибка в `Dockerfile` — старый контейнер при этом ещё работает, простой не начался |
+| 14 | `Сервер: запуск стека (здесь же миграции)` | `docker compose --profile tls up -d --no-build --remove-orphans --wait --wait-timeout 300`; миграции применяют `api` и `crm-api` при старте (у каждого свой `entrypoint.sh`, оба требуют ровно одну голову своего дерева); `crm-api` поднимается после healthy `crm-db`, основной `api` от `crm-api` не зависит | упавшая миграция роняет `api` или `crm-api` и краснит ЭТОТ шаг (у обоих есть healthcheck), а не превращается в 502 на шаге 18; «ОШИБКА: в дереве миграций 2 головы» в логах — сводите головы (`--merge`, шаг 5 не пропустил бы такое в `main`); `bind: address already in use` на `8081` — это `OPERATOR_FRONTEND_PORT` по умолчанию занял порт `FRONTEND_PORT`, задайте `OPERATOR_FRONTEND_PORT=127.0.0.1:8082`; `operator-api` в рестарте из-за пустого `OPERATOR_PASSWORD` или `crm-api` из-за пустого `CRM_SERVICE_TOKEN`/короткого `CRM_CONTEXT_SECRET` (смотрите `docker compose logs operator-api` / `crm-api`); `--wait` проверяет `db`, `crm-db`, `crm-api`, `api`, `caddy` и оба сервиса кабинета оператора, а у `web` healthcheck'а нет — настоящие проверки работоспособности ниже, шаги 17 и 18 |
+| 15 | `Сервер: ANALYZE после миграций` | находит контейнеры БД через `docker compose ps -q db` и `crm-db` и выполняет `psql -c 'ANALYZE'` в обеих базах (у `crm-db` под `CRM_POSTGRES_USER`/`CRM_POSTGRES_DB`) | контейнер БД или `crm-db` не найден (стек не поднялся) или `psql` недоступен в образе БД — шаг красный, деплой остановлен |
 | 16 | `Сервер: перечитать конфиг caddy` | `docker exec <id> caddy reload --config /etc/caddy/Caddyfile`, при ошибке — `up -d --force-recreate caddy` | `reload` падает на синтаксисе `Caddyfile`; тогда контейнер пересоздаётся, сертификаты переживают это в томе `caddy_data` — том не удалять |
 | 17 | `Проверка: /healthz по HTTP на сервере` | `curl http://localhost/healthz`, требует 200 | caddy не поднялся или сломан блок `:80` в `caddy/Caddyfile` (он обязан отдавать 200 без редиректа) |
 | 18 | `Проверка: /api/health по HTTPS` | читает `SITE_DOMAIN` из `.env` и делает `curl --resolve <домен>:443:127.0.0.1 https://<домен>/api/health`, требует 200 и `"status":"ok"`; затем то же для `operator.<домен>`: `/healthz` → 200 и тело `ok` (маршрут caddy → `operator-web`), `/api/health` → 200 (цепочка до `operator-api`) | нет A-записи или сертификат не выпущен (ошибка TLS), `api` упал после старта, nginx фронта не проксирует `/api/`; для операторского хоста — нет A-записи `operator.<домен>`, упал `operator-web`/`operator-api` или сломан site-блок поддомена. Код возврата curl захватывается явно: при провале шаг печатает текст ошибки curl и `docker compose --profile tls logs --tail=20 caddy` |
@@ -257,14 +285,27 @@ python _tools/new_migration.py "добавить поле согласия в з
 
 ```bash
 # на сервере, в /srv/crm-dormitory
-docker compose --profile tls stop api
+docker compose --profile tls stop api crm-api
 DB="$(docker compose ps -q db)"
 DB_USER="$(docker exec "$DB" printenv POSTGRES_USER)"
 DB_NAME="$(docker exec "$DB" printenv POSTGRES_DB)"
 docker cp /srv/crm-dormitory/backups/crm_<TS>.dump "$DB":/tmp/restore.dump
 docker exec "$DB" pg_restore -U "$DB_USER" -d "$DB_NAME" --clean --if-exists /tmp/restore.dump
 docker exec "$DB" rm -f /tmp/restore.dump
+
+# база CRM — из своего дампа, лежащего рядом в backups/
+CRM_DB="$(docker compose ps -q crm-db)"
+CRM_DB_USER="$(docker exec "$CRM_DB" printenv CRM_POSTGRES_USER)"
+CRM_DB_NAME="$(docker exec "$CRM_DB" printenv CRM_POSTGRES_DB)"
+docker cp /srv/crm-dormitory/backups/crm_db_<TS>.dump "$CRM_DB":/tmp/restore.dump
+docker exec "$CRM_DB" pg_restore -U "$CRM_DB_USER" -d "$CRM_DB_NAME" --clean --if-exists /tmp/restore.dump
+docker exec "$CRM_DB" rm -f /tmp/restore.dump
 ```
+
+Восстановление обеих баз — по одной команде на каждую: дампы сняты в одном шаге
+перед обновлением, и откатывать нужно ту базу, чья миграция не поехала. Дамп
+`crm_db_<TS>.dump` в S3 не выгружается: он лежит локально в `backups/`, пока
+его не уберут вручную.
 
 **Схема.** Дамп несёт и схему, поэтому восстановление возвращает базу к тому
 состоянию, в котором её снял шаг 9. Отдельного `alembic downgrade` в откате нет.
@@ -288,10 +329,14 @@ merge-коммитом и повторный запуск workflow из `main`. 
 ## Что не автоматизировано
 
 - **Автоотката нет.** Плохой деплой откатывается руками по разделу «Откат».
-- **Healthcheck есть у `api`, у `web` его нет.** `docker compose up
-  --wait` проверяет `db`, `api`, `caddy`, `operator-api`, `operator-web`; `web`
-  стартует только после того, как `api` стал `healthy`, поэтому 502 от nginx
-  фронта на `/api/` теперь означает именно упавший `api`, а не гонку старта.
+- **Healthcheck есть у `api`, `crm-db`, `crm-api`, у `web` его нет.**
+  `docker compose up --wait` проверяет `db`, `crm-db`, `crm-api`, `api`,
+  `caddy`, `operator-api`, `operator-web`; `web` стартует только после того, как
+  `api` стал `healthy`, поэтому 502 от nginx фронта на `/api/` теперь означает
+  именно упавший `api`, а не гонку старта. `crm-api` доступен только внутри
+  сети compose: наружу его открывает шлюз основного `api` по `/api/crm/*`, а
+  остановленный `crm-api` даёт `502 «CRM-сервис недоступен»` только разделу CRM
+  и не роняет остальной кабинет.
 - **Бэкап деплоя уезжает в S3 только после зелёных health-check.** Шаг 9
   снимает дамп перед миграциями, шаг 19 выгружает его в
   `crmdormitory-prod/backup/db/` и оставляет последние 10 дампов. Если деплой
@@ -485,6 +530,13 @@ rebase: иначе следующие слияния сломаются), пос
 
 ## Изменения
 
+- 2026-12-29 — CRM вынесен в отдельный сервис `crm-api` со своей базой `crm-db`
+  (свой том `crm_pgdata`, свои миграции и healthcheck `/api/health`). Порты
+  наружу не публикуются; основной `api` — шлюз `/api/crm/*` с подписанным
+  служебным контекстом (`CRM_SERVICE_TOKEN`, `CRM_CONTEXT_SECRET`). Деплой
+  проверяет новые секреты и отбивает заглушки, бэкапит обе базы
+  (`backups/crm_<TS>.dump` и `backups/crm_db_<TS>.dump`), выполняет `ANALYZE`
+  в обеих базах и ждёт healthcheck `crm-api`.
 - 2026-12-08 — сервис `bot` убран из `docker-compose.yml`: воркер Telegram-
   уведомлений держал 65 MiB на сервере с 2 ГБ RAM. Код, ручки `/api/telegram/*`
   и токены остались; без сервиса `TELEGRAM_NOTIFICATIONS_ENABLED` обязан
