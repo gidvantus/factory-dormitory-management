@@ -61,6 +61,7 @@ def with_card_fields(settings: dict[str, Any], retired: set[str]) -> dict[str, A
     """Сохраняем ID прежних личных столбцов, в том числе в связях и старых заездах."""
     fields = [dict(field) for field in settings["fields"]]
     display = dict(settings["display"])
+    display.setdefault("titleSource", "dormitory")
     display.setdefault("namesInForm", True)
     order = list(display["order"])
     visible = list(display["visible"])

@@ -3,12 +3,13 @@ import type { ArrivalPlan } from '../../../api/personnel';
 import { ArrivalCardContents } from './ArrivalFields';
 import type { PersonActionHandler } from './WorkflowPeople';
 import { viewOf } from './adapter';
-import { MAX_PEOPLE } from './data';
+import { arrivalCardTitle, MAX_PEOPLE } from './data';
 import type { Person, Settings } from './data';
 import s from './Arrivals.module.css';
 
 export function DayArrival({
   dorm,
+  clientName,
   date,
   plan,
   settings,
@@ -20,6 +21,7 @@ export function DayArrival({
   onPersonAction,
 }: {
   dorm: string;
+  clientName: string;
   date: string;
   plan?: ArrivalPlan;
   settings: Settings;
@@ -34,6 +36,8 @@ export function DayArrival({
   const contentId = useId();
   const scheduled = plan && plan.count > 0;
   const full = !!plan && plan.count >= MAX_PEOPLE;
+  const title = arrivalCardTitle(settings.display, dorm, clientName);
+  const actionName = title === dorm ? dorm : `${title} (${dorm})`;
   return (
     <article
       className={s.dayArrival}
@@ -41,7 +45,7 @@ export function DayArrival({
       data-compact={settings.display.compact}
       data-testid={scheduled ? `arrival-card-${plan.id}` : undefined}
     >
-      <div className={s.dayArrivalHeader}>
+      <div className={s.dayArrivalHeader} title={title !== dorm ? dorm : undefined}>
         {scheduled ? (
           <h4>
             <button
@@ -54,20 +58,20 @@ export function DayArrival({
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="m9 6 6 6-6 6" />
               </svg>
-              <span>{dorm}</span>
+              <span>{title}</span>
               <b className={s.peopleCount}>{plan.count} чел.</b>
             </button>
           </h4>
         ) : (
           <div className={s.unscheduled}>
-            <h4>{dorm}</h4>
+            <h4>{title}</h4>
             <span>Заезд не запланирован</span>
           </div>
         )}
         <button
           type="button"
           className="btn btn--ghost btn--compact"
-          aria-label={`Добавить заезд: ${dorm}, ${date}`}
+          aria-label={`Добавить заезд: ${actionName}, ${date}`}
           disabled={full}
           title={full ? 'В этом заезде уже 10 000 человек' : undefined}
           onClick={onAdd}
@@ -79,10 +83,10 @@ export function DayArrival({
         <div id={contentId} hidden={!expanded}>
           {expanded && (
             <ArrivalCardContents
-              arrival={viewOf(plan, dorm)}
+              arrival={viewOf(plan, actionName)}
               settings={settings}
               onOpen={() => onOpen(plan)}
-              editLabel={`Изменить заезд: ${dorm}, ${date}`}
+              editLabel={`Изменить заезд: ${actionName}, ${date}`}
               onEdit={() => onEdit(plan)}
               workflow={plan.workflow}
               busy={busy}

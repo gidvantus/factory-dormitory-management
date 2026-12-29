@@ -23,6 +23,7 @@ export type Field = {
   employeeField?: EmployeeField | null;
 };
 export type Display = {
+  titleSource?: 'dormitory' | 'client';
   namesInForm?: boolean;
   order: string[];
   visible: string[];
@@ -120,6 +121,7 @@ export function initialSettings(): Settings {
       },
     ],
     display: {
+      titleSource: 'dormitory',
       namesInForm: true,
       order: [
         'transfer',
@@ -146,6 +148,10 @@ export function initialSettings(): Settings {
       namesLimit: 10000,
     },
   };
+}
+
+export function arrivalCardTitle(display: Display, dormitory: string, client?: string): string {
+  return display.titleSource === 'client' ? client?.trim() || dormitory : dormitory;
 }
 
 export function cardFields(fields: Field[]): Field[] {

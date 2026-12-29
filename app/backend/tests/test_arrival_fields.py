@@ -373,6 +373,7 @@ def test_legacy_number_columns_keep_ids_and_manual_history_without_overriding_ca
     fields = [f for f in settings["fields"] if not f.get("employeeField")]
     display = settings["display"]
     display.pop("namesInForm")
+    display.pop("titleSource")
     for role, key, label in (
         ("personnel_number", "old_tn", "Т/Н"),
         ("phone", "old_phone", "Номер телефона"),
@@ -416,6 +417,7 @@ def test_legacy_number_columns_keep_ids_and_manual_history_without_overriding_ca
         "old_phone": "phone",
     }
     assert current["display"]["order"] == display["order"]
+    assert current["display"]["titleSource"] == "dormitory"
     assert save_config(client, current).status_code == 200
     assert {
         field["id"]: field["kind"]
@@ -453,6 +455,25 @@ def test_legacy_card_without_numbers_cannot_be_filled_from_plan(
     assert saved.json()["people"][0]["custom_values"] == {}
     db_session.refresh(card)
     assert card.personnel_number is None and card.phone is None
+
+
+def test_arrival_card_title_is_saved_and_loaded_with_the_plan(
+    client: TestClient, db_session: Session
+) -> None:
+    sign_in(client, db_session)
+    settings = config(client)
+    assert settings["display"]["titleSource"] == "dormitory"
+    settings["display"]["titleSource"] = "client"
+    saved = save_config(client, settings)
+    assert saved.status_code == 200, saved.text
+    assert client.get(API).json()["arrival_settings"]["display"]["titleSource"] == "client"
+    updated = saved.json()
+    updated["display"]["titleSource"] = "unknown"
+    assert save_config(client, updated).status_code == 422
+    assert config(client)["display"]["titleSource"] == "client"
+    updated["display"]["titleSource"] = "dormitory"
+    assert save_config(client, updated).status_code == 200
+    assert config(client)["display"]["titleSource"] == "dormitory"
 
 
 def test_settings_are_shared_with_colleagues_and_isolated_between_organizations(
