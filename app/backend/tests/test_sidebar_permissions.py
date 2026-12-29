@@ -8,6 +8,12 @@ from app.models.role_permission import RolePermission
 from tests.test_role_permissions import HEADERS, PLATFORM, setup_role
 
 
+def section_permission_keys(section: str) -> tuple[str, ...]:
+    if section == "crm":
+        return ("crm_individual_enabled", "crm_legal_entity_enabled")
+    return (section + "_enabled",)
+
+
 @pytest.mark.parametrize("role", ["manager", "admin", "commandant"])
 @pytest.mark.parametrize(
     "section,path",
@@ -35,14 +41,16 @@ def test_closed_section_is_denied_and_can_be_enabled(
 
     monkeypatch.setenv("OPERATOR_SERVICE_TOKEN", HEADERS["X-Operator-Token"])
     get_settings.cache_clear()
+    keys = section_permission_keys(section)
     try:
         dorm, _ = setup_role(client, db_session, role)
         response = client.patch(
-            f"{PLATFORM}/{role}", headers=HEADERS, json={section + "_enabled": False}
+            f"{PLATFORM}/{role}", headers=HEADERS, json=dict.fromkeys(keys, False)
         )
         assert response.status_code == 200, response.text
         assert client.get(path).status_code == 403
-        assert client.get("/api/me").json()["permissions"][section + "_enabled"] is False
+        permissions = client.get("/api/me").json()["permissions"]
+        assert all(permissions[key] is False for key in keys)
         # Выключение одного раздела не выключает другой.
         alternate = "/api/organization" if section != "organization" else "/api/dormitories"
         assert client.get(alternate).status_code == 200
@@ -58,11 +66,22 @@ def test_closed_section_is_denied_and_can_be_enabled(
             assert client.get("/api/solutions/entitlements").status_code == 200
         assert (
             client.patch(
-                f"{PLATFORM}/{role}", headers=HEADERS, json={section + "_enabled": True}
+                f"{PLATFORM}/{role}", headers=HEADERS, json=dict.fromkeys(keys, True)
             ).status_code
             == 200
         )
         assert client.get(path).status_code == 200
+        if section == "crm":
+            # Одного права вида достаточно, чтобы раздел открылся.
+            assert (
+                client.patch(
+                    f"{PLATFORM}/{role}",
+                    headers=HEADERS,
+                    json={"crm_individual_enabled": False},
+                ).status_code
+                == 200
+            )
+            assert client.get(path).status_code == 200
     finally:
         get_settings.cache_clear()
 
@@ -81,7 +100,6 @@ def test_owner_and_session_keep_access_when_all_sections_disabled(
                         "overview",
                         "dormitories",
                         "personnel",
-                        "crm",
                         "statistics",
                         "documents",
                         "shop",
@@ -90,6 +108,8 @@ def test_owner_and_session_keep_access_when_all_sections_disabled(
                         "profile",
                     )
                 },
+                crm_individual_enabled=False,
+                crm_legal_entity_enabled=False,
             )
         )
     db_session.commit()

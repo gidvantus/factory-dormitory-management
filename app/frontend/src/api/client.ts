@@ -1534,6 +1534,7 @@ export interface CrmCard {
   phone: string | null;
   email: string | null;
   inn: string | null;
+  is_archived: boolean;
   created_at: string;
 }
 
@@ -1546,8 +1547,17 @@ export interface CrmCardInput {
   inn: string | null;
 }
 
+/** Тело правки CRM-карточки: отправляются только изменённые поля, без `kind`. */
+export interface CrmCardUpdateInput {
+  name?: string;
+  phone?: string | null;
+  email?: string | null;
+  inn?: string | null;
+  is_archived?: boolean;
+}
+
 export const api = {
-  /** Все CRM-карточки своей организации: свежие сверху. */
+  /** Все CRM-карточки своей организации: сначала активные, затем архивные; внутри — свежие сверху. */
   crmCards(signal?: AbortSignal): Promise<CrmCard[]> {
     return request<CrmCard[]>('/crm/cards', { signal });
   },
@@ -1561,6 +1571,14 @@ export const api = {
   createCrmCard(payload: CrmCardInput): Promise<CrmCard> {
     return request<CrmCard>('/crm/cards', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** Изменить переданные поля CRM-карточки и/или её статус архива. */
+  updateCrmCard(id: string | number, payload: CrmCardUpdateInput): Promise<CrmCard> {
+    return request<CrmCard>(`/crm/cards/${encodeURIComponent(String(id))}`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     });
   },

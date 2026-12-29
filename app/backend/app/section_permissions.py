@@ -8,6 +8,7 @@ from app.access import DbSession
 from app.action_permissions import ACTION_DETAILS, required_action
 from app.api.organization import is_presence_heartbeat, membership_role
 from app.role_permissions import permissions_for
+from app.schemas.role_permission import ExchangePermissions
 from app.security import CurrentUser
 
 OVERVIEW_EDIT_DETAIL = "Нет права на изменение раздела «Обзор»"
@@ -52,6 +53,17 @@ SECTION_LABELS = {
     "members": "Сотрудники",
     "profile": "Личные данные",
 }
+
+# Раздел открыт при любом из своих прав: CRM — отдельно для физических и
+# юридических лиц (#449).
+SECTION_PERMISSION_KEYS = {
+    "crm": ("crm_individual_enabled", "crm_legal_entity_enabled"),
+}
+
+
+def _section_allowed(permissions: ExchangePermissions, section: str) -> bool:
+    keys = SECTION_PERMISSION_KEYS.get(section, (section + "_enabled",))
+    return any(bool(getattr(permissions, key)) for key in keys)
 
 
 def request_sections(path: str, method: str) -> tuple[str, ...]:
@@ -139,7 +151,7 @@ def require_section_access(request: Request, user: CurrentUser, db: DbSession) -
         # Сохраняем штатный отказ членства/активации нижележащей ручки.
         return
     permissions = permissions_for(db, role)
-    if not any(getattr(permissions, section + "_enabled") for section in sections):
+    if not any(_section_allowed(permissions, section) for section in sections):
         labels = ", ".join(SECTION_LABELS[section] for section in sections)
         raise HTTPException(403, f"Доступ к разделу «{labels}» отключён для вашей должности")
     action = required_action(request.url.path, request.method)

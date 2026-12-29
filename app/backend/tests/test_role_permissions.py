@@ -24,7 +24,6 @@ MENU_ENABLED = {
             "overview",
             "dormitories",
             "personnel",
-            "crm",
             "statistics",
             "documents",
             "shop",
@@ -33,6 +32,8 @@ MENU_ENABLED = {
             "profile",
         )
     },
+    "crm_individual_enabled": True,
+    "crm_legal_entity_enabled": True,
     "dormitory_manage_enabled": True,
     "hostel_manage_enabled": True,
     "table_settings_enabled": True,

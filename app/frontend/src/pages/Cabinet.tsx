@@ -381,7 +381,7 @@ function CabinetShell(): JSX.Element {
                 </NavLink>
               </li>
             )}
-            {canOpen('crm_enabled') && (
+            {canOpen('crm') && (
               <li>
                 <NavLink
                   className={styles['nav-link']}
@@ -591,7 +591,7 @@ function CabinetShell(): JSX.Element {
             }
             const section = sectionForPath(trimmedPath);
             if (section && !canOpen(section.key)) {
-              if (section.key === 'crm_enabled') {
+              if (section.key === 'crm') {
                 const fallback =
                   sections.find((item) => canOpen(item.key))?.path ?? '/cabinet/profile';
                 return <Navigate to={fallback} replace />;
