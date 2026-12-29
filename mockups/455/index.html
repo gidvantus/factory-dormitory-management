@@ -1,0 +1,594 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Сотрудники — макет деактивации доступа</title>
+    <style>
+      :root {
+        --cream-50: #fffdf9;
+        --cream-100: #fbf6ec;
+        --cream-200: #f4ebdc;
+        --cream-300: #e8dcc7;
+        --ink-900: #27313d;
+        --ink-700: #3f4c5c;
+        --ink-500: #4a5a6b;
+        --mint-100: #dceee4;
+        --mint-600: #2f7d62;
+        --mint-700: #26654f;
+        --peach-100: #fbe0d2;
+        --clay-700: #97431f;
+        --butter-100: #fcefc7;
+        --butter-700: #7a5c0d;
+        --sky-100: #dce9f7;
+        --blue-600: #34679e;
+        --color-bg-page: var(--cream-50);
+        --color-bg-alt: var(--cream-100);
+        --color-bg-surface: #fff;
+        --color-border: var(--cream-200);
+        --color-border-strong: var(--cream-300);
+        --color-text: var(--ink-900);
+        --color-text-body: var(--ink-500);
+        --color-text-muted: #5c6a78;
+        --color-accent: var(--mint-600);
+        --color-accent-hover: var(--mint-700);
+        --color-danger: #9c3d24;
+        --color-focus: var(--blue-600);
+        --font-display: "Nunito", "Segoe UI", system-ui, sans-serif;
+        --font-body: "Nunito Sans", "Nunito", "Segoe UI", system-ui, sans-serif;
+        --radius-xs: 6px;
+        --radius-3xs: 8px;
+        --radius-sm: 12px;
+        --shadow-sm: 0 1px 2px rgb(39 49 61 / 5%);
+        --shadow-md: 0 10px 24px -14px rgb(39 49 61 / 22%);
+      }
+
+      * { box-sizing: border-box; }
+      html { background: #e9e6df; scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        color: var(--color-text);
+        background: #e9e6df;
+        font: 15px/1.55 var(--font-body);
+        -webkit-font-smoothing: antialiased;
+      }
+      button, input { font: inherit; }
+      button:focus-visible, a:focus-visible, input:focus-visible {
+        outline: 2px solid var(--color-focus);
+        outline-offset: 3px;
+      }
+      .sheet {
+        width: min(100% - 48px, 1440px);
+        min-width: 0;
+        margin: 24px auto;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 24px;
+      }
+      .frame {
+        min-width: 0;
+        min-height: 790px;
+        overflow: hidden;
+        background: var(--color-bg-page);
+        border: 1px solid #d5d0c7;
+        box-shadow: var(--shadow-md);
+      }
+      .frame-label {
+        padding: 9px 22px;
+        color: var(--color-text-muted);
+        background: var(--color-bg-alt);
+        border-bottom: 1px solid var(--color-border);
+        font-size: 12px;
+      }
+      .app {
+        display: grid;
+        grid-template-columns: 248px minmax(0, 1fr);
+        min-height: 748px;
+      }
+      .sidebar {
+        display: flex;
+        flex-direction: column;
+        gap: 30px;
+        padding: 28px 18px 22px;
+        background: var(--color-bg-alt);
+        border-right: 1px solid var(--color-border);
+      }
+      .brand {
+        display: flex;
+        gap: 11px;
+        align-items: center;
+        padding: 0 12px;
+        color: var(--color-text);
+        font: 900 24px/1.15 var(--font-display);
+        text-decoration: none;
+      }
+      .brand-mark {
+        display: grid;
+        width: 34px;
+        height: 34px;
+        place-items: center;
+        border-radius: 10px;
+        color: white;
+        background: var(--mint-700);
+      }
+      .brand-mark svg { width: 21px; height: 21px; }
+      .nav-label {
+        margin: 0 12px 10px;
+        color: var(--color-text-muted);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: .04em;
+        text-transform: uppercase;
+      }
+      .nav-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+      .nav-link {
+        display: flex;
+        min-height: 42px;
+        align-items: center;
+        gap: 11px;
+        padding: 8px 13px;
+        border: 1px solid transparent;
+        border-radius: var(--radius-sm);
+        color: var(--color-text-body);
+        text-decoration: none;
+      }
+      .nav-link svg { width: 18px; height: 18px; flex: none; }
+      .nav-link[aria-current="page"] {
+        color: var(--color-text);
+        background: var(--color-bg-surface);
+        border-color: var(--color-border);
+        box-shadow: var(--shadow-sm);
+        font-weight: 800;
+      }
+      .nav-link[aria-current="page"] svg { color: var(--mint-700); }
+      .side-bottom { margin-top: auto; padding: 16px 12px 0; border-top: 1px solid var(--color-border); }
+      .account-name { font-weight: 800; }
+      .account-meta { color: var(--color-text-muted); font-size: 12px; }
+      .workspace { min-width: 0; }
+      .topbar {
+        display: flex;
+        height: 68px;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 36px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg-surface);
+      }
+      .breadcrumbs { color: var(--color-text-muted); font-size: 13px; }
+      .breadcrumbs strong { color: var(--color-text); font-weight: 700; }
+      .avatar {
+        display: grid;
+        width: 34px;
+        height: 34px;
+        place-items: center;
+        border-radius: 50%;
+        color: var(--ink-700);
+        background: var(--sky-100);
+        font-size: 12px;
+        font-weight: 800;
+      }
+      main { max-width: 1152px; margin: 0 auto; padding: 38px 36px 46px; }
+      .eyebrow { margin: 0 0 4px; color: var(--color-text-muted); font-size: 13px; }
+      h1, h2, h3, p { margin-top: 0; }
+      h1 { margin-bottom: 5px; font: 900 31px/1.2 var(--font-display); letter-spacing: -.3px; }
+      .subtitle { margin: 0; color: var(--color-text-body); }
+      .heading-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
+      .seat-note {
+        display: grid;
+        gap: 2px;
+        min-width: 210px;
+        padding: 12px 15px;
+        border-left: 3px solid var(--mint-600);
+        background: var(--color-bg-surface);
+      }
+      .seat-note strong { font: 800 17px/1.3 var(--font-display); }
+      .seat-note span { color: var(--color-text-muted); font-size: 12px; }
+      .seat-note em { color: var(--mint-700); font-style: normal; font-weight: 800; }
+      .panel {
+        margin-top: 28px;
+        background: var(--color-bg-surface);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-sm);
+      }
+      .panel-heading {
+        display: flex;
+        min-height: 64px;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 16px 22px;
+        border-bottom: 1px solid var(--color-border);
+      }
+      .panel-heading h2 { margin: 0; font: 800 18px/1.3 var(--font-display); }
+      .count { color: var(--color-text-muted); font-size: 13px; }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; text-align: left; }
+      th {
+        padding: 12px 18px;
+        color: var(--color-text-muted);
+        background: #fffefa;
+        border-bottom: 1px solid var(--color-border);
+        font-size: 12px;
+        font-weight: 700;
+      }
+      td { padding: 16px 18px; border-bottom: 1px solid #f1ece3; vertical-align: top; }
+      tbody tr:last-child td { border-bottom: 0; }
+      .person { display: flex; min-width: 180px; align-items: center; gap: 10px; font-weight: 800; }
+      .presence { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--mint-600); }
+      .presence.offline { background: #c34d4d; }
+      .presence.unknown { background: #909ba4; }
+      .email { color: var(--color-text-muted); font-size: 13px; }
+      .role { display: grid; gap: 3px; min-width: 124px; }
+      .role-name { font-size: 14px; }
+      .text-link { padding: 0; color: var(--mint-700); background: none; border: 0; text-align: left; text-decoration: underline; text-underline-offset: 2px; font-size: 12px; cursor: pointer; }
+      .status-stack { display: grid; justify-items: start; gap: 8px; min-width: 190px; }
+      .tag {
+        display: inline-flex;
+        min-height: 25px;
+        align-items: center;
+        padding: 3px 9px;
+        border-radius: 5px;
+        font-size: 12px;
+        font-weight: 800;
+        white-space: nowrap;
+      }
+      .tag--ok { color: #205a45; background: var(--mint-100); }
+      .tag--wait { color: #654b08; background: var(--butter-100); }
+      .tag--out { color: #7c321c; background: var(--peach-100); }
+      .btn {
+        display: inline-flex;
+        min-height: 34px;
+        align-items: center;
+        justify-content: center;
+        padding: 6px 12px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-xs);
+        color: var(--color-text);
+        background: var(--color-bg-surface);
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .btn:hover { background: var(--color-bg-alt); }
+      .btn-primary { color: #fff; background: var(--color-accent); border-color: var(--color-accent); }
+      .btn-primary:hover { color: #fff; background: var(--color-accent-hover); }
+      .btn-danger { color: var(--color-danger); border-color: #e4b7a5; }
+      .feedback {
+        max-width: 205px;
+        margin: 0;
+        color: var(--color-danger);
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.4;
+      }
+      .hint-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 24px;
+        margin-top: 14px;
+        padding: 12px 16px;
+        color: var(--color-text-body);
+        background: var(--color-bg-alt);
+        border-radius: var(--radius-xs);
+        font-size: 13px;
+      }
+      .hint-row strong { color: var(--color-text); }
+      .states {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 23px;
+      }
+      .state {
+        min-height: 82px;
+        padding: 12px 14px;
+        border-top: 2px solid var(--color-border-strong);
+        background: var(--color-bg-surface);
+      }
+      .state h3 { margin: 0 0 5px; font-size: 13px; }
+      .state p { margin: 0; color: var(--color-text-muted); font-size: 12px; }
+      .state.error { border-top-color: var(--color-danger); }
+      .state.error p { color: var(--color-danger); }
+      .state.loading { border-top-color: var(--blue-600); }
+      .frame-caption { padding: 11px 22px; color: var(--color-text-muted); border-top: 1px solid var(--color-border); font-size: 12px; }
+
+      .overlay-frame { position: relative; }
+      .overlay-frame .app { filter: saturate(.72); }
+      .veil { position: absolute; inset: 34px 0 0; display: grid; place-items: center; padding: 24px; background: rgb(39 49 61 / 42%); }
+      .dialog {
+        width: min(100%, 440px);
+        padding: 24px;
+        background: var(--color-bg-surface);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-sm);
+        box-shadow: 0 18px 48px rgb(39 49 61 / 24%);
+      }
+      .dialog h2 { margin: 0 0 8px; font: 900 22px/1.25 var(--font-display); }
+      .dialog p { margin: 0; max-width: 44ch; color: var(--color-text-body); }
+      .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 24px; }
+      .dialog .btn:focus { outline: 2px solid var(--color-focus); outline-offset: 3px; }
+
+      .auth-frame {
+        min-height: 690px;
+        display: grid;
+        place-items: center;
+        padding: 56px 24px;
+        background: var(--color-bg-alt);
+      }
+      .auth-card {
+        width: min(100%, 430px);
+        padding: 34px;
+        background: var(--color-bg-surface);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-sm);
+        box-shadow: var(--shadow-sm);
+      }
+      .auth-card .brand { padding: 0; margin-bottom: 30px; }
+      .auth-card h1 { font-size: 27px; }
+      .auth-lead { margin: 0 0 22px; color: var(--color-text-body); font-size: 14px; }
+      .field { display: grid; gap: 6px; margin-top: 16px; }
+      .field label { font-size: 13px; font-weight: 800; }
+      .field input {
+        width: 100%;
+        height: 42px;
+        padding: 0 12px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-xs);
+        color: var(--color-text);
+        background: #fff;
+      }
+      .alert-error {
+        margin: 18px 0 0;
+        padding: 11px 13px;
+        color: var(--color-danger);
+        background: #fff7f2;
+        border: 1px solid #e8c1b2;
+        border-radius: var(--radius-xs);
+        font-size: 14px;
+        font-weight: 700;
+      }
+      .auth-card .btn { width: 100%; min-height: 42px; margin-top: 20px; }
+      .auth-note { margin: 18px 0 0; color: var(--color-text-muted); font-size: 12px; text-align: center; }
+
+      .blocked-frame { min-height: 690px; display: grid; grid-template-rows: 68px 1fr; background: var(--color-bg-page); }
+      .blocked-top {
+        display: flex;
+        align-items: center;
+        padding: 0 36px;
+        background: var(--color-bg-surface);
+        border-bottom: 1px solid var(--color-border);
+      }
+      .blocked-top .brand { padding: 0; font-size: 22px; }
+      .blocked-content { display: grid; place-items: center; padding: 44px 24px; }
+      .blocked-message { width: min(100%, 560px); text-align: center; }
+      .blocked-icon {
+        display: grid;
+        width: 58px;
+        height: 58px;
+        place-items: center;
+        margin: 0 auto 20px;
+        border: 1px solid #e4b7a5;
+        border-radius: 50%;
+        color: var(--color-danger);
+        background: #fff7f2;
+      }
+      .blocked-icon svg { width: 26px; height: 26px; }
+      .blocked-message h1 { margin-bottom: 12px; }
+      .blocked-message p { max-width: 48ch; margin: 0 auto; color: var(--color-text-body); }
+      .blocked-message .btn { min-width: 130px; min-height: 40px; margin-top: 24px; }
+      .blocked-footnote { margin-top: 20px !important; color: var(--color-text-muted) !important; font-size: 12px; }
+
+      @media (max-width: 760px) {
+        .sheet { width: 100vw; margin: 0; gap: 12px; }
+        .frame { width: 100vw; min-height: auto; border-inline: 0; }
+        .frame-label { padding: 8px 16px; }
+        .app, .workspace { width: 100%; min-width: 0; }
+        .app { display: block; min-height: auto; }
+        .sidebar { display: none; }
+        .topbar { height: 58px; padding: 0 16px; }
+        .breadcrumbs { font-size: 12px; }
+        main { padding: 24px 16px 28px; }
+        .heading-row { display: grid; gap: 16px; }
+        h1 { font-size: 27px; }
+        .seat-note { min-width: 0; grid-template-columns: auto 1fr; align-items: baseline; column-gap: 8px; }
+        .seat-note strong { font-size: 16px; }
+        .seat-note span { grid-column: 1 / -1; }
+        .panel { margin-top: 20px; }
+        .panel-heading { min-height: 56px; padding: 13px 15px; }
+        .panel-heading h2 { font-size: 16px; }
+        .count { font-size: 12px; }
+        .table-wrap { overflow: visible; }
+        table, tbody { display: block; width: 100%; }
+        thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+        tbody { padding: 0 14px; }
+        tbody tr {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 8px 12px;
+          padding: 15px 0;
+          border-bottom: 1px solid #f1ece3;
+        }
+        tbody tr:last-child { border-bottom: 0; }
+        td { display: block; min-width: 0; padding: 0; border: 0; }
+        td:nth-child(1) { grid-column: 1; grid-row: 1; }
+        td:nth-child(2) { grid-column: 1; grid-row: 2; padding-left: 18px; font-size: 12px; }
+        td:nth-child(3) { grid-column: 2; grid-row: 1; text-align: right; }
+        td:nth-child(4) { grid-column: 1 / -1; grid-row: 3; }
+        .person { min-width: 0; font-size: 14px; }
+        .role { min-width: 0; max-width: 104px; justify-items: end; }
+        .role-name { max-width: 104px; overflow-wrap: anywhere; font-size: 12px; }
+        .role .text-link { display: none; }
+        .status-stack { min-width: 0; grid-template-columns: minmax(0, 1fr); justify-items: start; }
+        .status-stack .tag, .status-stack .btn, .status-stack .feedback { grid-column: 1; grid-row: auto; }
+        .status-stack .feedback { max-width: none; }
+        .hint-row { display: grid; gap: 5px; padding: 11px 13px; font-size: 12px; }
+        .states { grid-template-columns: 1fr; gap: 8px; margin-top: 17px; }
+        .state { min-height: auto; }
+        .frame-caption { padding: 10px 16px; }
+        .overlay-frame .app { display: none; }
+        .veil { position: static; width: 100%; min-height: 360px; padding: 16px; }
+        .dialog { width: 100%; padding: 21px 19px; }
+        .dialog h2 { font-size: 20px; }
+        .overlay-frame .table-wrap { min-width: 0; overflow: hidden; }
+        .overlay-frame table { table-layout: fixed; }
+        .overlay-frame th, .overlay-frame td { overflow-wrap: anywhere; }
+        .dialog-actions { flex-direction: column-reverse; }
+        .dialog-actions .btn { width: 100%; min-height: 40px; }
+        .auth-frame, .blocked-frame { width: 100%; min-width: 0; min-height: 620px; }
+        .auth-frame { display: flex; width: 100vw; justify-content: center; padding: 32px 24px; }
+        .auth-card { width: min(calc(100vw - 48px), 430px); max-width: 430px; min-width: 0; flex: none; padding: 27px 22px; }
+        .auth-card input { max-width: 100%; }
+        .blocked-frame { grid-template-rows: 58px 1fr; }
+        .blocked-top { padding: 0 16px; }
+        .blocked-top .brand { font-size: 20px; }
+        .blocked-content { padding: 36px 20px; }
+        .blocked-message h1 { font-size: 28px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html { scroll-behavior: auto; }
+        *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="sheet">
+      <section class="frame" aria-label="Список сотрудников: состояния строки и счётчик мест">
+        <div class="frame-label">Кадр 1 · Сотрудники · доступ после деактивации</div>
+        <div class="app">
+          <aside class="sidebar">
+            <a class="brand" href="#" aria-label="Домовой">
+              <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10.5 12 4l8 6.5V20H4z"/><path d="M9 20v-6h6v6M8 10h.01M16 10h.01"/></svg></span>
+              <span>Домовой</span>
+            </a>
+            <nav aria-label="Главное меню">
+              <p class="nav-label">Организация</p>
+              <ul class="nav-list">
+                <li><a class="nav-link" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12 12 5l8 7v7H4z"/><path d="M9 19v-5h6v5"/></svg>Обзор</a></li>
+                <li><a class="nav-link" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 20V8l8-4 8 4v12z"/><path d="M8 11h2m4 0h2m-8 4h2m4 0h2"/></svg>Общежития</a></li>
+                <li><a class="nav-link" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20zM16 5.5a3 3 0 0 1 0 5.8M18 14a4.5 4.5 0 0 1 2.5 4.1V20"/></svg>Сотрудники</a></li>
+              </ul>
+            </nav>
+            <div class="side-bottom"><div class="account-name">Анна Смирнова</div><div class="account-meta">Администратор · ООО «Север»</div></div>
+          </aside>
+          <div class="workspace">
+            <header class="topbar"><div class="breadcrumbs">Организация <span aria-hidden="true">/</span> <strong>Сотрудники</strong></div><div class="avatar" aria-label="Анна Смирнова">АС</div></header>
+            <main>
+              <div class="heading-row">
+                <div>
+                  <p class="eyebrow">Рабочее пространство</p>
+                  <h1>Сотрудники</h1>
+                  <p class="subtitle">Участники организации и их роли</p>
+                </div>
+                <div class="seat-note" aria-label="Занято 2 из 8 мест">
+                  <strong>Занято 2 из 8</strong>
+                  <span><em>−1 место</em> после отключения доступа</span>
+                </div>
+              </div>
+              <section class="panel" aria-labelledby="team-title">
+                <div class="panel-heading"><h2 id="team-title">Участники организации</h2><span class="count">4 чел.</span></div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>ФИО</th><th>Email</th><th>Роль</th><th>Статус</th></tr></thead>
+                    <tbody>
+                      <tr>
+                        <td><span class="person"><span class="presence" aria-hidden="true"></span>Илья Воронов</span></td>
+                        <td class="email">i.voronov@sever.example</td>
+                        <td><div class="role"><span class="role-name">Менеджер</span><button class="text-link" type="button">Изменить роль</button></div></td>
+                        <td><div class="status-stack"><span class="tag tag--ok" data-testid="member-status" data-active="true" data-deactivated="false">Активирован</span><button class="btn btn-danger" type="button" data-testid="member-deactivate">Деактивировать</button></div></td>
+                      </tr>
+                      <tr>
+                        <td><span class="person"><span class="presence offline" aria-hidden="true"></span>Мария Кузнецова</span></td>
+                        <td class="email">m.kuznetsova@sever.example</td>
+                        <td><div class="role"><span class="role-name">Комендант</span><button class="text-link" type="button">Изменить роль</button></div></td>
+                        <td><div class="status-stack"><span class="tag tag--wait" data-testid="member-status" data-active="false" data-deactivated="false">Приглашение отправлено</span><button class="btn" type="button" data-testid="member-resend-invite">Отправить ещё раз</button></div></td>
+                      </tr>
+                      <tr>
+                        <td><span class="person"><span class="presence unknown" aria-hidden="true"></span>Олег Сидоров</span></td>
+                        <td class="email">o.sidorov@sever.example</td>
+                        <td><div class="role"><span class="role-name">Менеджер</span><button class="text-link" type="button">Изменить роль</button></div></td>
+                        <td><div class="status-stack"><span class="tag tag--out" data-testid="member-status" data-active="false" data-deactivated="true">Доступ отключён</span><button class="btn" type="button" data-testid="member-activate">Активировать</button><p class="feedback" role="alert" data-testid="member-access-error">Сотрудник уже деактивирован</p></div></td>
+                      </tr>
+                      <tr>
+                        <td><span class="person"><span class="presence" aria-hidden="true"></span>Анна Смирнова</span></td>
+                        <td class="email">a.smirnova@sever.example</td>
+                        <td><div class="role"><span class="role-name">Администратор</span><span class="email">Вы</span></div></td>
+                        <td><div class="status-stack"><span class="tag tag--ok" data-testid="member-status" data-active="true" data-deactivated="false">Активирован</span></div></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+              <div class="hint-row">
+                <span>Счётчик учитывает активных и приглашённых сотрудников, но не владельца.</span>
+                <span><strong>До деактивации:</strong> 3 из 8 → <strong>после:</strong> 2 из 8</span>
+              </div>
+              <div class="states" aria-label="Состояния загрузки списка">
+                <div class="state loading"><h3>Загрузка</h3><p role="status">Загружаем сотрудников…</p></div>
+                <div class="state"><h3>Список пуст</h3><p>Сотрудников пока нет. Пригласите первого сотрудника.</p></div>
+                <div class="state error"><h3>Не удалось загрузить список</h3><p role="alert">Проверьте соединение и нажмите «Повторить».</p></div>
+              </div>
+            </main>
+          </div>
+        </div>
+        <div class="frame-caption">Список сохраняет деактивированного участника и роль; статус присутствия становится неизвестным. Ошибка 409 показана дословно под управлением этой строки.</div>
+      </section>
+
+      <section class="frame overlay-frame" aria-label="Подтверждение деактивации сотрудника">
+        <div class="frame-label">Кадр 2 · Подтверждение действия · штатный window.confirm</div>
+        <div class="app" aria-hidden="true">
+          <aside class="sidebar">
+            <a class="brand" href="#"><span class="brand-mark" aria-hidden="true">Д</span><span>Домовой</span></a>
+            <nav><p class="nav-label">Организация</p><ul class="nav-list"><li><a class="nav-link" href="#">Обзор</a></li><li><a class="nav-link" href="#">Общежития</a></li><li><a class="nav-link" href="#" aria-current="page">Сотрудники</a></li></ul></nav>
+            <div class="side-bottom"><div class="account-name">Анна Смирнова</div><div class="account-meta">Администратор · ООО «Север»</div></div>
+          </aside>
+          <div class="workspace">
+            <header class="topbar"><div class="breadcrumbs">Организация / <strong>Сотрудники</strong></div><div class="avatar">АС</div></header>
+            <main><p class="eyebrow">Рабочее пространство</p><h1>Сотрудники</h1><p class="subtitle">Участники организации и их роли</p><section class="panel"><div class="panel-heading"><h2>Участники организации</h2><span class="count">4 чел.</span></div><div class="table-wrap"><table><thead><tr><th>ФИО</th><th>Email</th><th>Роль</th><th>Статус</th></tr></thead><tbody><tr><td>Илья Воронов</td><td>i.voronov@sever.example</td><td>Менеджер</td><td>Активирован · Деактивировать</td></tr><tr><td>Мария Кузнецова</td><td>m.kuznetsova@sever.example</td><td>Комендант</td><td>Приглашение отправлено</td></tr></tbody></table></div></section></main>
+          </div>
+        </div>
+        <div class="veil">
+          <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-copy">
+            <h2 id="confirm-title">Деактивировать сотрудника?</h2>
+            <p id="confirm-copy">Деактивировать сотрудника «Илья Воронов»? Он потеряет доступ к кабинету.</p>
+            <div class="dialog-actions"><button class="btn" type="button">Отмена</button><button class="btn btn-danger" type="button">Деактивировать</button></div>
+          </section>
+        </div>
+        <div class="frame-caption">В приложении вызывается нативный window.confirm с точным текстом из постановки. Здесь его содержимое показано в контекстном макете для обсуждения.</div>
+      </section>
+
+      <section class="frame" aria-label="Вход с сообщением о выключенном доступе">
+        <div class="frame-label">Кадр 3 · Вход · ошибка 403</div>
+        <div class="auth-frame">
+          <div class="auth-card">
+            <a class="brand" href="#"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10.5 12 4l8 6.5V20H4z"/><path d="M9 20v-6h6v6"/></svg></span><span>Домовой</span></a>
+            <h1>Вход в кабинет</h1>
+            <p class="auth-lead">Войдите с email и паролем, которые вы задали при активации кабинета.</p>
+            <div class="field"><label for="login-email">Email</label><input id="login-email" type="email" value="o.sidorov@sever.example" autocomplete="email" /></div>
+            <div class="field"><label for="login-password">Пароль</label><input id="login-password" type="password" value="example-password" autocomplete="current-password" /></div>
+            <p class="alert-error" role="alert" data-testid="login-error">Доступ отключён</p>
+            <button class="btn btn-primary" type="button" data-testid="login-submit">Войти</button>
+            <p class="auth-note">Обратитесь к владельцу или администратору организации.</p>
+          </div>
+        </div>
+        <div class="frame-caption">Точный detail ответа 403 в login-error; ошибка входа 401 остаётся отдельной формулировкой «Неверный email или пароль».</div>
+      </section>
+
+      <section class="frame" aria-label="Экран отключённого доступа к кабинету">
+        <div class="frame-label">Кадр 4 · Защищённый маршрут · доступ отключён</div>
+        <div class="blocked-frame">
+          <header class="blocked-top"><a class="brand" href="#"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10.5 12 4l8 6.5V20H4z"/><path d="M9 20v-6h6v6"/></svg></span><span>Домовой</span></a></header>
+          <main class="blocked-content">
+            <section class="blocked-message" data-testid="access-disabled">
+              <div class="blocked-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/></svg></div>
+              <h1>Доступ отключён</h1>
+              <p>Администратор организации отключил ваш доступ к кабинету. Обратитесь к владельцу или администратору организации.</p>
+              <button class="btn btn-primary" type="button" data-testid="access-disabled-logout">Выйти</button>
+              <p class="blocked-footnote">После выхода вы вернётесь на экран входа.</p>
+            </section>
+          </main>
+        </div>
+        <div class="frame-caption">Кабинет и его запросы не отображаются. Один понятный следующий шаг — завершить сеанс.</div>
+      </section>
+    </div>
+  </body>
+</html>
