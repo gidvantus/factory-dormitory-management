@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -155,11 +155,9 @@ def update_connector(
 def delete_connector(connector_id: EntityId, context: AdminContext, db: DbSession) -> Response:
     connector = _find_connector(connector_id, context, db)
     # Связи откликов коннектора удаляются, карточки остаются.
-    links = db.scalars(
-        select(CrmConnectorApplication).where(CrmConnectorApplication.connector_id == connector.id)
+    db.execute(
+        delete(CrmConnectorApplication).where(CrmConnectorApplication.connector_id == connector.id)
     )
-    for link in links:
-        db.delete(link)
     db.delete(connector)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -187,6 +185,14 @@ def test_connector(
             "imported": 1,
             "card_id": outcome.card_id,
             "detail": connector_sync.DETAIL_IMPORTED,
+        }
+    if outcome.processed:
+        # Отклик у Avito есть, но в карточку не сохранён (например, без телефона).
+        return {
+            "ok": True,
+            "imported": 0,
+            "card_id": None,
+            "detail": connector_sync.DETAIL_APPLICATION_SKIPPED,
         }
     return {
         "ok": True,

@@ -410,6 +410,59 @@ def test_test_endpoint_no_applications(client: TestClient, monkeypatch: pytest.M
     }
 
 
+def test_test_endpoint_reports_skipped_application(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_fake()
+    FakeAvitoClient.ids = [{"id": "app-1"}]
+    FakeAvitoClient.applications = {
+        "app-1": _application(contacts={"phones": [{"value": "123", "status": "received"}]})
+    }
+    monkeypatch.setattr(avito, "AvitoClient", FakeAvitoClient)
+    created = create(client)
+
+    response = client.post(f"{API}/{created['id']}/test", headers=headers())
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "ok": True,
+        "imported": 0,
+        "card_id": None,
+        "detail": "Отклик найден, но пропущен: нет корректного телефона",
+    }
+
+
+def test_test_endpoint_survives_concurrent_worker_insert(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_fake()
+    FakeAvitoClient.ids = [{"id": "app-1"}]
+    FakeAvitoClient.applications = {"app-1": _application()}
+    monkeypatch.setattr(avito, "AvitoClient", FakeAvitoClient)
+    created = create(client)
+    # Воркер успел записать отклик, пока /test ещё не проверил карточку.
+    connector = db_session.get(CrmConnector, created["id"])
+    assert connector is not None
+    from app import connector_sync
+
+    connector_sync.sync_connector(db_session, connector)
+
+    real_find = connector_sync._find_connector_card
+    calls = {"count": 0}
+
+    def racy_find(db: Session, organization_id: int, phone_normalized: str) -> CrmCard | None:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return None
+        return real_find(db, organization_id, phone_normalized)
+
+    monkeypatch.setattr(connector_sync, "_find_connector_card", racy_find)
+    response = client.post(f"{API}/{created['id']}/test", headers=headers())
+    assert response.status_code == 200, response.text
+    assert response.json()["imported"] == 1
+    assert response.json()["detail"] == "Отклик сохранён в CRM"
+    assert len(db_session.scalars(select(CrmCard)).all()) == 1
+
+
 def test_test_endpoint_maps_avito_errors(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

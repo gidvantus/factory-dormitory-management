@@ -7,6 +7,7 @@
 SQLite идут без него.
 """
 
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, or_, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import avito
@@ -43,6 +45,9 @@ ADVISORY_LOCK_SHIFT = 40
 POSTGRES_DIALECT = "postgresql"
 DETAIL_IMPORTED = "Отклик сохранён в CRM"
 DETAIL_NO_APPLICATIONS = "Доступ к Avito подтверждён, откликов нет"
+DETAIL_APPLICATION_SKIPPED = "Отклик найден, но пропущен: нет корректного телефона"
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -163,33 +168,30 @@ def _fill_empty_fields(card: CrmCard, name: str, phone: str) -> bool:
     return changed
 
 
-def save_application(
-    db: Session, connector: CrmConnector, application: dict[str, Any]
+def _find_link(db: Session, connector_id: int, external_id: str) -> CrmConnectorApplication | None:
+    return db.scalar(
+        select(CrmConnectorApplication).where(
+            CrmConnectorApplication.connector_id == connector_id,
+            CrmConnectorApplication.external_id == external_id,
+        )
+    )
+
+
+def _store_application(
+    db: Session,
+    connector_id: int,
+    organization_id: int,
+    *,
+    external_id: str,
+    phone: str,
+    phone_normalized: str,
+    name: str,
+    updated_at: datetime | None,
 ) -> SaveOutcome:
-    """Сохранить один отклик в карточку и связь коннектора.
-
-    Карточка ищется по нормализованному телефону организации, включая
-    архивные. Ручные правки не затираются: у существующей карточки
-    заполняются только пустые поля, архив не снимается.
-    """
-    raw_id = application.get("id")
-    if raw_id is None or str(raw_id).strip() == "":
-        return SaveOutcome(False, None)
-    external_id = str(raw_id)
-    phone = application_phone(application)
-    if phone is None:
-        return SaveOutcome(False, None)
-    phone_normalized = normalize_phone_digits(phone)
-    if phone_normalized is None:
-        return SaveOutcome(False, None)
-    name = application_name(application, external_id)
-    updated_at = avito.parse_datetime(application.get("updated_at"))
-    updated_at = _as_utc(updated_at)
-
-    card = _find_connector_card(db, connector.organization_id, phone_normalized)
+    card = _find_connector_card(db, organization_id, phone_normalized)
     if card is None:
         card = CrmCard(
-            organization_id=connector.organization_id,
+            organization_id=organization_id,
             created_by_id=None,
             kind="individual",
             name=name,
@@ -206,15 +208,10 @@ def save_application(
     else:
         _fill_empty_fields(card, name, phone)
 
-    link = db.scalar(
-        select(CrmConnectorApplication).where(
-            CrmConnectorApplication.connector_id == connector.id,
-            CrmConnectorApplication.external_id == external_id,
-        )
-    )
+    link = _find_link(db, connector_id, external_id)
     if link is None:
         link = CrmConnectorApplication(
-            connector_id=connector.id,
+            connector_id=connector_id,
             external_id=external_id,
             card_id=card.id,
             external_updated_at=updated_at,
@@ -225,6 +222,56 @@ def save_application(
         link.external_updated_at = updated_at
     db.flush()
     return SaveOutcome(True, card.id)
+
+
+def save_application(
+    db: Session, connector: CrmConnector, application: dict[str, Any]
+) -> SaveOutcome:
+    """Сохранить один отклик в карточку и связь коннектора.
+
+    Карточка ищется по нормализованному телефону организации, включая
+    архивные. Ручные правки не затираются: у существующей карточки
+    заполняются только пустые поля, архив не снимается.
+
+    Запись одного отклика идёт в savepoint: при одновременном сохранении
+    того же отклика воркером и проверкой проигравший получает
+    `IntegrityError`, откатывает только свой savepoint и перечитывает
+    уже записанные карточку и связь.
+    """
+    raw_id = application.get("id")
+    if raw_id is None or str(raw_id).strip() == "":
+        return SaveOutcome(False, None)
+    external_id = str(raw_id)
+    phone = application_phone(application)
+    if phone is None:
+        return SaveOutcome(False, None)
+    phone_normalized = normalize_phone_digits(phone)
+    if phone_normalized is None:
+        return SaveOutcome(False, None)
+    name = application_name(application, external_id)
+    updated_at = _as_utc(avito.parse_datetime(application.get("updated_at")))
+    connector_id = connector.id
+    organization_id = connector.organization_id
+
+    try:
+        with db.begin_nested():
+            return _store_application(
+                db,
+                connector_id,
+                organization_id,
+                external_id=external_id,
+                phone=phone,
+                phone_normalized=phone_normalized,
+                name=name,
+                updated_at=updated_at,
+            )
+    except IntegrityError:
+        db.expire_all()
+        card = _find_connector_card(db, organization_id, phone_normalized)
+        link = _find_link(db, connector_id, external_id)
+        if card is None or link is None:
+            return SaveOutcome(False, None)
+        return SaveOutcome(True, card.id)
 
 
 def _chunks(items: list[str], size: int) -> list[list[str]]:
@@ -287,6 +334,9 @@ def _mark_success(connector: CrmConnector, *, cursor: str | None, updated_from: 
 def _mark_error(connector: CrmConnector, detail: str) -> None:
     connector.last_error = detail
     connector.sync_requested_at = None
+    # Явно сдвигаем метку: при повторной той же ошибке ORM не шлёт UPDATE,
+    # и `due_connector_ids` не отличил бы новую ошибку от прежней.
+    connector.updated_at = datetime.now(UTC)
 
 
 def sync_connector(
@@ -316,12 +366,7 @@ def sync_connector(
                         continue
                     outcome.processed += 1
                     updated_at = avito.parse_datetime(application.get("updated_at"))
-                    link = db.scalar(
-                        select(CrmConnectorApplication).where(
-                            CrmConnectorApplication.connector_id == connector.id,
-                            CrmConnectorApplication.external_id == external_id,
-                        )
-                    )
+                    link = _find_link(db, connector.id, external_id)
                     if (
                         link is not None
                         and link.external_updated_at is not None
@@ -395,19 +440,23 @@ def due_connector_ids(db: Session, *, now: datetime | None = None) -> list[int]:
     settings = get_settings()
     moment = now or datetime.now(UTC)
     threshold = moment - timedelta(seconds=settings.crm_connector_sync_interval_seconds)
+    active_due = and_(
+        CrmConnector.is_active.is_(True),
+        # Коннектор с ошибкой ждёт интервал с момента ошибки, а не долбит Avito
+        # на каждом 5-секундном тике.
+        or_(CrmConnector.last_error.is_(None), CrmConnector.updated_at <= threshold),
+        or_(
+            CrmConnector.last_sync_at.is_(None),
+            CrmConnector.last_sync_at <= threshold,
+        ),
+    )
     rows = db.scalars(
         select(CrmConnector.id)
         .where(
             CrmConnector.provider == AVITO_PROVIDER,
             or_(
                 CrmConnector.sync_requested_at.is_not(None),
-                and_(
-                    CrmConnector.is_active.is_(True),
-                    or_(
-                        CrmConnector.last_sync_at.is_(None),
-                        CrmConnector.last_sync_at <= threshold,
-                    ),
-                ),
+                active_due,
             ),
         )
         .order_by(CrmConnector.id)
@@ -426,7 +475,12 @@ def sync_due_connectors(
         ids = due_connector_ids(db, now=now)
     processed = 0
     for connector_id in ids:
-        outcome = run_connector_sync(connector_id, session_factory=factory)
+        try:
+            outcome = run_connector_sync(connector_id, session_factory=factory)
+        except Exception:
+            # Сбой одного коннектора не должен обрывать остальные в тике.
+            logger.exception("Не удалось синхронизировать коннектор %s", connector_id)
+            continue
         if not outcome.skipped:
             processed += 1
     return processed
@@ -468,5 +522,5 @@ def check_connector(db: Session, connector: CrmConnector) -> SyncOutcome:
     saved = save_application(db, connector, application)
     db.commit()
     if not saved.imported:
-        return SyncOutcome()
+        return SyncOutcome(processed=1)
     return SyncOutcome(imported=1, processed=1, card_id=saved.card_id)

@@ -198,6 +198,39 @@ describe('Экран интеграций CRM', () => {
     expect('client_secret' in body).toBe(false);
   });
 
+  it('ошибка перезагрузки списка после сохранения видна, список остаётся', async () => {
+    let listCalls = 0;
+    mockApi((url, init) => {
+      if (url.endsWith('/api/crm/connectors') && !init?.method) {
+        listCalls += 1;
+        if (listCalls === 2) return { status: 500, body: {} };
+        return { status: 200, body: [CONNECTOR] };
+      }
+      if (url.endsWith('/api/crm/connectors/14') && init?.method === 'PATCH')
+        return { status: 200, body: { ...CONNECTOR, name: 'ООО «Новое»' } };
+      return { status: 200, body: {} };
+    });
+    render(
+      <MemoryRouter initialEntries={['/cabinet/crm/integrations']}>
+        <Routes>
+          <Route path="/cabinet/crm/integrations" element={<CrmIntegrations />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByTestId('connector-row-14');
+    await userEvent.click(screen.getByTestId('connector-edit-14'));
+    await userEvent.click(screen.getByTestId('connector-save'));
+    await waitFor(() => expect(screen.queryByTestId('connector-form')).not.toBeInTheDocument());
+    expect(await screen.findByTestId('crm-integrations-error')).toBeInTheDocument();
+    expect(screen.getByTestId('crm-integrations-retry')).toBeInTheDocument();
+    expect(screen.getByTestId('connector-row-14')).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('crm-integrations-retry'));
+    await waitFor(() =>
+      expect(screen.queryByTestId('crm-integrations-error')).not.toBeInTheDocument(),
+    );
+    expect(listCalls).toBe(3);
+  });
+
   it('«Проверить» блокирует кнопку и показывает detail дословно', async () => {
     let resolveTest: ((value: Response) => void) | undefined;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

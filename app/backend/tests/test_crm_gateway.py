@@ -416,15 +416,27 @@ def test_crm_errors_pass_through_verbatim(
     assert response.json() == body
 
 
+def test_crm_503_contract_passes_through_verbatim(
+    client: TestClient, db_session: Session, crm_api: CrmApi
+) -> None:
+    sign_in(client, db_session)
+    detail = "Шифрование ключей интеграций не настроено: не задан CRM_CONNECTORS_SECRET_KEY"
+    crm_api.handler = lambda request: httpx.Response(503, json={"detail": detail})
+
+    response = client.post(
+        "/api/crm/connectors",
+        json={"name": "ООО «Ромашка»", "client_id": "client-1", "client_secret": "secret"},
+    )
+
+    assert response.status_code == 503, response.text
+    assert response.json() == {"detail": detail}
+
+
 @pytest.mark.parametrize(
     "handler,expected_detail",
     [
         (
             lambda request: httpx.Response(500, json={"detail": "boom"}),
-            CRM_UNAVAILABLE_DETAIL,
-        ),
-        (
-            lambda request: httpx.Response(503, json={"detail": "down"}),
             CRM_UNAVAILABLE_DETAIL,
         ),
         (

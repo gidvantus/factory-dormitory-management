@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app import avito, connector_sync
 from app.crypto import encrypt_secret
@@ -339,6 +339,96 @@ def test_due_connectors_selection(db_session: Session) -> None:
     assert {due_never.id, due_old.id, requested.id} <= ids
     assert fresh.id not in ids
     assert inactive.id not in ids
+
+
+def test_connector_with_error_waits_interval_before_retry(db_session: Session) -> None:
+    now = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+    recent_error = make_connector(db_session, client_id="recent-error")
+    recent_error.last_error = avito.NETWORK_DETAIL
+    recent_error.updated_at = now - timedelta(seconds=10)
+    old_error = make_connector(db_session, client_id="old-error")
+    old_error.last_error = avito.NETWORK_DETAIL
+    old_error.updated_at = now - timedelta(seconds=301)
+    db_session.commit()
+
+    ids = set(connector_sync.due_connector_ids(db_session, now=now))
+    assert recent_error.id not in ids
+    assert old_error.id in ids
+
+
+def test_failed_sync_moves_updated_at_and_is_not_due_immediately(
+    db_session: Session,
+) -> None:
+    connector = make_connector(db_session)
+    before = datetime.now(UTC) - timedelta(seconds=1)
+    client = FakeClient(error=avito.AvitoRateLimitError(avito.RATE_LIMIT_DETAIL))
+
+    outcome = connector_sync.sync_connector(db_session, connector, client=client)
+
+    assert outcome.error == avito.RATE_LIMIT_DETAIL
+    db_session.expire_all()
+    row = db_session.get(CrmConnector, connector.id)
+    assert row is not None
+    assert row.last_error == avito.RATE_LIMIT_DETAIL
+    assert row.updated_at.replace(tzinfo=UTC) >= before
+    assert connector.id not in connector_sync.due_connector_ids(db_session, now=datetime.now(UTC))
+
+
+def test_save_application_recovers_from_concurrent_insert_race(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connector = make_connector(db_session)
+    client = FakeClient(
+        pages={None: [{"id": "app-1"}]},
+        applications={"app-1": application("app-1")},
+    )
+    first = connector_sync.sync_connector(db_session, connector, client=client)
+    assert first.imported == 1
+    existing_card = db_session.scalars(select(CrmCard)).one()
+
+    real_find = connector_sync._find_connector_card
+    calls = {"count": 0}
+
+    def racy_find(db: Session, organization_id: int, phone_normalized: str) -> CrmCard | None:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            # «Другой» запрос уже вставил карточку после нашей проверки.
+            return None
+        return real_find(db, organization_id, phone_normalized)
+
+    monkeypatch.setattr(connector_sync, "_find_connector_card", racy_find)
+    db_session.expire_all()
+    reloaded = db_session.get(CrmConnector, connector.id)
+    assert reloaded is not None
+
+    second = connector_sync.save_application(db_session, reloaded, application("app-1"))
+    db_session.commit()
+
+    assert second.imported is True
+    assert second.card_id == existing_card.id
+    assert len(db_session.scalars(select(CrmCard)).all()) == 1
+    assert len(db_session.scalars(select(CrmConnectorApplication)).all()) == 1
+
+
+def test_sync_due_connectors_continues_after_connector_failure(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = make_connector(db_session, client_id="broken")
+    healthy = make_connector(db_session, client_id="healthy")
+    factory = sessionmaker(bind=db_session.get_bind(), autoflush=False, expire_on_commit=False)
+    calls: list[int] = []
+
+    def run(connector_id: int, *, session_factory: object = None) -> connector_sync.SyncOutcome:
+        calls.append(connector_id)
+        if connector_id == broken.id:
+            raise RuntimeError("boom")
+        return connector_sync.SyncOutcome(imported=1)
+
+    monkeypatch.setattr(connector_sync, "run_connector_sync", run)
+    processed = connector_sync.sync_due_connectors(session_factory=factory)
+
+    assert calls == [broken.id, healthy.id]
+    assert processed == 1
 
 
 def test_advisory_lock_is_noop_on_sqlite(db_session: Session) -> None:

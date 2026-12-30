@@ -42,14 +42,6 @@ class AvitoRateLimitError(AvitoError):
     """Avito ответил 429: запуск останавливается, но не падает."""
 
 
-def _error_for_status(status: int, *, auth_statuses: frozenset[int] = AUTH_STATUSES) -> AvitoError:
-    if status == 429:
-        return AvitoRateLimitError(RATE_LIMIT_DETAIL)
-    if status in auth_statuses:
-        return AvitoError(TOKEN_DETAIL)
-    return AvitoError(AVITO_ERROR_DETAIL)
-
-
 def parse_datetime(value: Any) -> datetime | None:
     """Разобрать RFC3339-метку Avito; пустое или битое значение — `None`."""
     if not isinstance(value, str) or not value.strip():

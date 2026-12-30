@@ -346,7 +346,7 @@ export function CrmIntegrations(): JSX.Element {
               Загружаем интеграции…
             </p>
           )}
-          {loadError && connectors === undefined && (
+          {loadError && (
             <div className={s.error} role="alert">
               <p data-testid="crm-integrations-error">{loadError}</p>
               <button
