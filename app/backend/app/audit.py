@@ -103,7 +103,18 @@ API_SECTION = "api"
 # новый пароль, хеш пароля, токен активации/восстановления, заголовки сессии.
 # Отпечатка у них нет намеренно: отпечаток пароля — подбираемый хеш, а не защита.
 SECRET_KEYS = frozenset(
-    {"password", "new_password", "password_hash", "token", "authorization", "cookie"}
+    {
+        "password",
+        "new_password",
+        "password_hash",
+        "token",
+        "authorization",
+        "cookie",
+        "client_secret",
+        "api_key",
+        "access_token",
+        "refresh_token",
+    }
 )
 SECRET_MASK = "***"
 

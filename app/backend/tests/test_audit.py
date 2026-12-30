@@ -575,6 +575,24 @@ def test_masking_rules() -> None:
     assert audit.redact({"password": "секрет"})["password"] == audit.SECRET_MASK
 
 
+def test_redact_masks_connector_secrets() -> None:
+    """Секреты коннекторов не попадают в журнал открытым текстом."""
+    body = {
+        "name": "ООО «Ромашка»",
+        "client_id": "client-1",
+        "client_secret": "super-secret-value",
+        "api_key": "api-key-value",
+        "access_token": "access-value",
+        "refresh_token": "refresh-value",
+    }
+    cleaned = audit.redact(body)
+    for key in ("client_secret", "api_key", "access_token", "refresh_token"):
+        assert cleaned[key] == audit.SECRET_MASK
+        assert body[key] not in str(cleaned)
+    assert cleaned["name"] == "ООО «Ромашка»"
+    assert cleaned["client_id"] == "client-1"
+
+
 def test_month_guard_fires_once_a_month(monkeypatch: pytest.MonkeyPatch) -> None:
     """Смена месяца замечена один раз: планировщика в задаче нет.
 

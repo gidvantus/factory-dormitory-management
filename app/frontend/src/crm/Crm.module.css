@@ -1,3 +1,30 @@
+.crmTabs {
+  display: flex;
+  align-items: stretch;
+  gap: 24px;
+  margin: -4px 0 24px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.crmTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-bottom: -1px;
+  padding: 0 2px;
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-body);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.crmTab[aria-current='page'] {
+  border-bottom-color: var(--color-accent);
+  color: var(--color-text);
+}
+
 .emptyActive {
   display: grid;
   gap: 4px;

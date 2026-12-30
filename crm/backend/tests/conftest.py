@@ -18,6 +18,9 @@ os.environ["CRM_CONTEXT_ALGORITHM"] = "HS256"
 os.environ["CRM_CONTEXT_TTL_SECONDS"] = "60"
 os.environ["CRM_CONTEXT_ISSUER"] = "domovoy"
 os.environ["CRM_CONTEXT_AUDIENCE"] = "crm"
+os.environ["CRM_CONNECTORS_SECRET_KEY"] = "pkcDtiVo8y00986tMT83X5NdVbakSOxX3WZtYhIsqyI="
+os.environ["CRM_AVITO_BASE_URL"] = "https://avito.test"
+os.environ["CRM_CONNECTOR_HTTP_TIMEOUT_SECONDS"] = "20"
 
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
