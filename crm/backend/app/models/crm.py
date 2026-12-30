@@ -15,6 +15,7 @@ from sqlalchemy import (
     Text,
     false,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -24,6 +25,8 @@ from app.models.base import Base
 # в модели и в миграции `0001_crm_cards` одинаково.
 CRM_KINDS = ("individual", "legal_entity")
 CRM_KINDS_SQL = ", ".join(f"'{kind}'" for kind in CRM_KINDS)
+PHONE_INDEX = "uq_crm_cards_org_phone_individual"
+PHONE_INDEX_WHERE = text("kind = 'individual' AND phone_normalized IS NOT NULL")
 
 
 class CrmCard(Base):
@@ -39,6 +42,14 @@ class CrmCard(Base):
     __table_args__ = (
         CheckConstraint(f"kind IN ({CRM_KINDS_SQL})", name="ck_crm_cards_kind"),
         Index("ix_crm_cards_organization_created_id", "organization_id", "created_at", "id"),
+        Index(
+            PHONE_INDEX,
+            "organization_id",
+            "phone_normalized",
+            unique=True,
+            postgresql_where=PHONE_INDEX_WHERE,
+            sqlite_where=PHONE_INDEX_WHERE,
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -48,6 +59,7 @@ class CrmCard(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     inn: Mapped[str | None] = mapped_column(String(12), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    phone_normalized: Mapped[str | None] = mapped_column(String(20), nullable=True)
     email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     custom_values: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, server_default="{}")
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")

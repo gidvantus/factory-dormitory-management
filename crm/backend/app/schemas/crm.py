@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from app.phone import normalize_phone
+
 CrmCardKind = Literal["individual", "legal_entity"]
 
 NAME_REQUIRED_MESSAGE = "Укажите ФИО или наименование"
@@ -96,6 +98,12 @@ class CrmCardData:
     email: str | None
     inn: str | None
     is_archived: bool = False
+
+    @property
+    def phone_normalized(self) -> str | None:
+        if self.kind == "individual" and self.phone:
+            return normalize_phone(self.phone)
+        return None
 
 
 def _normalize_name(value: str | None) -> str:

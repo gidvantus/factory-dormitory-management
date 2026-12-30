@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models.crm import CrmCard, CrmEvent, CrmSettings
+from app.models.crm import PHONE_INDEX, CrmCard, CrmEvent, CrmSettings
 from app.schemas.crm import (
     CrmCardCreate,
     CrmCardData,
@@ -32,6 +32,7 @@ from app.security import CrmContext, CrmContextDep
 
 SECTION_FORBIDDEN_DETAIL = "Доступ к разделу «CRM» отключён для вашей должности"
 CARD_NOT_FOUND_DETAIL = "Карточка не найдена"
+PHONE_CONFLICT_DETAIL = "Карточка с этим телефоном уже существует"
 KIND_PERMISSION_FIELDS: dict[CrmCardKind, str] = {
     "individual": "crm_individual_enabled",
     "legal_entity": "crm_legal_entity_enabled",
@@ -123,6 +124,48 @@ def _event(card: CrmCard, context: CrmContext, action: str) -> CrmEvent:
     )
 
 
+def _check_phone_available(
+    db: Session,
+    organization_id: int,
+    phone_normalized: str | None,
+    *,
+    exclude_id: int | None = None,
+) -> None:
+    if phone_normalized is None:
+        return
+    query = select(CrmCard.id).where(
+        CrmCard.organization_id == organization_id,
+        CrmCard.kind == "individual",
+        CrmCard.phone_normalized == phone_normalized,
+    )
+    if exclude_id is not None:
+        query = query.where(CrmCard.id != exclude_id)
+    if db.scalar(query) is not None:
+        raise HTTPException(409, PHONE_CONFLICT_DETAIL)
+
+
+def _save_card(card: CrmCard, context: CrmContext, db: Session) -> CrmCard:
+    """Сохранить карточку и её историю одной транзакцией."""
+    try:
+        if card.id is None:
+            db.add(card)
+            db.flush()
+            db.add(_event(card, context, "created"))
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        # Номер могли занять между проверкой и INSERT или UPDATE.
+        # PostgreSQL сообщает имя индекса, SQLite перечисляет его колонки.
+        diag = getattr(error.orig, "diag", None)
+        if getattr(diag, "constraint_name", None) == PHONE_INDEX or str(error.orig) == (
+            "UNIQUE constraint failed: crm_cards.organization_id, crm_cards.phone_normalized"
+        ):
+            raise HTTPException(409, PHONE_CONFLICT_DETAIL) from None
+        raise
+    db.refresh(card)
+    return card
+
+
 @router.get("/cards", response_model=list[CrmCardResponse])
 def list_cards(context: CrmContextDep, db: DbSession) -> list[CrmCardResponse]:
     """Разрешённые виды карточек организации: сначала активные, затем архивные."""
@@ -150,23 +193,21 @@ def create_card(payload: CrmCardCreate, context: CrmContextDep, db: DbSession) -
         custom = merge_values({}, payload.custom_values, _settings(db, context.organization_id))
     except CrmCardValidationError as error:
         raise HTTPException(422, str(error)) from None
+    phone_normalized = data.phone_normalized
+    _check_phone_available(db, context.organization_id, phone_normalized)
     card = CrmCard(
         organization_id=context.organization_id,
         created_by_id=context.user_id,
         kind=data.kind,
         name=data.name,
         phone=data.phone,
+        phone_normalized=phone_normalized,
         email=data.email,
         inn=data.inn,
         is_archived=False,
         custom_values=custom,
     )
-    db.add(card)
-    db.flush()
-    db.add(_event(card, context, "created"))
-    db.commit()
-    db.refresh(card)
-    return card
+    return _save_card(card, context, db)
 
 
 @router.get("/cards/{card_id}", response_model=CrmCardResponse)
@@ -217,6 +258,8 @@ def update_card(
         custom = merge_values(card.custom_values, payload.custom_values, settings)
     except CrmCardValidationError as error:
         raise HTTPException(422, str(error)) from None
+    phone_normalized = data.phone_normalized
+    _check_phone_available(db, context.organization_id, phone_normalized, exclude_id=card.id)
     before = {
         **card.custom_values,
         "name": card.name,
@@ -251,12 +294,11 @@ def update_card(
     card.custom_values = custom
     card.name = data.name
     card.phone = data.phone
+    card.phone_normalized = phone_normalized
     card.email = data.email
     card.inn = data.inn
     card.is_archived = data.is_archived
-    db.commit()
-    db.refresh(card)
-    return card
+    return _save_card(card, context, db)
 
 
 @router.get("/cards/{card_id}/history", response_model_exclude_none=True)

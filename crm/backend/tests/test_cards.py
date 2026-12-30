@@ -2,12 +2,14 @@
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.crm import CrmCard
+from app.models.crm import CrmCard, CrmEvent
 from tests.conftest import make_headers
 
 API = "/api/crm/cards"
@@ -15,6 +17,7 @@ FORBIDDEN_DETAIL = "Доступ к разделу «CRM» отключён дл
 INDIVIDUAL_FORBIDDEN_DETAIL = "Доступ к карточкам физических лиц отключён для вашей должности"
 LEGAL_FORBIDDEN_DETAIL = "Доступ к карточкам юридических лиц отключён для вашей должности"
 NOT_FOUND_DETAIL = "Карточка не найдена"
+PHONE_CONFLICT = {"detail": "Карточка с этим телефоном уже существует"}
 
 BOTH_PERMS = {"crm_individual_enabled": True, "crm_legal_entity_enabled": True}
 INDIVIDUAL_ONLY = {"crm_individual_enabled": True, "crm_legal_entity_enabled": False}
@@ -76,6 +79,7 @@ def test_creates_both_kinds_and_returns_them_without_client_owned_fields(
     assert body["kind"] == "individual"
     assert body["name"] == "Иванов Иван"
     assert body["phone"] == "+7 (921) 555-18-42"
+    assert "phone_normalized" not in body
     assert body["email"] == "ivanov@example.com"
     assert body["inn"] is None
     assert body["is_archived"] is False
@@ -101,6 +105,8 @@ def test_creates_both_kinds_and_returns_them_without_client_owned_fields(
     assert card is not None
     assert card.organization_id == ORG_ID
     assert card.created_by_id == USER_ID
+    assert card.phone == body["phone"]
+    assert card.phone_normalized == "79215551842"
 
     listed = client.get(API, headers=ctx)
     assert listed.status_code == 200, listed.text
@@ -109,6 +115,123 @@ def test_creates_both_kinds_and_returns_them_without_client_owned_fields(
     read = client.get(f"{API}/{body['id']}", headers=ctx)
     assert read.status_code == 200, read.text
     assert read.json() == body
+
+
+@pytest.mark.parametrize("phone", ["8 921 555 18 42", "9215551842", "+7(921)555-18-42"])
+def test_duplicate_individual_phone_is_rejected(client: TestClient, phone: str) -> None:
+    original = create_valid_card(client, "individual")
+    response = client.post(
+        API,
+        headers=headers(user_id=99),
+        json={"kind": "individual", "name": "Дубль", "phone": phone},
+    )
+    assert response.status_code == 409
+    assert response.json() == PHONE_CONFLICT
+    assert client.get(API, headers=headers()).json() == [original]
+
+
+def test_phone_is_reserved_by_archived_individual_only_in_their_organization(
+    client: TestClient,
+) -> None:
+    original = create_valid_card(client, "individual")
+    archived = client.patch(
+        f"{API}/{original['id']}", headers=headers(), json={"is_archived": True}
+    )
+    assert archived.status_code == 200
+    payload = {"kind": "individual", "name": "Иван", "phone": "89215551842"}
+    duplicate = client.post(API, headers=headers(), json=payload)
+    assert duplicate.status_code == 409
+    assert duplicate.json() == PHONE_CONFLICT
+    assert client.get(API, headers=headers()).json() == [archived.json()]
+
+    other = client.post(API, headers=headers(organization_id=ORG_ID + 1), json=payload)
+    assert other.status_code == 201
+    assert other.json()["phone"] == payload["phone"]
+
+
+def test_legal_entities_do_not_reserve_or_conflict_with_phones(
+    client: TestClient, db_session: Session
+) -> None:
+    legal = create_valid_card(client, "legal_entity")
+    individual = client.post(
+        API, headers=headers(), json={"kind": "individual", "name": "Анна", "phone": legal["phone"]}
+    )
+    assert individual.status_code == 201
+    second = create_valid_card(client, "legal_entity")
+    updated = client.patch(
+        f"{API}/{second['id']}", headers=headers(), json={"phone": "84951234567"}
+    )
+    assert updated.status_code == 200
+    assert updated.json()["phone"] == "84951234567"
+    assert db_session.scalars(
+        select(CrmCard.phone_normalized).where(CrmCard.kind == "legal_entity")
+    ).all() == [None, None]
+
+
+def test_patch_rejects_another_phone_atomically_but_allows_own(client: TestClient) -> None:
+    card = create_valid_card(client, "individual")
+    url = f"{API}/{card['id']}"
+    ctx = headers()
+    occupied = {"kind": "individual", "name": "Пётр", "phone": "9991234567"}
+    assert client.post(API, headers=ctx, json=occupied).status_code == 201
+    history = client.get(url + "/history", headers=ctx).json()
+    response = client.patch(
+        url, headers=ctx, json={"name": "Изменение", "phone": "8 (999) 123-45-67"}
+    )
+    assert response.status_code == 409
+    assert response.json() == PHONE_CONFLICT
+    assert client.get(url, headers=ctx).json() == card
+    assert client.get(url + "/history", headers=ctx).json() == history
+
+    own = client.patch(url, headers=ctx, json={"phone": "921 555-18-42", "name": "Иван"})
+    assert own.status_code == 200
+    assert own.json() == {**card, "phone": "921 555-18-42", "name": "Иван", "revision": 2}
+
+
+@pytest.mark.parametrize(
+    "phone,normalized",
+    [("+1 (212) 555-0101", "12125550101"), ("8 123 456 789 012", "8123456789012")],
+)
+def test_patch_reserves_new_phone_and_releases_old(
+    client: TestClient, db_session: Session, phone: str, normalized: str
+) -> None:
+    card = create_valid_card(client, "individual")
+    updated = client.patch(f"{API}/{card['id']}", headers=headers(), json={"phone": phone})
+    assert updated.status_code == 200
+    assert updated.json()["phone"] == phone
+    assert "phone_normalized" not in updated.json()
+    stored = db_session.get(CrmCard, card["id"])
+    assert stored and stored.phone_normalized == normalized
+    create_valid_card(client, "individual")
+    duplicate = client.post(
+        API, headers=headers(), json={"kind": "individual", "name": "Дубль", "phone": normalized}
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json() == PHONE_CONFLICT
+
+
+def test_unique_index_handles_race_on_create_and_update(
+    client: TestClient, db_session: Session
+) -> None:
+    current = create_valid_card(client, "individual")
+    payload = {"kind": "individual", "name": "Пётр", "phone": "9991234567"}
+    assert client.post(API, headers=headers(), json=payload).status_code == 201
+    cards = client.get(API, headers=headers()).json()
+    events = db_session.scalars(select(CrmEvent.id)).all()
+    # Оба запроса прошли предварительную проверку до того, как конкурент занял номер.
+    with patch("app.api.cards._check_phone_available"):
+        created = client.post(API, headers=headers(), json=payload)
+        assert created.status_code == 409
+        assert created.json() == PHONE_CONFLICT
+        updated = client.patch(
+            f"{API}/{current['id']}",
+            headers=headers(),
+            json={"phone": "89991234567", "name": "Анна"},
+        )
+        assert updated.status_code == 409
+        assert updated.json() == PHONE_CONFLICT
+    assert client.get(API, headers=headers()).json() == cards
+    assert db_session.scalars(select(CrmEvent.id)).all() == events
 
 
 def test_list_is_ordered_by_created_at_then_id_desc(
@@ -258,6 +381,7 @@ def test_validation_returns_exact_detail_text(
     [
         {"user_id": 1},
         {"organization_id": 1},
+        {"phone_normalized": None},
         {"unexpected": "поле"},
     ],
 )
@@ -602,6 +726,7 @@ def test_patch_validation_error_does_not_change_any_field(client: TestClient) ->
         {"id": 2},
         {"organization_id": 1},
         {"created_by_id": 1},
+        {"phone_normalized": None},
         {"unexpected": "поле"},
         {"is_archived": "true"},
         {"is_archived": 1},

@@ -47,7 +47,9 @@ def test_settings_for_existing_and_new_contacts(client: TestClient) -> None:
         "meeting": "2026-12-10",
         "stage": "Перезвонить",
     }
-    new = client.post(CARDS, headers=BOB, json={**CONTACT, "custom_values": values})
+    new = client.post(
+        CARDS, headers=BOB, json={**CONTACT, "phone": "+79990000002", "custom_values": values}
+    )
     assert new.status_code == 201 and new.json()["custom_values"] == values
     history = client.get(url + "/history", headers=ALICE).json()
     cities = [item for item in history if item.get("field", {}).get("id") == "city"]
