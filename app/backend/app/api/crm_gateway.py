@@ -6,11 +6,11 @@
 пересылается, `Set-Cookie` CRM клиенту не возвращается. Организация и автор
 карточки берутся в CRM только из подписанного контекста.
 
-Отказы CRM (`400`, `403`, `404`, `409`, `422`) передаются дословно вместе с
-статусом. Собственные отказы шлюза: `503`, если не заданы секреты контура;
-`502`, если CRM недоступен или не принял служебный контекст. `401` от CRM
-наружу как пользовательский не выходит — иначе поломка контура разлогинила бы
-клиента.
+Отказы CRM (`400`, `403`, `404`, `409`, `422`, `503`) передаются дословно
+вместе со статусом. Собственные отказы шлюза: `503`, если не заданы секреты
+контура; `502`, если CRM недоступен или не принял служебный контекст. `401` от
+CRM наружу как пользовательский не выходит — иначе поломка контура разлогинила
+бы клиента.
 """
 
 from collections.abc import Iterator
@@ -51,6 +51,7 @@ PASS_THROUGH_STATUSES = frozenset(
         status.HTTP_404_NOT_FOUND,
         status.HTTP_409_CONFLICT,
         status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status.HTTP_503_SERVICE_UNAVAILABLE,
     }
 )
 
@@ -70,7 +71,10 @@ GATEWAY_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
     status.HTTP_503_SERVICE_UNAVAILABLE: {
         "model": ErrorResponse,
-        "description": f"{SERVICE_TOKEN_MISSING_DETAIL} или {CONTEXT_SECRET_MISSING_DETAIL}",
+        "description": (
+            f"{SERVICE_TOKEN_MISSING_DETAIL} или {CONTEXT_SECRET_MISSING_DETAIL}, "
+            "либо контрактный отказ CRM"
+        ),
     },
 }
 

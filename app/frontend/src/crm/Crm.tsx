@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, type CrmCard, type CrmSettings } from '../api/client';
 import { useExchangePermissions } from '../auth/exchangePermissions';
 import pageStyles from '../workspace/Workspace.module.css';
@@ -8,6 +8,7 @@ import { Settings } from './cards/Settings';
 import { ContactTile, Icon } from './cards/Shared';
 import { normal, tileExtras, displayValue, type Field, type Values } from './cards/model';
 import { asContact, errorMessage } from './cardApi';
+import { CrmIntegrations } from './CrmIntegrations';
 import { OpenCard } from './OpenCard';
 import s from './cards/Cards.module.css';
 import styles from './Crm.module.css';
@@ -31,6 +32,10 @@ function orderCards(cards: CrmCard[]): CrmCard[] {
 export function Crm(): JSX.Element {
   const { cardId } = useParams<{ cardId?: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const isIntegrations = location.pathname
+    .replace(/\/+$/, '')
+    .endsWith('/cabinet/crm/integrations');
   const canCreate = useExchangePermissions().crm_individual_enabled !== false;
   const [settings, setSettings] = useState<CrmSettings>();
   const [cards, setCards] = useState<CrmCard[]>();
@@ -45,6 +50,7 @@ export function Crm(): JSX.Element {
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
+    if (isIntegrations) return;
     const controller = new AbortController();
     const { signal } = controller;
     setLoadError('');
@@ -73,7 +79,7 @@ export function Crm(): JSX.Element {
       },
     );
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, isIntegrations]);
 
   useEffect(() => {
     if (cardId) setDialog(undefined);
@@ -188,8 +194,8 @@ export function Crm(): JSX.Element {
           </h1>
           <p className={pageStyles.subtitle}>Карточки контактов и история изменений</p>
         </div>
-        {canCreate && (
-          <div className={s.actions}>
+        <div className={s.actions + ' ' + styles.actions}>
+          {canCreate && (
             <button
               className="btn btn--ghost btn--compact"
               disabled={!ready}
@@ -198,6 +204,17 @@ export function Crm(): JSX.Element {
               <Icon name="settings" />
               Настройки
             </button>
+          )}
+          <button
+            type="button"
+            className="btn btn--ghost btn--compact"
+            data-testid="crm-integrations-open"
+            onClick={() => navigate('/cabinet/crm/integrations')}
+          >
+            <Icon name="swap" />
+            Интеграции
+          </button>
+          {canCreate && (
             <button
               className="btn btn--primary btn--compact"
               disabled={!ready}
@@ -207,110 +224,136 @@ export function Crm(): JSX.Element {
               <Icon name="plus" />
               Создать карточку
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
-      {notice && (
-        <p role="status" className={s.notice}>
-          <Icon name="check" />
-          {notice}
-        </p>
-      )}
-      {failure ? (
-        <div role="alert" data-testid="crm-status" className={pageStyles['organization-error']}>
-          <p data-testid="crm-error">{failure}</p>
-          <button type="button" data-testid="crm-retry" onClick={() => setAttempt((n) => n + 1)}>
-            Повторить
-          </button>
-        </div>
-      ) : !settings || !cards ? (
-        <p className={pageStyles['view-note']} role="status" data-testid="crm-status">
-          Загружаем карточки…
-        </p>
-      ) : cards.length === 0 ? (
-        <div className={pageStyles['empty-state']} data-testid="crm-empty">
-          <h2>Карточек пока нет</h2>
-          {canCreate && (
-            <button
-              className="btn btn--primary btn--compact"
-              data-testid="crm-add-empty"
-              onClick={() => open('create')}
-            >
-              Создать карточку
-            </button>
-          )}
-        </div>
+      <nav className={styles.crmTabs} aria-label="Разделы CRM">
+        <Link
+          to="/cabinet/crm"
+          className={styles.crmTab}
+          aria-current={!isIntegrations ? 'page' : undefined}
+        >
+          Лиды
+        </Link>
+        <Link
+          to="/cabinet/crm/integrations"
+          className={styles.crmTab}
+          aria-current={isIntegrations ? 'page' : undefined}
+        >
+          Интеграция
+        </Link>
+      </nav>
+      {isIntegrations ? (
+        <CrmIntegrations />
       ) : (
-        <section className={s.contacts} aria-labelledby="crm-list-title">
-          <div className={s.toolbar}>
-            <h2 id="crm-list-title">
-              Контакты <span title={contactsLabel(active.length)}>{active.length}</span>
-            </h2>
-            <label>
-              <Icon name="search" />
-              <input
-                type="search"
-                aria-label="Поиск по карточкам"
-                placeholder="Поиск по карточкам"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </label>
-          </div>
-          {!!active.length && (
-            <div className={s.contactGrid} data-testid="crm-list">
-              {active.map(tile)}
-            </div>
+        <>
+          {notice && (
+            <p role="status" className={s.notice}>
+              <Icon name="check" />
+              {notice}
+            </p>
           )}
-          {!filtered.length && <p className={s.noResults}>Карточки не найдены</p>}
-          {!active.length && !!archive.length && !query && (
-            <div className={styles.emptyActive} data-testid="crm-empty-active">
-              <strong>Активных контактов нет</strong>Архивные контакты можно восстановить в любой
-              момент.
+          {failure ? (
+            <div role="alert" data-testid="crm-status" className={pageStyles['organization-error']}>
+              <p data-testid="crm-error">{failure}</p>
+              <button
+                type="button"
+                data-testid="crm-retry"
+                onClick={() => setAttempt((n) => n + 1)}
+              >
+                Повторить
+              </button>
             </div>
+          ) : !settings || !cards ? (
+            <p className={pageStyles['view-note']} role="status" data-testid="crm-status">
+              Загружаем карточки…
+            </p>
+          ) : cards.length === 0 ? (
+            <div className={pageStyles['empty-state']} data-testid="crm-empty">
+              <h2>Карточек пока нет</h2>
+              {canCreate && (
+                <button
+                  className="btn btn--primary btn--compact"
+                  data-testid="crm-add-empty"
+                  onClick={() => open('create')}
+                >
+                  Создать карточку
+                </button>
+              )}
+            </div>
+          ) : (
+            <section className={s.contacts} aria-labelledby="crm-list-title">
+              <div className={s.toolbar}>
+                <h2 id="crm-list-title">
+                  Контакты <span title={contactsLabel(active.length)}>{active.length}</span>
+                </h2>
+                <label>
+                  <Icon name="search" />
+                  <input
+                    type="search"
+                    aria-label="Поиск по карточкам"
+                    placeholder="Поиск по карточкам"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                </label>
+              </div>
+              {!!active.length && (
+                <div className={s.contactGrid} data-testid="crm-list">
+                  {active.map(tile)}
+                </div>
+              )}
+              {!filtered.length && <p className={s.noResults}>Карточки не найдены</p>}
+              {!active.length && !!archive.length && !query && (
+                <div className={styles.emptyActive} data-testid="crm-empty-active">
+                  <strong>Активных контактов нет</strong>Архивные контакты можно восстановить в
+                  любой момент.
+                </div>
+              )}
+              {!!archive.length && (
+                <details
+                  className={styles.archive}
+                  data-testid="crm-archive-section"
+                  open={showArchive}
+                  onToggle={(event) => {
+                    if (active.length && !query) setArchiveOpen(event.currentTarget.open);
+                  }}
+                >
+                  <summary className={styles.archiveSummary} data-testid="crm-archive-summary">
+                    Архивные контакты ({archive.length})
+                  </summary>
+                  <div className={s.contactGrid}>{archive.map(tile)}</div>
+                </details>
+              )}
+            </section>
           )}
-          {!!archive.length && (
-            <details
-              className={styles.archive}
-              data-testid="crm-archive-section"
-              open={showArchive}
-              onToggle={(event) => {
-                if (active.length && !query) setArchiveOpen(event.currentTarget.open);
+          {settings && !cardId && canCreate && dialog === 'settings' && (
+            <Settings
+              config={{
+                fields,
+                tileFieldIds: settings.tile_field_ids,
+                contacts: (cards ?? []).slice(0, 3).map((card) => asContact(card)),
               }}
-            >
-              <summary className={styles.archiveSummary} data-testid="crm-archive-summary">
-                Архивные контакты ({archive.length})
-              </summary>
-              <div className={s.contactGrid}>{archive.map(tile)}</div>
-            </details>
+              onClose={() => setDialog(undefined)}
+              onSave={saveSettings}
+              busy={busy}
+              saveError={error}
+            />
           )}
-        </section>
-      )}
-      {settings && !cardId && canCreate && dialog === 'settings' && (
-        <Settings
-          config={{
-            fields,
-            tileFieldIds: settings.tile_field_ids,
-            contacts: (cards ?? []).slice(0, 3).map((card) => asContact(card)),
-          }}
-          onClose={() => setDialog(undefined)}
-          onSave={saveSettings}
-          busy={busy}
-          saveError={error}
-        />
-      )}
-      {settings && !cardId && canCreate && dialog === 'create' && (
-        <CardForm
-          fields={fields}
-          author={settings.author}
-          onClose={() => setDialog(undefined)}
-          onSave={create}
-          busy={busy}
-          error={error}
-        />
-      )}
-      {cardId && settings && (
-        <OpenCard key={cardId} id={cardId} settings={settings} onChanged={applyCard} />
+          {settings && !cardId && canCreate && dialog === 'create' && (
+            <CardForm
+              fields={fields}
+              author={settings.author}
+              onClose={() => setDialog(undefined)}
+              onSave={create}
+              busy={busy}
+              error={error}
+            />
+          )}
+          {cardId && settings && (
+            <OpenCard key={cardId} id={cardId} settings={settings} onChanged={applyCard} />
+          )}
+        </>
       )}
     </section>
   );
