@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Интеграции Avito Job — макет CRM</title>
+    <style>
+      :root {
+        --cream-50: #fffdf9;
+        --cream-100: #fbf6ec;
+        --cream-200: #f4ebdc;
+        --cream-300: #e8dcc7;
+        --ink-900: #27313d;
+        --ink-500: #4a5a6b;
+        --mint-100: #dceee4;
+        --mint-600: #2f7d62;
+        --mint-700: #26654f;
+        --peach-100: #fbe0d2;
+        --butter-100: #fcefc7;
+        --sky-100: #dce9f7;
+        --color-bg-page: var(--cream-50);
+        --color-bg-alt: var(--cream-100);
+        --color-bg-surface: #fff;
+        --color-bg-tint: var(--cream-200);
+        --color-border: var(--cream-200);
+        --color-border-strong: var(--cream-300);
+        --color-text: var(--ink-900);
+        --color-text-body: var(--ink-500);
+        --color-text-muted: #5c6a78;
+        --color-accent: var(--mint-600);
+        --color-accent-hover: var(--mint-700);
+        --color-danger: #9c3d24;
+        --color-focus: #34679e;
+        --font-display: "Nunito", "Segoe UI", system-ui, sans-serif;
+        --font-body: "Nunito Sans", "Nunito", "Segoe UI", system-ui, sans-serif;
+        --font-mono: ui-monospace, "Cascadia Code", "Segoe UI Mono", monospace;
+        --radius-xs: 6px;
+        --radius-2xs: 7px;
+        --radius-4xs: 9px;
+        --radius-sm: 12px;
+        --radius-md: 18px;
+      }
+
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--color-bg-page);
+        color: var(--color-text);
+        font: 14px/1.5 var(--font-body);
+        -webkit-font-smoothing: antialiased;
+      }
+      button, input { font: inherit; }
+      button { color: inherit; }
+      button:focus-visible, a:focus-visible, input:focus-visible {
+        outline: 2px solid var(--color-focus);
+        outline-offset: 3px;
+      }
+      h1, h2, h3, p { margin: 0; }
+      h1, h2, h3, button { font-family: var(--font-display); }
+      .previews { max-width: 1800px; margin: 0 auto; padding: 28px 32px 64px; }
+      .preview-caption {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        margin: 0 0 12px;
+        color: var(--color-text-muted);
+        font-size: 12px;
+      }
+      .preview-caption strong { color: var(--color-text); font-size: 14px; }
+      .app {
+        position: relative;
+        display: grid;
+        grid-template-columns: 248px minmax(0, 1fr);
+        min-height: 600px;
+        margin-bottom: 36px;
+        overflow: hidden;
+        border: 1px solid var(--color-border);
+        background: var(--color-bg-surface);
+      }
+      .sidebar {
+        display: flex;
+        flex-direction: column;
+        min-height: 100%;
+        padding: 28px 18px 20px;
+        border-right: 1px solid var(--color-border);
+        background: var(--color-bg-alt);
+      }
+      .brand { display: flex; align-items: center; gap: 11px; padding: 0 10px; }
+      .brand-mark {
+        display: grid;
+        width: 36px;
+        height: 36px;
+        place-items: center;
+        border-radius: 12px;
+        background: var(--mint-100);
+        color: var(--mint-700);
+        font: 900 18px/1 var(--font-display);
+      }
+      .brand-name { font: 900 22px/1.15 var(--font-display); letter-spacing: -.5px; }
+      .nav-label {
+        margin: 34px 12px 10px;
+        color: var(--color-text-muted);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: .04em;
+        text-transform: uppercase;
+      }
+      .nav { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+      .nav a {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        min-height: 42px;
+        padding: 8px 13px;
+        border: 1px solid transparent;
+        border-radius: 12px;
+        color: var(--color-text-body);
+        text-decoration: none;
+      }
+      .nav a[aria-current="page"] {
+        border-color: var(--color-border);
+        background: var(--color-bg-surface);
+        color: var(--color-text);
+        font-weight: 800;
+      }
+      .nav-icon { width: 18px; color: var(--color-text-muted); text-align: center; }
+      .account {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: auto;
+        padding: 18px 8px 0;
+        border-top: 1px solid var(--color-border-strong);
+      }
+      .avatar {
+        display: grid;
+        width: 34px;
+        height: 34px;
+        flex: none;
+        place-items: center;
+        border-radius: 50%;
+        background: var(--mint-100);
+        color: var(--mint-700);
+        font-weight: 800;
+      }
+      .account-name { font-size: 13px; font-weight: 700; }
+      .account-role { color: var(--color-text-muted); font-size: 11px; }
+      .workspace { min-width: 0; }
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 76px;
+        padding: 0 40px;
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg-page);
+      }
+      .breadcrumbs { color: var(--color-text-muted); font-size: 13px; }
+      .breadcrumbs strong { color: var(--color-text); }
+      .org { display: flex; align-items: center; gap: 8px; color: var(--color-text-muted); font-size: 12px; }
+      .org-mark { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 50%; background: var(--sky-100); color: #315a82; font-weight: 800; }
+      main { min-width: 0; padding: 36px 40px 48px; }
+      .page-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        margin-bottom: 24px;
+      }
+      .crm-tabs {
+        display: flex;
+        align-items: stretch;
+        gap: 24px;
+        margin: -4px 0 24px;
+        border-bottom: 1px solid var(--color-border-strong);
+      }
+      .crm-tabs a {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        margin-bottom: -1px;
+        padding: 0 2px;
+        border-bottom: 2px solid transparent;
+        color: var(--color-text-body);
+        font-size: 13px;
+        font-weight: 700;
+        text-decoration: none;
+      }
+      .crm-tabs a[aria-current="page"] {
+        border-bottom-color: var(--color-accent);
+        color: var(--color-text);
+      }
+      .tab-count {
+        display: inline-grid;
+        min-width: 22px;
+        min-height: 20px;
+        place-items: center;
+        padding: 0 6px;
+        border-radius: var(--radius-2xs);
+        background: var(--color-bg-alt);
+        color: var(--color-text-muted);
+        font-size: 11px;
+        line-height: 1;
+      }
+      .crm-tabs a[aria-current="page"] .tab-count {
+        background: var(--mint-100);
+        color: var(--mint-700);
+      }
+      .eyebrow { margin-bottom: 5px; color: var(--color-text-muted); font-size: 12px; }
+      h1 { font-size: clamp(23px, 2.2vw, 30px); font-weight: 800; letter-spacing: -.6px; line-height: 1.25; }
+      .subtitle { margin-top: 7px; color: var(--color-text-body); font-size: 14px; }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 39px;
+        padding: 8px 15px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-4xs);
+        background: var(--color-bg-surface);
+        color: var(--color-text);
+        font-size: 13px;
+        font-weight: 800;
+        line-height: 1.2;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .btn--primary { border-color: var(--color-accent); background: var(--color-accent); color: #fff; }
+      .btn--ghost { background: var(--color-bg-surface); }
+      .btn--danger { border-color: var(--color-border); color: var(--color-danger); }
+      .btn--small { min-height: 32px; padding: 5px 10px; font-size: 12px; }
+      .intro {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        margin-bottom: 20px;
+        padding: 15px 17px;
+        border-left: 3px solid var(--mint-600);
+        background: var(--color-bg-alt);
+        color: var(--color-text-body);
+      }
+      .intro strong { display: block; margin-bottom: 2px; color: var(--color-text); font-size: 13px; }
+      .intro p { max-width: 760px; font-size: 13px; }
+      .section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin: 0 0 10px;
+      }
+      h2 { font-size: 17px; font-weight: 900; }
+      .muted { color: var(--color-text-muted); font-size: 12px; }
+      .connector-list { border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-surface); overflow: hidden; }
+      .connector {
+        display: grid;
+        grid-template-columns: minmax(230px, 1.1fr) minmax(190px, 1fr) minmax(180px, 1fr) minmax(250px, auto);
+        align-items: center;
+        gap: 18px;
+        padding: 18px 20px;
+      }
+      .connector + .connector { border-top: 1px solid var(--color-border); }
+      .company { font-size: 15px; font-weight: 800; }
+      .client-id { margin-top: 4px; color: var(--color-text-muted); font: 12px/1.4 var(--font-mono); }
+      .status { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 800; }
+      .status::before { width: 8px; height: 8px; border-radius: 50%; background: var(--mint-600); content: ""; }
+      .status--off::before { background: #909ba4; }
+      .meta { display: grid; gap: 4px; color: var(--color-text-body); font-size: 12px; }
+      .meta strong { color: var(--color-text); font-size: 13px; }
+      .error-inline { color: var(--color-danger); font-size: 12px; line-height: 1.35; }
+      .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+      .test-success {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        margin-top: 14px;
+        padding: 11px 14px;
+        border: 1px solid var(--mint-100);
+        border-radius: var(--radius-xs);
+        background: #f4faf6;
+        color: var(--mint-700);
+        font-size: 12px;
+      }
+      .test-success strong { color: var(--color-text); }
+      .subtle-mark { color: var(--mint-700); font-weight: 900; }
+      .empty-state {
+        display: grid;
+        justify-items: start;
+        gap: 10px;
+        padding: 26px 24px;
+        border: 1px dashed var(--color-border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--color-bg-page);
+      }
+      .empty-state p { max-width: 520px; color: var(--color-text-body); font-size: 13px; }
+      .preview-loading, .preview-error, .preview-forbidden {
+        min-height: 126px;
+        padding: 18px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-sm);
+        background: var(--color-bg-surface);
+      }
+      .preview-loading { display: flex; align-items: center; gap: 12px; color: var(--color-text-body); }
+      .spinner {
+        width: 18px;
+        height: 18px;
+        flex: none;
+        border: 2px solid var(--cream-300);
+        border-top-color: var(--mint-600);
+        border-radius: 50%;
+      }
+      .preview-error, .preview-forbidden { display: grid; align-content: start; gap: 8px; }
+      .preview-error p, .preview-forbidden p { color: var(--color-text-body); font-size: 13px; }
+      .preview-error .btn { justify-self: start; }
+      .preview-forbidden { border-left: 3px solid var(--color-danger); }
+      .preview-confirm { display: grid; align-content: start; gap: 9px; min-height: 126px; padding: 18px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-surface); }
+      .preview-confirm p { color: var(--color-text-body); font-size: 12px; }
+      .confirm-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 2px; }
+      .state-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0 36px; }
+      .modal-frame { min-height: 760px; }
+      .modal-frame main { min-height: 680px; }
+      .backdrop { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; padding: 30px; background: rgb(39 49 61 / 38%); }
+      .dialog {
+        width: min(100%, 620px);
+        max-height: calc(100% - 24px);
+        overflow: auto;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-surface);
+        box-shadow: 0 18px 52px rgb(39 49 61 / 18%);
+      }
+      .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 22px 24px 16px; border-bottom: 1px solid var(--color-border); }
+      .dialog-head h2 { font-size: 20px; }
+      .dialog-head p { margin-top: 4px; color: var(--color-text-muted); font-size: 12px; }
+      .close { border: 0; background: transparent; color: var(--color-text-muted); font-size: 22px; line-height: 1; cursor: pointer; }
+      .form { display: grid; gap: 15px; padding: 20px 24px 22px; }
+      .form-error { padding: 10px 12px; border-radius: var(--radius-xs); background: var(--peach-100); color: var(--color-danger); font-size: 12px; }
+      .field { display: grid; gap: 5px; }
+      .field label { font-size: 13px; font-weight: 800; }
+      .field input {
+        width: 100%;
+        min-height: 40px;
+        padding: 8px 11px;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-sm);
+        background: #fff;
+        color: var(--color-text);
+        font-size: 13px;
+      }
+      .field small { color: var(--color-text-muted); font-size: 11px; }
+      .split { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 16px; }
+      .checkline { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 13px; }
+      .checkline input { width: 16px; height: 16px; accent-color: var(--color-accent); }
+      .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+      .states-title { margin: 0 0 12px; font-size: 18px; }
+      .lead-list {
+        overflow: hidden;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg-surface);
+      }
+      .lead-row {
+        display: grid;
+        grid-template-columns: minmax(190px, 1.3fr) minmax(150px, 1fr) minmax(130px, .8fr) auto;
+        align-items: center;
+        gap: 16px;
+        min-height: 68px;
+        padding: 12px 18px;
+      }
+      .lead-row + .lead-row { border-top: 1px solid var(--color-border); }
+      .lead-name { font-size: 14px; font-weight: 800; }
+      .lead-detail { color: var(--color-text-muted); font-size: 12px; }
+      .lead-stage { justify-self: start; padding: 4px 9px; border-radius: var(--radius-2xs); background: var(--mint-100); color: var(--mint-700); font-size: 11px; font-weight: 800; }
+      .lead-source { color: var(--color-text-body); font-size: 12px; }
+
+      @media (max-width: 1100px) {
+        .app { grid-template-columns: 220px minmax(0, 1fr); }
+        .topbar, main { padding-right: 28px; padding-left: 28px; }
+        .connector { grid-template-columns: minmax(180px, 1.1fr) minmax(150px, 1fr) minmax(160px, 1fr); }
+        .actions { grid-column: 1 / -1; justify-content: flex-start; }
+      }
+      @media (max-width: 760px) {
+        .previews { padding: 16px 12px 36px; }
+        .preview-caption { display: grid; gap: 2px; margin: 0 4px 8px; }
+        .app { display: block; min-height: 0; margin-bottom: 26px; }
+        .sidebar { display: none; }
+        .topbar { min-height: 62px; padding: 0 18px; }
+        .org { display: none; }
+        main, .modal-frame main { min-height: 0; padding: 26px 18px 32px; }
+        .page-heading { align-items: flex-start; flex-direction: column; gap: 14px; margin-bottom: 20px; }
+        .page-heading .btn { width: 100%; }
+        .crm-tabs { gap: 20px; margin-bottom: 20px; overflow-x: auto; }
+        .crm-tabs a { flex: none; }
+        .connector { grid-template-columns: 1fr; gap: 12px; padding: 16px; }
+        .actions { grid-column: auto; display: grid; grid-template-columns: 1fr; justify-content: stretch; }
+        .actions .btn { width: 100%; white-space: normal; }
+        .confirm-actions { display: grid; grid-template-columns: 1fr 1fr; }
+        .confirm-actions .btn { width: 100%; }
+        .state-grid { grid-template-columns: 1fr; gap: 10px; }
+        .lead-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 12px 14px; }
+        .lead-row .lead-detail, .lead-row .lead-source { grid-column: 1; }
+        .lead-row .lead-stage { grid-column: 2; grid-row: 1 / span 2; }
+        .empty-state { padding: 20px 16px; }
+        .modal-frame { min-height: 0; }
+        .backdrop { position: relative; z-index: 0; display: block; padding: 12px; background: rgb(39 49 61 / 12%); }
+        .dialog { max-height: none; margin: 0 auto; }
+        .dialog-head, .form { padding-right: 16px; padding-left: 16px; }
+        .split { grid-template-columns: 1fr; gap: 8px; }
+        .checkline { min-height: 32px; }
+        .dialog-actions { flex-direction: column-reverse; }
+        .dialog-actions .btn { width: 100%; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="previews">
+      <p class="preview-caption"><strong>CRM · Интеграции</strong><span>Управление аккаунтами внутри CRM, без отдельной страницы</span></p>
+      <section class="app" id="integrations" aria-label="Список интеграций CRM">
+        <aside class="sidebar">
+          <div class="brand"><span class="brand-mark" aria-hidden="true">Д</span><span class="brand-name">Домовой</span></div>
+          <p class="nav-label">Рабочее пространство</p>
+          <ul class="nav">
+            <li><a href="#"><span class="nav-icon" aria-hidden="true">⌂</span>Обзор</a></li>
+            <li><a href="#"><span class="nav-icon" aria-hidden="true">▦</span>Общежития</a></li>
+            <li><a href="#"><span class="nav-icon" aria-hidden="true">♙</span>Сотрудники</a></li>
+            <li><a href="#" aria-current="page"><span class="nav-icon" aria-hidden="true">▤</span>CRM</a></li>
+          </ul>
+          <div class="account">
+            <span class="avatar" aria-hidden="true">М</span>
+            <div><p class="account-name">Мария Иванова</p><p class="account-role">Администратор</p></div>
+          </div>
+        </aside>
+        <div class="workspace">
+          <header class="topbar">
+            <p class="breadcrumbs"><strong>CRM</strong></p>
+            <p class="org"><span class="org-mark" aria-hidden="true">С</span> СеверСтрой</p>
+          </header>
+          <main>
+            <nav class="crm-tabs" aria-label="Разделы CRM">
+              <a href="#leads-preview">Лиды <span class="tab-count">148</span></a>
+              <a href="#integrations" aria-current="page">Интеграция <span class="tab-count">2</span></a>
+            </nav>
+            <div class="page-heading">
+              <div>
+                <h1>CRM</h1>
+                <p class="subtitle">Отклики Avito Job попадают в карточки контактов</p>
+              </div>
+              <button class="btn btn--primary" type="button" data-testid="crm-integrations-add"><span aria-hidden="true">＋</span> Добавить интеграцию</button>
+            </div>
+
+            <div class="intro">
+              <span class="subtle-mark" aria-hidden="true">↗</span>
+              <div><strong>Свяжите аккаунт Avito Job с CRM</strong><p>Для каждого аккаунта можно настроить отдельный коннектор. Секрет хранится защищённо и после сохранения здесь не показывается.</p></div>
+            </div>
+
+            <div class="section-head">
+              <h2>Подключённые аккаунты</h2>
+              <span class="muted">2 интеграции</span>
+            </div>
+            <div class="connector-list" data-testid="crm-integrations-list">
+              <article class="connector" data-testid="connector-row-14">
+                <div>
+                  <p class="company">ООО «СеверСтрой»</p>
+                  <p class="client-id">Client ID · 7f3a•••••••91</p>
+                </div>
+                <div class="meta">
+                  <span class="status" data-testid="connector-status-14">Активен</span>
+                  <span>Откликов за запуск: <strong>100</strong></span>
+                </div>
+                <div class="meta">
+                  <span>Последняя синхронизация</span>
+                  <strong data-testid="connector-last-sync-14">30 дек 2026, 10:18</strong>
+                  <span class="error-inline" data-testid="connector-last-error-14">Avito временно ограничил запросы, попробуйте позже</span>
+                </div>
+                <div class="actions">
+                  <button class="btn btn--ghost btn--small" type="button" data-testid="connector-test-14">Проверить</button>
+                  <button class="btn btn--ghost btn--small" type="button" data-testid="connector-sync-14">Синхронизировать</button>
+                  <button class="btn btn--ghost btn--small" type="button" data-testid="connector-edit-14">Изменить</button>
+                  <button class="btn btn--danger btn--small" type="button" data-testid="connector-delete-14">Удалить</button>
+                </div>
+              </article>
+              <article class="connector" data-testid="connector-row-15">
+                <div>
+                  <p class="company">ИП Орлова</p>
+                  <p class="client-id">Client ID · 91b2•••••••0c</p>
+                </div>
+                <div class="meta">
+                  <span class="status status--off" data-testid="connector-status-15">Отключён</span>
+                  <span>Откликов за запуск: <strong>40</strong></span>
+                </div>
+                <div class="meta">
+                  <span>Последняя синхронизация</span>
+                  <strong data-testid="connector-last-sync-15">Ещё не запускалась</strong>
+                </div>
+                <div class="actions">
+                  <button class="btn btn--ghost btn--small" type="button" data-testid="connector-test-15">Проверить</button>
+                  <button class="btn btn--ghost btn--small" type="button" data-testid="connector-sync-15">Синхронизировать</button>
+                  <button class="btn btn--ghost btn--small" type="button" data-testid="connector-edit-15">Изменить</button>
+                  <button class="btn btn--danger btn--small" type="button" data-testid="connector-delete-15">Удалить</button>
+                </div>
+              </article>
+            </div>
+            <div class="test-success" role="status" data-testid="connector-test-result-14">
+              <span aria-hidden="true">✓</span><span><strong>Интеграция проверена.</strong> Отклик сохранён в CRM — карточка контакта уже доступна в списке.</span>
+            </div>
+            <div class="test-success" role="status" data-testid="connector-sync-result-14">
+              <span aria-hidden="true">↻</span><span><strong>Синхронизация запущена.</strong> Список обновится после обработки откликов.</span>
+            </div>
+          </main>
+        </div>
+      </section>
+
+      <p class="preview-caption"><strong>CRM · Лиды</strong><span>Текущий список контактов остаётся в своей вкладке</span></p>
+      <section class="app" id="leads-preview" aria-label="Список лидов CRM">
+        <aside class="sidebar">
+          <div class="brand"><span class="brand-mark" aria-hidden="true">Д</span><span class="brand-name">Домовой</span></div>
+          <p class="nav-label">Рабочее пространство</p>
+          <ul class="nav">
+            <li><a href="#"><span class="nav-icon" aria-hidden="true">⌂</span>Обзор</a></li>
+            <li><a href="#"><span class="nav-icon" aria-hidden="true">▦</span>Общежития</a></li>
+            <li><a href="#"><span class="nav-icon" aria-hidden="true">♙</span>Сотрудники</a></li>
+            <li><a href="#" aria-current="page"><span class="nav-icon" aria-hidden="true">▤</span>CRM</a></li>
+          </ul>
+          <div class="account"><span class="avatar" aria-hidden="true">М</span><div><p class="account-name">Мария Иванова</p><p class="account-role">Администратор</p></div></div>
+        </aside>
+        <div class="workspace">
+          <header class="topbar"><p class="breadcrumbs"><strong>CRM</strong></p><p class="org"><span class="org-mark" aria-hidden="true">С</span> СеверСтрой</p></header>
+          <main>
+            <nav class="crm-tabs" aria-label="Разделы CRM">
+              <a href="#leads-preview" aria-current="page">Лиды <span class="tab-count">148</span></a>
+              <a href="#integrations">Интеграция <span class="tab-count">2</span></a>
+            </nav>
+            <div class="page-heading">
+              <div><h1>CRM</h1><p class="subtitle">Контакты организации</p></div>
+              <button class="btn btn--primary" type="button">＋ Добавить контакт</button>
+            </div>
+            <div class="lead-list" aria-label="Контакты CRM">
+              <article class="lead-row">
+                <div><p class="lead-name">Анна Петрова</p><p class="lead-detail">+7 916 234-18-20</p></div>
+                <span class="lead-source">Avito Job · Вакансия 582104</span>
+                <span class="lead-stage">Новый</span>
+                <span class="lead-detail">Сегодня, 10:18</span>
+              </article>
+              <article class="lead-row">
+                <div><p class="lead-name">Сергей Волков</p><p class="lead-detail">+7 903 718-42-06</p></div>
+                <span class="lead-source">Avito Job · Вакансия 581772</span>
+                <span class="lead-stage">Связаться</span>
+                <span class="lead-detail">29 дек, 16:42</span>
+              </article>
+              <article class="lead-row">
+                <div><p class="lead-name">Елена Морозова</p><p class="lead-detail">+7 925 441-09-37</p></div>
+                <span class="lead-source">Ручное добавление</span>
+                <span class="lead-stage">В работе</span>
+                <span class="lead-detail">28 дек, 12:05</span>
+              </article>
+            </div>
+          </main>
+        </div>
+      </section>
+
+      <p class="preview-caption"><strong>CRM · редактирование интеграции</strong><span>Секрет не подставляется; пустое поле оставляет его без изменений</span></p>
+      <section class="app modal-frame" aria-label="Форма изменения интеграции">
+        <aside class="sidebar">
+          <div class="brand"><span class="brand-mark" aria-hidden="true">Д</span><span class="brand-name">Домовой</span></div>
+          <p class="nav-label">Рабочее пространство</p>
+          <ul class="nav">
+            <li><a href="#"><span class="nav-icon" aria-hidden="true">⌂</span>Обзор</a></li>
+            <li><a href="#"><span class="nav-icon" aria-hidden="true">▦</span>Общежития</a></li>
+            <li><a href="#"><span class="nav-icon" aria-hidden="true">♙</span>Сотрудники</a></li>
+            <li><a href="#" aria-current="page"><span class="nav-icon" aria-hidden="true">▤</span>CRM</a></li>
+          </ul>
+          <div class="account"><span class="avatar" aria-hidden="true">М</span><div><p class="account-name">Мария Иванова</p><p class="account-role">Администратор</p></div></div>
+        </aside>
+        <div class="workspace">
+          <header class="topbar"><p class="breadcrumbs"><strong>CRM</strong></p><p class="org"><span class="org-mark" aria-hidden="true">С</span> СеверСтрой</p></header>
+          <main>
+            <nav class="crm-tabs" aria-label="Разделы CRM">
+              <a href="#leads-preview">Лиды <span class="tab-count">148</span></a>
+              <a href="#integrations" aria-current="page">Интеграция <span class="tab-count">2</span></a>
+            </nav>
+            <div class="page-heading"><div><h1>CRM</h1><p class="subtitle">Настройки аккаунта Avito Job</p></div><button class="btn btn--primary" type="button">Добавить интеграцию</button></div>
+            <div class="connector-list">
+              <article class="connector">
+                <div><p class="company">ООО «СеверСтрой»</p><p class="client-id">Client ID · 7f3a•••••••91</p></div>
+                <div class="meta"><span class="status">Активен</span><span>Откликов за запуск: <strong>100</strong></span></div>
+                <div class="meta"><span>Последняя синхронизация</span><strong>30 дек 2026, 10:18</strong></div>
+                <div class="actions"><button class="btn btn--ghost btn--small" type="button">Проверить</button><button class="btn btn--ghost btn--small" type="button">Изменить</button></div>
+              </article>
+            </div>
+          </main>
+        </div>
+        <div class="backdrop">
+          <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="form-title" data-testid="connector-form">
+            <header class="dialog-head">
+              <div><h2 id="form-title">Изменить интеграцию</h2><p>Доступ к откликам Avito Job</p></div>
+              <button class="close" type="button" aria-label="Закрыть">×</button>
+            </header>
+            <form class="form">
+              <div class="form-error" role="alert" data-testid="connector-form-error">Коннектор с таким Client ID уже добавлен</div>
+              <div class="field"><label for="company">Название компании</label><input id="company" value="ООО «СеверСтрой»" data-testid="connector-name"></div>
+              <div class="field"><label for="client-id">Client ID</label><input id="client-id" value="7f3a9d8b••••••91" data-testid="connector-client-id"></div>
+              <div class="field"><label for="client-secret">Client Secret</label><input id="client-secret" type="password" placeholder="Введите новый Client Secret" data-testid="connector-client-secret"><small>Оставьте пустым, чтобы не менять сохранённый секрет.</small></div>
+              <div class="split">
+                <div class="field"><label for="fetch-limit">Откликов за один запуск</label><input id="fetch-limit" type="number" min="1" max="500" value="100" data-testid="connector-fetch-limit"></div>
+                <label class="checkline"><input type="checkbox" checked data-testid="connector-active"> Активен</label>
+              </div>
+              <div class="dialog-actions">
+                <button class="btn btn--ghost" type="button" data-testid="connector-cancel">Отмена</button>
+                <button class="btn btn--primary" type="button" data-testid="connector-save">Сохранить изменения</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      </section>
+
+      <h2 class="states-title">Состояния экрана</h2>
+      <section class="state-grid" aria-label="Состояния загрузки, ошибки и пустого списка">
+        <div class="preview-loading" role="status" data-testid="crm-integrations-status"><span class="spinner" aria-hidden="true"></span><span>Загружаем интеграции…</span></div>
+        <div class="preview-error" role="alert" data-testid="crm-integrations-error">
+          <strong>Не удалось загрузить интеграции</strong>
+          <p>Проверьте соединение и попробуйте ещё раз.</p>
+          <button class="btn btn--ghost btn--small" type="button" data-testid="crm-integrations-retry">Повторить</button>
+        </div>
+        <div class="preview-forbidden" role="alert" data-testid="crm-integrations-forbidden">
+          <strong>Настраивать интеграции могут только владелец и администратор</strong>
+          <p>У вас нет доступа к списку интеграций.</p>
+        </div>
+        <div class="preview-confirm" role="alertdialog" aria-labelledby="delete-title" data-testid="connector-delete-confirm">
+          <strong id="delete-title">Удалить интеграцию «ИП Орлова»?</strong>
+          <p>Карточки останутся в CRM, связь с откликами будет удалена.</p>
+          <div class="confirm-actions"><button class="btn btn--ghost btn--small" type="button" data-testid="connector-delete-cancel">Отмена</button><button class="btn btn--danger btn--small" type="button">Удалить</button></div>
+        </div>
+      </section>
+      <p class="preview-caption"><strong>CRM · интеграции пока не настроены</strong><span>Пустое состояние в той же вкладке</span></p>
+      <section class="app" aria-label="Пустой список интеграций">
+        <aside class="sidebar">
+          <div class="brand"><span class="brand-mark" aria-hidden="true">Д</span><span class="brand-name">Домовой</span></div>
+          <p class="nav-label">Рабочее пространство</p>
+          <ul class="nav"><li><a href="#"><span class="nav-icon" aria-hidden="true">⌂</span>Обзор</a></li><li><a href="#"><span class="nav-icon" aria-hidden="true">▦</span>Общежития</a></li><li><a href="#"><span class="nav-icon" aria-hidden="true">♙</span>Сотрудники</a></li><li><a href="#" aria-current="page"><span class="nav-icon" aria-hidden="true">▤</span>CRM</a></li></ul>
+          <div class="account"><span class="avatar" aria-hidden="true">М</span><div><p class="account-name">Мария Иванова</p><p class="account-role">Администратор</p></div></div>
+        </aside>
+        <div class="workspace">
+          <header class="topbar"><p class="breadcrumbs"><strong>CRM</strong></p><p class="org"><span class="org-mark" aria-hidden="true">С</span> СеверСтрой</p></header>
+          <main>
+            <nav class="crm-tabs" aria-label="Разделы CRM">
+              <a href="#leads-preview">Лиды <span class="tab-count">148</span></a>
+              <a href="#integrations" aria-current="page">Интеграция <span class="tab-count">0</span></a>
+            </nav>
+            <div class="page-heading"><div><h1>CRM</h1><p class="subtitle">Отклики Avito Job попадают в карточки контактов</p></div><button class="btn btn--primary" type="button">＋ Добавить интеграцию</button></div>
+            <div class="empty-state" data-testid="crm-integrations-empty">
+              <h2>Интеграций пока нет</h2>
+              <p>Подключите аккаунт Avito Job, чтобы отклики на вакансии появлялись в CRM отдельными карточками.</p>
+              <button class="btn btn--primary" type="button" data-testid="crm-integrations-add-empty">Добавить первую интеграцию</button>
+            </div>
+          </main>
+        </div>
+      </section>
+    </div>
+  </body>
+</html>
