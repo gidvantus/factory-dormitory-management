@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { SessionProvider } from './SessionProvider';
-import { useExchangePermissions } from './exchangePermissions';
+import { canEdit, useExchangePermissions } from './exchangePermissions';
 import { mockFetch } from '../test/mockFetch';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -12,8 +12,8 @@ function Actions(): JSX.Element {
   const permissions = useExchangePermissions();
   return (
     <>
-      {permissions.import_enabled && <button>Импорт</button>}
-      {permissions.export_enabled && <button>Экспорт</button>}
+      {canEdit(permissions, 'import') && <button>Импорт</button>}
+      {canEdit(permissions, 'export') && <button>Экспорт</button>}
     </>
   );
 }
@@ -33,7 +33,7 @@ it('перечитывает права при возвращении в окн�
       created_at: '2026-11-10T10:00:00Z',
       is_active: true,
       role: 'manager',
-      permissions: { import_enabled: false, export_enabled: canExport },
+      permissions: { import: 'none', export: canExport ? 'edit' : 'none' },
     },
   }));
   render(

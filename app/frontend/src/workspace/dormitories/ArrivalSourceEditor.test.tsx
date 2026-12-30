@@ -97,8 +97,6 @@ it('создаёт вкладку с полями формы заезда без
     arrival_columns: {},
     add_row: false,
     row_actions: false,
-    import_enabled: false,
-    export_enabled: false,
     period_mode: 'range',
   });
 });

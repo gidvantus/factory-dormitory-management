@@ -9,7 +9,7 @@ import { mockFetch } from '../test/mockFetch';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function mockProfile(permissions: Record<string, boolean>) {
+function mockProfile(permissions: Record<string, string>) {
   const profile = {
     email: 'worker@example.com',
     full_name: 'Сотрудник',
@@ -17,8 +17,9 @@ function mockProfile(permissions: Record<string, boolean>) {
     is_active: true,
     role: 'manager',
     permissions: {
-      import_enabled: true,
-      export_enabled: true,
+      overview: 'view',
+      dormitories: 'view',
+      profile: 'view',
       ...permissions,
     },
   };
@@ -49,14 +50,10 @@ it.each(sections)(
     const page = vi.fn(() => <p>Закрытые данные</p>);
     const isCrm = section.key === 'crm';
     mockProfile({
-      ...(isCrm
-        ? { crm_individual_enabled: false, crm_legal_entity_enabled: false }
-        : { [section.key]: false }),
+      ...(isCrm ? { crm_individual: 'none', crm_legal_entity: 'none' } : { [section.key]: 'none' }),
       // С закрытым Обзором `/cabinet` уводит в первый доступный раздел;
       // закрываем и цели перенаправления, чтобы проверить сам отказ.
-      ...(section.key === 'overview_enabled'
-        ? { dormitories_enabled: false, profile_enabled: false }
-        : {}),
+      ...(section.key === 'overview' ? { dormitories: 'none', profile: 'none' } : {}),
     });
     const Page = page;
     render(
@@ -92,9 +89,9 @@ it.each(sections)(
 it('без обоих прав CRM прямой адрес уводит на доступный раздел и не монтирует экран CRM', async () => {
   const crmPage = vi.fn(() => <p>Закрытые данные CRM</p>);
   mockProfile({
-    overview_enabled: true,
-    crm_individual_enabled: false,
-    crm_legal_entity_enabled: false,
+    overview: 'view',
+    crm_individual: 'none',
+    crm_legal_entity: 'none',
   });
   const CrmPage = crmPage;
   render(
@@ -124,12 +121,12 @@ it('без обоих прав CRM прямой адрес уводит на д�
 it('путь «Прав и доступов» не перехватывается разделом «Организация»', () => {
   expect(sectionForPath('/cabinet/organization/access-rights')).toBeUndefined();
   expect(sectionForPath('/cabinet/organization/access-rights/')).toBeUndefined();
-  expect(sectionForPath('/cabinet/organization')).toMatchObject({ key: 'organization_enabled' });
+  expect(sectionForPath('/cabinet/organization')).toMatchObject({ key: 'organization' });
 });
 
 it('прямая ссылка не-владельца на права доходит до страницы, а не до «Раздел недоступен»', async () => {
   const page = vi.fn(() => <p>Страница прав</p>);
-  mockProfile({ overview_enabled: true, organization_enabled: false });
+  mockProfile({ overview: 'view', organization: 'none' });
   const Page = page;
   render(
     <MemoryRouter initialEntries={['/cabinet/organization/access-rights']}>
@@ -157,12 +154,12 @@ it('прямая ссылка не-владельца на права доход
 });
 
 it.each([
-  ['только физлица', { crm_individual_enabled: true, crm_legal_entity_enabled: false }],
-  ['только юрлица', { crm_individual_enabled: false, crm_legal_entity_enabled: true }],
-  ['оба вида', { crm_individual_enabled: true, crm_legal_entity_enabled: true }],
+  ['только физлица', { crm_individual: 'view', crm_legal_entity: 'none' }],
+  ['только юрлица', { crm_individual: 'none', crm_legal_entity: 'view' }],
+  ['оба вида', { crm_individual: 'view', crm_legal_entity: 'view' }],
 ])('с правом CRM (%s) пункт меню виден и экран монтируется', async (_label, rights) => {
   const crmPage = vi.fn(() => <p>Экран CRM</p>);
-  mockProfile({ overview_enabled: true, ...rights });
+  mockProfile({ overview: 'view', ...rights });
   const CrmPage = crmPage;
   render(
     <MemoryRouter initialEntries={['/cabinet/crm']}>

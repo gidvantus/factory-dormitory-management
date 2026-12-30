@@ -1,70 +1,57 @@
-"""Контракт прав разделов, обмена данными и независимой правки чекбоксов."""
+"""Контракт ролей организации, каталога прав и уровней «Просмотр / Изменение»."""
 
-from typing import Literal, Self
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, StrictBool, model_validator
+from pydantic import BaseModel, ConfigDict
 
-AccessRole = Literal["manager", "admin", "commandant"]
+from app.permission_catalog import PermissionLevel
 
-
-class ExchangePermissions(BaseModel):
-    import_enabled: bool
-    export_enabled: bool
-    overview_enabled: bool = True
-    dormitories_enabled: bool = True
-    personnel_enabled: bool = True
-    crm_individual_enabled: bool = True
-    crm_legal_entity_enabled: bool = True
-    statistics_enabled: bool = True
-    documents_enabled: bool = True
-    shop_enabled: bool = True
-    organization_enabled: bool = True
-    members_enabled: bool = True
-    profile_enabled: bool = True
-    dormitory_manage_enabled: bool = True
-    hostel_manage_enabled: bool = True
-    table_settings_enabled: bool = True
-    overview_edit_enabled: bool = True
-    personnel_edit_enabled: bool = True
-    statistics_edit_enabled: bool = True
-    personnel_card_edit_enabled: bool = True
-    report_structure_enabled: bool = True
+ExchangePermissions = dict[str, PermissionLevel]
+PermissionLevelValue = Literal["none", "view", "edit"]
 
 
-class RolePermissionResponse(ExchangePermissions):
-    model_config = ConfigDict(from_attributes=True)
+class CatalogItemResponse(BaseModel):
+    key: str
+    group: str
+    view_label: str | None
+    edit_label: str
+    levels: list[Literal["view", "edit"]]
+    parent: str | None
 
-    role: AccessRole
+
+class RoleResponse(BaseModel):
+    id: int
+    name: str
+    description: str | None
+    is_owner: bool
+    only_own_dormitories: bool
+    permissions: dict[str, PermissionLevelValue]
 
 
-class UpdateRolePermissionRequest(BaseModel):
+class RoleListResponse(BaseModel):
+    catalog: list[CatalogItemResponse]
+    roles: list[RoleResponse]
+
+
+class RoleOptionResponse(BaseModel):
+    id: int
+    name: str
+    description: str | None
+
+
+class CreateRoleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # Правятся только присланные поля: остальные чекбоксы не перезаписываются.
-    import_enabled: StrictBool = True
-    export_enabled: StrictBool = True
-    overview_enabled: StrictBool = True
-    dormitories_enabled: StrictBool = True
-    personnel_enabled: StrictBool = True
-    crm_individual_enabled: StrictBool = True
-    crm_legal_entity_enabled: StrictBool = True
-    statistics_enabled: StrictBool = True
-    documents_enabled: StrictBool = True
-    shop_enabled: StrictBool = True
-    organization_enabled: StrictBool = True
-    members_enabled: StrictBool = True
-    profile_enabled: StrictBool = True
-    dormitory_manage_enabled: StrictBool = True
-    hostel_manage_enabled: StrictBool = True
-    table_settings_enabled: StrictBool = True
-    overview_edit_enabled: StrictBool = True
-    personnel_edit_enabled: StrictBool = True
-    statistics_edit_enabled: StrictBool = True
-    personnel_card_edit_enabled: StrictBool = True
-    report_structure_enabled: StrictBool = True
+    name: str
+    description: str | None = None
+    only_own_dormitories: bool = False
+    permissions: dict[str, str]
 
-    @model_validator(mode="after")
-    def require_change(self) -> Self:
-        if not self.model_fields_set:
-            raise ValueError("Укажите право, которое нужно изменить")
-        return self
+
+class UpdateRoleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    description: str | None = None
+    only_own_dormitories: bool | None = None
+    permissions: dict[str, str] | None = None

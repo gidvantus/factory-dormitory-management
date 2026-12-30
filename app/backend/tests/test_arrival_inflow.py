@@ -15,9 +15,8 @@ from app.models.dormitory import Dormitory
 from app.models.inflow import PersonnelInflow
 from app.models.organization import OrganizationMember
 from app.models.resident import Resident
-from app.models.role_permission import RolePermission
 from app.table_data import columns_for, named_phone_column
-from tests.conftest import sign_in
+from tests.conftest import set_role_permissions, sign_in
 from tests.test_arrival_fields import API, body
 from tests.test_custom_tab_options import create
 from tests.test_reports import create_dormitory
@@ -67,19 +66,19 @@ def test_commandant_confirm_once_without_personnel_or_settings(
     dorm, base, plan = setup_plan(client, db)
     member = db.scalar(select(OrganizationMember))
     assert member
-    member.role = "commandant"
+    from tests.conftest import set_member_role
+
+    set_member_role(db_session, member, "commandant")
     stored = db.get(Dormitory, dorm)
     assert stored
     stored.curator_id = member.user_id
-    db.add(
-        RolePermission(
-            organization_id=member.organization_id,
-            role="commandant",
-            personnel_enabled=False,
-            table_settings_enabled=False,
-        )
+    set_role_permissions(
+        db_session,
+        member.organization_id,
+        "commandant",
+        personnel_enabled=False,
+        table_settings_enabled=False,
     )
-    db.commit()
     assert client.get(API).status_code == 403
     assert client.put(base + "/arrival-inflow", json={}).status_code == 403
     url = base + "/arrival-status"

@@ -17,7 +17,7 @@ const PROFILE: UserProfile = {
   created_at: '2026-01-01T00:00:00Z',
   is_active: true,
   role: 'commandant',
-  permissions: { import_enabled: true, export_enabled: true },
+  permissions: { import: 'edit', export: 'edit', profile: 'edit' },
 };
 
 function show(

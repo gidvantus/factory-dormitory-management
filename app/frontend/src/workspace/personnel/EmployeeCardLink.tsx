@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Employee } from '../../api/personnel';
-import { useExchangePermissions } from '../../auth/exchangePermissions';
+import { canView, useExchangePermissions } from '../../auth/exchangePermissions';
 import { EmployeeProfileDialog } from './EmployeeProfileDialog';
 import styles from './EmployeeCardLink.module.css';
 
@@ -19,7 +19,7 @@ export function EmployeeCardLink({
   className?: string;
   onEmployeeChange?: (employee: Employee) => void;
 }): JSX.Element {
-  const canOpen = useExchangePermissions().personnel_enabled !== false;
+  const canOpen = canView(useExchangePermissions(), 'personnel_card');
   const [open, setOpen] = useState(false);
   if (!employeeId || !canOpen) {
     return (

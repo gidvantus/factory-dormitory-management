@@ -59,7 +59,6 @@ from app.main import app
 from app.models import Base
 from app.models.dormitory import Dormitory
 from app.models.organization import Organization, OrganizationMember
-from app.models.role_permission import RolePermission
 from app.models.solution import OrganizationSolution, Solution
 from app.models.tariff import Tariff
 from app.models.user import User
@@ -168,6 +167,12 @@ def db_session(db_engine: Engine) -> Iterator[Session]:
         yield session
     finally:
         session.close()
+
+
+@pytest.fixture
+def db(db_session: Session) -> Session:
+    """Короткий псевдоним сессии для тестов ролей."""
+    return db_session
 
 
 TEST_CRM_SERVICE_TOKEN = "unit-test-crm-service-token"
@@ -311,13 +316,19 @@ def organizations_for(
     никто не заводит. Роль нужна отличной от `owner`, чтобы проверить 403 на
     правке, а имя и ИНН — чтобы подготовить конфликт по уникальному ИНН.
     """
+    from app.role_permissions import ensure_system_role, seed_organization_roles
+
     organization = Organization(name=name, inn=inn)
     db_session.add(organization)
     db_session.flush()
+    seeded = seed_organization_roles(db_session, organization.id)
+    code = "manager" if role == "member" else role
+    role_obj = seeded.get(code) or ensure_system_role(db_session, organization.id, code)
     membership = OrganizationMember(
         organization_id=organization.id,
         user_id=user.id,
-        role=role,
+        role=role_obj.code,
+        role_id=role_obj.id,
     )
     db_session.add(membership)
     user.active_organization_id = organization.id
@@ -340,27 +351,43 @@ def add_colleague(
     участникам одной организации. Отдельный `sign_in` завёл бы **другую**
     организацию, и это была бы уже проверка изоляции, а не общности.
     """
+    from app.role_permissions import ensure_system_role
+
+    code = "manager" if role == "member" else role
+    role_obj = ensure_system_role(db_session, organization_id, code)
     user = create_user(db_session, email=email)
-    db_session.add(OrganizationMember(organization_id=organization_id, user_id=user.id, role=role))
+    db_session.add(
+        OrganizationMember(
+            organization_id=organization_id,
+            user_id=user.id,
+            role=role_obj.code,
+            role_id=role_obj.id,
+        )
+    )
     user.active_organization_id = organization_id
     db_session.commit()
     db_session.refresh(user)
     return user
 
 
-def set_role_permissions(
-    db_session: Session, organization_id: int, role: str, **values: bool
-) -> RolePermission:
-    """Записать или обновить права должности в организации для юнит-теста."""
-    permission = db_session.get(RolePermission, (organization_id, role))
-    if permission is None:
-        permission = RolePermission(organization_id=organization_id, role=role)
-        db_session.add(permission)
-    for field, value in values.items():
-        setattr(permission, field, value)
+def set_member_role(db_session: Session, member: OrganizationMember, role: str) -> None:
+    """Сменить роль членства в тесте вместе с новым `role_id`."""
+    from app.role_permissions import ensure_system_role
+
+    role_obj = ensure_system_role(db_session, member.organization_id, role)
+    member.role_id = role_obj.id
+    member.role = role_obj.code
     db_session.commit()
-    db_session.refresh(permission)
-    return permission
+
+
+def set_role_permissions(db_session: Session, organization_id: int, role: str, **values: bool):
+    """Записать или обновить права должности в организации для юнит-теста."""
+    from app.role_permissions import set_role_permissions as apply_role_permissions
+
+    role_obj = apply_role_permissions(db_session, organization_id, role, values)
+    db_session.commit()
+    db_session.refresh(role_obj)
+    return role_obj
 
 
 # Код решения «Push-уведомления»: он же стоит в seed-строке каталога.

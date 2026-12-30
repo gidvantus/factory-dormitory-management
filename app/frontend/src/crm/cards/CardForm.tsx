@@ -15,6 +15,7 @@ export function CardForm({
   busy = false,
   error,
   archived = false,
+  readOnly = false,
   archiveAction,
   legacyInn,
   testId,
@@ -24,6 +25,7 @@ export function CardForm({
   busy?: boolean;
   error?: string;
   archived?: boolean;
+  readOnly?: boolean;
   archiveAction?: ReactNode;
   legacyInn?: string | null;
   testId?: string;
@@ -55,7 +57,7 @@ export function CardForm({
     const props = {
       value,
       required,
-      disabled: busy || archived,
+      disabled: busy || archived || readOnly,
       'data-testid': (person ? 'crm-edit-' : 'crm-') + field.id,
       maxLength:
         field.id === 'name' ? 255 : field.id === 'phone' ? 30 : field.id === 'email' ? 320 : 10000,
@@ -84,7 +86,7 @@ export function CardForm({
           <span className={s.tick}>
             <input
               type="checkbox"
-              disabled={busy || archived}
+              disabled={busy || archived || readOnly}
               checked={value === 'yes'}
               onChange={(event) =>
                 update(
@@ -147,7 +149,7 @@ export function CardForm({
             <History
               entries={person.history}
               author={author}
-              onSend={archived ? undefined : onSend}
+              onSend={archived || readOnly ? undefined : onSend}
               busy={busy}
               notice={historyNotice}
             />
@@ -216,7 +218,7 @@ export function CardForm({
               {person ? 'Готово' : 'Отмена'}
             </button>
           )}
-          {!archived && (
+          {!archived && !readOnly && (
             <button
               type="submit"
               data-testid={person ? 'crm-edit-submit' : 'crm-submit'}

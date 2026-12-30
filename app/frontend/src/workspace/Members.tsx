@@ -4,36 +4,23 @@ import { useUnsavedChanges } from '../components/useUnsavedChanges';
 import type { FormEvent } from 'react';
 
 import { api, ApiError } from '../api/client';
-import type { InviteRole, OrganizationMember } from '../api/client';
+import type { OrganizationMember, RoleOption } from '../api/client';
+import { canEdit as canEditPermission, useExchangePermissions } from '../auth/exchangePermissions';
 import { useSession } from '../auth/SessionProvider';
 import { useSubscription } from '../auth/SubscriptionProvider';
 import { useTrial } from '../auth/TrialProvider';
 import styles from './Workspace.module.css';
 
-/** Роль в базе хранится кодом, а человеку показывается словом. */
-const ROLE_LABELS: Record<string, string> = {
-  owner: 'Владелец',
-  admin: 'Администратор',
-  manager: 'Менеджер',
-  commandant: 'Комендант',
-  member: 'Сотрудник',
-};
-
-/** Роли, которые можно выбрать при приглашении: `owner` и `member` — не выдаются. */
-const INVITE_ROLES: { value: InviteRole; label: string }[] = [
-  { value: 'admin', label: 'Администратор' },
-  { value: 'manager', label: 'Менеджер' },
-  { value: 'commandant', label: 'Комендант' },
-];
-
-const DEFAULT_INVITE_ROLE: InviteRole = 'manager';
-
 /**
  * Роль владельца. Владелец есть в списке участников, но места не занимает:
- * `max_members` — «сколько сотрудников, кроме владельца» (`_employee_count` на
- * сервере фильтрует `role != 'owner'`).
+ * `max_members` — «сколько сотрудников, кроме владельца».
  */
 const OWNER_ROLE = 'owner';
+
+function preferredRoleId(options: RoleOption[]): number | null {
+  const manager = options.find((option) => option.name === 'Менеджер');
+  return manager?.id ?? options[0]?.id ?? null;
+}
 
 const STATUS_ACTIVE = 'Активирован';
 const STATUS_INVITED = 'Приглашение отправлено';
@@ -44,10 +31,6 @@ const PRESENCE_LABELS = {
   offline: 'Офлайн',
   unknown: 'Статус присутствия неизвестен',
 };
-
-function roleLabel(role: string): string {
-  return ROLE_LABELS[role] ?? role;
-}
 
 function statusLabel(member: OrganizationMember): string {
   if (member.is_deactivated) return STATUS_DEACTIVATED;
@@ -83,24 +66,27 @@ export function Members(): JSX.Element {
  */
 function OrganizationMembers(): JSX.Element {
   const { user } = useSession();
+  const permissions = useExchangePermissions();
   const { state: trial } = useTrial();
   const { state: subscription } = useSubscription();
   const [members, setMembers] = useState<OrganizationMember[]>([]);
+  const [roles, setRoles] = useState<RoleOption[] | null>(null);
+  const [defaultRoleId, setDefaultRoleId] = useState<number | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'not-linked' | 'error'>('loading');
   const [onlineMembers, setOnlineMembers] = useState<ReadonlySet<number> | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
-  const [role, setRole] = useState<InviteRole>(DEFAULT_INVITE_ROLE);
+  const [roleId, setRoleId] = useState<number | null>(null);
   // Смена роли в строке: одно редактирование за раз, как и один запрос.
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [draftRole, setDraftRole] = useState<InviteRole>(DEFAULT_INVITE_ROLE);
+  const [draftRoleId, setDraftRoleId] = useState<number | null>(null);
   const [savingId, setSavingId] = useState<number | null>(null);
   const [roleError, setRoleError] = useState('');
   const [roleSavedId, setRoleSavedId] = useState<number | null>(null);
   const editButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
-  const canManage = user?.role === 'owner' || user?.role === 'admin';
-  useUnsavedChanges(!!email || !!fullName || role !== DEFAULT_INVITE_ROLE || editingId !== null);
+  const canManage = canEditPermission(permissions, 'members');
+  useUnsavedChanges(!!email || !!fullName || roleId !== defaultRoleId || editingId !== null);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState('');
   const [sendError, setSendError] = useState('');
@@ -175,6 +161,26 @@ function OrganizationMembers(): JSX.Element {
   }, [attempt]);
 
   useEffect(() => {
+    if (!canManage) return;
+    const controller = new AbortController();
+    void api.roleOptions(controller.signal).then(
+      (options) => {
+        if (controller.signal.aborted) return;
+        setRoles(options);
+        const initial = preferredRoleId(options);
+        setDefaultRoleId(initial);
+        setRoleId((current) => current ?? initial);
+      },
+      () => {
+        if (controller.signal.aborted) return;
+        setRoles([]);
+        setDefaultRoleId(null);
+      },
+    );
+    return () => controller.abort();
+  }, [canManage, attempt]);
+
+  useEffect(() => {
     if (status !== 'ready') return;
     let request: AbortController | null = null;
 
@@ -220,16 +226,17 @@ function OrganizationMembers(): JSX.Element {
     event.preventDefault();
     if (inFlight.current) return;
     inFlight.current = true;
+    if (roleId === null) return;
     setSending(true);
     setSent('');
     setSendError('');
     setLimitError(false);
     try {
-      const created = await api.inviteMember({ email, full_name: fullName, role });
+      const created = await api.inviteMember({ email, full_name: fullName, role_id: roleId });
       setMembers((current) => [...current, created]);
       setEmail('');
       setFullName('');
-      setRole(DEFAULT_INVITE_ROLE);
+      setRoleId(defaultRoleId);
       setSent(`Приглашение отправлено на ${created.email}.`);
       focusAfterSend.current = 'email';
     } catch (error) {
@@ -254,13 +261,14 @@ function OrganizationMembers(): JSX.Element {
     // Пока идёт сохранение, соседнюю строку не открываем: иначе успех или отказ
     // первого сохранения закроет или испортит редактор второй строки.
     if (savingId !== null) return;
-    // Устаревшая роль `member` в `select` отсутствует: открываем редактор на
-    // роли по умолчанию, и сохранение переводит строку в актуальную роль.
-    const current = INVITE_ROLES.some((option) => option.value === member.role)
-      ? (member.role as InviteRole)
-      : DEFAULT_INVITE_ROLE;
+    const options = roles ?? [];
+    const current =
+      member.role_id !== null && options.some((option) => option.id === member.role_id)
+        ? member.role_id
+        : preferredRoleId(options);
+    if (current === null) return;
     setEditingId(member.id);
-    setDraftRole(current);
+    setDraftRoleId(current);
     setRoleError('');
     setRoleSavedId(null);
   }
@@ -277,12 +285,12 @@ function OrganizationMembers(): JSX.Element {
   }
 
   async function saveRole(member: OrganizationMember): Promise<void> {
-    if (savingId !== null) return;
+    if (savingId !== null || draftRoleId === null) return;
     setSavingId(member.id);
     setRoleError('');
     setRoleSavedId(null);
     try {
-      const updated = await api.updateMemberRole(member.id, draftRole);
+      const updated = await api.updateMemberRole(member.id, draftRoleId);
       setMembers((current) => current.map((row) => (row.id === updated.id ? updated : row)));
       setEditingId(null);
       setRoleSavedId(updated.id);
@@ -423,7 +431,7 @@ function OrganizationMembers(): JSX.Element {
               role="status"
               data-testid="member-role-success"
             >
-              Роль сохранена: {savedMember.full_name} — {roleLabel(savedMember.role)}.
+              Роль сохранена: {savedMember.full_name} — {savedMember.role_name}.
             </p>
           )}
           <section
@@ -483,15 +491,15 @@ function OrganizationMembers(): JSX.Element {
                             <div className={styles['role-editor']}>
                               <select
                                 className={styles['role-select']}
-                                data-testid="member-role-select"
+                                data-testid={`member-role-select-${member.id}`}
                                 aria-label={`Роль: ${member.full_name}`}
-                                value={draftRole}
+                                value={draftRoleId ?? ''}
                                 disabled={savingId === member.id}
-                                onChange={(event) => setDraftRole(event.target.value as InviteRole)}
+                                onChange={(event) => setDraftRoleId(Number(event.target.value))}
                               >
-                                {INVITE_ROLES.map((option) => (
-                                  <option key={option.value} value={option.value}>
-                                    {option.label}
+                                {(roles ?? []).map((option) => (
+                                  <option key={option.id} value={option.id}>
+                                    {option.name}
                                   </option>
                                 ))}
                               </select>
@@ -500,7 +508,11 @@ function OrganizationMembers(): JSX.Element {
                                   type="button"
                                   className="btn btn--primary btn--compact"
                                   data-testid="member-role-save"
-                                  disabled={savingId === member.id || draftRole === member.role}
+                                  disabled={
+                                    savingId === member.id ||
+                                    draftRoleId === null ||
+                                    draftRoleId === member.role_id
+                                  }
                                   aria-busy={savingId === member.id}
                                   onClick={() => void saveRole(member)}
                                 >
@@ -528,7 +540,7 @@ function OrganizationMembers(): JSX.Element {
                             </div>
                           ) : (
                             <div className={styles['role-view']}>
-                              <span data-testid="member-role">{roleLabel(member.role)}</span>
+                              <span data-testid="member-role">{member.role_name}</span>
                               {canManage &&
                                 member.role !== OWNER_ROLE &&
                                 member.email !== user?.email && (
@@ -742,14 +754,14 @@ function OrganizationMembers(): JSX.Element {
                   <select
                     className="field__input"
                     id="invite-role"
-                    data-testid="invite-role"
-                    value={role}
-                    onChange={(event) => setRole(event.target.value as InviteRole)}
-                    disabled={sending}
+                    data-testid="member-invite-role"
+                    value={roleId ?? ''}
+                    onChange={(event) => setRoleId(Number(event.target.value))}
+                    disabled={sending || roles === null || roles.length === 0}
                   >
-                    {INVITE_ROLES.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
+                    {(roles ?? []).map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.name}
                       </option>
                     ))}
                   </select>
@@ -779,8 +791,8 @@ function OrganizationMembers(): JSX.Element {
                 <button
                   className="btn btn--primary"
                   type="submit"
-                  disabled={sending}
-                  data-testid="invite-submit"
+                  disabled={sending || roleId === null || (roles?.length ?? 0) === 0}
+                  data-testid="member-invite-submit"
                 >
                   {sending ? 'Отправляем…' : 'Пригласить'}
                 </button>
@@ -788,7 +800,7 @@ function OrganizationMembers(): JSX.Element {
             </section>
           ) : (
             <p className={styles['invite-forbidden']} data-testid="invite-forbidden">
-              Приглашать сотрудников может владелец или администратор.
+              Приглашать сотрудников может участник с правом изменения раздела «Сотрудники».
             </p>
           )}
         </>

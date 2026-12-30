@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useExchangePermissions } from '../auth/exchangePermissions';
+import { canView, useExchangePermissions } from '../auth/exchangePermissions';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { api, ApiError } from '../api/client';
@@ -32,7 +32,7 @@ export const RULES_ACTION_ERROR_TEXT = 'Не удалось изменить п�
  * закончиться между загрузками.
  */
 export function NotificationRules(): JSX.Element {
-  const { dormitories_enabled: dormitoriesEnabled } = useExchangePermissions();
+  const dormitoriesEnabled = canView(useExchangePermissions(), 'dormitories');
   const [params, setParams] = useSearchParams();
   const [dormitories, setDormitories] = useState<
     Pick<Dormitory, 'id' | 'name' | 'client_name' | 'is_archived'>[]
@@ -55,7 +55,7 @@ export function NotificationRules(): JSX.Element {
 
   useEffect(() => {
     const controller = new AbortController();
-    const load = dormitoriesEnabled === false ? api.dormitoryLookup : api.dormitories;
+    const load = dormitoriesEnabled ? api.dormitories : api.dormitoryLookup;
     void load(controller.signal)
       .then((items) => {
         if (controller.signal.aborted) return;

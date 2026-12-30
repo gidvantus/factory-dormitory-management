@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -12,7 +12,13 @@ from app.membership_access import (
     membership_for_user,
 )
 from app.models.user import User
-from app.role_permissions import permissions_for
+from app.permission_catalog import empty_permissions, has_edit
+from app.role_permissions import (
+    membership_only_own_dormitories,
+    membership_role_code,
+    membership_role_name,
+    permissions_for,
+)
 from app.schemas.user import ErrorResponse, MeResponse, UpdateMeRequest
 from app.security import CurrentUser
 
@@ -23,10 +29,19 @@ DbSession = Annotated[Session, Depends(get_db)]
 def _me_response(user: User, db: Session) -> MeResponse:
     membership = membership_for_user(db, user)
     is_deactivated = membership is not None and membership.is_deactivated
-    # Деактивированное членство не даёт ни роли, ни прав: отказ отдаёт ручка,
-    # а экран по `is_deactivated` показывает «Доступ отключён».
-    role = None if membership is None or is_deactivated else membership.role
-    organization_id = membership.organization_id if membership is not None else None
+    active_membership = membership is not None and not is_deactivated
+    role = membership_role_code(db, membership) if active_membership and membership else None
+    role_name = membership_role_name(db, membership) if active_membership and membership else None
+    only_own = (
+        membership_only_own_dormitories(db, membership)
+        if active_membership and membership
+        else False
+    )
+    permissions = (
+        permissions_for(db, membership)
+        if active_membership and membership is not None
+        else empty_permissions()
+    )
     return MeResponse(
         email=user.email,
         full_name=user.full_name,
@@ -34,7 +49,9 @@ def _me_response(user: User, db: Session) -> MeResponse:
         is_active=user.is_active,
         is_deactivated=is_deactivated,
         role=role,
-        permissions=permissions_for(db, organization_id, role),
+        role_name=role_name,
+        only_own_dormitories=only_own,
+        permissions=permissions,
     )
 
 
@@ -75,19 +92,20 @@ def read_me(user: CurrentUser, db: DbSession) -> MeResponse:
         },
         status.HTTP_403_FORBIDDEN: {
             "model": ErrorResponse,
-            "description": MEMBER_ACCESS_DISABLED_DETAIL,
+            "description": (
+                f"{MEMBER_ACCESS_DISABLED_DETAIL}; Нет права на изменение раздела «Личные данные»"
+            ),
         },
     },
 )
 def update_me(payload: UpdateMeRequest, user: CurrentUser, db: DbSession) -> MeResponse:
-    """Своё ФИО правит любой вошедший пользователь, независимо от роли.
-
-    Email здесь не меняется: это логин, и его смена — отдельный поток с
-    подтверждением. Лишнее поле в теле отсекает `extra="forbid"` в схеме.
-    Деактивированный сотрудник профиль читает (`GET /api/me`), но менять его не
-    может: `403 «Доступ отключён»`.
-    """
+    """Своё ФИО меняет участник с правом изменения раздела «Личные данные»."""
     ensure_membership_enabled(db, user)
+    membership = membership_for_user(db, user)
+    if membership is None or not has_edit(permissions_for(db, membership), "profile"):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Нет права на изменение раздела «Личные данные»"
+        )
     user.full_name = payload.full_name
     db.commit()
     db.refresh(user)

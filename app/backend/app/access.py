@@ -27,12 +27,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.organization import (
-    ORGANIZATION_EDIT_FORBIDDEN_DETAIL,
     Membership,
     require_organization_membership,
 )
 from app.db import get_db
-from app.dormitory_curator import CURATOR_ROLE, curator_scope_blocks
+from app.dormitory_curator import curator_scope_blocks, membership_only_own
 from app.membership_access import MEMBER_ACCESS_DISABLED_DETAIL, ensure_membership_enabled
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
@@ -116,18 +115,19 @@ def require_own_dormitory(
 
 OwnDormitory = Annotated[Dormitory, Depends(require_own_dormitory)]
 
-# Роли, которым открыто назначение куратора: владелец, администратор и менеджер.
-# Остальные читают куратора, но не меняют. Гейт отдельный от `EDIT_ROLES`
-# организации: менеджер получает право только на поле куратора.
-CURATOR_EDIT_ROLES = frozenset({"owner", "admin", "manager"})
+CURATOR_FORBIDDEN_DETAIL = "Нет права на управление общежитием"
 
 
 def require_curator_edit(
     membership: Annotated[OrganizationMember, Depends(require_organization_membership)],
+    db: DbSession,
 ) -> OrganizationMember:
-    """Членство с ролью из `CURATOR_EDIT_ROLES`. Иначе — 403 «Недостаточно прав»."""
-    if membership.role not in CURATOR_EDIT_ROLES:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, ORGANIZATION_EDIT_FORBIDDEN_DETAIL)
+    """Назначение куратора требует права `dormitories` уровня edit."""
+    from app.permission_catalog import has_edit
+    from app.role_permissions import permissions_for
+
+    if not has_edit(permissions_for(db, membership), "dormitories"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, CURATOR_FORBIDDEN_DETAIL)
     return membership
 
 
@@ -152,7 +152,7 @@ def scoped_dormitories(db: Session, organization_id: int) -> list[Dormitory]:
 
 
 def role_dormitories(db: Session, membership: OrganizationMember) -> list[Dormitory]:
-    """Общежития, доступные роли: коменданту — только свои, остальным — все.
+    """Общежития, доступные роли: «только свои» — свои дома, остальным — все.
 
     Проекция `scoped_dormitories` с тем же предикатом `curator_scope_blocks`, что
     стоит в `own_dormitory`: ручки, которым нужен список домов (выборки кадров,
@@ -166,12 +166,7 @@ def role_dormitories(db: Session, membership: OrganizationMember) -> list[Dormit
 
 
 def curator_personnel_scope(db: Session, membership: OrganizationMember) -> list[int] | None:
-    """Область кадровых выборок: дома коменданта, у остальных — вся организация.
-
-    `None` означает прежний масштаб организации. Комендант получает список своих
-    домов, поэтому ФИО, табельные номера и телефоны жителей чужих домов не
-    попадают ни в поиск, ни в каталог источников связанных ячеек.
-    """
-    if membership.role != CURATOR_ROLE:
+    """Область кадровых выборок: свои дома роли, у остальных — вся организация."""
+    if not membership_only_own(membership):
         return None
     return [item.id for item in role_dormitories(db, membership)]

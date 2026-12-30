@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ApiError } from '../../api/client';
 import type { ExchangeOptions } from '../../api/client';
-import { useExchangePermissions } from '../../auth/exchangePermissions';
+import { canEdit, useExchangePermissions } from '../../auth/exchangePermissions';
 import { downloadTableFile } from '../../api/tableExchange';
 import type { DateRange } from '../dashboard/dates';
 import styles from './TableExchange.module.css';
@@ -37,7 +37,7 @@ export function TableExchange({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const permissions = useExchangePermissions();
-  const canExport = permissions.export_enabled && (options.export_enabled ?? true);
+  const canExport = canEdit(permissions, 'export') && (options.export_enabled ?? true);
 
   async function download(): Promise<void> {
     if (busy || !canExport) return;

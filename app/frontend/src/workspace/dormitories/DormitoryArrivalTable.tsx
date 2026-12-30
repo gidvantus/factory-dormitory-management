@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { ArrivalDecision, CellValue, CustomTab, DormitoryArrivalRow } from '../../api/client';
-import { useExchangePermissions } from '../../auth/exchangePermissions';
+import { canEdit, useExchangePermissions } from '../../auth/exchangePermissions';
 import { Modal } from '../../components/Modal';
 import { WorkingTable } from '../../components/WorkingTable';
 import { formatWholeNumber } from '../../components/formatWholeNumber';
@@ -64,7 +64,7 @@ export function DormitoryArrivalTable({
   const [problem, setProblem] = useState('');
   const [notice, setNotice] = useState('');
   const [setup, setSetup] = useState<{ row: DormitoryArrivalRow; message: string } | null>(null);
-  const canConfigure = useExchangePermissions().table_settings_enabled !== false;
+  const canConfigure = canEdit(useExchangePermissions(), 'table_settings');
   const nameColumn = visible.find((col) => sources?.[String(col.id)] === 'full_name');
   const nameOf = (row: DormitoryArrivalRow) =>
     String(row.custom_values[String(nameColumn?.id)] || 'Сотрудник');

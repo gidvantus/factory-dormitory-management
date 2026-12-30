@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, type CrmCard, type CrmSettings } from '../api/client';
-import { useExchangePermissions } from '../auth/exchangePermissions';
+import { canEdit as canEditPermission, useExchangePermissions } from '../auth/exchangePermissions';
 import pageStyles from '../workspace/Workspace.module.css';
 import { CardForm } from './cards/CardForm';
 import { Settings } from './cards/Settings';
@@ -31,7 +31,8 @@ function orderCards(cards: CrmCard[]): CrmCard[] {
 export function Crm(): JSX.Element {
   const { cardId } = useParams<{ cardId?: string }>();
   const navigate = useNavigate();
-  const canCreate = useExchangePermissions().crm_individual_enabled !== false;
+  const permissions = useExchangePermissions();
+  const canCreate = canEditPermission(permissions, 'crm_individual');
   const [settings, setSettings] = useState<CrmSettings>();
   const [cards, setCards] = useState<CrmCard[]>();
   const [attempt, setAttempt] = useState(0);

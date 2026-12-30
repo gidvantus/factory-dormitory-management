@@ -14,7 +14,7 @@ import type {
   SavedList,
 } from '../api/personnel';
 import { useSession } from '../auth/SessionProvider';
-import { canEdit as canEditSection, useExchangePermissions } from '../auth/exchangePermissions';
+import { canEdit as canEditPermission, useExchangePermissions } from '../auth/exchangePermissions';
 import { currentMonth, dateNumber } from './dashboard/dates';
 import type { DateRange } from './dashboard/dates';
 import { DormitoryPeriod } from './dormitories/DormitoryPeriod';
@@ -89,7 +89,7 @@ function directoryCard(person: Employee, archived: ReadonlySet<number>): Employe
 export function Personnel({ extension }: { extension?: PersonnelPageExtension } = {}): JSX.Element {
   const [params] = useSearchParams();
   const permissions = useExchangePermissions();
-  const canEdit = canEditSection(permissions, 'personnel');
+  const canEdit = canEditPermission(permissions, 'personnel');
   return params.get('view') === 'planning' && !extension?.active && canEdit ? (
     <ArrivalPlanningPage extension={extension} />
   ) : (
@@ -100,8 +100,8 @@ export function Personnel({ extension }: { extension?: PersonnelPageExtension } 
 function PersonnelDirectory({ extension }: { extension?: PersonnelPageExtension }): JSX.Element {
   const { user } = useSession();
   const permissions = useExchangePermissions();
-  const canImport = permissions.import_enabled !== false;
-  const canEdit = canEditSection(permissions, 'personnel');
+  const canImport = canEditPermission(permissions, 'import');
+  const canEdit = canEditPermission(permissions, 'personnel');
   const [params, setParams] = useSearchParams();
   const selectedId = params.get('employee');
   const [profileTab, setProfileTab] = useState<ProfileTab>('overview');

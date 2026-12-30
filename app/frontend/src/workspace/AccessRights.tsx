@@ -1,61 +1,88 @@
 import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 
 import { api, ApiError } from '../api/client';
-import type { AccessRole, RolePermission } from '../api/client';
+import type { PermissionCatalogItem, PermissionLevel, Role, RoleListResponse } from '../api/client';
 import styles from './AccessRights.module.css';
 
-const ROLES: Record<AccessRole, string> = {
-  manager: 'Менеджер',
-  admin: 'Администратор',
-  commandant: 'Комендант',
-};
+type Levels = Record<string, PermissionLevel>;
 
-const RIGHTS = [
-  { key: 'import_enabled', label: 'Импорт' },
-  { key: 'export_enabled', label: 'Экспорт' },
-  { key: 'overview_enabled', label: 'Обзор' },
-  { key: 'dormitories_enabled', label: 'Общежития' },
-  { key: 'personnel_enabled', label: 'Персонал' },
-  { key: 'crm_individual_enabled', label: 'CRM — физические лица' },
-  { key: 'crm_legal_entity_enabled', label: 'CRM — юридические лица' },
-  { key: 'statistics_enabled', label: 'Статистика' },
-  { key: 'documents_enabled', label: 'Документы' },
-  { key: 'shop_enabled', label: 'Магазин улучшений' },
-  { key: 'organization_enabled', label: 'Организация' },
-  { key: 'members_enabled', label: 'Сотрудники' },
-  { key: 'profile_enabled', label: 'Личные данные' },
-  { key: 'dormitory_manage_enabled', label: 'Управление общежитием' },
-  { key: 'hostel_manage_enabled', label: 'Управление хостелами' },
-  { key: 'table_settings_enabled', label: 'Настройки таблиц' },
-  { key: 'overview_edit_enabled', label: 'Обзор — изменение' },
-  { key: 'personnel_edit_enabled', label: 'Персонал — изменение' },
-  { key: 'statistics_edit_enabled', label: 'Статистика — изменение' },
-  { key: 'personnel_card_edit_enabled', label: 'Карточка сотрудника — изменение' },
-  { key: 'report_structure_enabled', label: 'Структура общего отчёта' },
-] as const;
+interface RoleDraft {
+  mode: 'create' | 'edit';
+  roleId?: number;
+  name: string;
+  description: string;
+  onlyOwnDormitories: boolean;
+  levels: Levels;
+}
 
-type RightKey = (typeof RIGHTS)[number]['key'];
+function emptyLevels(catalog: PermissionCatalogItem[]): Levels {
+  return Object.fromEntries(catalog.map((item) => [item.key, 'none' as PermissionLevel]));
+}
+
+function draftFromRole(role: Role): RoleDraft {
+  return {
+    mode: 'edit',
+    roleId: role.id,
+    name: role.name,
+    description: role.description ?? '',
+    onlyOwnDormitories: role.only_own_dormitories,
+    levels: { ...role.permissions },
+  };
+}
+
+function buildPermissions(
+  catalog: PermissionCatalogItem[],
+  levels: Levels,
+): Record<string, PermissionLevel> {
+  return Object.fromEntries(
+    catalog.map((item) => {
+      const level = levels[item.key] ?? 'none';
+      if (!item.levels.includes('view') && level === 'view') {
+        return [item.key, 'none'];
+      }
+      return [item.key, level];
+    }),
+  );
+}
+
+function hasView(levels: Levels, key: string): boolean {
+  const level = levels[key];
+  return level === 'view' || level === 'edit';
+}
+
+function parentLabel(catalog: PermissionCatalogItem[], item: PermissionCatalogItem): string {
+  const parent = catalog.find((entry) => entry.key === item.parent);
+  return parent?.group ?? item.parent ?? '';
+}
 
 export function AccessRights(): JSX.Element {
-  const [rows, setRows] = useState<RolePermission[] | null>(null);
+  const [data, setData] = useState<RoleListResponse | null>(null);
   const [loadError, setLoadError] = useState('');
   const [forbidden, setForbidden] = useState('');
-  const [saveError, setSaveError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [form, setForm] = useState<RoleDraft | null>(null);
+  const [formError, setFormError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Role | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const inFlight = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setRows(null);
+    setData(null);
     setLoadError('');
     setForbidden('');
-    setSaveError('');
+    setActionError('');
     setNotice('');
-    void api.accessRights().then(
-      (data) => {
-        if (!cancelled) setRows(data);
+    setForm(null);
+    setDeleteTarget(null);
+    void api.roles().then(
+      (result) => {
+        if (!cancelled) setData(result);
       },
       (caught: unknown) => {
         if (cancelled) return;
@@ -66,7 +93,7 @@ export function AccessRights(): JSX.Element {
         setLoadError(
           caught instanceof ApiError && caught.message
             ? caught.message
-            : 'Не удалось загрузить права доступа',
+            : 'Не удалось загрузить роли организации',
         );
       },
     );
@@ -75,29 +102,99 @@ export function AccessRights(): JSX.Element {
     };
   }, [attempt]);
 
-  async function toggle(row: RolePermission, key: RightKey, checked: boolean): Promise<void> {
-    if (inFlight.current) return;
+  function openCreate(): void {
+    if (!data) return;
+    setActionError('');
+    setNotice('');
+    setFormError('');
+    setDeleteTarget(null);
+    setForm({
+      mode: 'create',
+      name: '',
+      description: '',
+      onlyOwnDormitories: false,
+      levels: emptyLevels(data.catalog),
+    });
+  }
+
+  function openEdit(role: Role): void {
+    setActionError('');
+    setNotice('');
+    setFormError('');
+    setDeleteTarget(null);
+    setForm(draftFromRole(role));
+    window.requestAnimationFrame(() => {
+      formRef.current?.querySelector<HTMLInputElement>('input')?.focus();
+    });
+  }
+
+  function closeForm(): void {
+    if (saving) return;
+    setForm(null);
+    setFormError('');
+  }
+
+  function updateLevel(item: PermissionCatalogItem, level: PermissionLevel): void {
+    if (!form) return;
+    const next: Levels = { ...form.levels };
+    const hasViewLevel = item.levels.includes('view');
+    if (level === 'none') {
+      next[item.key] = 'none';
+      // Снятие просмотра родителя снимает дочерние действия, зависящие от него.
+      if (hasViewLevel) {
+        for (const child of data?.catalog ?? []) {
+          if (child.parent === item.key) next[child.key] = 'none';
+        }
+      }
+    } else if (level === 'view') {
+      next[item.key] = 'view';
+    } else {
+      next[item.key] = 'edit';
+    }
+    setForm({ ...form, levels: next });
+  }
+
+  async function saveRole(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!form || !data || inFlight.current) return;
+    if (!form.name.trim()) {
+      setFormError('Укажите название роли');
+      return;
+    }
     inFlight.current = true;
     setSaving(true);
-    setSaveError('');
+    setFormError('');
+    setActionError('');
     setNotice('');
-    setRows(
-      (current) =>
-        current?.map((item) => (item.role === row.role ? { ...row, [key]: checked } : item)) ??
-        null,
-    );
     try {
-      const saved = await api.updateAccessRights(row.role, { [key]: checked });
-      setRows(
-        (current) => current?.map((item) => (item.role === saved.role ? saved : item)) ?? null,
-      );
+      const permissions = buildPermissions(data.catalog, form.levels);
+      if (form.mode === 'create') {
+        const created = await api.createRole({
+          name: form.name,
+          description: form.description.trim() || undefined,
+          only_own_dormitories: form.onlyOwnDormitories,
+          permissions,
+        });
+        setData({ ...data, roles: [...data.roles, created] });
+      } else if (form.roleId !== undefined) {
+        const updated = await api.updateRole(form.roleId, {
+          name: form.name,
+          description: form.description.trim() || null,
+          only_own_dormitories: form.onlyOwnDormitories,
+          permissions,
+        });
+        setData({
+          ...data,
+          roles: data.roles.map((role) => (role.id === updated.id ? updated : role)),
+        });
+      }
+      setForm(null);
       setNotice('Изменения сохранены');
     } catch (caught) {
-      setRows((current) => current?.map((item) => (item.role === row.role ? row : item)) ?? null);
-      setSaveError(
+      setFormError(
         caught instanceof ApiError && caught.message
           ? caught.message
-          : 'Не удалось сохранить права доступа',
+          : 'Не удалось сохранить роль. Попробуйте ещё раз.',
       );
     } finally {
       inFlight.current = false;
@@ -105,16 +202,38 @@ export function AccessRights(): JSX.Element {
     }
   }
 
+  async function confirmDelete(): Promise<void> {
+    if (!deleteTarget || !data || inFlight.current) return;
+    inFlight.current = true;
+    setDeleting(true);
+    setActionError('');
+    setNotice('');
+    try {
+      await api.deleteRole(deleteTarget.id);
+      setData({ ...data, roles: data.roles.filter((role) => role.id !== deleteTarget.id) });
+      setDeleteTarget(null);
+      setNotice('Изменения сохранены');
+    } catch (caught) {
+      setDeleteTarget(null);
+      setActionError(
+        caught instanceof ApiError && caught.message
+          ? caught.message
+          : 'Не удалось удалить роль. Попробуйте ещё раз.',
+      );
+    } finally {
+      inFlight.current = false;
+      setDeleting(false);
+    }
+  }
+
   return (
     <div className={styles.page} data-testid="access-rights-page">
       <header className={styles.head}>
         <h1 className={styles.title}>Права и доступы</h1>
-        <p className={styles.subtitle}>
-          Что доступно менеджеру, администратору и коменданту в вашей организации
-        </p>
+        <p className={styles.subtitle}>Роли организации и состав прав каждой роли</p>
         <p className={styles.description}>
-          Настройки действуют только для вашей организации. Отметьте доступные разделы, импорт и
-          экспорт для каждой должности. Изменения сохраняются автоматически.
+          Настройки действуют только для вашей организации. Роль можно изменить или удалить, пока
+          она не назначена сотрудникам. Владелец сохраняет полный доступ.
         </p>
       </header>
 
@@ -136,63 +255,250 @@ export function AccessRights(): JSX.Element {
             Повторить
           </button>
         </div>
-      ) : rows === null ? (
+      ) : data === null ? (
         <p className={styles.state} role="status" data-testid="access-rights-loading">
-          Загружаем права доступа…
+          Загружаем роли организации…
         </p>
       ) : (
-        <section aria-label="Права должностей">
-          {saveError && (
-            <p className={styles.error} role="alert" data-testid="access-rights-save-error">
-              {saveError}
+        <section aria-label="Роли организации">
+          {actionError && (
+            <p className={styles.error} role="alert" data-testid="access-rights-error">
+              {actionError}
             </p>
           )}
-          <div className={styles.card}>
-            <table className={styles.table} data-testid="access-rights-table" aria-busy={saving}>
-              <caption className="visually-hidden">
-                Права должностей на разделы кабинета, импорт и экспорт данных
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">Раздел или действие</th>
-                  {Object.entries(ROLES).map(([role, label]) => (
-                    <th scope="col" key={role}>
-                      {label}
-                    </th>
+          {form === null && (
+            <>
+              <div className={styles.toolbar}>
+                <button
+                  className={styles.addButton}
+                  type="button"
+                  data-testid="role-add"
+                  disabled={saving}
+                  onClick={openCreate}
+                >
+                  Добавить роль
+                </button>
+              </div>
+              <div className={styles.card}>
+                <ul className={styles.roles} data-testid="access-rights-table" aria-busy={saving}>
+                  {data.roles.map((role) => (
+                    <li className={styles.roleRow} key={role.id}>
+                      <div className={styles.roleInfo}>
+                        <strong>{role.name}</strong>
+                        {role.description && <p>{role.description}</p>}
+                        {role.only_own_dormitories && (
+                          <span className={styles.scope}>Только свои общежития</span>
+                        )}
+                      </div>
+                      {role.is_owner ? (
+                        <span className={styles.ownerNote}>Системная роль · неизменяемая</span>
+                      ) : (
+                        <div className={styles.roleActions}>
+                          <button
+                            className="link-button"
+                            type="button"
+                            data-testid={`role-edit-${role.id}`}
+                            disabled={saving}
+                            onClick={() => openEdit(role)}
+                          >
+                            Редактировать
+                          </button>
+                          <button
+                            className="link-button"
+                            type="button"
+                            data-testid={`role-delete-${role.id}`}
+                            disabled={saving}
+                            onClick={() => {
+                              setActionError('');
+                              setNotice('');
+                              setDeleteTarget(role);
+                            }}
+                          >
+                            Удалить
+                          </button>
+                        </div>
+                      )}
+                    </li>
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                {RIGHTS.map((right) => (
-                  <tr key={right.key}>
-                    <th scope="row">{right.label}</th>
-                    {rows.map((row) => (
-                      <td key={row.role} data-role-short={ROLES[row.role]}>
-                        <label className={styles.control}>
+                </ul>
+                <p className={styles.note}>
+                  Владелец организации сохраняет полный доступ. Состав прав роли открывается в
+                  редактировании.
+                </p>
+              </div>
+              {deleteTarget && (
+                <div className={styles.deletePanel} role="alertdialog" aria-label="Удаление роли">
+                  <p>Удалить роль «{deleteTarget.name}»? Это действие нельзя отменить.</p>
+                  <div className={styles.deleteActions}>
+                    <button
+                      className="btn btn--ghost btn--compact"
+                      type="button"
+                      data-testid="role-delete-cancel"
+                      disabled={deleting}
+                      onClick={() => setDeleteTarget(null)}
+                    >
+                      Отмена
+                    </button>
+                    <button
+                      className="btn btn--primary btn--compact"
+                      type="button"
+                      data-testid="role-delete-confirm"
+                      aria-busy={deleting}
+                      disabled={deleting}
+                      onClick={() => void confirmDelete()}
+                    >
+                      {deleting ? 'Удаляем…' : 'Удалить роль'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {form !== null && (
+            <form
+              className={styles.formCard}
+              data-testid="role-form"
+              ref={formRef}
+              aria-busy={saving}
+              onSubmit={(event) => void saveRole(event)}
+              noValidate
+            >
+              <header className={styles.formHead}>
+                <h2>{form.mode === 'create' ? 'Новая роль' : 'Редактирование роли'}</h2>
+                <p>Опишите роль и отметьте доступные уровни прав.</p>
+              </header>
+              <div className={styles.fieldGrid}>
+                <label className={styles.field} htmlFor="role-form-name">
+                  <span>Название роли</span>
+                  <input
+                    id="role-form-name"
+                    className="field__input"
+                    data-testid="role-form-name"
+                    value={form.name}
+                    maxLength={100}
+                    disabled={saving}
+                    onChange={(event) => setForm({ ...form, name: event.target.value })}
+                  />
+                </label>
+                <label className={styles.field} htmlFor="role-form-description">
+                  <span>Описание</span>
+                  <textarea
+                    id="role-form-description"
+                    className="field__input"
+                    data-testid="role-form-description"
+                    rows={2}
+                    value={form.description}
+                    maxLength={500}
+                    disabled={saving}
+                    onChange={(event) => setForm({ ...form, description: event.target.value })}
+                  />
+                </label>
+              </div>
+              <label className={styles.scopeControl}>
+                <input
+                  type="checkbox"
+                  data-testid="role-form-own-dormitories"
+                  checked={form.onlyOwnDormitories}
+                  disabled={saving}
+                  onChange={(event) =>
+                    setForm({ ...form, onlyOwnDormitories: event.target.checked })
+                  }
+                />
+                <span>
+                  <strong>Только свои общежития</strong>
+                  <small>Сотрудник видит только общежития, где он назначен куратором.</small>
+                </span>
+              </label>
+
+              <div className={styles.permissionList} role="group" aria-label="Права роли">
+                {data.catalog.map((item) => {
+                  const level = form.levels[item.key] ?? 'none';
+                  const viewActive = level === 'view' || level === 'edit';
+                  const editActive = level === 'edit';
+                  const parentOk = item.parent === null || hasView(form.levels, item.parent);
+                  const baseTestId = `access-right-${form.roleId ?? 'new'}-${item.key}`;
+                  const hasViewLevel = item.levels.includes('view');
+                  return (
+                    <div className={styles.permissionRow} key={item.key}>
+                      <div className={styles.permissionName}>
+                        <span>{item.group}</span>
+                        {item.parent && (
+                          <small>
+                            Требует просмотра раздела «{parentLabel(data.catalog, item)}»
+                          </small>
+                        )}
+                      </div>
+                      <div className={styles.permissionLevels}>
+                        {hasViewLevel && (
+                          <label className={styles.levelControl}>
+                            <input
+                              type="checkbox"
+                              data-testid={baseTestId}
+                              checked={viewActive}
+                              disabled={saving || editActive}
+                              aria-label={`${item.view_label ?? item.group}: просмотр`}
+                              onChange={(event) =>
+                                updateLevel(item, event.target.checked ? 'view' : 'none')
+                              }
+                            />
+                            <span>Просмотр</span>
+                          </label>
+                        )}
+                        <label className={styles.levelControl}>
                           <input
                             type="checkbox"
-                            aria-label={`${ROLES[row.role]}: ${right.label.toLowerCase()}`}
-                            data-testid={`access-right-${row.role}-${right.key}`}
-                            checked={row[right.key]}
-                            disabled={saving}
-                            onChange={(event) => void toggle(row, right.key, event.target.checked)}
+                            data-testid={hasViewLevel ? `${baseTestId}-edit` : baseTestId}
+                            checked={editActive}
+                            disabled={saving || !parentOk}
+                            aria-label={`${item.edit_label}: изменение`}
+                            onChange={(event) =>
+                              updateLevel(
+                                item,
+                                event.target.checked ? 'edit' : hasViewLevel ? 'view' : 'none',
+                              )
+                            }
                           />
+                          <span>Изменение</span>
                         </label>
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p className={styles.note}>
-              Владелец организации сохраняет полный доступ. Отключённые разделы скрыты и недоступны
-              по прямой ссылке. Разрешения отдельных таблиц также учитываются.
-            </p>
-          </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {formError && (
+                <p className={styles.error} role="alert" data-testid="role-form-error">
+                  {formError}
+                </p>
+              )}
+
+              <footer className={styles.formActions}>
+                <button
+                  className="btn btn--ghost btn--compact"
+                  type="button"
+                  data-testid="role-form-cancel"
+                  disabled={saving}
+                  onClick={closeForm}
+                >
+                  Отмена
+                </button>
+                <button
+                  className="btn btn--primary btn--compact"
+                  type="submit"
+                  data-testid="role-form-save"
+                  aria-busy={saving}
+                  disabled={saving}
+                >
+                  {saving ? 'Сохраняем…' : 'Сохранить'}
+                </button>
+              </footer>
+            </form>
+          )}
         </section>
       )}
 
-      {rows !== null && (
+      {data !== null && (
         <p
           className={styles.status}
           role="status"

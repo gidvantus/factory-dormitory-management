@@ -16,10 +16,10 @@ INDIVIDUAL_FORBIDDEN_DETAIL = "Доступ к карточкам физичес
 LEGAL_FORBIDDEN_DETAIL = "Доступ к карточкам юридических лиц отключён для вашей должности"
 NOT_FOUND_DETAIL = "Карточка не найдена"
 
-BOTH_PERMS = {"crm_individual_enabled": True, "crm_legal_entity_enabled": True}
-INDIVIDUAL_ONLY = {"crm_individual_enabled": True, "crm_legal_entity_enabled": False}
-LEGAL_ONLY = {"crm_individual_enabled": False, "crm_legal_entity_enabled": True}
-NONE_PERMS = {"crm_individual_enabled": False, "crm_legal_entity_enabled": False}
+BOTH_PERMS = {"crm_individual": "edit", "crm_legal_entity": "edit"}
+INDIVIDUAL_ONLY = {"crm_individual": "edit", "crm_legal_entity": "none"}
+LEGAL_ONLY = {"crm_individual": "none", "crm_legal_entity": "edit"}
+NONE_PERMS = {"crm_individual": "none", "crm_legal_entity": "none"}
 
 USER_ID = 17
 ORG_ID = 101
@@ -724,3 +724,32 @@ def test_list_orders_active_first_then_archived_newest_first(
         True,
         True,
     ]
+
+
+def test_view_level_reads_but_cannot_create_or_update(client: TestClient) -> None:
+    view_headers = headers(permissions={"crm_individual": "view", "crm_legal_entity": "view"})
+    create = client.post(
+        API,
+        headers=view_headers,
+        json={"kind": "individual", "name": "Иван", "phone": "+79990000000"},
+    )
+    assert create.status_code == 403, create.text
+    assert create.json() == {"detail": "Нет права на изменение раздела «CRM — физические лица»"}
+
+    created = client.post(
+        API,
+        headers=headers(),
+        json={"kind": "legal_entity", "name": "ООО Ромашка", "inn": "7707083893"},
+    )
+    assert created.status_code == 201, created.text
+    listed = client.get(API, headers=view_headers)
+    assert listed.status_code == 200, listed.text
+    assert [item["id"] for item in listed.json()] == [created.json()["id"]]
+
+    patched = client.patch(
+        f"{API}/{created.json()['id']}",
+        headers=view_headers,
+        json={"is_archived": True},
+    )
+    assert patched.status_code == 403, patched.text
+    assert patched.json() == {"detail": "Нет права на изменение раздела «CRM — юридические лица»"}

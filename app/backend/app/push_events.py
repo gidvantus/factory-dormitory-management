@@ -291,7 +291,7 @@ def organization_employees(db: Session, organization_id: int) -> list[tuple[User
         )
         .order_by(User.full_name, User.id)
     ).all()
-    return [(user, role) for user, role in rows]
+    return [(user, role or "") for user, role in rows]
 
 
 def active_employee(db: Session, organization_id: int, employee_id: int) -> tuple[User, str] | None:
@@ -309,7 +309,7 @@ def active_employee(db: Session, organization_id: int, employee_id: int) -> tupl
     if row is None:
         return None
     user, role = row
-    return user, role
+    return user, role or ""
 
 
 def is_subscribed(db: Session, user_id: int) -> bool:
@@ -403,7 +403,7 @@ def _active_members_with_roles(
         )
         .order_by(User.id)
     ).all()
-    return [(user, role) for user, role in rows]
+    return [(user, role or "") for user, role in rows]
 
 
 def queue_event_for_organization(

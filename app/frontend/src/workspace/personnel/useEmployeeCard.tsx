@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useExchangePermissions } from '../../auth/exchangePermissions';
+import { canView, useExchangePermissions } from '../../auth/exchangePermissions';
 import { createPortal } from 'react-dom';
 import { ApiError, waitForDormitoryWrites } from '../../api/client';
 import { personnelApi } from '../../api/personnel';
@@ -30,7 +30,7 @@ export function useEmployeeCard({
   error: string;
   dialog: JSX.Element | null;
 } {
-  const canOpen = useExchangePermissions().personnel_enabled !== false;
+  const canOpen = canView(useExchangePermissions(), 'personnel_card');
   const [panel, setPanel] = useState<'profile' | 'identity' | null>(null);
   const [linkedId, setLinkedId] = useState(employeeId);
   const [busy, setBusy] = useState(false);

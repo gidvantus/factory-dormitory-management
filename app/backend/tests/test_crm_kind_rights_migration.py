@@ -52,14 +52,11 @@ def test_revision_tree_has_exactly_one_head() -> None:
     assert_single_head(ALEMBIC_DIR)
 
 
-def test_model_declares_two_kind_columns_without_the_old_flag() -> None:
+def test_model_declares_normalized_levels_without_old_flags() -> None:
     columns = RolePermission.__table__.columns
-    for name in ("crm_individual_enabled", "crm_legal_entity_enabled"):
-        column = columns[name]
-        assert isinstance(column.type, sa.Boolean)
-        assert column.nullable is False
-        assert column.default is not None
-        assert column.server_default is not None
+    assert set(columns.keys()) == {"role_id", "permission_key", "level"}
+    assert "crm_individual_enabled" not in columns
+    assert "crm_legal_entity_enabled" not in columns
     assert "crm_enabled" not in columns
 
 

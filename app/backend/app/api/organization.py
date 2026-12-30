@@ -46,9 +46,10 @@ from app.mail import send_invitation_email_task
 from app.membership_access import MEMBER_ACCESS_DISABLED_DETAIL
 from app.models.activation import ActivationToken
 from app.models.organization import Organization, OrganizationMember
-from app.models.role_permission import seed_role_permissions
+from app.models.role_permission import OrganizationRole
 from app.models.tariff import Tariff
 from app.models.user import User, email_condition
+from app.permission_catalog import has_edit
 from app.schemas.organization import (
     INN_FORMAT_MESSAGE,
     InviteMemberRequest,
@@ -94,6 +95,7 @@ EMAIL_TAKEN_DETAIL = "Пользователь с таким email уже зар
 INVALID_INVITATION_DETAIL = "Некорректный email, пустое ФИО или роль owner/member"
 MEMBER_NOT_FOUND_DETAIL = "Участник не найден"
 OWNER_ROLE_IMMUTABLE_DETAIL = "Роль владельца изменить нельзя"
+ROLE_NOT_FOUND_DETAIL = "Роль не найдена"
 SELF_ROLE_IMMUTABLE_DETAIL = "Свою роль изменить нельзя"
 MEMBER_ALREADY_ACTIVE_DETAIL = "Сотрудник уже активирован"
 INVITATION_RESEND_TOO_SOON_DETAIL = "Повторно отправить приглашение можно не чаще раза в 5 минут"
@@ -119,10 +121,7 @@ def _as_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-# Роли, которым разрешена правка. Остальные роли читают организацию, но не меняют.
-EDIT_ROLES = frozenset({"owner", "admin"})
-
-# Роль владельца: она не считается сотрудником в пределе мест.
+# Совместимый код роли владельца (источник истины — `OrganizationRole.is_owner`).
 OWNER_ROLE = "owner"
 
 PRESENCE_PATH = "/presence"
@@ -153,16 +152,19 @@ def create_organization_for_user(db: Session, user: User) -> Organization:
     заполнит на странице «Организация». Коммитит вызывающий — активация
     сохраняет организацию и саму активацию одним коммитом.
     """
+    from app.role_permissions import seed_organization_roles
+
     organization = Organization(name=None, inn=None)
     db.add(organization)
-    # `flush` нужен, чтобы получить `id` организации до вставки строк членства и прав.
+    # `flush` нужен, чтобы получить `id` организации до вставки строк членства и ролей.
     db.flush()
-    seed_role_permissions(db, organization.id)
+    roles = seed_organization_roles(db, organization.id)
     db.add(
         OrganizationMember(
             organization_id=organization.id,
             user_id=user.id,
-            role="owner",
+            role=OWNER_ROLE,
+            role_id=roles["owner"].id,
         )
     )
     user.active_organization_id = organization.id
@@ -196,47 +198,59 @@ def require_organization_membership(user: ActiveUser, db: DbSession) -> Organiza
         return membership
 
 
-# Внутренняя зависимость. Тип возврата `None`, а не строка членства: FastAPI
-# берёт аннотацию возврата зависимости за модель ответа и на модели SQLAlchemy
-# падает с «Invalid args for response field» ещё на импорте приложения.
-def _require_organization_edit(membership: OrganizationMember) -> None:
-    if membership.role not in EDIT_ROLES:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, ORGANIZATION_EDIT_FORBIDDEN_DETAIL)
+def _require_permission_edit(
+    db: Session, membership: OrganizationMember, key: str, detail: str
+) -> None:
+    from app.role_permissions import permissions_for
+
+    if not has_edit(permissions_for(db, membership), key):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail)
 
 
-# Тот же смысл, но пригодный для `Depends`: параметр — готовая зависимость
-# членства, возврат — сама строка членства. FastAPI в пределах запроса кеширует
-# результат, поэтому проверка и роут обходятся одним запросом в базу.
 def require_organization_edit(
     membership: Annotated[OrganizationMember, Depends(require_organization_membership)],
+    db: DbSession,
 ) -> OrganizationMember:
-    """Членство с ролью из `EDIT_ROLES`. Иначе — 403 «Недостаточно прав»."""
-    _require_organization_edit(membership)
+    """Правка организации: право `organization` уровня edit."""
+    _require_permission_edit(
+        db,
+        membership,
+        "organization",
+        "Нет права на изменение раздела «Организация»",
+    )
     return membership
 
 
-def _require_organization_owner(membership: OrganizationMember) -> None:
-    """Только владелец. Сотрудник с любой другой ролью получает тот же 403."""
-    if membership.role != OWNER_ROLE:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, ORGANIZATION_EDIT_FORBIDDEN_DETAIL)
+def require_members_edit(
+    membership: Annotated[OrganizationMember, Depends(require_organization_membership)],
+    db: DbSession,
+) -> OrganizationMember:
+    """Управление участниками: право `members` уровня edit."""
+    _require_permission_edit(
+        db,
+        membership,
+        "members",
+        "Нет права на изменение раздела «Сотрудники»",
+    )
+    return membership
 
 
 def require_organization_owner(
     membership: Annotated[OrganizationMember, Depends(require_organization_membership)],
+    db: DbSession,
 ) -> OrganizationMember:
-    """Членство владельца организации. Иначе — 403 «Недостаточно прав».
+    """Членство владельца организации. Иначе — 403 «Недостаточно прав»."""
+    from app.role_permissions import is_owner_membership
 
-    `EDIT_ROLES` здесь мало: правка организации открыта и `admin`, а разделы
-    уровня владельца (журнал действий) — нет. `404` для пользователя без
-    организации приходит из `require_organization_membership` и от роли не
-    зависит, поэтому «нет кабинета» и «нет права» различимы на клиенте.
-    """
-    _require_organization_owner(membership)
+    if not is_owner_membership(db, membership):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, ORGANIZATION_EDIT_FORBIDDEN_DETAIL)
     return membership
 
 
 Membership = Annotated[OrganizationMember, Depends(require_organization_membership)]
-EditableMembership = Annotated[OrganizationMember, Depends(require_organization_edit)]
+EditableMembership = Annotated[OrganizationMember, Depends(require_members_edit)]
+OrganizationEditableMembership = Annotated[OrganizationMember, Depends(require_organization_edit)]
+MembersEditableMembership = Annotated[OrganizationMember, Depends(require_members_edit)]
 OwnerMembership = Annotated[OrganizationMember, Depends(require_organization_owner)]
 
 
@@ -263,13 +277,21 @@ def _lock_organization(db: Session, organization_id: int) -> Organization:
 
 def _employee_count(db: Session, organization_id: int) -> int:
     """Сколько сотрудников в организации, не считая владельца."""
+    owner_roles = select(OrganizationRole.id).where(
+        OrganizationRole.organization_id == organization_id,
+        OrganizationRole.is_owner.is_(True),
+    )
+    not_owner = or_(
+        OrganizationMember.role_id.is_(None) & (OrganizationMember.role != OWNER_ROLE),
+        OrganizationMember.role_id.is_not(None) & OrganizationMember.role_id.notin_(owner_roles),
+    )
     return (
         db.scalar(
             select(func.count())
             .select_from(OrganizationMember)
             .where(
                 OrganizationMember.organization_id == organization_id,
-                OrganizationMember.role != OWNER_ROLE,
+                not_owner,
                 OrganizationMember.deactivated_at.is_(None),
             )
         )
@@ -454,7 +476,7 @@ def lookup_organization(
 )
 def update_organization(
     payload: UpdateOrganizationRequest,
-    membership: EditableMembership,
+    membership: OrganizationEditableMembership,
     db: DbSession,
 ) -> OrganizationResponse:
     organization = load_organization(db, membership.organization_id)
@@ -490,13 +512,32 @@ def inn_taken(db: Session, inn: str, organization_id: int) -> bool:
     )
 
 
-def _member_response(member: OrganizationMember, user: User) -> OrganizationMemberResponse:
+def _member_response(
+    db: Session, member: OrganizationMember, user: User
+) -> OrganizationMemberResponse:
     """Собрать ответ по строке членства и её учётной записи."""
+    from app.role_permissions import (
+        membership_role_code,
+        membership_role_name,
+        resolve_membership_role,
+    )
+
+    role = resolve_membership_role(db, member)
+    if role is not None:
+        role_id: int | None = role.id
+        role_name = role.name
+        role_code = "owner" if role.is_owner else (role.code or role.name)
+    else:
+        role_id = member.role_id
+        role_name = membership_role_name(db, member)
+        role_code = membership_role_code(db, member) or ""
     return OrganizationMemberResponse(
         id=member.id,
         email=user.email,
         full_name=user.full_name,
-        role=member.role,
+        role_id=role_id,
+        role_name=role_name,
+        role=role_code,
         is_active=user.is_active,
         is_deactivated=member.deactivated_at is not None,
         deactivated_at=member.deactivated_at,
@@ -544,7 +585,7 @@ def read_members(membership: Membership, db: DbSession) -> list[OrganizationMemb
         .where(OrganizationMember.organization_id == membership.organization_id)
         .order_by(OrganizationMember.id)
     ).all()
-    return [_member_response(member, user) for member, user in rows]
+    return [_member_response(db, member, user) for member, user in rows]
 
 
 @router.patch(
@@ -570,14 +611,14 @@ def read_members(membership: Membership, db: DbSession) -> list[OrganizationMemb
         },
         status.HTTP_422_UNPROCESSABLE_ENTITY: {
             "model": ErrorResponse,
-            "description": "Роль вне admin/manager/commandant или лишнее поле",
+            "description": f"{ROLE_NOT_FOUND_DETAIL} или лишнее поле",
         },
     },
 )
 def update_member_role(
     payload: UpdateMemberRoleRequest,
     member_id: Annotated[int, Path(ge=1)],
-    membership: EditableMembership,
+    membership: MembersEditableMembership,
     db: DbSession,
 ) -> OrganizationMemberResponse:
     """Сменить роль участника своей организации.
@@ -601,12 +642,24 @@ def update_member_role(
     )
     if member is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
-    if member.role == OWNER_ROLE:
+    from app.role_permissions import is_owner_membership
+
+    if is_owner_membership(db, member):
         raise HTTPException(status.HTTP_403_FORBIDDEN, OWNER_ROLE_IMMUTABLE_DETAIL)
     if member.id == membership.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, SELF_ROLE_IMMUTABLE_DETAIL)
+    role = db.scalar(
+        select(OrganizationRole).where(
+            OrganizationRole.id == payload.role_id,
+            OrganizationRole.organization_id == membership.organization_id,
+            OrganizationRole.is_owner.is_(False),
+        )
+    )
+    if role is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, ROLE_NOT_FOUND_DETAIL)
 
-    member.role = payload.role
+    member.role_id = role.id
+    member.role = role.code
     db.commit()
     db.refresh(member)
 
@@ -623,7 +676,7 @@ def update_member_role(
         f"role:{member.id}",
         body="Роль сотрудника изменена",
     )
-    return _member_response(member, user)
+    return _member_response(db, member, user)
 
 
 DEACTIVATE_MEMBER_RESPONSES: dict[int | str, dict[str, object]] = {
@@ -674,7 +727,7 @@ ACTIVATE_MEMBER_RESPONSES: dict[int | str, dict[str, object]] = {
 )
 def deactivate_member(
     member_id: Annotated[int, Path(ge=1)],
-    membership: EditableMembership,
+    membership: MembersEditableMembership,
     db: DbSession,
 ) -> OrganizationMemberResponse:
     """Закрыть доступ сотрудника к кабинету, сохранив членство, роль и данные.
@@ -695,7 +748,9 @@ def deactivate_member(
     )
     if member is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
-    if member.role == OWNER_ROLE:
+    from app.role_permissions import is_owner_membership
+
+    if is_owner_membership(db, member):
         raise HTTPException(status.HTTP_403_FORBIDDEN, OWNER_DEACTIVATE_FORBIDDEN_DETAIL)
     if member.id == membership.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, SELF_DEACTIVATE_FORBIDDEN_DETAIL)
@@ -714,7 +769,7 @@ def deactivate_member(
     user = db.get(User, member.user_id)
     if user is None:  # pragma: no cover - строка членства без пользователя невозможна
         raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
-    return _member_response(member, user)
+    return _member_response(db, member, user)
 
 
 @router.post(
@@ -725,7 +780,7 @@ def deactivate_member(
 )
 def activate_member(
     member_id: Annotated[int, Path(ge=1)],
-    membership: EditableMembership,
+    membership: MembersEditableMembership,
     db: DbSession,
 ) -> OrganizationMemberResponse:
     """Вернуть доступ сотруднику организации.
@@ -753,7 +808,7 @@ def activate_member(
     user = db.get(User, member.user_id)
     if user is None:  # pragma: no cover - строка членства без пользователя невозможна
         raise HTTPException(status.HTTP_404_NOT_FOUND, MEMBER_NOT_FOUND_DETAIL)
-    return _member_response(member, user)
+    return _member_response(db, member, user)
 
 
 @router.post(
@@ -783,7 +838,7 @@ def activate_member(
 def resend_member_invitation(
     member_id: Annotated[int, Path(ge=1)],
     background_tasks: BackgroundTasks,
-    membership: EditableMembership,
+    membership: MembersEditableMembership,
     db: DbSession,
 ) -> OrganizationMemberResponse:
     """Повторно отправить письмо-приглашение неактивному сотруднику организации.
@@ -833,7 +888,7 @@ def resend_member_invitation(
     token = issue_activation_token(db, user.id, kind=INVITATION_TOKEN_KIND)
     db.commit()
     _queue_invitation_email(background_tasks, db, membership.organization_id, user, token)
-    return _member_response(member, user)
+    return _member_response(db, member, user)
 
 
 @router.post(
@@ -930,7 +985,7 @@ def read_presence(
 def invite_member(
     payload: InviteMemberRequest,
     background_tasks: BackgroundTasks,
-    membership: EditableMembership,
+    membership: MembersEditableMembership,
     db: DbSession,
 ) -> OrganizationMemberResponse:
     """Завести неактивного сотрудника в организации приглашающего и позвать его письмом.
@@ -950,6 +1005,15 @@ def invite_member(
     с заголовком `X-Member-Limit`: по нему фронт отличает предел мест от
     конфликта по занятому email, а текст отказа показывает дословно.
     """
+    role = db.scalar(
+        select(OrganizationRole).where(
+            OrganizationRole.id == payload.role_id,
+            OrganizationRole.organization_id == membership.organization_id,
+            OrganizationRole.is_owner.is_(False),
+        )
+    )
+    if role is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, ROLE_NOT_FOUND_DETAIL)
     email = normalize_email(payload.email)
 
     caller = db.get(User, membership.user_id)
@@ -974,7 +1038,8 @@ def invite_member(
         member = OrganizationMember(
             organization_id=membership.organization_id,
             user_id=user.id,
-            role=payload.role,
+            role=role.code,
+            role_id=role.id,
         )
         db.add(member)
         db.flush()
@@ -996,4 +1061,4 @@ def invite_member(
     db.refresh(user)
 
     _queue_invitation_email(background_tasks, db, membership.organization_id, user, token)
-    return _member_response(member, user)
+    return _member_response(db, member, user)

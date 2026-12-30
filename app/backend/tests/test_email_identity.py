@@ -142,9 +142,11 @@ def test_invitation_conflicts_with_a_legacy_address_in_another_case(
     organizations_for(db_session, owner, name="ООО Ромашка")
     assert login(client, owner.email).status_code == 200
 
+    roles = client.get("/api/organization/roles").json()["roles"]
+    role_id = next(item["id"] for item in roles if item["name"] == "Менеджер")
     response = client.post(
         INVITATIONS_PATH,
-        json={"email": NORMALIZED_EMAIL, "full_name": "Петров Пётр", "role": "commandant"},
+        json={"email": NORMALIZED_EMAIL, "full_name": "Петров Пётр", "role_id": role_id},
     )
 
     assert response.status_code == 409

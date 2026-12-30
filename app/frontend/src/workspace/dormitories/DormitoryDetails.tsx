@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { api, ApiError, waitForDormitoryWrites } from '../../api/client';
 import type { CustomTab, Dormitory } from '../../api/client';
-import { useExchangePermissions } from '../../auth/exchangePermissions';
+import { canEdit, useExchangePermissions } from '../../auth/exchangePermissions';
 import { WorkspaceIcon } from '../WorkspaceIcon';
 import { currentMonth, formatDate, rangeError, todayDate } from '../dashboard/dates';
 import type { DateRange } from '../dashboard/dates';
@@ -42,7 +42,7 @@ const defaultPeriodColumns: Record<string, string> = {
 
 export function DormitoryDetails(): JSX.Element {
   const permissions = useExchangePermissions();
-  const canEditTableSettings = permissions.table_settings_enabled !== false;
+  const canEditTableSettings = canEdit(permissions, 'table_settings');
   const navigate = useNavigate();
   const [sourceParams] = useSearchParams();
   const { dormitoryId = '', '*': sectionPath = '' } = useParams();

@@ -33,30 +33,49 @@ from app.security import CrmContext, CrmContextDep
 SECTION_FORBIDDEN_DETAIL = "Доступ к разделу «CRM» отключён для вашей должности"
 CARD_NOT_FOUND_DETAIL = "Карточка не найдена"
 KIND_PERMISSION_FIELDS: dict[CrmCardKind, str] = {
-    "individual": "crm_individual_enabled",
-    "legal_entity": "crm_legal_entity_enabled",
+    "individual": "crm_individual",
+    "legal_entity": "crm_legal_entity",
 }
 KIND_FORBIDDEN_DETAILS: dict[CrmCardKind, str] = {
     "individual": "Доступ к карточкам физических лиц отключён для вашей должности",
     "legal_entity": "Доступ к карточкам юридических лиц отключён для вашей должности",
 }
+KIND_EDIT_FORBIDDEN_DETAILS: dict[CrmCardKind, str] = {
+    "individual": "Нет права на изменение раздела «CRM — физические лица»",
+    "legal_entity": "Нет права на изменение раздела «CRM — юридические лица»",
+}
 KIND_ORDER: tuple[CrmCardKind, ...] = ("individual", "legal_entity")
 
 
+def _has_view(context: CrmContext, kind: CrmCardKind) -> bool:
+    return context.permissions.get(KIND_PERMISSION_FIELDS[kind]) in ("view", "edit")
+
+
+def _has_edit(context: CrmContext, kind: CrmCardKind) -> bool:
+    return context.permissions.get(KIND_PERMISSION_FIELDS[kind]) == "edit"
+
+
 def require_any_crm_access(context: CrmContextDep) -> CrmContext:
-    """Хотя бы одно право вида обязательно: иначе закрыт весь раздел."""
-    if not any(context.permissions[field] for field in KIND_PERMISSION_FIELDS.values()):
+    """Хотя бы одно право вида (view или edit) обязательно."""
+    if not any(_has_view(context, kind) for kind in KIND_ORDER):
         raise HTTPException(403, SECTION_FORBIDDEN_DETAIL)
     return context
 
 
 def _allowed_kinds(context: CrmContext) -> list[CrmCardKind]:
-    return [kind for kind in KIND_ORDER if context.permissions[KIND_PERMISSION_FIELDS[kind]]]
+    return [kind for kind in KIND_ORDER if _has_view(context, kind)]
 
 
 def _require_kind_access(context: CrmContext, kind: CrmCardKind) -> None:
-    if not context.permissions[KIND_PERMISSION_FIELDS[kind]]:
+    if not _has_view(context, kind):
         raise HTTPException(403, KIND_FORBIDDEN_DETAILS[kind])
+
+
+def _require_kind_edit(context: CrmContext, kind: CrmCardKind) -> None:
+    if not _has_view(context, kind):
+        raise HTTPException(403, KIND_FORBIDDEN_DETAILS[kind])
+    if not _has_edit(context, kind):
+        raise HTTPException(403, KIND_EDIT_FORBIDDEN_DETAILS[kind])
 
 
 router = APIRouter(
@@ -88,7 +107,7 @@ def read_settings(context: CrmContextDep, db: DbSession) -> SettingsResponse:
 def update_settings(
     payload: CardSettings, context: CrmContextDep, db: DbSession
 ) -> SettingsResponse:
-    _require_kind_access(context, "individual")
+    _require_kind_edit(context, "individual")
     previous = _settings(db, context.organization_id, lock=True)
     conflict = "Настройки уже изменились. Откройте раздел заново."
     if previous.revision != payload.revision:
@@ -144,7 +163,7 @@ def list_cards(context: CrmContextDep, db: DbSession) -> list[CrmCardResponse]:
 @router.post("/cards", response_model=CrmCardResponse, status_code=201)
 def create_card(payload: CrmCardCreate, context: CrmContextDep, db: DbSession) -> CrmCard:
     """Создать карточку в организации из контекста; автора и организацию ставит сервер."""
-    _require_kind_access(context, payload.kind)
+    _require_kind_edit(context, payload.kind)
     try:
         data = validate_card(payload)
         custom = merge_values({}, payload.custom_values, _settings(db, context.organization_id))
@@ -207,6 +226,7 @@ def update_card(
 ) -> CrmCard:
     """Изменить переданные поля карточки и/или архивировать, восстановить её."""
     card = _find_card(card_id, context, db, lock=True)
+    _require_kind_edit(context, cast(CrmCardKind, card.kind))
     if payload.revision is not None and payload.revision != card.revision:
         raise HTTPException(409, "Карточка уже изменена. Откройте её заново перед правкой.")
     if card.is_archived and payload.model_fields_set - {"is_archived", "revision"}:
@@ -286,6 +306,7 @@ def post_message(
     db: DbSession,
 ) -> HistoryEntry:
     card = _find_card(card_id, context, db, lock=True)
+    _require_kind_edit(context, cast(CrmCardKind, card.kind))
     if card.is_archived:
         raise HTTPException(409, "Сначала восстановите карточку из архива")
     text = payload.text.strip()

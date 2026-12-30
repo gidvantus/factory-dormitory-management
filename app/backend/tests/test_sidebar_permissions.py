@@ -10,8 +10,8 @@ from tests.test_role_permissions import setup_role
 
 def section_permission_keys(section: str) -> tuple[str, ...]:
     if section == "crm":
-        return ("crm_individual_enabled", "crm_legal_entity_enabled")
-    return (section + "_enabled",)
+        return ("crm_individual", "crm_legal_entity")
+    return (section,)
 
 
 @pytest.mark.parametrize("role", ["manager", "admin", "commandant"])
@@ -37,13 +37,14 @@ def test_closed_section_is_denied_and_can_be_enabled(
     path: str,
 ) -> None:
     keys = section_permission_keys(section)
+    legacy_keys = tuple(key + "_enabled" for key in keys)
     dorm, organization_id = setup_role(client, db_session, role)
-    set_role_permissions(db_session, organization_id, role, **dict.fromkeys(keys, False))
+    set_role_permissions(db_session, organization_id, role, **dict.fromkeys(legacy_keys, False))
     assert client.get(path).status_code == 403
     permissions = client.get("/api/me").json()["permissions"]
-    assert all(permissions[key] is False for key in keys)
+    assert all(permissions[key] == "none" for key in keys)
     # Выключение одного раздела не выключает другой.
-    alternate = "/api/organization" if section != "organization" else "/api/dormitories"
+    alternate = "/api/dashboard/layout" if section == "dormitories" else "/api/dormitories"
     assert client.get(alternate).status_code == 200
     if section == "dormitories":
         assert client.get(f"/api/dormitories/{dorm}/settings").status_code == 403
@@ -55,7 +56,7 @@ def test_closed_section_is_denied_and_can_be_enabled(
         )
     if section == "shop":
         assert client.get("/api/solutions/entitlements").status_code == 200
-    set_role_permissions(db_session, organization_id, role, **dict.fromkeys(keys, True))
+    set_role_permissions(db_session, organization_id, role, **dict.fromkeys(legacy_keys, True))
     assert client.get(path).status_code == 200
     if section == "crm":
         # Одного права вида достаточно, чтобы раздел открылся.
@@ -89,7 +90,7 @@ def test_owner_and_session_keep_access_when_all_sections_disabled(
             crm_individual_enabled=False,
             crm_legal_entity_enabled=False,
         )
-    assert all(client.get("/api/me").json()["permissions"].values())
+    assert all(level == "edit" for level in client.get("/api/me").json()["permissions"].values())
     assert client.get("/api/dormitories").status_code == 200
     assert client.get("/api/organization").status_code == 200
     assert client.get("/api/crm/cards").status_code == 200
@@ -101,6 +102,7 @@ def test_closed_personnel_does_not_block_adding_a_dormitory_resident(
     from tests.test_personnel import create
 
     dorm, organization_id = setup_role(client, db_session, "commandant")
+    set_role_permissions(db_session, organization_id, "commandant", personnel_edit_enabled=True)
     employee_id = create(client, dorm)["employee_id"]
     set_role_permissions(db_session, organization_id, "commandant", personnel_enabled=False)
     assert client.get("/api/personnel").status_code == 403
