@@ -26,7 +26,7 @@ it('не показывает выгрузку без права экспорт�
       onPerson={vi.fn()}
       onClose={vi.fn()}
     />,
-    { import_enabled: true, export_enabled: false },
+    { import: 'edit', export: 'none' },
   );
   expect(screen.queryByRole('button', { name: 'Выгрузить' })).not.toBeInTheDocument();
 });

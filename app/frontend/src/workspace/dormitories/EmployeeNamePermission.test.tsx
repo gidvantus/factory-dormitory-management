@@ -6,9 +6,7 @@ import { EmployeeNameCell } from './EmployeeNameCell';
 
 it('закрывает карточку персонала, сохраняя редактирование ФИО в разрешённой таблице общежития', async () => {
   render(
-    <ExchangePermissionsContext.Provider
-      value={{ import_enabled: true, export_enabled: true, personnel_enabled: false }}
-    >
+    <ExchangePermissionsContext.Provider value={{ personnel: 'none', personnel_card: 'none' }}>
       <EmployeeNameCell
         dormitoryId="37"
         tableKey="residents"

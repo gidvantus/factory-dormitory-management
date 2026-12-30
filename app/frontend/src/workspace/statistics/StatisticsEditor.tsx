@@ -386,7 +386,7 @@ export function StatisticsEditor({
             Отмена
           </button>
           <button
-            className={styles.primary}
+            className="btn btn--primary btn--compact"
             disabled={!valid || busy}
             onClick={() =>
               void onSave({

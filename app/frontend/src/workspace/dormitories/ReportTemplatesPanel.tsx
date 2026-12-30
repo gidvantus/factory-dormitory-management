@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { api, ApiError } from '../../api/client';
 import type { ReportTemplate, ReportTemplateDetail } from '../../api/client';
-import { useExchangePermissions } from '../../auth/exchangePermissions';
+import { canEdit, useExchangePermissions } from '../../auth/exchangePermissions';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import styles from './Dormitories.module.css';
 
@@ -91,7 +91,7 @@ function TemplatePreview({
 
 export function ReportTemplatesPanel(): JSX.Element {
   const permissions = useExchangePermissions();
-  const canManageTemplates = permissions.table_settings_enabled !== false;
+  const canManageTemplates = canEdit(permissions, 'table_settings');
   const [templates, setTemplates] = useState<ReportTemplate[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);

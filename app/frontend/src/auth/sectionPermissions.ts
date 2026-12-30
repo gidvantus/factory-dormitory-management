@@ -1,23 +1,23 @@
 import type { ExchangePermissions } from './exchangePermissions';
+import { canView } from './exchangePermissions';
 
 export const sections = [
-  { path: '/cabinet', key: 'overview_enabled', label: 'Обзор' },
-  { path: '/cabinet/dormitories', key: 'dormitories_enabled', label: 'Общежития' },
-  { path: '/cabinet/personnel', key: 'personnel_enabled', label: 'Персонал' },
+  { path: '/cabinet', key: 'overview', label: 'Обзор' },
+  { path: '/cabinet/dormitories', key: 'dormitories', label: 'Общежития' },
+  { path: '/cabinet/personnel', key: 'personnel', label: 'Персонал' },
   { path: '/cabinet/crm', key: 'crm', label: 'CRM' },
-  { path: '/cabinet/statistics', key: 'statistics_enabled', label: 'Статистика' },
-  { path: '/cabinet/documents', key: 'documents_enabled', label: 'Документы' },
-  { path: '/cabinet/shop', key: 'shop_enabled', label: 'Магазин улучшений' },
-  { path: '/cabinet/organization', key: 'organization_enabled', label: 'Организация' },
-  { path: '/cabinet/organization/members', key: 'members_enabled', label: 'Сотрудники' },
-  { path: '/cabinet/profile', key: 'profile_enabled', label: 'Личные данные' },
+  { path: '/cabinet/statistics', key: 'statistics', label: 'Статистика' },
+  { path: '/cabinet/documents', key: 'documents', label: 'Документы' },
+  { path: '/cabinet/shop', key: 'shop', label: 'Магазин улучшений' },
+  { path: '/cabinet/organization', key: 'organization', label: 'Организация' },
+  { path: '/cabinet/organization/members', key: 'members', label: 'Сотрудники' },
+  { path: '/cabinet/profile', key: 'profile', label: 'Личные данные' },
 ] as const;
 
-/** CRM открыт, если разрешён хотя бы один вид карточек; отсутствие поля — разрешение. */
+/** CRM открыт, если разрешён просмотр хотя бы одного вида карточек. */
 export function canOpenCrm(permissions: ExchangePermissions | undefined): boolean {
-  return (
-    permissions?.crm_individual_enabled !== false || permissions?.crm_legal_entity_enabled !== false
-  );
+  if (!permissions) return true;
+  return canView(permissions, 'crm_individual') || canView(permissions, 'crm_legal_entity');
 }
 
 export function hasSectionAccess(
@@ -27,7 +27,7 @@ export function hasSectionAccess(
 ): boolean {
   if (role === 'owner') return true;
   if (key === 'crm') return canOpenCrm(permissions);
-  return permissions?.[key] !== false;
+  return permissions ? canView(permissions, key) : true;
 }
 
 export function sectionForPath(path: string): (typeof sections)[number] | undefined {
@@ -45,6 +45,6 @@ export function sectionForPath(path: string): (typeof sections)[number] | undefi
     .find(
       (section) =>
         path === section.path ||
-        (section.key !== 'overview_enabled' && path.startsWith(section.path + '/')),
+        (section.key !== 'overview' && path.startsWith(section.path + '/')),
     );
 }

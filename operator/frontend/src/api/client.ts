@@ -262,8 +262,10 @@ export interface PlatformUser {
   is_active: boolean;
   organization_id: number | null;
   organization_name: string | null;
-  /** `owner` | `admin` | `manager` | `commandant` | `member`, без организации — `null`. */
+  /** Код системной роли или название пользовательской, без организации — `null`. */
   role: string | null;
+  /** Название роли с сервера (в том числе созданной владельцем организации). */
+  role_name?: string | null;
   /** ISO-8601 из API; показывается как дата без времени. */
   created_at: string;
 }

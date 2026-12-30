@@ -23,15 +23,15 @@ const COMMANDANT: UserProfile = {
   created_at: '2026-01-01T00:00:00Z',
   is_active: true,
   role: 'commandant',
+  only_own_dormitories: true,
   permissions: {
-    import_enabled: true,
-    export_enabled: true,
-    overview_enabled: false,
-    dormitories_enabled: true,
-    profile_enabled: true,
-    dormitory_manage_enabled: false,
-    hostel_manage_enabled: false,
-    table_settings_enabled: false,
+    import: 'edit',
+    export: 'edit',
+    overview: 'none',
+    dormitories: 'view',
+    profile: 'edit',
+    hostel_manage: 'view',
+    table_settings: 'none',
   },
 };
 
@@ -104,7 +104,7 @@ describe('Действия, закрытые должности', () => {
     });
     renderWithExchangePermissions(
       <HostelPlaces dormitoryId="7" month="2025-10" onMonthChange={vi.fn()} />,
-      { import_enabled: true, export_enabled: true, hostel_manage_enabled: false },
+      { import: 'edit', export: 'edit', hostels: 'view' },
     );
 
     await screen.findByTestId('hostel-9-2025-10-01');

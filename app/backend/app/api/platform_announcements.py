@@ -170,7 +170,10 @@ def require_platform_operator(request: Request, db: DbSession) -> AnnouncementAu
     if not user.is_active:
         raise HTTPException(status.HTTP_403_FORBIDDEN, ACTIVATION_REQUIRED_DETAIL)
     membership = require_organization_membership(user, db)
-    if membership.role not in PLATFORM_OPERATOR_ROLES:
+    from app.permission_catalog import has_edit
+    from app.role_permissions import permissions_for
+
+    if not has_edit(permissions_for(db, membership), "organization"):
         raise HTTPException(status.HTTP_403_FORBIDDEN, FORBIDDEN_DETAIL)
     return AnnouncementAuthor(user_id=user.id)
 

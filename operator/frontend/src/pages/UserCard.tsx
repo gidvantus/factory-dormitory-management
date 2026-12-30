@@ -78,7 +78,7 @@ function DetailsList({
           className={data.role === null ? 'req__val none' : 'req__val'}
           data-testid="operator-user-role"
         >
-          {roleLabel(data.role)}
+          {roleLabel(data.role, data.role_name)}
         </dd>
       </div>
       <div className="req__row">

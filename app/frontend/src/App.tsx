@@ -394,6 +394,16 @@ export function App(): JSX.Element {
               </Suspense>
             }
           />
+          {/* Вкладка «Интеграция» внутри CRM: статический маршрут стоит раньше
+              `crm/:cardId`, чтобы не открывать drawer карточки с id «integrations». */}
+          <Route
+            path="crm/integrations"
+            element={
+              <Suspense fallback={<p role="status">Загружаем карточки…</p>}>
+                <Crm />
+              </Suspense>
+            }
+          />
           <Route
             path="crm/:cardId"
             element={

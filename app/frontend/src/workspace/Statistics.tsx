@@ -124,7 +124,7 @@ function ReportDialog({
           >
             Отмена
           </ModalCancelButton>
-          <button className={styles.primary} disabled={!name.trim() || busy}>
+          <button className="btn btn--primary btn--compact" disabled={!name.trim() || busy}>
             {busy ? 'Сохранение…' : report ? 'Сохранить' : 'Создать отчёт'}
           </button>
         </div>
@@ -400,7 +400,7 @@ export function Statistics({
                     Настройки
                   </button>
                   <button
-                    className={styles.primary}
+                    className="btn btn--primary btn--compact"
                     disabled={!catalog.length || busy || report.blocks.length >= 40}
                     onClick={startBlock}
                   >
@@ -606,7 +606,11 @@ export function Statistics({
               <h2>Соберите свой отчёт</h2>
               <p>Добавьте первый блок: показатель, график или таблицу по общежитиям и датам.</p>
               {canManage && (
-                <button className={styles.primary} disabled={!catalog.length} onClick={startBlock}>
+                <button
+                  className="btn btn--primary btn--compact"
+                  disabled={!catalog.length}
+                  onClick={startBlock}
+                >
                   <Icon name="plus" />
                   Добавить первый блок
                 </button>
@@ -633,7 +637,7 @@ export function Statistics({
               <p className={styles.subtitle}>Нужные показатели — в удобном для вас виде.</p>
             </div>
             {canManage && (
-              <button className={styles.primary} onClick={() => setDialog('create')}>
+              <button className="btn btn--primary btn--compact" onClick={() => setDialog('create')}>
                 <Icon name="plus" />
                 Создать отчёт
               </button>
@@ -799,7 +803,11 @@ export function Statistics({
             <button className={styles.secondary} disabled={busy} onClick={() => setDeleting(null)}>
               Отмена
             </button>
-            <button className={styles.primary} disabled={busy} onClick={() => void remove()}>
+            <button
+              className="btn btn--primary btn--compact"
+              disabled={busy}
+              onClick={() => void remove()}
+            >
               {busy ? 'Удаление…' : 'Удалить'}
             </button>
           </div>

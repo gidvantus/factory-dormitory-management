@@ -33,7 +33,9 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_db
 from app.models.organization import Organization, OrganizationMember
+from app.models.role_permission import OrganizationRole
 from app.models.user import User, email_condition
+from app.role_permissions import CUSTOM_ROLE_CODE
 from app.schemas.platform_user import (
     ImpersonationLink,
     PlatformUser,
@@ -154,7 +156,10 @@ def _user_query() -> Any:
             User.created_at,
             Organization.id.label("organization_id"),
             Organization.name.label("organization_name"),
-            OrganizationMember.role.label("role"),
+            OrganizationMember.role.label("legacy_role"),
+            OrganizationRole.name.label("role_name"),
+            OrganizationRole.code.label("role_code"),
+            OrganizationRole.is_owner.label("role_is_owner"),
         )
         .select_from(User)
         .outerjoin(Organization, Organization.id == User.active_organization_id)
@@ -163,11 +168,16 @@ def _user_query() -> Any:
             (OrganizationMember.organization_id == User.active_organization_id)
             & (OrganizationMember.user_id == User.id),
         )
+        .outerjoin(OrganizationRole, OrganizationRole.id == OrganizationMember.role_id)
     )
 
 
 def _to_platform_user(row: Any) -> PlatformUser:
     """Строка выборки → схема ответа. Поля перечислены явно, а не `**row`."""
+    if row.role_name is not None:
+        role = "owner" if row.role_is_owner else (row.role_code or CUSTOM_ROLE_CODE)
+    else:
+        role = row.legacy_role
     return PlatformUser(
         id=row.id,
         email=row.email,
@@ -175,7 +185,8 @@ def _to_platform_user(row: Any) -> PlatformUser:
         is_active=row.is_active,
         organization_id=row.organization_id,
         organization_name=row.organization_name,
-        role=row.role,
+        role=role,
+        role_name=row.role_name,
         created_at=row.created_at,
     )
 

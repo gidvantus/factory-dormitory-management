@@ -1,16 +1,20 @@
 name: Ежедневный бэкап БД
 
-# Ежедневный бэкап боевой PostgreSQL в S3-бакет: pg_dump на сервере → выгрузка
-# через `python -m app.backup_cli upload` → ротация последних KEEP дампов.
+# Ежедневный бэкап двух боевых баз PostgreSQL в S3-бакет: основной `db`
+# в `backup/db` (pg_dump → `python -m app.backup_cli upload` → ротация до KEEP
+# дампов) и базы CRM `crm-db` в `backup/crm-db` (та же цепочка со своей
+# ротацией). Обе цепочки идут независимо в одном серверном шаге: падение одной
+# не отменяет вторую, но шаг краснеет, если упала хотя бы одна.
 #
 # Раннер подключается к серверу по SSH и передаёт серверный скрипт через stdin
 # (`bash -s`): актуальная версия скрипта всегда из репозитория, на сервере
 # ничего хранить не нужно. Каталог `_tools/` не заводится — серверный скрипт
 # живёт в heredoc шага.
 #
-# Зачем отдельный workflow: ручной деплой (`.github/workflows/deploy.yml`, шаг 8)
-# снимает дамп только перед миграциями. Ротации там нет, внешней копии нет, и
-# запуск привязан к релизу. Эксплуатация — docs/backup.md.
+# Зачем отдельный workflow: ручной деплой (`.github/workflows/deploy.yml`, шаг 9)
+# снимает дампы только перед миграциями и выгружает в S3 лишь основной дамп
+# (шаг 19); ротации CRM там нет, а запуск привязан к релизу. Эксплуатация —
+# docs/backup.md.
 #
 # Секреты не новые: переиспользуются CRM_SSH_HOST / CRM_SSH_USER / CRM_SSH_PORT /
 # CRM_SSH_KEY от деплоя. Ключей S3 в GitHub нет и не нужно: S3-конфигурация
@@ -19,10 +23,10 @@ name: Ежедневный бэкап БД
 # ВНИМАНИЕ: workflow становится ЗАПУСКАЕМЫМ только из ветки по умолчанию
 # (`main`) — и для `schedule`, и для `workflow_dispatch`: GitHub показывает
 # кнопку «Run workflow» лишь для файла из ветки по умолчанию. До слияния в `main`
-# нет ни расписания, ни кнопки. Первый ручной прогон — после деплоя из `main`:
-# образ `api` на сервере обязан уже содержать `app.backup_cli`, иначе шаг `check`
-# упадёт с `No module named app.backup_cli`. Порядок включения и разбор сбоев —
-# docs/backup.md.
+# нет ни расписания, ни кнопки. Первый ручной прогон — после полного деплоя из
+# `main`: образ `api` на сервере обязан уже содержать `app.backup_cli`, иначе
+# шаг `check` упадёт с `No module named app.backup_cli`, а старый CLI отвергнет
+# имя `crm_db_*` на `upload`. Порядок включения и разбор сбоев — docs/backup.md.
 on:
   schedule:
     # 03:00 UTC каждые сутки. Время GitHub Actions — UTC.
@@ -43,7 +47,7 @@ permissions:
 jobs:
   backup:
     runs-on: ubuntu-latest
-    name: Бэкап боевой БД → S3
+    name: Бэкап боевых БД (db и crm-db) → S3
     timeout-minutes: 60
     env:
       SSH_HOST: ${{ secrets.CRM_SSH_HOST }}
@@ -136,10 +140,14 @@ jobs:
             exit 1
           fi
 
-      - name: "Сервер: дамп БД → S3 → ротация"
+      - name: "Сервер: дампы db и crm-db → S3 → ротация"
         # Порядок важен: upload ДО rotate. Обратный порядок удалил бы самый
         # старый дамп раньше, чем появился новый, и при сбое выгрузки в бакете
         # осталось бы на одну копию меньше, а сегодняшней не было бы вовсе.
+        #
+        # Цепочки основной базы и CRM независимы: падение одной не отменяет
+        # вторую. Локальная копия упавшей базы остаётся на сервере и её путь
+        # печатается в логе; у успешной — удаляется после upload и rotate.
         run: |
           set -euo pipefail
           # Серверный скрипт — из репозитория, через stdin. Параметры заданы
@@ -147,96 +155,173 @@ jobs:
           # приходят из env самого workflow, пользовательского ввода здесь нет.
           # shellcheck disable=SC2029
           ssh "$SSH_TARGET" "REMOTE_DIR=$REMOTE_DIR KEEP=$KEEP bash -s" <<'REMOTE'
-          set -euo pipefail
+          set -uo pipefail
 
           cd "$REMOTE_DIR"
 
-          # Имя дампа — UTC, тот же шаблон, что проверяет CLI:
-          # crm_ГГГГММДД_ЧЧММСС.dump. Он же имя объекта в S3.
-          DUMP="crm_$(date -u +%Y%m%d_%H%M%S).dump"
-          HOST_DUMP="$REMOTE_DIR/backups/$DUMP"
-          DB_CONTAINER=""
+          # Имена дампов — UTC, те же шаблоны, что проверяет CLI:
+          # crm_ГГГГММДД_ЧЧММСС.dump (основная база) и
+          # crm_db_ГГГГММДД_ЧЧММСС.dump (база CRM). Они же имена объектов в S3.
+          TS="$(date -u +%Y%m%d_%H%M%S)"
+          MAIN_DUMP="crm_${TS}.dump"
+          CRM_DUMP="crm_db_${TS}.dump"
           API_CONTAINER=""
 
           cleanup() {
-            if [ -n "$DB_CONTAINER" ]; then
-              docker exec "$DB_CONTAINER" rm -f "/tmp/$DUMP" >/dev/null 2>&1 || true
-            fi
-            if [ -n "$API_CONTAINER" ]; then
-              docker exec "$API_CONTAINER" rm -f "/tmp/$DUMP" >/dev/null 2>&1 || true
-            fi
+            local service container
+            for service in db crm-db api; do
+              container="$(docker compose ps -aq "$service" 2>/dev/null || true)"
+              if [ -n "$container" ]; then
+                docker exec "$container" rm -f "/tmp/$MAIN_DUMP" "/tmp/$CRM_DUMP" >/dev/null 2>&1 || true
+              fi
+            done
           }
+          # trap на любом выходе: /tmp контейнеров db, crm-db и api не должен
+          # копить дампы между запусками. Локальные копии при этом НЕ удаляются —
+          # они страховка упавшей базы.
+          trap cleanup EXIT
 
           report_failure() {
-            echo "ОШИБКА: бэкап БД не завершён — свежей копии в S3 нет." >&2
-            if [ -f "$HOST_DUMP" ]; then
-              echo "Локальная копия осталась на сервере: $HOST_DUMP" >&2
+            local label="$1" host_dump="$2"
+            echo "ОШИБКА: бэкап $label не завершён — см. ошибку выше." >&2
+            if [ -f "$host_dump" ]; then
+              echo "Локальная копия осталась на сервере: $host_dump" >&2
             else
               echo "Локальной копии тоже нет: дамп не успел сняться." >&2
             fi
           }
 
-          on_exit() {
-            status=$?
-            if [ "$status" -ne 0 ]; then
-              report_failure
+          # Контейнер api общий для обеих цепочек; имя не хардкодим — оно
+          # зависит от COMPOSE_PROJECT_NAME в .env сервера.
+          ensure_api() {
+            if [ -n "${API_CONTAINER:-}" ]; then
+              return 0
             fi
-            cleanup
+            API_CONTAINER="$(docker compose ps -aq api)"
+            if [ -z "$API_CONTAINER" ]; then
+              echo "ОШИБКА: контейнер api не найден через 'docker compose ps -aq api' в $REMOTE_DIR — выгружать дампы некуда (python -m app.backup_cli живёт в нём). Поднимите стек (docs/backup.md)." >&2
+              return 1
+            fi
           }
-          # trap и на ошибке: /tmp контейнеров не должен копить дампы между
-          # запусками. Локальная копия при этом НЕ удаляется — она страховка.
-          trap on_exit EXIT
 
-          # Имя контейнера не хардкодим: оно зависит от COMPOSE_PROJECT_NAME
-          # в .env сервера, поэтому контейнер ищется через compose.
-          DB_CONTAINER="$(docker compose ps -aq db)"
-          if [ -z "$DB_CONTAINER" ]; then
-            echo "ОШИБКА: контейнер БД не найден через 'docker compose ps -aq db' в $REMOTE_DIR — стек на сервере не поднят. Снимать дамп не из чего: поднимите стек и запустите бэкап снова (docs/backup.md)." >&2
+          backup_main() (
+            set -euo pipefail
+            local host_dump="$REMOTE_DIR/backups/$MAIN_DUMP" db_container running db_user db_name
+
+            # Имя контейнера не хардкодим: оно зависит от COMPOSE_PROJECT_NAME
+            # в .env сервера, поэтому контейнер ищется через compose.
+            db_container="$(docker compose ps -aq db)"
+            if [ -z "$db_container" ]; then
+              echo "ОШИБКА: контейнер БД не найден через 'docker compose ps -aq db' в $REMOTE_DIR — стек на сервере не поднят. Снимать дамп не из чего: поднимите стек и запустите бэкап снова (docs/backup.md)." >&2
+              exit 1
+            fi
+            running="$(docker inspect -f '{{.State.Running}}' "$db_container" 2>/dev/null || true)"
+            if [ "$running" != "true" ]; then
+              echo "ОШИБКА: контейнер БД $db_container существует, но не запущен (State.Running=$running). Дамп у остановленной базы не снять, а пустая копия хуже отсутствия копии (docs/backup.md)." >&2
+              exit 1
+            fi
+            ensure_api
+
+            # POSTGRES_USER/POSTGRES_DB — из окружения самого контейнера: compose
+            # передаёт их из .env, значения в workflow не дублируются.
+            db_user="$(docker exec "$db_container" printenv POSTGRES_USER)"
+            db_name="$(docker exec "$db_container" printenv POSTGRES_DB)"
+
+            mkdir -p "$REMOTE_DIR/backups"
+
+            echo "Дамп основной БД: $MAIN_DUMP (UTC, база $db_name)"
+            docker exec "$db_container" pg_dump -U "$db_user" -d "$db_name" -Fc -f "/tmp/$MAIN_DUMP"
+            # Сначала локальная копия: она переживает сбой выгрузки в S3.
+            docker cp "$db_container:/tmp/$MAIN_DUMP" "$host_dump"
+            ls -lh "$host_dump"
+
+            docker cp "$host_dump" "$API_CONTAINER:/tmp/$MAIN_DUMP"
+            # `< /dev/null` обязателен: серверный скрипт пришёл в bash через stdin
+            # (heredoc), а `docker compose exec -T` подключает stdin к контейнеру.
+            # Без перенаправления exec вычитывает остаток скрипта, и после upload
+            # строки rotate и удаления локальной копии не выполняются, а шаг
+            # завершается успешно. Так ротация не работала ни разу с 2026-11-03
+            # по 2026-12-06: в S3 копились все дампы.
+            docker compose exec -T api python -m app.backup_cli upload "/tmp/$MAIN_DUMP" "$MAIN_DUMP" < /dev/null
+            docker compose exec -T api python -m app.backup_cli rotate backup/db "$KEEP" < /dev/null
+
+            docker exec "$API_CONTAINER" rm -f "/tmp/$MAIN_DUMP"
+            # Локальная копия удаляется ТОЛЬКО после успешной выгрузки и ротации.
+            rm -f "$host_dump"
+            echo "Бэкап основной БД $MAIN_DUMP выгружен в S3; локальная копия удалена."
+          )
+
+          backup_crm() (
+            set -euo pipefail
+            local host_dump="$REMOTE_DIR/backups/$CRM_DUMP" crm_container running crm_user crm_name
+
+            crm_container="$(docker compose ps -aq crm-db)"
+            if [ -z "$crm_container" ]; then
+              echo "ОШИБКА: контейнер crm-db не найден через 'docker compose ps -aq crm-db' в $REMOTE_DIR — CRM в проде есть, стек на сервере не поднят. Поднимите стек и запустите бэкап снова (docs/backup.md)." >&2
+              exit 1
+            fi
+            running="$(docker inspect -f '{{.State.Running}}' "$crm_container" 2>/dev/null || true)"
+            if [ "$running" != "true" ]; then
+              echo "ОШИБКА: контейнер crm-db $crm_container существует, но не запущен (State.Running=$running). Дамп у остановленной базы CRM не снять, а пустая копия хуже отсутствия копии (docs/backup.md)." >&2
+              exit 1
+            fi
+            ensure_api
+
+            # CRM_POSTGRES_USER/CRM_POSTGRES_DB — из окружения самого контейнера
+            # crm-db: compose передаёт их из .env, в workflow не дублируются.
+            crm_user="$(docker exec "$crm_container" printenv CRM_POSTGRES_USER)"
+            crm_name="$(docker exec "$crm_container" printenv CRM_POSTGRES_DB)"
+
+            mkdir -p "$REMOTE_DIR/backups"
+
+            echo "Дамп базы CRM: $CRM_DUMP (UTC, база $crm_name)"
+            docker exec "$crm_container" pg_dump -U "$crm_user" -d "$crm_name" -Fc -f "/tmp/$CRM_DUMP"
+            # Сначала локальная копия: она переживает сбой выгрузки в S3.
+            docker cp "$crm_container:/tmp/$CRM_DUMP" "$host_dump"
+            ls -lh "$host_dump"
+
+            docker cp "$host_dump" "$API_CONTAINER:/tmp/$CRM_DUMP"
+            # `< /dev/null` обязателен по той же причине, что и у основной базы.
+            # Папка `backup/crm-db` передаётся явно: по умолчанию upload кладёт
+            # в `backup/db`, а CRM ротируется в своей папке.
+            docker compose exec -T api python -m app.backup_cli upload "/tmp/$CRM_DUMP" "$CRM_DUMP" backup/crm-db < /dev/null
+            docker compose exec -T api python -m app.backup_cli rotate backup/crm-db "$KEEP" < /dev/null
+
+            docker exec "$API_CONTAINER" rm -f "/tmp/$CRM_DUMP"
+            # Локальная копия удаляется ТОЛЬКО после успешной выгрузки и ротации.
+            rm -f "$host_dump"
+            echo "Бэкап базы CRM $CRM_DUMP выгружен в S3; локальная копия удалена."
+          )
+
+          MAIN_STATUS=0
+          CRM_STATUS=0
+
+          # Сначала основная база, затем CRM. Обе цепочки выполняются всегда:
+          # падение одной не отменяет вторую, а статусы собираются для итога.
+          backup_main
+          MAIN_STATUS=$?
+          if [ "$MAIN_STATUS" -ne 0 ]; then
+            report_failure "основной базы (db)" "$REMOTE_DIR/backups/$MAIN_DUMP"
+          fi
+
+          backup_crm
+          CRM_STATUS=$?
+          if [ "$CRM_STATUS" -ne 0 ]; then
+            report_failure "базы CRM (crm-db)" "$REMOTE_DIR/backups/$CRM_DUMP"
+          fi
+
+          if [ "$MAIN_STATUS" -ne 0 ] || [ "$CRM_STATUS" -ne 0 ]; then
+            echo "ОШИБКА: бэкап завершён с ошибками: основная база=$(if [ "$MAIN_STATUS" -eq 0 ]; then echo OK; else echo ОШИБКА; fi), база CRM=$(if [ "$CRM_STATUS" -eq 0 ]; then echo OK; else echo ОШИБКА; fi)." >&2
             exit 1
           fi
-          DB_RUNNING="$(docker inspect -f '{{.State.Running}}' "$DB_CONTAINER" 2>/dev/null || true)"
-          if [ "$DB_RUNNING" != "true" ]; then
-            echo "ОШИБКА: контейнер БД $DB_CONTAINER существует, но не запущен (State.Running=$DB_RUNNING). Дамп у остановленной базы не снять, а пустая копия хуже отсутствия копии (docs/backup.md)." >&2
-            exit 1
-          fi
-          API_CONTAINER="$(docker compose ps -aq api)"
-          if [ -z "$API_CONTAINER" ]; then
-            echo "ОШИБКА: контейнер api не найден через 'docker compose ps -aq api' в $REMOTE_DIR — выгружать дамп некуда (python -m app.backup_cli живёт в нём). Поднимите стек (docs/backup.md)." >&2
-            exit 1
-          fi
-
-          # POSTGRES_USER/POSTGRES_DB — из окружения самого контейнера: compose
-          # передаёт их из .env, значения в workflow не дублируются.
-          DB_USER="$(docker exec "$DB_CONTAINER" printenv POSTGRES_USER)"
-          DB_NAME="$(docker exec "$DB_CONTAINER" printenv POSTGRES_DB)"
-
-          mkdir -p "$REMOTE_DIR/backups"
-
-          echo "Дамп: $DUMP (UTC, база $DB_NAME)"
-          docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" -Fc -f "/tmp/$DUMP"
-          # Сначала локальная копия: она переживает сбой выгрузки в S3.
-          docker cp "$DB_CONTAINER:/tmp/$DUMP" "$HOST_DUMP"
-          ls -lh "$HOST_DUMP"
-
-          docker cp "$HOST_DUMP" "$API_CONTAINER:/tmp/$DUMP"
-          # `< /dev/null` обязателен: серверный скрипт пришёл в bash через stdin
-          # (heredoc), а `docker compose exec -T` подключает stdin к контейнеру.
-          # Без перенаправления exec вычитывает остаток скрипта, и после upload
-          # строки rotate и удаления локальной копии не выполняются, а шаг
-          # завершается успешно. Так ротация не работала ни разу с 2026-11-03
-          # по 2026-12-06: в S3 копились все дампы.
-          docker compose exec -T api python -m app.backup_cli upload "/tmp/$DUMP" "$DUMP" < /dev/null
-          docker compose exec -T api python -m app.backup_cli rotate backup/db "$KEEP" < /dev/null
-
-          docker exec "$API_CONTAINER" rm -f "/tmp/$DUMP"
-          # Локальная копия удаляется ТОЛЬКО после успешной выгрузки и ротации.
-          rm -f "$HOST_DUMP"
-          echo "Бэкап $DUMP выгружен в S3; локальная копия удалена."
+          echo "OK: дампы обеих баз (db и crm-db) выгружены в S3."
           REMOTE
 
       - name: "Итог: бэкап завершён"
         run: |
           set -euo pipefail
-          echo "OK: дамп боевой БД снят и выгружен в S3 (ветка $GITHUB_REF_NAME, коммит $GITHUB_SHA)."
-          echo "Ключ объекта: crmdormitory-prod/backup/db/crm_<ГГГГММДД_ЧЧММСС>.dump — см. строку 'OK: выгружен …' выше."
+          echo "OK: дампы обеих баз (db и crm-db) сняты и выгружены в S3 (ветка $GITHUB_REF_NAME, коммит $GITHUB_SHA)."
+          echo "Ключ основной базы: crmdormitory-prod/backup/db/crm_<ГГГГММДД_ЧЧММСС>.dump"
+          echo "Ключ базы CRM: crmdormitory-prod/backup/crm-db/crm_db_<ГГГГММДД_ЧЧММСС>.dump"
+          echo "Точные ключи — в строках 'OK: выгружен …' выше."
           echo "Восстановление и разбор сбоев — docs/backup.md."

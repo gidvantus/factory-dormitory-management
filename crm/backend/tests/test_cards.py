@@ -1,6 +1,7 @@
 """CRM-карточки: оба вида, изоляция организаций, права видов и тексты 422."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,17 +16,17 @@ INDIVIDUAL_FORBIDDEN_DETAIL = "Доступ к карточкам физичес
 LEGAL_FORBIDDEN_DETAIL = "Доступ к карточкам юридических лиц отключён для вашей должности"
 NOT_FOUND_DETAIL = "Карточка не найдена"
 
-BOTH_PERMS = {"crm_individual_enabled": True, "crm_legal_entity_enabled": True}
-INDIVIDUAL_ONLY = {"crm_individual_enabled": True, "crm_legal_entity_enabled": False}
-LEGAL_ONLY = {"crm_individual_enabled": False, "crm_legal_entity_enabled": True}
-NONE_PERMS = {"crm_individual_enabled": False, "crm_legal_entity_enabled": False}
+BOTH_PERMS = {"crm_individual": "edit", "crm_legal_entity": "edit"}
+INDIVIDUAL_ONLY = {"crm_individual": "edit", "crm_legal_entity": "none"}
+LEGAL_ONLY = {"crm_individual": "none", "crm_legal_entity": "edit"}
+NONE_PERMS = {"crm_individual": "none", "crm_legal_entity": "none"}
 
 USER_ID = 17
 ORG_ID = 101
 
 
 def headers(**kwargs: object) -> dict[str, str]:
-    values: dict[str, object] = {"user_id": USER_ID, "organization_id": ORG_ID, "role": "manager"}
+    values: dict[str, Any] = {"user_id": USER_ID, "organization_id": ORG_ID, "role": "manager"}
     values.update(kwargs)
     return make_headers(**values)
 
@@ -75,6 +76,7 @@ def test_creates_both_kinds_and_returns_them_without_client_owned_fields(
     assert body["kind"] == "individual"
     assert body["name"] == "Иванов Иван"
     assert body["phone"] == "+7 (921) 555-18-42"
+    assert "phone_normalized" not in body
     assert body["email"] == "ivanov@example.com"
     assert body["inn"] is None
     assert body["is_archived"] is False
@@ -100,6 +102,8 @@ def test_creates_both_kinds_and_returns_them_without_client_owned_fields(
     assert card is not None
     assert card.organization_id == ORG_ID
     assert card.created_by_id == USER_ID
+    assert card.phone == body["phone"]
+    assert card.phone_normalized == "79215551842"
 
     listed = client.get(API, headers=ctx)
     assert listed.status_code == 200, listed.text
@@ -257,6 +261,7 @@ def test_validation_returns_exact_detail_text(
     [
         {"user_id": 1},
         {"organization_id": 1},
+        {"phone_normalized": None},
         {"unexpected": "поле"},
     ],
 )
@@ -601,6 +606,7 @@ def test_patch_validation_error_does_not_change_any_field(client: TestClient) ->
         {"id": 2},
         {"organization_id": 1},
         {"created_by_id": 1},
+        {"phone_normalized": None},
         {"unexpected": "поле"},
         {"is_archived": "true"},
         {"is_archived": 1},
@@ -628,15 +634,15 @@ def test_patch_archives_and_restores_card_and_archive_stays_readable(
 
     archived = client.patch(f"{API}/{card['id']}", headers=ctx, json={"is_archived": True})
     assert archived.status_code == 200, archived.text
-    assert archived.json() == {**card, "is_archived": True}
+    assert archived.json() == {**card, "is_archived": True, "revision": 2}
     read = client.get(f"{API}/{card['id']}", headers=ctx)
     assert read.status_code == 200, read.text
     assert read.json() == archived.json()
 
     restored = client.patch(f"{API}/{card['id']}", headers=ctx, json={"is_archived": False})
     assert restored.status_code == 200, restored.text
-    assert restored.json() == card
-    assert client.get(f"{API}/{card['id']}", headers=ctx).json() == card
+    assert restored.json() == {**card, "revision": 3}
+    assert client.get(f"{API}/{card['id']}", headers=ctx).json() == restored.json()
 
 
 def test_list_orders_active_first_then_archived_newest_first(
@@ -723,3 +729,32 @@ def test_list_orders_active_first_then_archived_newest_first(
         True,
         True,
     ]
+
+
+def test_view_level_reads_but_cannot_create_or_update(client: TestClient) -> None:
+    view_headers = headers(permissions={"crm_individual": "view", "crm_legal_entity": "view"})
+    create = client.post(
+        API,
+        headers=view_headers,
+        json={"kind": "individual", "name": "Иван", "phone": "+79990000000"},
+    )
+    assert create.status_code == 403, create.text
+    assert create.json() == {"detail": "Нет права на изменение раздела «CRM — физические лица»"}
+
+    created = client.post(
+        API,
+        headers=headers(),
+        json={"kind": "legal_entity", "name": "ООО Ромашка", "inn": "7707083893"},
+    )
+    assert created.status_code == 201, created.text
+    listed = client.get(API, headers=view_headers)
+    assert listed.status_code == 200, listed.text
+    assert [item["id"] for item in listed.json()] == [created.json()["id"]]
+
+    patched = client.patch(
+        f"{API}/{created.json()['id']}",
+        headers=view_headers,
+        json={"is_archived": True},
+    )
+    assert patched.status_code == 403, patched.text
+    assert patched.json() == {"detail": "Нет права на изменение раздела «CRM — юридические лица»"}

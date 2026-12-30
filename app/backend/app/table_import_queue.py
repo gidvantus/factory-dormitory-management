@@ -19,6 +19,7 @@ from app.access import require_subscribed_user
 from app.api.organization import require_organization_membership
 from app.models.table_import_job import TableImportJob, TableImportProgress
 from app.models.user import User
+from app.permission_catalog import has_view
 from app.role_permissions import permissions_for, require_import_user
 from app.section_state import locked_dormitory
 from app.security import require_active_user
@@ -177,9 +178,7 @@ def run_next_import() -> bool:
                     raise HTTPException(403, "Доступ к организации изменился")
                 membership = require_organization_membership(require_active_user(user), db)
                 require_import_user(require_subscribed_user(user, db), membership, db)
-                if not permissions_for(
-                    db, membership.organization_id, membership.role
-                ).dormitories_enabled:
+                if not has_view(permissions_for(db, membership), "dormitories"):
                     raise HTTPException(403, "Доступ к разделу «Общежития» отключён")
                 dormitory = locked_dormitory(db, job.dormitory_id)
                 if dormitory.organization_id != job.organization_id:

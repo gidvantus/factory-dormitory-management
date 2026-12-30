@@ -47,6 +47,7 @@ USER_FIELDS = {
     "organization_id",
     "organization_name",
     "role",
+    "role_name",
     "created_at",
 }
 

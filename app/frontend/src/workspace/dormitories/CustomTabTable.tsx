@@ -5,7 +5,7 @@ import type { MutableRefObject } from 'react';
 import { api, ApiError } from '../../api/client';
 import { personnelApi } from '../../api/personnel';
 import type { CustomTab, CustomTabRow } from '../../api/client';
-import { useExchangePermissions } from '../../auth/exchangePermissions';
+import { canEdit, useExchangePermissions } from '../../auth/exchangePermissions';
 import { Modal } from '../../components/Modal';
 import { RowDeletionDialog } from './RowDeletionDialog';
 import {
@@ -371,7 +371,7 @@ export function CustomTabTable({
   const [creating, setCreating] = useState(false);
   const settings = useSettingsNavigation();
   const permissions = useExchangePermissions();
-  const canEditTableSettings = permissions.table_settings_enabled !== false;
+  const canEditTableSettings = canEdit(permissions, 'table_settings');
   if (tab.kind === 'archive')
     return <DormitoryHistoryTable dormitoryId={dormitoryId} tab={tab} range={range} />;
   if (tab.table_created)

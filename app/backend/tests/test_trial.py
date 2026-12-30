@@ -100,9 +100,17 @@ def trial_payload(client: TestClient) -> dict[str, object]:
 
 
 def invite(client: TestClient, email: str, role: str = "manager") -> Response:
+    roles_response = client.get("/api/organization/roles")
+    role_id = 1
+    if roles_response.status_code == 200:
+        names = {"manager": "Менеджер", "admin": "Администратор"}
+        wanted = names.get(role, role)
+        role_id = next(
+            item["id"] for item in roles_response.json()["roles"] if item["name"] == wanted
+        )
     return client.post(
         "/api/organization/invitations",
-        json={"email": email, "full_name": "Петров Пётр", "role": role},
+        json={"email": email, "full_name": "Петров Пётр", "role_id": role_id},
     )
 
 

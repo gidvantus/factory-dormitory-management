@@ -88,8 +88,9 @@ def test_missing_required_claim_is_rejected(client: TestClient, claim: str) -> N
         {"org_id": True},
         {"role": 42},
         {"permissions": []},
-        {"permissions": {"crm_individual_enabled": True}},
-        {"permissions": {"crm_individual_enabled": "yes", "crm_legal_entity_enabled": True}},
+        {"permissions": {"crm_individual": "edit"}},
+        {"permissions": {"crm_individual": True, "crm_legal_entity": "edit"}},
+        {"permissions": {"crm_individual": "yes", "crm_legal_entity": "edit"}},
         {"impersonated": "false"},
     ],
 )

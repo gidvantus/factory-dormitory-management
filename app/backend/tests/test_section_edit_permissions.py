@@ -18,7 +18,7 @@ from app.section_permissions import (
     PERSONNEL_EDIT_DETAIL,
     STATISTICS_EDIT_DETAIL,
 )
-from tests.conftest import set_role_permissions, sign_in
+from tests.conftest import set_member_role, set_role_permissions, sign_in
 
 DEFAULTS = {
     "manager": {
@@ -62,7 +62,7 @@ def role_setup(client: TestClient, db_session: Session) -> Iterator:
             select(OrganizationMember).where(OrganizationMember.user_id == user.id)
         )
         assert member is not None
-        member.role = role
+        set_member_role(db_session, member, role)
         if role == "commandant":
             dormitory = db_session.get(Dormitory, dorm)
             assert dormitory is not None
@@ -192,7 +192,7 @@ def test_report_rows_closed_but_cells_editable(
         select(OrganizationMember).where(OrganizationMember.user_id == user.id)
     )
     assert member is not None
-    member.role = role
+    set_member_role(db_session, member, role)
     if role == "commandant":
         dormitory = db_session.get(Dormitory, dorm)
         assert dormitory is not None

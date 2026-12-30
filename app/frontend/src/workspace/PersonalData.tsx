@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { api, ApiError } from '../api/client';
+import { canEdit, useExchangePermissions } from '../auth/exchangePermissions';
 import { useSession } from '../auth/SessionProvider';
 import { BrowserPushNotifications } from './BrowserPushNotifications';
 import { useSolutions } from './SolutionsProvider';
@@ -24,6 +25,7 @@ import styles from './Workspace.module.css';
  */
 export function PersonalData(): JSX.Element {
   const { user, setUser } = useSession();
+  const canEditProfile = canEdit(useExchangePermissions(), 'profile');
   const { ownedCodes } = useSolutions();
   const [editing, setEditing] = useState(false);
   const [fullName, setFullName] = useState(user?.full_name ?? '');
@@ -90,7 +92,7 @@ export function PersonalData(): JSX.Element {
             <h2 id="profile-card-title">{user?.full_name}</h2>
             <p>Ваша учётная запись</p>
           </div>
-          {!editing && (
+          {!editing && canEditProfile && (
             <button
               type="button"
               className="btn btn--outline btn--compact"
@@ -101,7 +103,7 @@ export function PersonalData(): JSX.Element {
             </button>
           )}
         </div>
-        {editing ? (
+        {editing && canEditProfile ? (
           <form className="form" noValidate onSubmit={(event) => void save(event)}>
             <div className="field">
               <label className="field__label" htmlFor="profile-full-name">

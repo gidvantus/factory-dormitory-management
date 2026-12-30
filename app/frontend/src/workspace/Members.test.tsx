@@ -7,12 +7,35 @@ import type { OrganizationMember } from '../api/client';
 import { mockFetch, type MockResponse } from '../test/mockFetch';
 import { renderApp } from '../test/renderApp';
 
+const EDIT_PERMISSIONS = {
+  overview: 'edit',
+  dormitories: 'edit',
+  table_settings: 'edit',
+  export: 'edit',
+  report_structure: 'edit',
+  hostels: 'edit',
+  personnel: 'edit',
+  personnel_card: 'edit',
+  import: 'edit',
+  documents: 'edit',
+  statistics: 'edit',
+  crm_individual: 'edit',
+  crm_legal_entity: 'edit',
+  shop: 'edit',
+  organization: 'edit',
+  members: 'edit',
+  profile: 'edit',
+};
+
 const USER = {
   email: 'owner@example.com',
   full_name: 'Иванов Иван Иванович',
   created_at: '2026-01-01T00:00:00Z',
   is_active: true,
   role: 'owner',
+  role_name: 'Владелец',
+  only_own_dormitories: false,
+  permissions: EDIT_PERMISSIONS,
 };
 
 const SESSION: MockResponse = { status: 200, body: USER };
@@ -20,14 +43,26 @@ const SESSION: MockResponse = { status: 200, body: USER };
 /** Администратор: тот же экран, но управление ролями и приглашение доступны. */
 const ADMIN_SESSION: MockResponse = {
   status: 200,
-  body: { ...USER, email: 'admin@example.com', role: 'admin' },
+  body: { ...USER, email: 'admin@example.com', role: 'admin', role_name: 'Администратор' },
 };
 
 /** Менеджер: роли только текстом, формы приглашения нет. */
 const MANAGER_SESSION: MockResponse = {
   status: 200,
-  body: { ...USER, email: 'manager@example.com', role: 'manager' },
+  body: {
+    ...USER,
+    email: 'manager@example.com',
+    role: 'manager',
+    role_name: 'Менеджер',
+    permissions: { ...EDIT_PERMISSIONS, members: 'view' },
+  },
 };
+
+const ROLE_OPTIONS = [
+  { id: 2, name: 'Администратор', description: null },
+  { id: 3, name: 'Менеджер', description: null },
+  { id: 5, name: 'Комендант', description: null },
+];
 
 /**
  * Идущий пробный период с заданным пределом: сервер вернул число мест, и экран
@@ -112,6 +147,8 @@ const OWNER: OrganizationMember = {
   id: 1,
   email: 'owner@example.com',
   full_name: 'Иванов Иван Иванович',
+  role_id: 1,
+  role_name: 'Владелец',
   role: 'owner',
   is_active: true,
   is_deactivated: false,
@@ -123,7 +160,9 @@ const INVITED: OrganizationMember = {
   id: 2,
   email: 'novyi@example.com',
   full_name: 'Петров Пётр',
-  role: 'commandant',
+  role_id: 5,
+  role_name: 'Комендант',
+  role: 'Комендант',
   is_active: false,
   is_deactivated: false,
   deactivated_at: null,
@@ -134,6 +173,8 @@ const ADMIN_MEMBER: OrganizationMember = {
   id: 3,
   email: 'admin@example.com',
   full_name: 'Сидорова Анна',
+  role_id: 2,
+  role_name: 'Администратор',
   role: 'admin',
   is_active: true,
   is_deactivated: false,
@@ -163,6 +204,9 @@ function mountMembers(
     if (url.endsWith('/api/me')) return session;
     if (url.endsWith('/api/trial')) return trial;
     if (url.endsWith('/api/tariffs/current')) return subscription;
+    if (url.endsWith('/api/organization/role-options')) {
+      return extra?.(url, init) ?? { status: 200, body: ROLE_OPTIONS };
+    }
     if (url.endsWith('/api/organization/invitations')) {
       return extra?.(url, init) ?? { status: 201, body: INVITED };
     }
@@ -217,7 +261,10 @@ describe('экран сотрудников', () => {
   });
 
   it('показывает роль менеджера словами', async () => {
-    mountMembers({ status: 200, body: [{ ...INVITED, role: 'manager' }] });
+    mountMembers({
+      status: 200,
+      body: [{ ...INVITED, role_id: 3, role_name: 'Менеджер', role: 'manager' }],
+    });
     renderApp('/cabinet/organization/members');
 
     await waitFor(() => expect(rows()).toHaveLength(1));
@@ -284,8 +331,8 @@ describe('экран сотрудников', () => {
 
     await user.type(await screen.findByTestId('invite-email'), 'novyi@example.com');
     await user.type(screen.getByTestId('invite-full-name'), 'Петров Пётр');
-    await user.selectOptions(screen.getByTestId('invite-role'), 'commandant');
-    await user.click(screen.getByTestId('invite-submit'));
+    await user.selectOptions(screen.getByTestId('member-invite-role'), '5');
+    await user.click(screen.getByTestId('member-invite-submit'));
 
     expect(await screen.findByTestId('invite-success')).toHaveTextContent('Приглашение отправлено');
     await waitFor(() => expect(rows()).toHaveLength(2));
@@ -298,7 +345,7 @@ describe('экран сотрудников', () => {
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({
       email: 'novyi@example.com',
       full_name: 'Петров Пётр',
-      role: 'commandant',
+      role_id: 5,
     });
 
     const invitedRow = rowFor(INVITED.email);
@@ -314,7 +361,7 @@ describe('экран сотрудников', () => {
     mountMembers({ status: 200, body: [OWNER] });
     renderApp('/cabinet/organization/members');
 
-    expect(await screen.findByTestId('invite-role')).toHaveValue('manager');
+    expect(await screen.findByTestId('member-invite-role')).toHaveValue('3');
   });
 
   it('показывает текст 409 от сервера и возвращает фокус в поле email', async () => {
@@ -328,7 +375,7 @@ describe('экран сотрудников', () => {
 
     await user.type(await screen.findByTestId('invite-email'), 'zanyat@example.com');
     await user.type(screen.getByTestId('invite-full-name'), 'Занятый Адрес');
-    await user.click(screen.getByTestId('invite-submit'));
+    await user.click(screen.getByTestId('member-invite-submit'));
 
     expect(await screen.findByTestId('invite-error')).toHaveTextContent(
       'Пользователь с таким email уже зарегистрирован',
@@ -360,7 +407,7 @@ describe('экран сотрудников', () => {
 
     await user.type(await screen.findByTestId('invite-email'), 'novyi@example.com');
     await user.type(screen.getByTestId('invite-full-name'), '   ');
-    await user.click(screen.getByTestId('invite-submit'));
+    await user.click(screen.getByTestId('member-invite-submit'));
 
     const error = await screen.findByTestId('invite-error');
     expect(error).toHaveTextContent('full_name: ФИО не может быть пустым');
@@ -391,7 +438,7 @@ describe('экран сотрудников', () => {
 
     await screen.findByTestId('invite-email');
     await user.type(screen.getByTestId('invite-full-name'), 'Петров Пётр');
-    await user.click(screen.getByTestId('invite-submit'));
+    await user.click(screen.getByTestId('member-invite-submit'));
 
     expect(await screen.findByTestId('invite-error')).toHaveTextContent(
       'email: value is not a valid email address',
@@ -405,7 +452,7 @@ describe('экран сотрудников', () => {
     expect(await screen.findByTestId('members-not-linked')).toHaveTextContent(
       'Организация не привязана',
     );
-    expect(screen.queryByTestId('invite-submit')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('member-invite-submit')).not.toBeInTheDocument();
     expect(screen.queryByTestId('members-table')).not.toBeInTheDocument();
   });
 
@@ -446,9 +493,9 @@ describe('экран сотрудников', () => {
 
     await user.type(await screen.findByTestId('invite-email'), 'novyi@example.com');
     await user.type(screen.getByTestId('invite-full-name'), 'Петров Пётр');
-    await user.click(screen.getByTestId('invite-submit'));
-    await waitFor(() => expect(screen.getByTestId('invite-submit')).toBeDisabled());
-    await user.click(screen.getByTestId('invite-submit'));
+    await user.click(screen.getByTestId('member-invite-submit'));
+    await waitFor(() => expect(screen.getByTestId('member-invite-submit')).toBeDisabled());
+    await user.click(screen.getByTestId('member-invite-submit'));
 
     expect(invite).toHaveBeenCalledTimes(1);
     expect(
@@ -499,7 +546,7 @@ describe('предел мест в организации', () => {
     // `member_limit: null` — предела нет: элемента подсказки не существует вовсе.
     expect(screen.queryByTestId('members-seat-limit')).not.toBeInTheDocument();
 
-    const submit = screen.getByTestId('invite-submit');
+    const submit = screen.getByTestId('member-invite-submit');
     expect(submit).toBeEnabled();
     await user.type(screen.getByTestId('invite-email'), 'chetvertyi@example.com');
     await user.type(screen.getByTestId('invite-full-name'), 'Петров Пётр');
@@ -543,7 +590,7 @@ describe('предел мест в организации', () => {
 
     await user.type(await screen.findByTestId('invite-email'), 'chetvertyi@example.com');
     await user.type(screen.getByTestId('invite-full-name'), 'Петров Пётр');
-    await user.click(screen.getByTestId('invite-submit'));
+    await user.click(screen.getByTestId('member-invite-submit'));
 
     const error = await screen.findByTestId('invite-error');
     expect(error).toHaveTextContent(MEMBER_LIMIT_DETAIL);
@@ -563,7 +610,7 @@ describe('предел мест в организации', () => {
 
     await user.type(await screen.findByTestId('invite-email'), 'zanyat@example.com');
     await user.type(screen.getByTestId('invite-full-name'), 'Занятый Адрес');
-    await user.click(screen.getByTestId('invite-submit'));
+    await user.click(screen.getByTestId('member-invite-submit'));
 
     const error = await screen.findByTestId('invite-error');
     expect(error).toHaveTextContent('Пользователь с таким email уже зарегистрирован');
@@ -660,7 +707,7 @@ describe('предел мест в организации', () => {
 
     await user.type(await screen.findByTestId('invite-email'), 'lishnii@example.com');
     await user.type(screen.getByTestId('invite-full-name'), 'Лишний Пётр');
-    await user.click(screen.getByTestId('invite-submit'));
+    await user.click(screen.getByTestId('member-invite-submit'));
 
     const error = await screen.findByTestId('invite-error');
     expect(error).toHaveTextContent('Достигнут предел мест (1). Перейдите на тариф «Рост»');
@@ -733,25 +780,30 @@ describe('смена роли сотрудника', () => {
 
   it('сохраняет новую роль, показывает плашку и обновляет строку', async () => {
     const fetchMock = mountMembers({ status: 200, body: [OWNER, INVITED] }, (_url, init) =>
-      init?.method === 'PATCH' ? { status: 200, body: { ...INVITED, role: 'manager' } } : null,
+      init?.method === 'PATCH'
+        ? {
+            status: 200,
+            body: { ...INVITED, role_id: 3, role_name: 'Менеджер', role: 'manager' },
+          }
+        : null,
     );
     const user = userEvent.setup();
     renderApp('/cabinet/organization/members');
 
     await waitFor(() => expect(rows()).toHaveLength(2));
     await user.click(within(rowFor(INVITED.email)).getByTestId('member-role-edit'));
-    await user.selectOptions(screen.getByTestId('member-role-select'), 'manager');
+    await user.selectOptions(screen.getByTestId('member-role-select-2'), '3');
     await user.click(screen.getByTestId('member-role-save'));
 
     expect(await screen.findByTestId('member-role-success')).toHaveTextContent(
       'Роль сохранена: Петров Пётр — Менеджер.',
     );
     expect(within(rowFor(INVITED.email)).getByTestId('member-role')).toHaveTextContent('Менеджер');
-    expect(screen.queryByTestId('member-role-select')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('member-role-select-2')).not.toBeInTheDocument();
 
     const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH');
     expect(patch).toBeDefined();
-    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ role: 'manager' });
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ role_id: 3 });
   });
 
   it('держит одну строку в правке и не трогает остальные', async () => {
@@ -765,7 +817,7 @@ describe('смена роли сотрудника', () => {
     await waitFor(() => expect(rows()).toHaveLength(3));
     await user.click(within(rowFor(INVITED.email)).getByTestId('member-role-edit'));
 
-    expect(screen.getAllByTestId('member-role-select')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-testid^="member-role-select-"]')).toHaveLength(1);
     // Соседние строки остались в режиме просмотра.
     expect(within(rowFor('vtoroi@example.com')).getByTestId('member-role')).toBeInTheDocument();
   });
@@ -780,7 +832,7 @@ describe('смена роли сотрудника', () => {
 
     await waitFor(() => expect(rows()).toHaveLength(3));
     await user.click(within(rowFor(INVITED.email)).getByTestId('member-role-edit'));
-    await user.selectOptions(screen.getByTestId('member-role-select'), 'manager');
+    await user.selectOptions(screen.getByTestId('member-role-select-2'), '3');
 
     // PATCH не отвечает, пока тест сам не отпустит сохранение.
     let releasePatch: (() => void) | undefined;
@@ -791,10 +843,18 @@ describe('смена роли сотрудника', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === 'PATCH') {
         await pendingPatch;
-        return new Response(JSON.stringify({ ...INVITED, role: 'manager' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
+        return new Response(
+          JSON.stringify({
+            ...INVITED,
+            role_id: 3,
+            role_name: 'Менеджер',
+            role: 'manager',
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        );
       }
       return originalFetch(input, init);
     });
@@ -806,11 +866,13 @@ describe('смена роли сотрудника', () => {
 
     // Пока сохранение не ответило, соседняя строка в правку не открывается.
     await user.click(within(rowFor('vtoroi@example.com')).getByTestId('member-role-edit'));
-    expect(screen.getAllByTestId('member-role-select')).toHaveLength(1);
-    expect(within(rowFor(INVITED.email)).getByTestId('member-role-select')).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-testid^="member-role-select-"]')).toHaveLength(1);
+    expect(within(rowFor(INVITED.email)).getByTestId('member-role-select-2')).toBeInTheDocument();
 
     releasePatch?.();
-    await waitFor(() => expect(screen.queryByTestId('member-role-select')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.queryByTestId('member-role-select-2')).not.toBeInTheDocument(),
+    );
     expect(screen.getByTestId('member-role-success')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalled();
   });
@@ -819,14 +881,17 @@ describe('смена роли сотрудника', () => {
     // `member` — устаревшая роль из `CHECK` модели, в `select` её нет. Редактор
     // должен открыться на роли по умолчанию, иначе строку нельзя будет исправить:
     // `draftRole === member.role` заблокировал бы «Сохранить».
-    mountMembers({ status: 200, body: [OWNER, { ...INVITED, role: 'member' }] });
+    mountMembers({
+      status: 200,
+      body: [OWNER, { ...INVITED, role_id: null, role_name: 'Сотрудник', role: 'member' }],
+    });
     const user = userEvent.setup();
     renderApp('/cabinet/organization/members');
 
     await waitFor(() => expect(rows()).toHaveLength(2));
     await user.click(within(rowFor(INVITED.email)).getByTestId('member-role-edit'));
 
-    expect(screen.getByTestId('member-role-select')).toHaveValue('manager');
+    expect(screen.getByTestId('member-role-select-2')).toHaveValue('3');
     expect(screen.getByTestId('member-role-save')).toBeEnabled();
   });
 
@@ -839,7 +904,7 @@ describe('смена роли сотрудника', () => {
     await user.click(within(rowFor(INVITED.email)).getByTestId('member-role-edit'));
 
     // Текущая роль — комендант: редактор открылся на ней, сохранять нечего.
-    expect(screen.getByTestId('member-role-select')).toHaveValue('commandant');
+    expect(screen.getByTestId('member-role-select-2')).toHaveValue('5');
     expect(screen.getByTestId('member-role-save')).toBeDisabled();
   });
 
@@ -850,10 +915,10 @@ describe('смена роли сотрудника', () => {
 
     await waitFor(() => expect(rows()).toHaveLength(2));
     await user.click(within(rowFor(INVITED.email)).getByTestId('member-role-edit'));
-    await user.selectOptions(screen.getByTestId('member-role-select'), 'manager');
+    await user.selectOptions(screen.getByTestId('member-role-select-2'), '3');
     await user.click(screen.getByTestId('member-role-cancel'));
 
-    expect(screen.queryByTestId('member-role-select')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('member-role-select-2')).not.toBeInTheDocument();
     expect(within(rowFor(INVITED.email)).getByTestId('member-role')).toHaveTextContent('Комендант');
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(0);
   });
@@ -869,14 +934,14 @@ describe('смена роли сотрудника', () => {
 
     await waitFor(() => expect(rows()).toHaveLength(2));
     await user.click(within(rowFor(INVITED.email)).getByTestId('member-role-edit'));
-    await user.selectOptions(screen.getByTestId('member-role-select'), 'manager');
+    await user.selectOptions(screen.getByTestId('member-role-select-2'), '3');
     await user.click(screen.getByTestId('member-role-save'));
 
     expect(await screen.findByTestId('member-role-error')).toHaveTextContent(
       'Роль владельца изменить нельзя',
     );
     // Режим не закрылся: пользователь может повторить или отменить.
-    expect(screen.getByTestId('member-role-select')).toBeInTheDocument();
+    expect(screen.getByTestId('member-role-select-2')).toBeInTheDocument();
     expect(screen.queryByTestId('member-role-success')).not.toBeInTheDocument();
   });
 
@@ -889,7 +954,7 @@ describe('смена роли сотрудника', () => {
 
     await waitFor(() => expect(rows()).toHaveLength(2));
     await user.click(within(rowFor(INVITED.email)).getByTestId('member-role-edit'));
-    await user.selectOptions(screen.getByTestId('member-role-select'), 'manager');
+    await user.selectOptions(screen.getByTestId('member-role-select-2'), '3');
     await user.click(screen.getByTestId('member-role-save'));
 
     expect(await screen.findByTestId('member-role-error')).toHaveTextContent(
@@ -912,7 +977,7 @@ describe('смена роли сотрудника', () => {
     expect(screen.queryByTestId('invite-card')).not.toBeInTheDocument();
     expect(screen.queryByTestId('invite-email')).not.toBeInTheDocument();
     expect(screen.getByTestId('invite-forbidden')).toHaveTextContent(
-      'Приглашать сотрудников может владелец или администратор.',
+      'Приглашать сотрудников может участник с правом изменения раздела «Сотрудники».',
     );
   });
 });
@@ -960,7 +1025,15 @@ describe('повторная отправка приглашения', () => {
         undefined,
         TRIAL_ACTIVE,
         { status: 200, body: EMPTY_SUBSCRIPTION },
-        { status: 200, body: { ...USER, email, role } },
+        {
+          status: 200,
+          body: {
+            ...USER,
+            email,
+            role,
+            permissions: { ...EDIT_PERMISSIONS, members: 'view' },
+          },
+        },
       );
       const page = renderApp('/cabinet/organization/members');
 
@@ -1119,7 +1192,15 @@ describe('деактивация и активация сотрудника', ()
         undefined,
         TRIAL_ACTIVE,
         { status: 200, body: EMPTY_SUBSCRIPTION },
-        { status: 200, body: { ...USER, email, role } },
+        {
+          status: 200,
+          body: {
+            ...USER,
+            email,
+            role,
+            permissions: { ...EDIT_PERMISSIONS, members: 'view' },
+          },
+        },
       );
       const restricted = renderApp('/cabinet/organization/members');
       await waitFor(() => expect(rows()).toHaveLength(3));

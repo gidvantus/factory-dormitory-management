@@ -55,6 +55,63 @@ it('показывает свёрнутые заезды действующих 
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
 });
 
+it('показывает выбранные заголовки в предпросмотре и после сохранения в карточках выбранного дня', async () => {
+  const user = userEvent.setup();
+  const settings = defaultConfiguration();
+  const save = vi.spyOn(personnelApi, 'saveArrivalSettings').mockImplementation(async (values) => ({
+    ...settings,
+    ...values,
+    revision: values.revision + 1,
+  }));
+  render(<ArrivalPlanningBoard data={data} dormitory={null} mutate={mutate} />);
+  const cards = within(screen.getByRole('complementary', { name: 'Заезды на выбранную дату' }));
+  async function editTitles() {
+    await user.click(screen.getByRole('button', { name: 'Настроить вид' }));
+    const editor = within(screen.getByRole('dialog', { name: 'Настройки плана заездов' }));
+    await user.click(editor.getByRole('tab', { name: 'Правая панель' }));
+    return editor;
+  }
+  const editor = await editTitles();
+  const choice = editor.getByRole('combobox', { name: 'Заголовок карточки' });
+  expect(choice).toHaveValue('dormitory');
+  await user.selectOptions(choice, 'client');
+  expect(editor.getByRole('heading', { name: 'Клиент' })).toBeVisible();
+  expect(save).not.toHaveBeenCalled();
+  await user.click(editor.getByRole('button', { name: 'Сохранить настройки' }));
+  expect(save.mock.calls[0][0].display.titleSource).toBe('client');
+  expect(cards.getAllByRole('heading', { name: /Клиент/ })).toHaveLength(2);
+  await user.click(cards.getByRole('button', { name: /Клиент/, expanded: false }));
+  expect(cards.getByText('Иванов Иван')).toBeVisible();
+  const again = await editTitles();
+  const savedChoice = again.getByRole('combobox', { name: 'Заголовок карточки' });
+  expect(savedChoice).toHaveValue('client');
+  await user.selectOptions(savedChoice, 'dormitory');
+  await user.click(again.getByRole('button', { name: 'Сохранить настройки' }));
+  expect(cards.getByRole('heading', { name: /Северное/ })).toBeVisible();
+  expect(cards.getByRole('heading', { name: 'Южное' })).toBeVisible();
+});
+
+it('сохраняет привязку к общежитию при показе клиента и заменяет пустое название клиента', async () => {
+  const user = userEvent.setup();
+  const settings = defaultConfiguration();
+  settings.display.titleSource = 'client';
+  const dormitories = [
+    { ...data.dormitories[0], client_name: '   ' },
+    { ...data.dormitories[1], client_name: 'Завод' },
+  ];
+  render(
+    <ArrivalPlanningBoard
+      data={{ ...data, dormitories, arrival_settings: settings }}
+      dormitory={null}
+      mutate={mutate}
+    />,
+  );
+  expect(screen.getByRole('heading', { name: /Северное/ })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Завод' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: /Добавить заезд: Завод/ }));
+  expect(within(screen.getByTestId('arrival-dialog')).getByLabelText('Общежитие')).toHaveValue('2');
+});
+
 it('добавляет несколько строк к заезду прямо из свёрнутого блока и показывает авторов последними', async () => {
   const user = userEvent.setup();
   const existing: ArrivalPlan = {

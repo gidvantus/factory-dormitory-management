@@ -4,7 +4,7 @@ import { EditorSection } from '../../../components/EditorSection';
 import { PersonnelBlockIcon as Icon } from '../PersonnelBlockIcon';
 import { ArrivalCard, FieldControl } from './ArrivalFields';
 import type { Arrival, Field, FieldType, Settings } from './data';
-import { cardFields, FIELD_TYPES, reconfigureArrival, sampleValue } from './data';
+import { arrivalCardTitle, cardFields, FIELD_TYPES, reconfigureArrival, sampleValue } from './data';
 import { message } from '../helpers';
 import s from './Arrivals.module.css';
 
@@ -21,6 +21,7 @@ export function SettingsDialog({
   settings,
   initialTab,
   sample,
+  sampleClientName,
   onClose,
   onSave,
   preview = true,
@@ -29,6 +30,7 @@ export function SettingsDialog({
   settings: Settings;
   initialTab: Tab;
   sample: Arrival;
+  sampleClientName?: string;
   onClose: () => void;
   onSave: (settings: Settings) => void | Promise<void>;
   preview?: boolean;
@@ -47,6 +49,7 @@ export function SettingsDialog({
   const field = additional.find((item) => item.id === selected);
   const display = draft.display;
   const previewArrival = reconfigureArrival(sample, settings, draft);
+  previewArrival.dorm = arrivalCardTitle(display, sample.dorm, sampleClientName);
   for (const item of draft.fields) {
     if (settings.fields.find((old) => old.id === item.id)?.type === item.type) continue;
     if (item.scope === 'arrival') previewArrival.values[item.id] = sampleValue(item, sample.date);
@@ -426,12 +429,31 @@ export function SettingsDialog({
                   title="Содержание и порядок"
                   description="Отметьте данные карточки и расположите их в нужном порядке."
                 >
+                  <label className={s.inputField}>
+                    Заголовок карточки
+                    <select
+                      value={display.titleSource ?? 'dormitory'}
+                      onChange={(event) =>
+                        updateDisplay({
+                          titleSource: event.target.value === 'client' ? 'client' : 'dormitory',
+                        })
+                      }
+                    >
+                      <option value="dormitory">Название общежития</option>
+                      <option value="client">Название клиента</option>
+                    </select>
+                  </label>
+                  {display.titleSource === 'client' && (
+                    <p className={s.muted}>
+                      Если клиент не указан, в заголовке останется название общежития.
+                    </p>
+                  )}
                   <div className={s.sectionHeading}>
                     <h3>Что показывать в карточке</h3>
                   </div>
                   <p className={s.muted}>
                     Личные поля показываются столбцами у человека. Порядок этих полей определяет
-                    порядок столбцов. Общежитие и количество видны всегда.
+                    порядок столбцов. Заголовок и количество людей видны всегда.
                   </p>
                   <div className={s.displayList}>
                     {display.order.map((id, index) => {

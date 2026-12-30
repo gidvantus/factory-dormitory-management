@@ -37,7 +37,8 @@ REQUIRED_CLAIMS = (
     "impersonated",
 )
 
-KIND_PERMISSION_KEYS = ("crm_individual_enabled", "crm_legal_entity_enabled")
+KIND_PERMISSION_KEYS = ("crm_individual", "crm_legal_entity")
+PERMISSION_LEVELS = frozenset({"none", "view", "edit"})
 
 
 @dataclass(frozen=True)
@@ -47,8 +48,9 @@ class CrmContext:
     user_id: int
     organization_id: int
     role: str
-    permissions: dict[str, bool]
+    permissions: dict[str, str]
     impersonated: bool
+    author: str
 
 
 def _secret_matches(provided: str, expected: str) -> bool:
@@ -94,15 +96,18 @@ def decode_context(token: str) -> CrmContext | None:
     permissions = payload.get("permissions")
     if not isinstance(permissions, dict):
         return None
-    checked: dict[str, bool] = {}
+    checked: dict[str, str] = {}
     for key, value in permissions.items():
-        if not isinstance(key, str) or not isinstance(value, bool):
+        if not isinstance(key, str) or not isinstance(value, str) or value not in PERMISSION_LEVELS:
             return None
         checked[key] = value
     if any(key not in checked for key in KIND_PERMISSION_KEYS):
         return None
     impersonated = payload.get("impersonated")
     if not isinstance(impersonated, bool):
+        return None
+    author = payload.get("author", "")
+    if not isinstance(author, str) or len(author) > 255 or "\x00" in author:
         return None
 
     return CrmContext(
@@ -111,6 +116,7 @@ def decode_context(token: str) -> CrmContext | None:
         role=role,
         permissions=checked,
         impersonated=impersonated,
+        author=author.strip() or f"Сотрудник №{subject}",
     )
 
 

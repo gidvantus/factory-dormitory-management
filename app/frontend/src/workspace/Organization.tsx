@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 
 import { api, ApiError } from '../api/client';
 import type { Organization as OrganizationRecord } from '../api/client';
+import { canEdit, useExchangePermissions } from '../auth/exchangePermissions';
 import styles from './Workspace.module.css';
 
 /** Подпись вместо пустого поля: null означает незаполненную организацию. */
@@ -57,6 +58,8 @@ const IDLE_LOOKUP: LookupState = { verdict: 'idle', inn: '' };
  * не так, а не общее «что-то пошло не так».
  */
 export function Organization(): JSX.Element {
+  const permissions = useExchangePermissions();
+  const canEditOrganization = canEdit(permissions, 'organization');
   const [record, setRecord] = useState<OrganizationRecord | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'forbidden' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -283,154 +286,189 @@ export function Organization(): JSX.Element {
               <p>Название и реквизиты заполняются по ИНН.</p>
             </div>
           </div>
-          <form
-            className={styles['organization-form']}
-            noValidate
-            aria-busy={saving || searching}
-            onSubmit={(event) => void submit(event)}
-          >
-            <div className="field">
-              <label className="field__label" htmlFor="organization-inn">
-                ИНН
-              </label>
-              <input
-                className="field__input"
-                id="organization-inn"
-                data-testid="organization-inn"
-                ref={innRef}
-                value={inn}
-                onChange={(event) => changeInn(event.target.value)}
-                onBlur={runLookup}
-                onKeyDown={(event) => {
-                  if (event.key !== 'Enter') return;
-                  event.preventDefault();
-                  runLookup();
-                }}
-                inputMode="numeric"
-                disabled={saving || searching}
-                placeholder="10 или 12 цифр"
-                aria-describedby="organization-inn-hint"
-              />
-              <p className={styles['organization-hint']} id="organization-inn-hint">
-                10 цифр у организации, 12 — у индивидуального предпринимателя. Название, КПП, ОГРН и
-                адрес заполнятся системой.
-              </p>
-              {searching && (
-                <div className={styles['organization-lookup']}>
-                  <p
-                    className={styles['organization-source']}
-                    role="status"
-                    data-testid="organization-lookup-status"
-                  >
-                    {LOOKUP_SEARCHING_TEXT}
-                  </p>
-                  <progress
-                    className={styles['organization-lookup-progress']}
-                    data-testid="organization-lookup-progress"
-                    aria-label="Поиск организации по ИНН"
-                  />
-                </div>
-              )}
-              {innTaken && (
-                <p
-                  className="alert alert--error"
-                  role="alert"
-                  data-testid="organization-lookup-error"
-                >
-                  {LOOKUP_INN_TAKEN_TEXT}
-                </p>
-              )}
-              {(verdict === 'not_found' || verdict === 'unavailable') && (
-                <p
-                  className="alert alert--error"
-                  role="alert"
-                  data-testid="organization-lookup-error"
-                >
-                  {verdict === 'not_found' ? LOOKUP_NOT_FOUND_TEXT : LOOKUP_UNAVAILABLE_TEXT}
-                </p>
-              )}
-            </div>
-
-            <div className="field">
-              <label className="field__label" htmlFor="organization-name">
-                Название организации
-              </label>
-              <input
-                className="field__input"
-                id="organization-name"
-                data-testid="organization-name"
-                value={name}
-                disabled
-                placeholder="Заполнится по ИНН"
-                aria-describedby="organization-name-hint"
-              />
-              <p className={styles['organization-hint']} id="organization-name-hint">
-                Заполняется из DaData. Здесь не редактируется.
-              </p>
-            </div>
-
-            <div className="field">
-              <label className="field__label" htmlFor="organization-kpp">
-                КПП
-              </label>
-              <input
-                className="field__input"
-                id="organization-kpp"
-                data-testid="organization-kpp"
-                value={kpp}
-                disabled
-                placeholder="Заполнится по ИНН"
-              />
-            </div>
-
-            <div className="field">
-              <label className="field__label" htmlFor="organization-ogrn">
-                ОГРН
-              </label>
-              <input
-                className="field__input"
-                id="organization-ogrn"
-                data-testid="organization-ogrn"
-                value={ogrn}
-                disabled
-                placeholder="Заполнится по ИНН"
-              />
-            </div>
-
-            <div className="field">
-              <label className="field__label" htmlFor="organization-address">
-                Адрес регистрации
-              </label>
-              <input
-                className="field__input"
-                id="organization-address"
-                data-testid="organization-address"
-                value={address}
-                disabled
-                placeholder="Заполнится по ИНН"
-              />
-            </div>
-
-            {saved && (
-              <p className="alert alert--ok" role="status" data-testid="organization-save-success">
-                {saved}
-              </p>
-            )}
-            {saveError && (
-              <p className="alert alert--error" role="alert" data-testid="organization-save-error">
-                {saveError}
-              </p>
-            )}
-
-            <button
-              className="btn btn--primary"
-              type="submit"
-              disabled={saving || searching || innTaken}
-              data-testid="organization-submit"
+          {canEditOrganization ? (
+            <form
+              className={styles['organization-form']}
+              noValidate
+              aria-busy={saving || searching}
+              onSubmit={(event) => void submit(event)}
             >
-              {saving ? 'Сохраняем…' : 'Сохранить'}
-            </button>
-          </form>
+              <div className="field">
+                <label className="field__label" htmlFor="organization-inn">
+                  ИНН
+                </label>
+                <input
+                  className="field__input"
+                  id="organization-inn"
+                  data-testid="organization-inn"
+                  ref={innRef}
+                  value={inn}
+                  onChange={(event) => changeInn(event.target.value)}
+                  onBlur={runLookup}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return;
+                    event.preventDefault();
+                    runLookup();
+                  }}
+                  inputMode="numeric"
+                  disabled={saving || searching}
+                  placeholder="10 или 12 цифр"
+                  aria-describedby="organization-inn-hint"
+                />
+                <p className={styles['organization-hint']} id="organization-inn-hint">
+                  10 цифр у организации, 12 — у индивидуального предпринимателя. Название, КПП, ОГРН
+                  и адрес заполнятся системой.
+                </p>
+                {searching && (
+                  <div className={styles['organization-lookup']}>
+                    <p
+                      className={styles['organization-source']}
+                      role="status"
+                      data-testid="organization-lookup-status"
+                    >
+                      {LOOKUP_SEARCHING_TEXT}
+                    </p>
+                    <progress
+                      className={styles['organization-lookup-progress']}
+                      data-testid="organization-lookup-progress"
+                      aria-label="Поиск организации по ИНН"
+                    />
+                  </div>
+                )}
+                {innTaken && (
+                  <p
+                    className="alert alert--error"
+                    role="alert"
+                    data-testid="organization-lookup-error"
+                  >
+                    {LOOKUP_INN_TAKEN_TEXT}
+                  </p>
+                )}
+                {(verdict === 'not_found' || verdict === 'unavailable') && (
+                  <p
+                    className="alert alert--error"
+                    role="alert"
+                    data-testid="organization-lookup-error"
+                  >
+                    {verdict === 'not_found' ? LOOKUP_NOT_FOUND_TEXT : LOOKUP_UNAVAILABLE_TEXT}
+                  </p>
+                )}
+              </div>
+
+              <div className="field">
+                <label className="field__label" htmlFor="organization-name">
+                  Название организации
+                </label>
+                <input
+                  className="field__input"
+                  id="organization-name"
+                  data-testid="organization-name"
+                  value={name}
+                  disabled
+                  placeholder="Заполнится по ИНН"
+                  aria-describedby="organization-name-hint"
+                />
+                <p className={styles['organization-hint']} id="organization-name-hint">
+                  Заполняется из DaData. Здесь не редактируется.
+                </p>
+              </div>
+
+              <div className="field">
+                <label className="field__label" htmlFor="organization-kpp">
+                  КПП
+                </label>
+                <input
+                  className="field__input"
+                  id="organization-kpp"
+                  data-testid="organization-kpp"
+                  value={kpp}
+                  disabled
+                  placeholder="Заполнится по ИНН"
+                />
+              </div>
+
+              <div className="field">
+                <label className="field__label" htmlFor="organization-ogrn">
+                  ОГРН
+                </label>
+                <input
+                  className="field__input"
+                  id="organization-ogrn"
+                  data-testid="organization-ogrn"
+                  value={ogrn}
+                  disabled
+                  placeholder="Заполнится по ИНН"
+                />
+              </div>
+
+              <div className="field">
+                <label className="field__label" htmlFor="organization-address">
+                  Адрес регистрации
+                </label>
+                <input
+                  className="field__input"
+                  id="organization-address"
+                  data-testid="organization-address"
+                  value={address}
+                  disabled
+                  placeholder="Заполнится по ИНН"
+                />
+              </div>
+
+              {saved && (
+                <p
+                  className="alert alert--ok"
+                  role="status"
+                  data-testid="organization-save-success"
+                >
+                  {saved}
+                </p>
+              )}
+              {saveError && (
+                <p
+                  className="alert alert--error"
+                  role="alert"
+                  data-testid="organization-save-error"
+                >
+                  {saveError}
+                </p>
+              )}
+
+              <button
+                className="btn btn--primary"
+                type="submit"
+                disabled={saving || searching || innTaken}
+                data-testid="organization-submit"
+              >
+                {saving ? 'Сохраняем…' : 'Сохранить'}
+              </button>
+            </form>
+          ) : (
+            <dl className={styles['profile-details']} data-testid="organization-readonly">
+              <div className={styles['profile-row']}>
+                <dt>ИНН</dt>
+                <dd data-testid="organization-inn-readonly">{record?.inn ?? '—'}</dd>
+              </div>
+              <div className={styles['profile-row']}>
+                <dt>Название организации</dt>
+                <dd data-testid="organization-name-readonly">
+                  {record?.name ?? EMPTY_ORGANIZATION_NAME}
+                </dd>
+              </div>
+              <div className={styles['profile-row']}>
+                <dt>КПП</dt>
+                <dd>{record?.kpp ?? '—'}</dd>
+              </div>
+              <div className={styles['profile-row']}>
+                <dt>ОГРН</dt>
+                <dd>{record?.ogrn ?? '—'}</dd>
+              </div>
+              <div className={styles['profile-row']}>
+                <dt>Адрес регистрации</dt>
+                <dd>{record?.address ?? '—'}</dd>
+              </div>
+            </dl>
+          )}
         </section>
       )}
     </section>

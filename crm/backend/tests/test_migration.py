@@ -38,11 +38,17 @@ def test_revision_has_no_parent_and_single_head() -> None:
     assert module.revision == REVISION
     assert module.down_revision is None
     scripts = ScriptDirectory(str(ALEMBIC_DIR))
-    assert scripts.get_heads() == [REVISION]
+    assert scripts.get_heads() == ["0003_crm_connectors"]
+    assert scripts.get_revision("0002_card_settings_history").down_revision == REVISION
+    assert (
+        scripts.get_revision("0002_crm_phone_unique").down_revision == "0002_card_settings_history"
+    )
+    assert scripts.get_revision("0003_crm_connectors").down_revision == "0002_crm_phone_unique"
 
 
 def test_model_declares_archive_column_and_no_foreign_keys() -> None:
     table = CrmCard.__table__
+    assert isinstance(table, sa.Table)
     assert table.name == "crm_cards"
     column = table.columns["is_archived"]
     assert isinstance(column.type, sa.Boolean)
@@ -117,6 +123,21 @@ def test_upgrade_downgrade_and_repeated_cycle() -> None:
         assert rows[1]["is_archived"] is True
         assert rows[0]["organization_id"] == 1
         assert rows[0]["created_by_id"] == 7
+
+        extension = with_operations(
+            load_migration(ALEMBIC_DIR / "versions" / "0002_card_settings_history.py"),
+            Operations(MigrationContext.configure(connection)),
+        )
+        for _ in range(2):
+            extension.upgrade()
+            upgraded = sa.Table("crm_cards", sa.MetaData(), autoload_with=connection)
+            saved = connection.execute(sa.select(upgraded).order_by(upgraded.c.id)).mappings().all()
+            for old, new in zip(rows, saved, strict=True):
+                assert dict(new) == {**old, "custom_values": {}, "revision": 1}
+            assert {"crm_card_events", "crm_card_settings"} <= set(
+                sa.inspect(connection).get_table_names()
+            )
+            extension.downgrade()
 
         module.downgrade()
 

@@ -411,6 +411,7 @@ export function ArrivalPlanningBoard({
                   <DayArrival
                     key={`${activeDay}-${dorm.id}`}
                     dorm={dorm.name}
+                    clientName={dorm.client_name}
                     date={activeDay}
                     plan={plan}
                     settings={configuration}
@@ -431,7 +432,7 @@ export function ArrivalPlanningBoard({
           <p className={s.empty}>Нет действующих общежитий для планирования заездов.</p>
         )}
         <p className={s.hint}>
-          Нажмите на название общежития, чтобы увидеть приезжающих. Кнопка «+ Добавить заезд»
+          Нажмите на заголовок карточки, чтобы увидеть приезжающих. Кнопка «+ Добавить заезд»
           добавит строку в план на выбранную дату.
         </p>
       </fieldset>
@@ -496,6 +497,13 @@ export function ArrivalPlanningBoard({
         <SettingsDialog
           settings={settingsEditor.configuration}
           initialTab={settingsEditor.tab}
+          sampleClientName={
+            dormitories.find(
+              (dorm) =>
+                dorm.id ===
+                (draft?.dormitory_id ?? dayPlans[0]?.dormitory_id ?? dormitories[0]?.id),
+            )?.client_name
+          }
           sample={
             draft ??
             (dayPlans[0]

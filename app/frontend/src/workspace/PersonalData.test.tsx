@@ -17,7 +17,7 @@ const PROFILE: UserProfile = {
   created_at: '2026-01-01T00:00:00Z',
   is_active: true,
   role: 'commandant',
-  permissions: { import_enabled: true, export_enabled: true },
+  permissions: { import: 'edit', export: 'edit', profile: 'edit' },
 };
 
 function show(
@@ -70,7 +70,10 @@ describe('Личные данные', () => {
   });
 
   it('показывает текст отказа сервера и не теряет введённое ФИО', async () => {
-    show(() => ({ status: 403, body: { detail: 'Нет права на изменение профиля' } }));
+    show(() => ({
+      status: 403,
+      body: { detail: 'Нет права на изменение раздела «Личные данные»' },
+    }));
     const user = userEvent.setup();
     await waitFor(() => expect(screen.getByTestId('profile-edit-button')).toBeInTheDocument());
 
@@ -81,9 +84,31 @@ describe('Личные данные', () => {
     await user.click(screen.getByTestId('profile-save'));
 
     expect(await screen.findByTestId('profile-error')).toHaveTextContent(
-      'Нет права на изменение профиля',
+      'Нет права на изменение раздела «Личные данные»',
     );
     expect(screen.getByTestId('profile-full-name-input')).toHaveValue('Новое Имя');
+  });
+
+  it('скрывает кнопку редактирования при праве профиля только на просмотр', async () => {
+    const viewOnlyProfile: UserProfile = {
+      ...PROFILE,
+      permissions: { ...PROFILE.permissions, profile: 'view' },
+    };
+    mockFetch((url) => {
+      if (url.endsWith('/api/me')) return { status: 200, body: viewOnlyProfile };
+      return { status: 404, body: { detail: 'Не найдено' } };
+    });
+    render(
+      <MemoryRouter>
+        <SessionProvider>
+          <PersonalData />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('cabinet-full-name')).toHaveTextContent('Иванов Иван Иванович'),
+    );
+    expect(screen.queryByTestId('profile-edit-button')).not.toBeInTheDocument();
   });
 
   it('пустое ФИО не отправляет запрос', async () => {

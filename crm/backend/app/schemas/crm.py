@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 CrmCardKind = Literal["individual", "legal_entity"]
 
@@ -21,10 +21,29 @@ ARCHIVE_STATUS_MESSAGE = "Укажите статус архива"
 
 NAME_MAX_LENGTH = 255
 PHONE_MAX_LENGTH = 30
+PHONE_NORMALIZED_MAX_LENGTH = 20
 EMAIL_MAX_LENGTH = 320
 INN_PATTERN = re.compile(r"^[0-9]{10}$|^[0-9]{12}$")
 PHONE_PATTERN = re.compile(r"\+?[0-9 ()-]+")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def normalize_phone_digits(value: str | None) -> str | None:
+    """Ключ дедупликации телефона: только цифры, российские 10/8 → 7.
+
+    Формат хранения и отдачи `phone` не меняется — это отдельное производное
+    значение для поиска дублей внутри организации.
+    """
+    if value is None:
+        return None
+    digits = re.sub(r"\D", "", value)
+    if not digits:
+        return None
+    if len(digits) == 10:
+        return "7" + digits
+    if len(digits) == 11 and digits[0] == "8":
+        return "7" + digits[1:]
+    return digits
 
 
 class CrmCardValidationError(ValueError):
@@ -44,6 +63,7 @@ class CrmCardCreate(BaseModel):
 
     kind: CrmCardKind
     name: str | None = None
+    custom_values: dict[str, str] = Field(default_factory=dict)
     phone: str | None = None
     email: str | None = None
     inn: str | None = None
@@ -64,6 +84,8 @@ class CrmCardUpdate(BaseModel):
     email: str | None = None
     inn: str | None = None
     is_archived: StrictBool | None = None
+    custom_values: dict[str, str] = Field(default_factory=dict)
+    revision: int | None = Field(default=None, ge=1, strict=True)
 
 
 class CrmCardResponse(BaseModel):
@@ -79,6 +101,8 @@ class CrmCardResponse(BaseModel):
     inn: str | None
     is_archived: bool
     created_at: datetime
+    custom_values: dict[str, str]
+    revision: int
 
 
 @dataclass(frozen=True)

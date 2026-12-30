@@ -262,7 +262,7 @@ export function Users(): JSX.Element {
                       </td>
                       <td className={item.role === null ? 'user__role none' : 'user__role'}>
                         <span className="cell__label">Роль:</span>
-                        {roleLabel(item.role)}
+                        {roleLabel(item.role, item.role_name)}
                       </td>
                       <td className="list__state">
                         <ActivationFlag active={item.is_active} />

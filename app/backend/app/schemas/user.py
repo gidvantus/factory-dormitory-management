@@ -164,6 +164,8 @@ class MeResponse(UserResponse):
     """
 
     role: str | None
+    role_name: str | None = None
+    only_own_dormitories: bool = False
     permissions: ExchangePermissions
     is_deactivated: bool
 

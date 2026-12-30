@@ -2,14 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, ApiError } from '../../api/client';
 import type { CuratorCandidate, Dormitory } from '../../api/client';
-import { useSession } from '../../auth/SessionProvider';
-import { useExchangePermissions } from '../../auth/exchangePermissions';
+import {
+  canEdit as canEditPermission,
+  useExchangePermissions,
+} from '../../auth/exchangePermissions';
 import { Modal } from '../../components/Modal';
 import styles from './Dormitories.module.css';
-
-// Роли, которым открыто назначение куратора. Повторяет `CURATOR_EDIT_ROLES`
-// сервера: селект виден только им, остальным — текст текущего коменданта.
-const CURATOR_EDIT_ROLES = new Set(['owner', 'admin', 'manager']);
 
 type CandidatesStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -20,9 +18,8 @@ export function DormitoryActions({
   dormitory: Dormitory;
   onUpdated: (dormitory: Dormitory) => void;
 }): JSX.Element {
-  const { user } = useSession();
   const permissions = useExchangePermissions();
-  const canManage = permissions.dormitory_manage_enabled !== false;
+  const canManage = canEditPermission(permissions, 'dormitories');
   const [dialog, setDialog] = useState<'edit' | 'archive' | null>(null);
   const [name, setName] = useState(dormitory.name);
   const [clientName, setClientName] = useState(dormitory.client_name);
@@ -34,7 +31,7 @@ export function DormitoryActions({
   const [error, setError] = useState('');
   const inFlight = useRef(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
-  const canEditCurator = user?.role ? CURATOR_EDIT_ROLES.has(user.role) : false;
+  const canEditCurator = canManage;
 
   useEffect(() => {
     if (!dialog) return;

@@ -64,6 +64,8 @@ interface MountOptions {
   lookup?: MockResponse;
   /** Перехват `PATCH /api/organization` и повторных `GET`, идёт перед общим ответом. */
   extra?: (url: string, init?: RequestInit) => MockResponse | null;
+  /** Права пользователя из `/api/me`; без них экран работает как при полном доступе. */
+  permissions?: Record<string, string>;
 }
 
 afterEach(() => {
@@ -80,7 +82,11 @@ function mountOrganization(
   options: MountOptions = {},
 ): ReturnType<typeof vi.fn> {
   return mockFetch((url, init) => {
-    if (url.endsWith('/api/me')) return SESSION;
+    if (url.endsWith('/api/me')) {
+      return options.permissions
+        ? { status: 200, body: { ...USER, permissions: options.permissions } }
+        : SESSION;
+    }
     if (url.includes('/api/organization/lookup')) {
       return options.lookup ?? { status: 200, body: FOUND };
     }
@@ -314,6 +320,18 @@ describe('страница организации', () => {
     await user.click(inn);
     await user.tab();
     expect(lookupCalls(fetchMock)).toHaveLength(1);
+  });
+
+  it('показывает реквизиты только для чтения без права изменения организации', async () => {
+    mountOrganization({ status: 200, body: SAVED }, { permissions: { organization: 'view' } });
+    renderApp('/cabinet/organization');
+
+    expect(await screen.findByTestId('organization-readonly')).toBeInTheDocument();
+    expect(screen.getByTestId('organization-name-readonly')).toHaveTextContent('ПАО СБЕРБАНК');
+    expect(screen.getByTestId('organization-inn-readonly')).toHaveTextContent('7707083893');
+    expect(screen.queryByTestId('organization-submit')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('organization-inn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('organization-name')).not.toBeInTheDocument();
   });
 
   it('отправляет сохранение с пятью полями', async () => {
