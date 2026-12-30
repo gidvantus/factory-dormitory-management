@@ -41,11 +41,11 @@ from pathlib import Path
 from app.config import get_settings
 from app.storage import S3Storage, Storage, StorageError, get_storage
 
-# Папки дампов внутри префикса среды: основная база и её `crm-db` — у каждой
-# своя папка и своя ротация, поэтому один вид дампа не вытесняет другой.
-# `BACKUP_FOLDER` — папка по умолчанию для `upload` (основная база).
+# Папки дампов внутри префикса среды: основная база (`backup/db` — она же
+# `BACKUP_FOLDER`, папка по умолчанию для `upload`) и её `crm-db`
+# (`backup/crm-db`, его передаёт CRM-цепочка workflow). У каждой своя ротация,
+# поэтому один вид дампа не вытесняет другой.
 BACKUP_FOLDER = "backup/db"
-CRM_BACKUP_FOLDER = "backup/crm-db"
 # Ротация работает только внутри `backup/`: защита от `list_folder("")`, который
 # вернул бы весь префикс с файлами пользователей, и от удаления этих файлов.
 BACKUP_ROOT = "backup/"

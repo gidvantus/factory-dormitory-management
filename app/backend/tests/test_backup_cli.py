@@ -252,6 +252,19 @@ def test_upload_puts_crm_db_into_explicit_crm_folder(tmp_path: Path) -> None:
     assert storage.read_bytes(key) == PAYLOAD
 
 
+def test_run_upload_accepts_an_explicit_folder(tmp_path: Path) -> None:
+    """`run` разбирает третий аргумент — папку: CRM-цепочка шлёт `backup/crm-db`."""
+    storage = local_storage(tmp_path)
+    file = tmp_path / CRM_THIRD
+    file.write_bytes(PAYLOAD)
+
+    code = run(["upload", str(file), CRM_THIRD, "backup/crm-db"], storage, **PROD)
+
+    assert code == 0
+    assert storage.exists(f"backup/crm-db/{CRM_THIRD}")
+    assert storage.list_folder("backup/db") == []
+
+
 @pytest.mark.parametrize("folder", ["uploads", "", "backup", "/"])
 def test_upload_refuses_a_folder_outside_backup(tmp_path: Path, folder: str) -> None:
     """Папка выгрузки, как и у ротации, только внутри `backup/`."""

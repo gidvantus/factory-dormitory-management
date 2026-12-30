@@ -183,7 +183,7 @@ jobs:
 
           report_failure() {
             local label="$1" host_dump="$2"
-            echo "ОШИБКА: бэкап $label не завершён — свежей копии в S3 нет." >&2
+            echo "ОШИБКА: бэкап $label не завершён — см. ошибку выше." >&2
             if [ -f "$host_dump" ]; then
               echo "Локальная копия осталась на сервере: $host_dump" >&2
             else
