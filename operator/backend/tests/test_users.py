@@ -33,6 +33,7 @@ USER = {
     "organization_id": 7,
     "organization_name": "ООО Ромашка",
     "role": "owner",
+    "role_name": "Владелец",
     "created_at": "2026-11-02T10:00:00Z",
 }
 PAGE = {"items": [USER], "total": 61}

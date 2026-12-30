@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models.crm import PHONE_INDEX, CrmCard, CrmEvent, CrmSettings
+from app.models.crm import CrmCard, CrmEvent, CrmSettings
 from app.schemas.crm import (
     CrmCardCreate,
     CrmCardData,
@@ -16,6 +16,7 @@ from app.schemas.crm import (
     CrmCardResponse,
     CrmCardUpdate,
     CrmCardValidationError,
+    normalize_phone_digits,
     validate_card,
     validate_card_update,
 )
@@ -34,30 +35,49 @@ SECTION_FORBIDDEN_DETAIL = "Доступ к разделу «CRM» отключ�
 CARD_NOT_FOUND_DETAIL = "Карточка не найдена"
 PHONE_CONFLICT_DETAIL = "Карточка с этим телефоном уже существует"
 KIND_PERMISSION_FIELDS: dict[CrmCardKind, str] = {
-    "individual": "crm_individual_enabled",
-    "legal_entity": "crm_legal_entity_enabled",
+    "individual": "crm_individual",
+    "legal_entity": "crm_legal_entity",
 }
 KIND_FORBIDDEN_DETAILS: dict[CrmCardKind, str] = {
     "individual": "Доступ к карточкам физических лиц отключён для вашей должности",
     "legal_entity": "Доступ к карточкам юридических лиц отключён для вашей должности",
 }
+KIND_EDIT_FORBIDDEN_DETAILS: dict[CrmCardKind, str] = {
+    "individual": "Нет права на изменение раздела «CRM — физические лица»",
+    "legal_entity": "Нет права на изменение раздела «CRM — юридические лица»",
+}
 KIND_ORDER: tuple[CrmCardKind, ...] = ("individual", "legal_entity")
 
 
+def _has_view(context: CrmContext, kind: CrmCardKind) -> bool:
+    return context.permissions.get(KIND_PERMISSION_FIELDS[kind]) in ("view", "edit")
+
+
+def _has_edit(context: CrmContext, kind: CrmCardKind) -> bool:
+    return context.permissions.get(KIND_PERMISSION_FIELDS[kind]) == "edit"
+
+
 def require_any_crm_access(context: CrmContextDep) -> CrmContext:
-    """Хотя бы одно право вида обязательно: иначе закрыт весь раздел."""
-    if not any(context.permissions[field] for field in KIND_PERMISSION_FIELDS.values()):
+    """Хотя бы одно право вида (view или edit) обязательно."""
+    if not any(_has_view(context, kind) for kind in KIND_ORDER):
         raise HTTPException(403, SECTION_FORBIDDEN_DETAIL)
     return context
 
 
 def _allowed_kinds(context: CrmContext) -> list[CrmCardKind]:
-    return [kind for kind in KIND_ORDER if context.permissions[KIND_PERMISSION_FIELDS[kind]]]
+    return [kind for kind in KIND_ORDER if _has_view(context, kind)]
 
 
 def _require_kind_access(context: CrmContext, kind: CrmCardKind) -> None:
-    if not context.permissions[KIND_PERMISSION_FIELDS[kind]]:
+    if not _has_view(context, kind):
         raise HTTPException(403, KIND_FORBIDDEN_DETAILS[kind])
+
+
+def _require_kind_edit(context: CrmContext, kind: CrmCardKind) -> None:
+    if not _has_view(context, kind):
+        raise HTTPException(403, KIND_FORBIDDEN_DETAILS[kind])
+    if not _has_edit(context, kind):
+        raise HTTPException(403, KIND_EDIT_FORBIDDEN_DETAILS[kind])
 
 
 router = APIRouter(
@@ -89,7 +109,7 @@ def read_settings(context: CrmContextDep, db: DbSession) -> SettingsResponse:
 def update_settings(
     payload: CardSettings, context: CrmContextDep, db: DbSession
 ) -> SettingsResponse:
-    _require_kind_access(context, "individual")
+    _require_kind_edit(context, "individual")
     previous = _settings(db, context.organization_id, lock=True)
     conflict = "Настройки уже изменились. Откройте раздел заново."
     if previous.revision != payload.revision:
@@ -124,15 +144,15 @@ def _event(card: CrmCard, context: CrmContext, action: str) -> CrmEvent:
     )
 
 
-def _check_phone_available(
+def _phone_taken(
     db: Session,
     organization_id: int,
     phone_normalized: str | None,
     *,
     exclude_id: int | None = None,
-) -> None:
+) -> bool:
     if phone_normalized is None:
-        return
+        return False
     query = select(CrmCard.id).where(
         CrmCard.organization_id == organization_id,
         CrmCard.kind == "individual",
@@ -140,30 +160,7 @@ def _check_phone_available(
     )
     if exclude_id is not None:
         query = query.where(CrmCard.id != exclude_id)
-    if db.scalar(query) is not None:
-        raise HTTPException(409, PHONE_CONFLICT_DETAIL)
-
-
-def _save_card(card: CrmCard, context: CrmContext, db: Session) -> CrmCard:
-    """Сохранить карточку и её историю одной транзакцией."""
-    try:
-        if card.id is None:
-            db.add(card)
-            db.flush()
-            db.add(_event(card, context, "created"))
-        db.commit()
-    except IntegrityError as error:
-        db.rollback()
-        # Номер могли занять между проверкой и INSERT или UPDATE.
-        # PostgreSQL сообщает имя индекса, SQLite перечисляет его колонки.
-        diag = getattr(error.orig, "diag", None)
-        if getattr(diag, "constraint_name", None) == PHONE_INDEX or str(error.orig) == (
-            "UNIQUE constraint failed: crm_cards.organization_id, crm_cards.phone_normalized"
-        ):
-            raise HTTPException(409, PHONE_CONFLICT_DETAIL) from None
-        raise
-    db.refresh(card)
-    return card
+    return db.scalar(query.limit(1)) is not None
 
 
 @router.get("/cards", response_model=list[CrmCardResponse])
@@ -187,14 +184,15 @@ def list_cards(context: CrmContextDep, db: DbSession) -> list[CrmCardResponse]:
 @router.post("/cards", response_model=CrmCardResponse, status_code=201)
 def create_card(payload: CrmCardCreate, context: CrmContextDep, db: DbSession) -> CrmCard:
     """Создать карточку в организации из контекста; автора и организацию ставит сервер."""
-    _require_kind_access(context, payload.kind)
+    _require_kind_edit(context, payload.kind)
     try:
         data = validate_card(payload)
         custom = merge_values({}, payload.custom_values, _settings(db, context.organization_id))
     except CrmCardValidationError as error:
         raise HTTPException(422, str(error)) from None
-    phone_normalized = data.phone_normalized
-    _check_phone_available(db, context.organization_id, phone_normalized)
+    phone_normalized = normalize_phone_digits(data.phone) if data.kind == "individual" else None
+    if _phone_taken(db, context.organization_id, phone_normalized):
+        raise HTTPException(409, PHONE_CONFLICT_DETAIL)
     card = CrmCard(
         organization_id=context.organization_id,
         created_by_id=context.user_id,
@@ -207,7 +205,17 @@ def create_card(payload: CrmCardCreate, context: CrmContextDep, db: DbSession) -
         is_archived=False,
         custom_values=custom,
     )
-    return _save_card(card, context, db)
+    db.add(card)
+    try:
+        db.flush()
+        db.add(_event(card, context, "created"))
+        db.commit()
+    except IntegrityError:
+        # Гонка двух одновременных создания: последний уникальный индекс.
+        db.rollback()
+        raise HTTPException(409, PHONE_CONFLICT_DETAIL) from None
+    db.refresh(card)
+    return card
 
 
 @router.get("/cards/{card_id}", response_model=CrmCardResponse)
@@ -248,6 +256,7 @@ def update_card(
 ) -> CrmCard:
     """Изменить переданные поля карточки и/или архивировать, восстановить её."""
     card = _find_card(card_id, context, db, lock=True)
+    _require_kind_edit(context, cast(CrmCardKind, card.kind))
     if payload.revision is not None and payload.revision != card.revision:
         raise HTTPException(409, "Карточка уже изменена. Откройте её заново перед правкой.")
     if card.is_archived and payload.model_fields_set - {"is_archived", "revision"}:
@@ -258,8 +267,9 @@ def update_card(
         custom = merge_values(card.custom_values, payload.custom_values, settings)
     except CrmCardValidationError as error:
         raise HTTPException(422, str(error)) from None
-    phone_normalized = data.phone_normalized
-    _check_phone_available(db, context.organization_id, phone_normalized, exclude_id=card.id)
+    phone_normalized = normalize_phone_digits(data.phone) if data.kind == "individual" else None
+    if _phone_taken(db, context.organization_id, phone_normalized, exclude_id=card.id):
+        raise HTTPException(409, PHONE_CONFLICT_DETAIL)
     before = {
         **card.custom_values,
         "name": card.name,
@@ -298,7 +308,13 @@ def update_card(
     card.email = data.email
     card.inn = data.inn
     card.is_archived = data.is_archived
-    return _save_card(card, context, db)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, PHONE_CONFLICT_DETAIL) from None
+    db.refresh(card)
+    return card
 
 
 @router.get("/cards/{card_id}/history", response_model_exclude_none=True)
@@ -328,6 +344,7 @@ def post_message(
     db: DbSession,
 ) -> HistoryEntry:
     card = _find_card(card_id, context, db, lock=True)
+    _require_kind_edit(context, cast(CrmCardKind, card.kind))
     if card.is_archived:
         raise HTTPException(409, "Сначала восстановите карточку из архива")
     text = payload.text.strip()

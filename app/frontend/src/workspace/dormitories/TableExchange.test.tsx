@@ -31,8 +31,8 @@ it.each([
   'импорт скрыт, экспорт виден по правам: импорт %s, экспорт %s',
   (importEnabled, exportEnabled) => {
     render(<TableExchange {...props} />, {
-      import_enabled: importEnabled,
-      export_enabled: exportEnabled,
+      import: importEnabled ? 'edit' : 'none',
+      export: exportEnabled ? 'edit' : 'none',
     });
     expect(screen.queryByRole('button', { name: 'Импорт из Excel' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Скачать шаблон' })).not.toBeInTheDocument();
@@ -41,7 +41,7 @@ it.each([
 );
 
 it('экспорт не зависит от флагов импорта', () => {
-  render(<TableExchange {...props} />, { import_enabled: true, export_enabled: false });
+  render(<TableExchange {...props} />, { import: 'edit', export: 'none' });
   expect(screen.queryByRole('button', { name: 'Импорт из Excel' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Экспорт в Excel' })).not.toBeInTheDocument();
 });
@@ -92,7 +92,7 @@ it('экспорт остаётся в режиме чтения и в исто�
   const view = render(<TableExchange {...props} readOnly />);
   expect(screen.getByRole('button', { name: 'Экспорт в Excel' })).toBeInTheDocument();
   view.rerender(
-    <ExchangePermissionsContext.Provider value={{ import_enabled: true, export_enabled: true }}>
+    <ExchangePermissionsContext.Provider value={{ import: 'edit', export: 'edit' }}>
       <TableExchange {...props} history />
     </ExchangePermissionsContext.Provider>,
   );

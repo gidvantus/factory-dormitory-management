@@ -5,8 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../api/client';
 import type { Invoice } from '../api/client';
+import { ExchangePermissionsContext } from '../auth/exchangePermissions';
+import type { ExchangePermissions } from '../auth/exchangePermissions';
 import { callsTo, mockFetch } from '../test/mockFetch';
 import type { MockHandler, MockResponse } from '../test/mockFetch';
+import { ALL_EDIT_PERMISSIONS } from '../test/renderWithExchangePermissions';
 import { Shop } from './Shop';
 import { SolutionsProvider } from './SolutionsProvider';
 
@@ -114,17 +117,22 @@ function shopRoutes(catalog: MockResponse, purchase: MockResponse = INVOICE): Mo
  * Магазин целиком: провайдер отдаёт права организации, маршрут документов —
  * цель перехода после покупки.
  */
-function renderShop(handler: MockHandler): ReturnType<typeof mockFetch> {
+function renderShop(
+  handler: MockHandler,
+  permissions: ExchangePermissions = {},
+): ReturnType<typeof mockFetch> {
   const fetchMock = mockFetch(handler);
   render(
     <MemoryRouter initialEntries={['/cabinet/shop']}>
-      <SolutionsProvider>
-        <Routes>
-          <Route path="/cabinet/shop" element={<Shop />} />
-          <Route path="/cabinet/documents" element={<p>Страница документов</p>} />
-          <Route path="/cabinet/notifications" element={<p>Настройки уведомлений</p>} />
-        </Routes>
-      </SolutionsProvider>
+      <ExchangePermissionsContext.Provider value={{ ...ALL_EDIT_PERMISSIONS, ...permissions }}>
+        <SolutionsProvider>
+          <Routes>
+            <Route path="/cabinet/shop" element={<Shop />} />
+            <Route path="/cabinet/documents" element={<p>Страница документов</p>} />
+            <Route path="/cabinet/notifications" element={<p>Настройки уведомлений</p>} />
+          </Routes>
+        </SolutionsProvider>
+      </ExchangePermissionsContext.Provider>
     </MemoryRouter>,
   );
   return fetchMock;
@@ -158,6 +166,18 @@ describe('магазин улучшений', () => {
     // Права нет — метки «Подключено» и срока быть не должно.
     expect(screen.queryByTestId('solution-owned')).not.toBeInTheDocument();
     expect(screen.queryByTestId('solution-expiry')).not.toBeInTheDocument();
+  });
+
+  it('не показывает кнопок покупки при праве магазина только на просмотр', async () => {
+    renderShop(shopRoutes({ status: 200, body: { items: [SOLUTION, SEATS_SOLUTION] } }), {
+      shop: 'view',
+    });
+
+    const cards = await screen.findAllByTestId('solution-card');
+    expect(cards).toHaveLength(2);
+    expect(screen.queryByTestId('solution-buy')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('seats-buy')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('seats-quantity')).not.toBeInTheDocument();
   });
 
   it('показывает загрузку, пока каталог не ответил', () => {

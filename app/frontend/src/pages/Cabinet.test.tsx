@@ -600,10 +600,11 @@ describe('пункт меню «CRM»', () => {
           body: options.profile ?? {
             ...ACTIVE,
             permissions: {
-              import_enabled: true,
-              export_enabled: true,
-              crm_individual_enabled: options.individualEnabled ?? true,
-              crm_legal_entity_enabled: options.legalEnabled ?? true,
+              overview: 'view',
+              dormitories: 'view',
+              profile: 'view',
+              crm_individual: (options.individualEnabled ?? true) ? 'view' : 'none',
+              crm_legal_entity: (options.legalEnabled ?? true) ? 'view' : 'none',
             },
           },
         };
@@ -762,5 +763,113 @@ describe('платформенное объявление в кабинете', 
       .mocked(fetch)
       .mock.calls.find(([url]) => url === '/api/platform/announcements/7/read');
     expect(read?.[1]).toMatchObject({ method: 'POST', credentials: 'include' });
+  });
+});
+
+describe('пункт меню «Права и доступы»', () => {
+  const OWNER = { ...INACTIVE, is_active: true, role: 'owner' as const };
+  const LOCKED_TRIAL = {
+    ends_at: '2026-10-01T00:00:00Z',
+    days_left: 0,
+    is_active: false,
+    locked: true,
+    member_limit: 3,
+  };
+
+  function renderAccessRightsNav(
+    options: {
+      profile?: UserProfile;
+      route?: string;
+      locked?: boolean;
+    } = {},
+  ): ReturnType<typeof render> {
+    mockFetch((url) => {
+      if (url.endsWith('/api/trial')) {
+        return { status: 200, body: options.locked ? LOCKED_TRIAL : NO_TRIAL };
+      }
+      const shell = shellRoutes(url);
+      if (shell) return shell;
+      if (url.endsWith('/api/me')) {
+        return { status: 200, body: options.profile ?? OWNER };
+      }
+      return { status: 404, body: { detail: 'Не найдено' } };
+    });
+    return render(
+      <MemoryRouter initialEntries={[options.route ?? '/cabinet']}>
+        <SessionProvider>
+          <Routes>
+            <Route path="/cabinet" element={<Cabinet />}>
+              <Route index element={<p>Обзор кабинета</p>} />
+              <Route path="organization" element={<p>Страница организации</p>} />
+              <Route path="organization/members" element={<p>Страница сотрудников</p>} />
+              <Route path="organization/access-rights" element={<p>Страница прав</p>} />
+              <Route path="profile" element={<p>Личные данные</p>} />
+            </Route>
+          </Routes>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it('виден владельцу, стоит после «Сотрудников» и ведёт на свой адрес', async () => {
+    const user = userEvent.setup();
+    renderAccessRightsNav();
+
+    const organization = await screen.findByTestId('workspace-nav-organization');
+    const members = screen.getByTestId('workspace-nav-members');
+    const accessRights = screen.getByTestId('workspace-nav-access-rights');
+    const profile = screen.getByTestId('workspace-nav-profile');
+
+    expect(accessRights).toHaveTextContent('Права и доступы');
+    expect(accessRights).toHaveAttribute('href', '/cabinet/organization/access-rights');
+    expect(
+      organization.compareDocumentPosition(members) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      members.compareDocumentPosition(accessRights) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      accessRights.compareDocumentPosition(profile) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await user.click(accessRights);
+    expect(await screen.findByText('Страница прав')).toBeInTheDocument();
+    expect(screen.getByTestId('workspace-nav-access-rights')).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  });
+
+  it.each(['manager', 'admin', 'commandant'] as const)(
+    'не показывается должности %s',
+    async (role) => {
+      renderAccessRightsNav({ profile: { ...INACTIVE, is_active: true, role } });
+
+      expect(await screen.findByTestId('cabinet-page')).toBeInTheDocument();
+      expect(screen.queryByTestId('workspace-nav-access-rights')).not.toBeInTheDocument();
+    },
+  );
+
+  it('остаётся доступным владельцу на закрытом пробном периоде', async () => {
+    renderAccessRightsNav({ locked: true });
+
+    const accessRights = await screen.findByTestId('workspace-nav-access-rights');
+    expect(accessRights).not.toHaveAttribute('aria-disabled');
+    expect(accessRights).not.toHaveAttribute('tabindex');
+  });
+
+  it('заголовок вкладки на странице прав — «Права и доступы — Домовой»', async () => {
+    renderAccessRightsNav({ route: '/cabinet/organization/access-rights' });
+
+    expect(await screen.findByTestId('workspace-nav-access-rights')).toBeInTheDocument();
+    expect(document.title).toBe('Права и доступы — Домовой');
+  });
+
+  it('подсвечивает ровно один пункт: «Права и доступы», а не «Организацию»', async () => {
+    renderAccessRightsNav({ route: '/cabinet/organization/access-rights' });
+
+    const accessRights = await screen.findByTestId('workspace-nav-access-rights');
+    expect(accessRights).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('workspace-nav-organization')).not.toHaveAttribute('aria-current');
   });
 });

@@ -12,11 +12,12 @@ from sqlalchemy.orm import Session
 
 from app import read_cache
 from app.access import SUBSCRIBED_USER_RESPONSES, OwnDormitory, SubscribedUser
-from app.api.organization import membership_role
 from app.db import get_db
+from app.membership_access import membership_for_user
 from app.models.dashboard_block import DashboardLayout
 from app.models.report import ReportCell, ReportRow
 from app.models.user import User
+from app.permission_catalog import has_edit
 from app.report_defaults import REPORT_METRIC_BLOCK_NAMES
 from app.report_formula import (
     DivisionByZero,
@@ -96,8 +97,12 @@ def require_report_structure(user: User, db: Session) -> None:
     Ячейки остаются редактируемыми: право закрывает только строки — создание,
     переименование, формулу, перемещение и удаление.
     """
-    role = membership_role(user, db)
-    if role is not None and not permissions_for(db, role).report_structure_enabled:
+    membership = membership_for_user(db, user)
+    if (
+        membership is not None
+        and membership.deactivated_at is None
+        and not has_edit(permissions_for(db, membership), "report_structure")
+    ):
         raise HTTPException(status.HTTP_403_FORBIDDEN, REPORT_STRUCTURE_FORBIDDEN_DETAIL)
 
 

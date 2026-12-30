@@ -25,15 +25,15 @@ const COMMANDANT: UserProfile = {
   created_at: '2026-01-01T00:00:00Z',
   is_active: true,
   role: 'commandant',
+  only_own_dormitories: true,
   permissions: {
-    import_enabled: true,
-    export_enabled: true,
-    overview_enabled: false,
-    dormitories_enabled: true,
-    profile_enabled: true,
-    dormitory_manage_enabled: false,
-    hostel_manage_enabled: false,
-    table_settings_enabled: false,
+    import: 'edit',
+    export: 'edit',
+    overview: 'none',
+    dormitories: 'view',
+    profile: 'view',
+    hostels: 'view',
+    table_settings: 'none',
   },
 };
 
@@ -70,7 +70,7 @@ it('без обзора уводит коменданта в общежития'
 it('если общежития тоже закрыты — ведёт в личные данные', async () => {
   show({
     ...COMMANDANT,
-    permissions: { ...COMMANDANT.permissions!, dormitories_enabled: false },
+    permissions: { ...COMMANDANT.permissions!, dormitories: 'none' },
   });
 
   expect(await screen.findByText('Страница профиля')).toBeInTheDocument();
@@ -79,7 +79,7 @@ it('если общежития тоже закрыты — ведёт в лич
 it('при открытом обзоре остаётся на нём', async () => {
   show({
     ...COMMANDANT,
-    permissions: { ...COMMANDANT.permissions!, overview_enabled: true },
+    permissions: { ...COMMANDANT.permissions!, overview: 'view' },
   });
 
   expect(await screen.findByText('Обзор кабинета')).toBeInTheDocument();

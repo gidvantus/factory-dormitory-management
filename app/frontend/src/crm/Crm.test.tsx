@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ExchangePermissionsContext } from '../auth/exchangePermissions';
 import type { ExchangePermissions } from '../auth/exchangePermissions';
+import { ALL_EDIT_PERMISSIONS } from '../test/renderWithExchangePermissions';
 import { mockFetch as mockApi } from '../test/mockFetch';
 import { Crm } from './Crm';
 
@@ -103,13 +104,15 @@ function LocationProbe(): JSX.Element {
 
 function renderCrm(...initial: string[]): ReturnType<typeof render> {
   return render(
-    <MemoryRouter initialEntries={initial}>
-      <LocationProbe />
-      <Routes>
-        <Route path="/cabinet/crm" element={<Crm />} />
-        <Route path="/cabinet/crm/:cardId" element={<Crm />} />
-      </Routes>
-    </MemoryRouter>,
+    <ExchangePermissionsContext.Provider value={ALL_EDIT_PERMISSIONS}>
+      <MemoryRouter initialEntries={initial}>
+        <LocationProbe />
+        <Routes>
+          <Route path="/cabinet/crm" element={<Crm />} />
+          <Route path="/cabinet/crm/:cardId" element={<Crm />} />
+        </Routes>
+      </MemoryRouter>
+    </ExchangePermissionsContext.Provider>,
   );
 }
 
@@ -118,9 +121,7 @@ function renderCrmWithPermissions(
   ...initial: string[]
 ): ReturnType<typeof render> {
   return render(
-    <ExchangePermissionsContext.Provider
-      value={{ import_enabled: true, export_enabled: true, ...permissions }}
-    >
+    <ExchangePermissionsContext.Provider value={{ ...ALL_EDIT_PERMISSIONS, ...permissions }}>
       <MemoryRouter initialEntries={initial}>
         <LocationProbe />
         <Routes>
@@ -992,7 +993,7 @@ describe('архивирование и восстановление CRM-кар�
     const user = userEvent.setup();
 
     renderCrmWithPermissions(
-      { crm_individual_enabled: true, crm_legal_entity_enabled: true },
+      { crm_individual: 'edit', crm_legal_entity: 'edit' },
       '/cabinet/crm/1',
     );
     await screen.findByTestId('crm-card');
@@ -1020,7 +1021,7 @@ describe('архивирование и восстановление CRM-кар�
     const user = userEvent.setup();
 
     renderCrmWithPermissions(
-      { crm_individual_enabled: true, crm_legal_entity_enabled: true },
+      { crm_individual: 'edit', crm_legal_entity: 'edit' },
       '/cabinet/crm/1',
     );
     await screen.findByTestId('crm-card');
@@ -1048,7 +1049,7 @@ describe('архивирование и восстановление CRM-кар�
     const user = userEvent.setup();
 
     renderCrmWithPermissions(
-      { crm_individual_enabled: true, crm_legal_entity_enabled: true },
+      { crm_individual: 'edit', crm_legal_entity: 'edit' },
       '/cabinet/crm/4',
     );
     await screen.findByTestId('crm-card');
@@ -1100,7 +1101,7 @@ describe('Единая карточка CRM', () => {
     async (legal) => {
       mockFetch(() => ({ status: 200, body: [] }));
       renderCrmWithPermissions(
-        { crm_individual_enabled: true, crm_legal_entity_enabled: legal },
+        { crm_individual: 'edit', crm_legal_entity: legal ? 'edit' : 'none' },
         '/cabinet/crm',
       );
       const user = userEvent.setup();
@@ -1114,10 +1115,7 @@ describe('Единая карточка CRM', () => {
 
   it('сохраняет прежние права, не открывает создание при доступе только к старому виду', async () => {
     mockFetch(() => ({ status: 200, body: [LEGAL] }));
-    renderCrmWithPermissions(
-      { crm_individual_enabled: false, crm_legal_entity_enabled: true },
-      '/cabinet/crm',
-    );
+    renderCrmWithPermissions({ crm_individual: 'none', crm_legal_entity: 'view' }, '/cabinet/crm');
     expect(await screen.findByTestId('crm-card-2')).toHaveTextContent(LEGAL.name);
     expect(screen.queryByTestId('crm-add')).toBeNull();
     expect(screen.queryByText('Настройки')).toBeNull();

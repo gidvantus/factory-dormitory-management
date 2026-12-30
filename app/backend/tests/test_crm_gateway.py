@@ -33,16 +33,14 @@ from tests.conftest import (
 )
 
 API = "/api/crm/cards"
-PLATFORM = "/api/platform/access-rights"
-OPERATOR_HEADERS = {"X-Operator-Token": "unit-test-crm-gateway-operator-token"}
+ACCESS_RIGHTS = "/api/organization/roles"
 FORBIDDEN_DETAIL = "Доступ к разделу «CRM» отключён для вашей должности"
 NOT_FOUND_DETAIL = "Карточка не найдена"
 INDIVIDUAL_FORBIDDEN_DETAIL = "Доступ к карточкам физических лиц отключён для вашей должности"
 
 
 @pytest.fixture(autouse=True)
-def operator_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setenv("OPERATOR_SERVICE_TOKEN", OPERATOR_HEADERS["X-Operator-Token"])
+def clear_settings_cache() -> Iterator[None]:
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -82,12 +80,20 @@ def crm_api(client: TestClient) -> Iterator[CrmApi]:
 
 
 def set_role(db_session: Session, user_id: int, role: str) -> None:
+    from tests.conftest import set_member_role
+
     member = db_session.scalar(
         select(OrganizationMember).where(OrganizationMember.user_id == user_id)
     )
     assert member is not None
-    member.role = role
-    db_session.commit()
+    set_member_role(db_session, member, role)
+
+
+def patch_role_permissions(client: TestClient, role_name: str, permissions: dict[str, str]) -> None:
+    roles = client.get(ACCESS_RIGHTS).json()["roles"]
+    role = next(item for item in roles if item["name"] == role_name)
+    response = client.patch(f"{ACCESS_RIGHTS}/{role['id']}", json={"permissions": permissions})
+    assert response.status_code == 200, response.text
 
 
 def decode_context(request: httpx.Request) -> dict[str, Any]:
@@ -138,7 +144,7 @@ def test_get_proxies_path_query_and_signed_context(
     assert context["author"] == user.full_name
     assert context["org_id"] == member.organization_id
     assert context["role"] == member.role
-    assert context["permissions"] == permissions_for(db_session, member.role).model_dump()
+    assert context["permissions"] == permissions_for(db_session, member)
     assert context["impersonated"] is False
     assert context["exp"] - context["iat"] == get_settings().crm_context_ttl_seconds
 
@@ -223,6 +229,48 @@ def test_post_forwards_body_content_type_and_audit_masks_fields(
     assert "Личные сведения клиента" not in str(body)
 
 
+def test_post_connectors_audit_hides_client_secret(
+    client: TestClient, db_session: Session, crm_api: CrmApi
+) -> None:
+    sign_in(client, db_session)
+    crm_api.handler = lambda request: httpx.Response(
+        201,
+        json={
+            "id": 1,
+            "name": "ООО «Ромашка»",
+            "client_id": "client-1",
+            "fetch_limit": 100,
+            "is_active": True,
+            "last_sync_at": None,
+            "last_error": None,
+            "created_at": "2026-12-30T10:00:00Z",
+            "updated_at": "2026-12-30T10:00:00Z",
+        },
+    )
+    secret = "super-secret-connector-value"
+    payload = {
+        "name": "ООО «Ромашка»",
+        "client_id": "client-1",
+        "client_secret": secret,
+    }
+    response = client.post("/api/crm/connectors", json=payload)
+    assert response.status_code == 201, response.text
+    assert json.loads(crm_api.requests[0].content) == payload
+
+    db_session.expire_all()
+    event = db_session.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.method == "POST", AuditEvent.path.like("/api/crm%"))
+        .order_by(AuditEvent.id.desc())
+        .limit(1)
+    ).first()
+    assert event is not None
+    body = event.request_body
+    assert isinstance(body, dict)
+    assert body["client_secret"] == "***"
+    assert secret not in str(body)
+
+
 def test_crm_message_not_copied_to_audit(
     client: TestClient, db_session: Session, crm_api: CrmApi
 ) -> None:
@@ -303,13 +351,10 @@ def test_both_rights_disabled_returns_403_without_crm_call(
     client: TestClient, db_session: Session, crm_api: CrmApi
 ) -> None:
     user = sign_in(client, db_session)
-    set_role(db_session, user.id, "manager")
-    patched = client.patch(
-        f"{PLATFORM}/manager",
-        headers=OPERATOR_HEADERS,
-        json={"crm_individual_enabled": False, "crm_legal_entity_enabled": False},
+    patch_role_permissions(
+        client, "Менеджер", {"crm_individual": "none", "crm_legal_entity": "none"}
     )
-    assert patched.status_code == 200, patched.text
+    set_role(db_session, user.id, "manager")
 
     listed = client.get(API)
     assert listed.status_code == 403, listed.text
@@ -328,19 +373,16 @@ def test_one_enabled_right_passes_actual_flags_in_context_and_keeps_kind(
     client: TestClient, db_session: Session, crm_api: CrmApi
 ) -> None:
     user = sign_in(client, db_session)
-    set_role(db_session, user.id, "manager")
-    patched = client.patch(
-        f"{PLATFORM}/manager",
-        headers=OPERATOR_HEADERS,
-        json={"crm_individual_enabled": True, "crm_legal_entity_enabled": False},
+    patch_role_permissions(
+        client, "Менеджер", {"crm_individual": "edit", "crm_legal_entity": "none"}
     )
-    assert patched.status_code == 200, patched.text
+    set_role(db_session, user.id, "manager")
 
     response = client.get(API)
     assert response.status_code == 200, response.text
     context = decode_context(crm_api.requests[0])
-    assert context["permissions"]["crm_individual_enabled"] is True
-    assert context["permissions"]["crm_legal_entity_enabled"] is False
+    assert context["permissions"]["crm_individual"] == "edit"
+    assert context["permissions"]["crm_legal_entity"] == "none"
 
     body = {"kind": "legal_entity", "name": "ООО «Ромашка»", "inn": "7707083893"}
     created = client.post(API, json=body)
@@ -375,15 +417,27 @@ def test_crm_errors_pass_through_verbatim(
     assert response.json() == body
 
 
+def test_crm_503_contract_passes_through_verbatim(
+    client: TestClient, db_session: Session, crm_api: CrmApi
+) -> None:
+    sign_in(client, db_session)
+    detail = "Шифрование ключей интеграций не настроено: не задан CRM_CONNECTORS_SECRET_KEY"
+    crm_api.handler = lambda request: httpx.Response(503, json={"detail": detail})
+
+    response = client.post(
+        "/api/crm/connectors",
+        json={"name": "ООО «Ромашка»", "client_id": "client-1", "client_secret": "secret"},
+    )
+
+    assert response.status_code == 503, response.text
+    assert response.json() == {"detail": detail}
+
+
 @pytest.mark.parametrize(
     "handler,expected_detail",
     [
         (
             lambda request: httpx.Response(500, json={"detail": "boom"}),
-            CRM_UNAVAILABLE_DETAIL,
-        ),
-        (
-            lambda request: httpx.Response(503, json={"detail": "down"}),
             CRM_UNAVAILABLE_DETAIL,
         ),
         (

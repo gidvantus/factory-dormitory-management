@@ -1,64 +1,69 @@
-"""Уникальный телефон физического лица в пределах организации, включая архив."""
+"""Уникальность телефона CRM-карточки физлица внутри организации (#470)."""
+
+import re
+from collections import defaultdict
 
 import sqlalchemy as sa
-
 from alembic import op
-from app.phone import normalize_phone
 
 revision = "0002_crm_phone_unique"
-down_revision = "0001_crm_cards"
+down_revision = "0002_card_settings_history"
 branch_labels = None
 depends_on = None
 
-INDEX_NAME = "uq_crm_cards_org_phone_individual"
-INDEX_WHERE = sa.text("kind = 'individual' AND phone_normalized IS NOT NULL")
+PHONE_CONDITION = "kind = 'individual' AND phone_normalized IS NOT NULL"
+DUPLICATES_MESSAGE = (
+    "Найдено {count} дублей телефона среди CRM-карточек; "
+    "устраните дубли перед применением миграции"
+)
 
 
-def _backfill(connection: sa.Connection) -> None:
-    phones = sa.text(
-        "SELECT id, phone FROM crm_cards WHERE kind = 'individual' AND trim(phone) <> ''"
-    ).execution_options(yield_per=1000)
-    update = sa.text("UPDATE crm_cards SET phone_normalized = :normalized WHERE id = :id")
-    with connection.execute(phones) as rows:
-        for batch in rows.partitions():
-            connection.execute(
-                update,
-                [{"id": row.id, "normalized": normalize_phone(row.phone) or None} for row in batch],
-            )
+def normalize_phone(value: str | None) -> str | None:
+    if value is None:
+        return None
+    digits = re.sub(r"\D", "", value)
+    if not digits:
+        return None
+    if len(digits) == 10:
+        return "7" + digits
+    if len(digits) == 11 and digits[0] == "8":
+        return "7" + digits[1:]
+    return digits
 
 
 def upgrade() -> None:
-    connection = op.get_bind()
-    # Явная точка сохранения откатывает и ALTER TABLE при отказе на SQLite.
-    with connection.begin_nested():
-        op.add_column("crm_cards", sa.Column("phone_normalized", sa.String(20), nullable=True))
-        _backfill(connection)
-        duplicates = connection.scalar(
-            sa.text(
-                """SELECT count(*) FROM (
-                       SELECT organization_id, phone_normalized
-                       FROM crm_cards
-                       WHERE kind = 'individual' AND phone_normalized IS NOT NULL
-                       GROUP BY organization_id, phone_normalized
-                       HAVING count(*) > 1
-                   ) AS duplicates"""
-            )
+    bind = op.get_bind()
+    rows = bind.execute(
+        sa.text("SELECT id, organization_id, phone FROM crm_cards WHERE kind = 'individual'")
+    ).mappings()
+    groups: dict[tuple[int, str], list[int]] = defaultdict(list)
+    normalized: list[tuple[int, str]] = []
+    for row in rows:
+        key = normalize_phone(row["phone"]) if row["phone"] else None
+        if key is None:
+            continue
+        normalized.append((row["id"], key))
+        groups[(row["organization_id"], key)].append(row["id"])
+    duplicates = sum(len(ids) - 1 for ids in groups.values() if len(ids) > 1)
+    if duplicates:
+        raise RuntimeError(DUPLICATES_MESSAGE.format(count=duplicates))
+
+    op.add_column("crm_cards", sa.Column("phone_normalized", sa.String(20), nullable=True))
+    for card_id, key in normalized:
+        bind.execute(
+            sa.text("UPDATE crm_cards SET phone_normalized = :key WHERE id = :id"),
+            {"key": key, "id": card_id},
         )
-        if duplicates:
-            raise RuntimeError(
-                f"Найдено {duplicates} дублей телефона среди CRM-карточек; "
-                "устраните дубли перед применением миграции"
-            )
-        op.create_index(
-            INDEX_NAME,
-            "crm_cards",
-            ["organization_id", "phone_normalized"],
-            unique=True,
-            postgresql_where=INDEX_WHERE,
-            sqlite_where=INDEX_WHERE,
-        )
+    op.create_index(
+        "uq_crm_cards_org_phone_individual",
+        "crm_cards",
+        ["organization_id", "phone_normalized"],
+        unique=True,
+        postgresql_where=sa.text(PHONE_CONDITION),
+        sqlite_where=sa.text(PHONE_CONDITION),
+    )
 
 
 def downgrade() -> None:
-    op.drop_index(INDEX_NAME, table_name="crm_cards")
+    op.drop_index("uq_crm_cards_org_phone_individual", table_name="crm_cards")
     op.drop_column("crm_cards", "phone_normalized")

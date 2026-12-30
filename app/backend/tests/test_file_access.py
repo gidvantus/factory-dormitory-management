@@ -23,10 +23,9 @@ from app.file_access import (
 from app.models.dormitory import Dormitory
 from app.models.import_job import IMPORT_STATUS_READY, IMPORT_TABLE_PLACES, ImportJob
 from app.models.organization import OrganizationMember
-from app.models.role_permission import RolePermission
 from app.models.uploaded_file import UploadedFile
 from app.models.user import User
-from tests.conftest import create_user, organizations_for
+from tests.conftest import create_user, organizations_for, set_role_permissions
 
 KEY = "2026-10-29/abc123.xlsx"
 OTHER_KEY = "2026-10-29/other.xlsx"
@@ -41,11 +40,14 @@ def test_disabled_dormitory_section_denies_import_file_download(db_session: Sess
         select(OrganizationMember).where(OrganizationMember.user_id == user.id)
     )
     assert member is not None
-    member.role = "manager"
-    db_session.add(RolePermission(role="manager", dormitories_enabled=False))
-    db_session.commit()
+    from tests.conftest import set_member_role
+
+    set_member_role(db_session, member, "manager")
+    set_role_permissions(db_session, member.organization_id, "manager", dormitories_enabled=False)
     assert not can_read(db_session, KEY, user)
-    member.role = "owner"
+    from tests.conftest import set_member_role
+
+    set_member_role(db_session, member, "owner")
     db_session.commit()
     assert can_read(db_session, KEY, user)
 

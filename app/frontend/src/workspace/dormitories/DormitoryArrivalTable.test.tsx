@@ -147,10 +147,11 @@ function renderArrivalTable(
     ) : (
       <ExchangePermissionsContext.Provider
         value={{
-          import_enabled: true,
-          export_enabled: true,
-          personnel_enabled: personnelEnabled,
-          table_settings_enabled: settingsEnabled,
+          import: 'edit',
+          export: 'edit',
+          personnel: personnelEnabled === false ? 'none' : 'edit',
+          personnel_card: personnelEnabled === false ? 'none' : 'edit',
+          table_settings: settingsEnabled ? 'edit' : 'none',
         }}
       >
         {table}

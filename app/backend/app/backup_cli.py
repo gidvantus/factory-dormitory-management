@@ -5,7 +5,9 @@
 
     python -m app.backup_cli check
     python -m app.backup_cli upload /tmp/crm_20261103_030000.dump crm_20261103_030000.dump
+    python -m app.backup_cli upload /tmp/crm_db.dump crm_db_20261103_030000.dump backup/crm-db
     python -m app.backup_cli rotate backup/db 10
+    python -m app.backup_cli rotate backup/crm-db 10
 
 `check` печатает класс хранилища, `S3_ENV` и префикс среды из настроек и
 отказывает, если пишем не в S3, если среда не `prod` или если боевой префикс
@@ -13,15 +15,22 @@
 префикс, а при выключенном S3 — в локальный каталог `uploads`, то есть на тот
 же сервер, с которого его и снимали.
 
-`upload` кладёт файл ровно под ключ `backup/db/<имя>` внутри префикса среды,
-например `<префикс>/backup/db/crm_20261103_030000.dump`. `rotate` оставляет
-`keep` самых новых дампов в папке, остальные удаляет.
+Дампов два вида: основной базы `crm_ГГГГММДД_ЧЧММСС.dump` и базы CRM
+`crm_db_ГГГГММДД_ЧЧММСС.dump`. `upload` кладёт файл под ключ
+`<папка>/<имя>` внутри префикса среды; папка — необязательный третий аргумент,
+по умолчанию `backup/db` (основная база), CRM передаёт `backup/crm-db`. Так
+основной дамп лёг бы в `<префикс>/backup/db/crm_20261103_030000.dump`, а
+CRM — в `<префикс>/backup/crm-db/crm_db_20261103_030000.dump`.
 
-Имя объекта — часть контракта с `.github/workflows/backup-db.yml`: шаблон
-`crm_ГГГГММДД_ЧЧММСС.dump` сортируется лексикографически в том же порядке, что и
-по времени, поэтому ротации не нужны ни даты объектов, ни их метаданные.
-Всё, что под шаблон не подходит, ротация не трогает никогда: под префиксом
-среды лежат ещё и файлы пользователей (`<ГГГГ-ММ-ДД>/<uuid>.xlsx`).
+`rotate` оставляет `keep` самых новых дампов в своей папке и удаляет
+остальные. Ротация идёт по папкам (`backup/db` — основная база,
+`backup/crm-db` — CRM), поэтому один вид дампа не вытесняет другой.
+
+Имена объектов — часть контракта с `.github/workflows/backup-db.yml`: оба
+шаблона лексикографически сортируются в том же порядке, что и по времени,
+поэтому ротации не нужны ни даты объектов, ни их метаданные. Всё, что под
+шаблон не подходит, ротация не трогает никогда: под префиксом среды лежат ещё
+и файлы пользователей (`<ГГГГ-ММ-ДД>/<uuid>.xlsx`).
 """
 
 import re
@@ -32,16 +41,20 @@ from pathlib import Path
 from app.config import get_settings
 from app.storage import S3Storage, Storage, StorageError, get_storage
 
-# Папка дампов внутри префикса среды. Ротация работает только внутри `backup/`:
-# защита от `list_folder("")`, который вернул бы весь префикс со файлами
-# пользователей, и от удаления этих файлов.
+# Папки дампов внутри префикса среды: основная база (`backup/db` — она же
+# `BACKUP_FOLDER`, папка по умолчанию для `upload`) и её `crm-db`
+# (`backup/crm-db`, его передаёт CRM-цепочка workflow). У каждой своя ротация,
+# поэтому один вид дампа не вытесняет другой.
 BACKUP_FOLDER = "backup/db"
+# Ротация работает только внутри `backup/`: защита от `list_folder("")`, который
+# вернул бы весь префикс с файлами пользователей, и от удаления этих файлов.
 BACKUP_ROOT = "backup/"
 # Префикс боевой среды. Дамп содержит персональные данные, и тестовый префикс —
 # не место для боевой копии. Сам префикс — настройка (`S3_PREFIX_PROD`), а не
 # константа: сравнение с литералом врало бы, как только префикс переопределят.
-# Шаблон имени дампа: `crm_20261103_030000.dump`.
-DUMP_NAME = re.compile(r"^crm_\d{8}_\d{6}\.dump$")
+# Шаблон имени дампа: `crm_20261103_030000.dump` (основная база) или
+# `crm_db_20261103_030000.dump` (база CRM).
+DUMP_NAME = re.compile(r"^(?:crm|crm_db)_\d{8}_\d{6}\.dump$")
 
 
 class BackupError(Exception):
@@ -96,34 +109,57 @@ def check_backup_storage(storage: Storage, *, env: str, prefix: str, test_prefix
     return f"Хранилище: {type(storage).__name__}, S3_ENV={env}, префикс: {prefix}"
 
 
-def upload(storage: Storage, local_path: str | Path, name: str) -> str:
-    """Выгружает локальный файл под ключ `backup/db/<name>`. Возвращает ключ."""
+def _backup_folder(folder: str) -> str:
+    """Нормализует папку дампов и не пускает её за пределы `backup/`.
+
+    И `upload`, и `rotate` пишут и удаляют только копии БД: под префиксом среды
+    лежат ещё и файлы пользователей, и папка вне `backup/` означала бы их потерю.
+    """
+    normalized = str(folder).strip().strip("/")
+    if not normalized.startswith(BACKUP_ROOT):
+        raise BackupError(
+            f"папка {folder!r} вне {BACKUP_ROOT!r}: ротация и выгрузка трогают только "
+            "копии БД, а не файлы пользователей под префиксом среды"
+        )
+    return normalized
+
+
+def upload(
+    storage: Storage,
+    local_path: str | Path,
+    name: str,
+    folder: str = BACKUP_FOLDER,
+) -> str:
+    """Выгружает локальный файл под ключ `<папка>/<name>`. Возвращает ключ.
+
+    Папка по умолчанию — `backup/db` (основная база); CRM передаёт
+    `backup/crm-db`. Подходят имена обоих видов: `crm_…` и `crm_db_…`.
+    """
     if not DUMP_NAME.match(name):
         raise BackupError(
-            f"имя дампа {name!r} не подходит под шаблон crm_ГГГГММДД_ЧЧММСС.dump: "
+            f"имя дампа {name!r} не подходит под шаблон "
+            "crm_ГГГГММДД_ЧЧММСС.dump или crm_db_ГГГГММДД_ЧЧММСС.dump: "
             "такие объекты ротация не отличит от файлов пользователей"
         )
+    normalized = _backup_folder(folder)
     path = Path(local_path)
     try:
         data = path.read_bytes()
     except OSError as e:
         raise BackupError(f"не удалось прочитать дамп {path}: {e.strerror or e}") from e
-    return storage.put_raw(data, f"{BACKUP_FOLDER}/{name}")
+    return storage.put_raw(data, f"{normalized}/{name}")
 
 
 def rotate(storage: Storage, folder: str, keep: int) -> list[str]:
     """Оставляет `keep` самых новых дампов в `folder`, остальные удаляет.
 
     Возвращает список удалённых ключей в порядке удаления (от старых к новым).
-    «Самый новый» — лексикографически наибольшее имя: `crm_ГГГГММДД_ЧЧММСС`
-    сортируется по времени. Файлы, не подходящие под шаблон, не удаляются.
+    «Самый новый» — лексикографически наибольшее имя: оба вида
+    (`crm_ГГГГММДД_ЧЧММСС` и `crm_db_ГГГГММДД_ЧЧММСС`) сортируются по времени;
+    ротация идёт по папкам, поэтому `backup/db` и `backup/crm-db` не вытесняют
+    друг друга. Файлы, не подходящие под шаблон, не удаляются.
     """
-    normalized = str(folder).strip().strip("/")
-    if not normalized.startswith(BACKUP_ROOT):
-        raise BackupError(
-            f"папка {folder!r} вне {BACKUP_ROOT!r}: ротация трогает только копии БД, "
-            "а не файлы пользователей под префиксом среды"
-        )
+    normalized = _backup_folder(folder)
     if keep < 1:
         raise BackupError(
             f"keep={keep}: оставлять меньше одного дампа нельзя — это удаление всех копий"
@@ -155,8 +191,9 @@ def run(argv: Sequence[str], storage: Storage, *, env: str, prefix: str, test_pr
         if list(argv) == ["check"]:
             print(check_backup_storage(storage, env=env, prefix=prefix, test_prefix=test_prefix))
             return 0
-        if len(argv) == 3 and argv[0] == "upload":
-            key = upload(storage, argv[1], argv[2])
+        if len(argv) in (3, 4) and argv[0] == "upload":
+            folder = argv[3] if len(argv) == 4 else BACKUP_FOLDER
+            key = upload(storage, argv[1], argv[2], folder)
             print(f"OK: выгружен {key}")
             return 0
         if len(argv) == 3 and argv[0] == "rotate":
@@ -167,7 +204,7 @@ def run(argv: Sequence[str], storage: Storage, *, env: str, prefix: str, test_pr
             print(f"Ротация: удалено {len(removed)}, оставлено не больше {keep}")
             return 0
         raise BackupError(
-            "неизвестная команда: нужна одна из 'check', 'upload <путь> <имя>', "
+            "неизвестная команда: нужна одна из 'check', 'upload <путь> <имя> [папка]', "
             "'rotate <папка> <keep>'"
         )
     except (BackupError, StorageError) as e:

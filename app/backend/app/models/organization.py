@@ -2,10 +2,10 @@
 
 Владелец появляется в момент активации кабинета: пустая организация (без
 названия и ИНН) плюс строка членства с ролью `owner`. Приглашённый сотрудник
-добавляется в организацию приглашающего с ролью `admin`, `manager` или
-`commandant` ещё до того, как задаст пароль. Роль хранится строкой с `CHECK`,
-а не enum-типом Postgres: набор ролей ещё будет меняться, а ALTER TYPE
-на enum тянет за собой отдельную возню с миграцией значений.
+добавляется в организацию приглашающего с выбранной ролью ещё до того, как
+задаст пароль. Источник истины — `role_id` на `organization_roles`; строка
+`role` осталась совместимым кодом системных ролей и у пользовательских ролей
+пуста.
 
 ИНН уникален, но nullable: пустая заготовка организации — нормальное состояние,
 а в Postgres несколько `NULL` в уникальном индексе друг другу не мешают.
@@ -46,7 +46,6 @@
 from datetime import datetime
 
 from sqlalchemy import (
-    CheckConstraint,
     DateTime,
     ForeignKey,
     Integer,
@@ -54,19 +53,13 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
+from app.models.role_permission import OrganizationRole
 
-# Роли участника организации. Порядок — как в `CHECK`: сначала те, что выдаются
-# сейчас (`owner` — активацией кабинета, остальные — приглашением), последним
-# идёт устаревшее `member`: оно остаётся в базе ради уже существующих строк,
-# но новые приглашения его не выдают.
+# Прежние коды ролей: нужны только для совместимости строк и уведомлений.
 ORGANIZATION_ROLES = ("owner", "admin", "manager", "commandant", "member")
-
-# Перечень значений для `CHECK` собирается из константы: список ролей должен
-# быть записан в модели и в миграции одинаково.
-ORGANIZATION_ROLES_SQL = ", ".join(f"'{role}'" for role in ORGANIZATION_ROLES)
 
 
 class Organization(Base):
@@ -112,10 +105,6 @@ class OrganizationMember(Base):
     __tablename__ = "organization_members"
     __table_args__ = (
         UniqueConstraint("organization_id", "user_id", name="uq_organization_members_org_user"),
-        CheckConstraint(
-            f"role IN ({ORGANIZATION_ROLES_SQL})",
-            name="ck_organization_members_role",
-        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -125,7 +114,13 @@ class OrganizationMember(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    role: Mapped[str] = mapped_column(String(30), nullable=False)
+    # Совместимый код роли: для системных ролей повторяет `code`, у
+    # пользовательских ролей пуст. Источник истины — `role_id`.
+    role: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    role_id: Mapped[int | None] = mapped_column(
+        ForeignKey("organization_roles.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    role_ref: Mapped[OrganizationRole | None] = relationship("OrganizationRole", lazy="joined")
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Когда владелец или администратор отключил доступ сотрудника к кабинету.
     # `NULL` — доступ открыт; строка членства, роль и данные сохраняются.

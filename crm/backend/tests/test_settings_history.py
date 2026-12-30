@@ -48,7 +48,9 @@ def test_settings_for_existing_and_new_contacts(client: TestClient) -> None:
         "stage": "Перезвонить",
     }
     new = client.post(
-        CARDS, headers=BOB, json={**CONTACT, "phone": "+79990000002", "custom_values": values}
+        CARDS,
+        headers=BOB,
+        json={**CONTACT, "phone": "+79990000009", "custom_values": values},
     )
     assert new.status_code == 201 and new.json()["custom_values"] == values
     history = client.get(url + "/history", headers=ALICE).json()
@@ -120,9 +122,7 @@ def test_history_and_chat(client: TestClient) -> None:
     assert history[-1]["action"] == "created"
     assert history[1]["author"] == history[2]["author"] == "Кузнецов Иван Сергеевич"
     assert history[2]["before"] == CONTACT["phone"] and history[2]["after"] == changes["phone"]
-    denied = make_headers(
-        permissions={"crm_individual_enabled": False, "crm_legal_entity_enabled": True}
-    )
+    denied = make_headers(permissions={"crm_individual": "none", "crm_legal_entity": "edit"})
     for context, code in ((denied, 403), (make_headers(organization_id=77), 404)):
         assert client.get(url + "/history", headers=context).status_code == code
         assert (

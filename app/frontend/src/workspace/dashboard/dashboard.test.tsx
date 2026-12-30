@@ -68,9 +68,9 @@ function setPeriod(from: string, to: string): void {
 describe('дашборд', () => {
   it('в режиме только просмотра показывает плашку и не предлагает менять блоки', async () => {
     renderWithExchangePermissions(<Dashboard loader={async () => DATA} />, {
-      import_enabled: true,
-      export_enabled: false,
-      overview_edit_enabled: false,
+      import: 'edit',
+      export: 'none',
+      overview: 'view',
     });
     expect(screen.getByTestId('overview-readonly')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '+ Добавить блок' })).not.toBeInTheDocument();

@@ -28,6 +28,7 @@ const FIRST_PAGE = {
       organization_id: 9,
       organization_name: 'ООО «Уральский быт»',
       role: 'manager',
+      role_name: 'Старший менеджер',
       created_at: '2026-02-10T10:00:00',
     },
     {
@@ -72,7 +73,9 @@ describe('список пользователей кабинета операт�
     expect(screen.getByText('3 пользователя')).toBeInTheDocument();
     expect(screen.getByText('Показано 3 из 3')).toBeInTheDocument();
     expect(screen.getByText('Владелец')).toBeInTheDocument();
-    expect(screen.getByText('Менеджер')).toBeInTheDocument();
+    // Название роли с сервера важнее зашитого словаря для кода `manager`.
+    expect(screen.getByText('Старший менеджер')).toBeInTheDocument();
+    expect(screen.queryByText('Менеджер')).not.toBeInTheDocument();
     // Организации и роли нет — тире, а не выдуманное слово.
     expect(screen.getAllByText('—')).toHaveLength(2);
     // Флаг активации: слово, а не только цвет точки.

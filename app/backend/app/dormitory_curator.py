@@ -8,11 +8,12 @@
 """
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
+from app.models.role_permission import OrganizationRole
 from app.models.user import User
 from app.schemas.dormitory import CuratorCandidateResponse, CuratorResponse
 
@@ -23,14 +24,43 @@ CURATOR_ROLE = "commandant"
 CURATOR_NOT_AVAILABLE_DETAIL = "Выберите коменданта этой организации"
 
 
-def curator_scope_blocks(membership: OrganizationMember, dormitory: Dormitory) -> bool:
-    """Скрывает от коменданта общежитие, куратором которого он не назначен.
+def membership_only_own_dormitories(db: Session | None, membership: OrganizationMember) -> bool:
+    """Ограничена ли роль участника только своими общежитиями."""
+    role = membership.role_ref
+    if role is not None and (membership.role_id is None or role.id == membership.role_id):
+        return bool(role.only_own_dormitories)
+    if db is not None and membership.role_id is not None:
+        stored = db.get(OrganizationRole, membership.role_id)
+        if stored is not None:
+            return bool(stored.only_own_dormitories)
+    return membership.role_id is None and membership.role == CURATOR_ROLE
 
-    Комендант видит только свои дома; остальные роли — всю организацию. Это
-    предикат на чтении: чужая строка для коменданта неотличима от несуществующей,
-    поэтому отказ остаётся `404`, а не `403`.
+
+def curator_scope_blocks(membership: OrganizationMember, dormitory: Dormitory) -> bool:
+    """Скрывает от роли «только свои общежития» чужой дом.
+
+    Ограничение берётся из атрибута роли `only_own_dormitories`, а не из имени
+    должности. Чужая строка неотличима от несуществующей, поэтому `404`.
     """
-    return membership.role == CURATOR_ROLE and dormitory.curator_id != membership.user_id
+    return membership_only_own_dormitories(None, membership) and (
+        dormitory.curator_id != membership.user_id
+    )
+
+
+def _curator_membership_condition(organization_id: int | None = None) -> ColumnElement[bool]:
+    """Условие «роль участника ограничена своими общежитиями»."""
+    only_own_roles = select(OrganizationRole.id).where(
+        OrganizationRole.only_own_dormitories.is_(True)
+    )
+    if organization_id is not None:
+        only_own_roles = only_own_roles.where(OrganizationRole.organization_id == organization_id)
+    return or_(
+        OrganizationMember.role_id.in_(only_own_roles),
+        and_(
+            OrganizationMember.role_id.is_(None),
+            OrganizationMember.role == CURATOR_ROLE,
+        ),
+    )
 
 
 def curator_views(db: Session, dormitories: list[Dormitory]) -> dict[int, CuratorResponse | None]:
@@ -57,7 +87,7 @@ def curator_views(db: Session, dormitories: list[Dormitory]) -> dict[int, Curato
             select(OrganizationMember.organization_id, OrganizationMember.user_id).where(
                 OrganizationMember.organization_id.in_(organization_ids),
                 OrganizationMember.user_id.in_(user_ids),
-                OrganizationMember.role == CURATOR_ROLE,
+                _curator_membership_condition(),
                 OrganizationMember.deactivated_at.is_(None),
             )
         ).all()
@@ -81,17 +111,17 @@ def validate_curator(db: Session, organization_id: int, user_id: int) -> None:
     Иначе `422`: клиент не решает, кого можно назначить, — набор кандидатов и
     отказ приходят с сервера.
     """
-    member = db.scalar(
+    member = db.execute(
         select(User.id)
         .join(OrganizationMember, OrganizationMember.user_id == User.id)
         .where(
             OrganizationMember.organization_id == organization_id,
             OrganizationMember.user_id == user_id,
-            OrganizationMember.role == CURATOR_ROLE,
+            _curator_membership_condition(organization_id),
             OrganizationMember.deactivated_at.is_(None),
             User.is_active.is_(True),
         )
-    )
+    ).first()
     if member is None:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -110,7 +140,7 @@ def curator_candidates(db: Session, organization_id: int) -> list[CuratorCandida
         .join(OrganizationMember, OrganizationMember.user_id == User.id)
         .where(
             OrganizationMember.organization_id == organization_id,
-            OrganizationMember.role == CURATOR_ROLE,
+            _curator_membership_condition(organization_id),
             OrganizationMember.deactivated_at.is_(None),
             User.is_active.is_(True),
         )

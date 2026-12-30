@@ -533,9 +533,9 @@ describe('общежития', () => {
           body: {
             ...USER,
             permissions: {
-              import_enabled: true,
-              export_enabled: false,
-              report_structure_enabled: false,
+              import: 'edit',
+              export: 'none',
+              report_structure: 'view',
             },
           },
         };

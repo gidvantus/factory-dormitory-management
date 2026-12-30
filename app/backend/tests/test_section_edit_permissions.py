@@ -11,7 +11,6 @@ from app.api.reports import REPORT_STRUCTURE_FORBIDDEN_DETAIL
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
 from app.models.personnel import Employee
-from app.models.role_permission import RolePermission
 from app.role_permissions import EXPORT_FORBIDDEN_DETAIL
 from app.section_permissions import (
     CARD_EDIT_DETAIL,
@@ -19,7 +18,7 @@ from app.section_permissions import (
     PERSONNEL_EDIT_DETAIL,
     STATISTICS_EDIT_DETAIL,
 )
-from tests.conftest import sign_in
+from tests.conftest import set_member_role, set_role_permissions, sign_in
 
 DEFAULTS = {
     "manager": {
@@ -63,21 +62,17 @@ def role_setup(client: TestClient, db_session: Session) -> Iterator:
             select(OrganizationMember).where(OrganizationMember.user_id == user.id)
         )
         assert member is not None
-        member.role = role
+        set_member_role(db_session, member, role)
         if role == "commandant":
             dormitory = db_session.get(Dormitory, dorm)
             assert dormitory is not None
             dormitory.curator_id = user.id
+        assert user.active_organization_id is not None
         if role != "owner":
             values = {**DEFAULTS.get(role, {}), **overrides}
-            existing = db_session.get(RolePermission, role)
-            if existing is None:
-                db_session.add(RolePermission(role=role, **values))
-            else:
-                for field, value in values.items():
-                    setattr(existing, field, value)
-        db_session.commit()
-        assert user.active_organization_id is not None
+            set_role_permissions(db_session, user.active_organization_id, role, **values)
+        else:
+            db_session.commit()
         return dorm, user.active_organization_id
 
     yield setup
@@ -197,19 +192,13 @@ def test_report_rows_closed_but_cells_editable(
         select(OrganizationMember).where(OrganizationMember.user_id == user.id)
     )
     assert member is not None
-    member.role = role
+    set_member_role(db_session, member, role)
     if role == "commandant":
         dormitory = db_session.get(Dormitory, dorm)
         assert dormitory is not None
         dormitory.curator_id = user.id
     values = DEFAULTS[role]
-    existing = db_session.get(RolePermission, role)
-    if existing is None:
-        db_session.add(RolePermission(role=role, **values))
-    else:
-        for field, value in values.items():
-            setattr(existing, field, value)
-    db_session.commit()
+    set_role_permissions(db_session, member.organization_id, role, **values)
 
     row_id = row["id"]
     path = f"/api/dormitories/{dorm}/report/rows"

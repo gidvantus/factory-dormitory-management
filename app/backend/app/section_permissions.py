@@ -5,22 +5,26 @@ import re
 from fastapi import HTTPException, Request
 
 from app.access import DbSession
-from app.action_permissions import ACTION_DETAILS, required_action
-from app.api.organization import is_presence_heartbeat, membership_role
+from app.action_permissions import (
+    ACTION_DETAILS,
+    DORMITORY_FORBIDDEN_DETAIL,
+    HOSTEL_FORBIDDEN_DETAIL,
+    TABLE_SETTINGS_FORBIDDEN_DETAIL,
+    required_action,
+)
+from app.api.organization import is_presence_heartbeat
+from app.membership_access import membership_for_user
+from app.permission_catalog import (
+    CATALOG_BY_KEY,
+    SECTION_LABELS,
+    has_edit,
+    has_view,
+)
 from app.role_permissions import permissions_for
-from app.schemas.role_permission import ExchangePermissions
-from app.security import CurrentUser
-
-OVERVIEW_EDIT_DETAIL = "Нет права на изменение раздела «Обзор»"
-PERSONNEL_EDIT_DETAIL = "Нет права на изменение раздела «Персонал»"
-STATISTICS_EDIT_DETAIL = "Нет права на изменение раздела «Статистика»"
-CARD_EDIT_DETAIL = "Нет права на изменение карточки сотрудника"
+from app.security import ACTIVATION_REQUIRED_DETAIL, CurrentUser
 
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
-# Изменяющие запросы, которые не закрывает право раздела: рабочие таблицы
-# общежития, импорт сотрудников (у него своё право), экспорт (свой текст
-# отказа), чтение карточки по имени и превью.
 PERSONNEL_WRITE_EXEMPT = frozenset(
     {
         "/api/personnel/check",
@@ -34,44 +38,38 @@ PERSONNEL_WRITE_EXEMPT = frozenset(
 )
 PERSONNEL_IMPORT_PREFIX = "/api/personnel/import/jobs"
 EMPLOYEE_CARD = re.compile(r"^/api/personnel/employees/[^/]+$")
+EMPLOYEE_CARD_PROFILE = re.compile(r"^/api/personnel/employees/[^/]+/profile$")
 EMPLOYEE_CARD_FIELD_CHOICE = re.compile(r"^/api/personnel/employees/[^/]+/card-field-choice$")
-# Повторная отправка приглашения, деактивация и активация сами закрыты ролью
-# (`EditableMembership`: только `owner`/`admin`) и отвечают контрактным
-# `403 «Недостаточно прав»`. Право раздела «Сотрудники» у `manager`/`commandant`
-# выключено и дало бы другой текст отказа раньше проверки роли.
-MEMBER_ROLE_ACTIONS = re.compile(
-    r"^/api/organization/members/[^/]+/(?:invitation/resend|deactivate|activate)$"
-)
 
-SECTION_LABELS = {
-    "overview": "Обзор",
-    "dormitories": "Общежития",
-    "personnel": "Персонал",
-    "crm": "CRM",
-    "statistics": "Статистика",
-    "documents": "Документы",
-    "shop": "Магазин улучшений",
-    "organization": "Организация",
-    "members": "Сотрудники",
-    "profile": "Личные данные",
-}
-
-# Раздел открыт при любом из своих прав: CRM — отдельно для физических и
-# юридических лиц (#449).
-SECTION_PERMISSION_KEYS = {
-    "crm": ("crm_individual_enabled", "crm_legal_entity_enabled"),
+ACTION_PERMISSIONS: dict[str, tuple[str, str]] = {
+    "dormitory_manage": ("dormitories", DORMITORY_FORBIDDEN_DETAIL),
+    "hostel_manage": ("hostels", HOSTEL_FORBIDDEN_DETAIL),
+    "table_settings": ("table_settings", TABLE_SETTINGS_FORBIDDEN_DETAIL),
 }
 
 
-def _section_allowed(permissions: ExchangePermissions, section: str) -> bool:
-    keys = SECTION_PERMISSION_KEYS.get(section, (section + "_enabled",))
-    return any(bool(getattr(permissions, key)) for key in keys)
+def edit_detail(key: str) -> str:
+    return f"Нет права на изменение раздела «{CATALOG_BY_KEY[key].group}»"
+
+
+CARD_EDIT_DETAIL = "Нет права на изменение карточки сотрудника"
+OVERVIEW_EDIT_DETAIL = edit_detail("overview")
+PERSONNEL_EDIT_DETAIL = edit_detail("personnel")
+STATISTICS_EDIT_DETAIL = edit_detail("statistics")
 
 
 def request_sections(path: str, method: str) -> tuple[str, ...]:
+    """Ключи каталога, любого view-права из которых достаточно для запроса."""
     if path == "/api/solutions/entitlements" or is_presence_heartbeat(path, method):
         return ()
-    if method == "POST" and MEMBER_ROLE_ACTIONS.fullmatch(path):
+    if (
+        path == "/api/organization/role-options"
+        or path == "/api/organization/roles"
+        or path.startswith("/api/organization/roles/")
+    ):
+        # Роли и их список для приглашения проверяют собственные гейты:
+        # не-владелец обязан получить «Недостаточно прав» или отказ прав
+        # «Сотрудники», а не отказ раздела «Организация».
         return ()
     if path.startswith("/api/personnel/bindings/"):
         return ("dormitories", "personnel")
@@ -82,13 +80,11 @@ def request_sections(path: str, method: str) -> tuple[str, ...]:
         "/api/personnel/rows",
         "/api/personnel/lookup",
     ):
-        # Проверка ФИО, добавление и привязка строки нужны рабочим таблицам общежития.
-        # `/lookup` — узкий поиск карточки для пикера без доступа к разделу «Персонал».
         return ("dormitories", "personnel")
     if path.startswith("/api/personnel"):
         return ("personnel",)
     if path.startswith("/api/crm"):
-        return ("crm",)
+        return ("crm_individual", "crm_legal_entity")
     if path.startswith("/api/dashboard"):
         return ("overview",)
     if path.startswith("/api/statistics"):
@@ -102,10 +98,13 @@ def request_sections(path: str, method: str) -> tuple[str, ...]:
     if path.startswith("/api/solutions"):
         return ("shop",)
     if path == "/api/dormitories/lookup":
-        # Только названия для селекторов, в том числе правил уведомлений.
         return ()
     if path == "/api/dormitory-tab-catalog":
         return ("dormitories", "personnel", "statistics", "overview")
+    if "/hostels" in path and path.startswith("/api/dormitories"):
+        if "/hostels/import" in path:
+            return ("dormitories", "hostels")
+        return ("hostels",)
     if path.startswith(
         (
             "/api/dormitories",
@@ -119,46 +118,95 @@ def request_sections(path: str, method: str) -> tuple[str, ...]:
 
 
 def required_edit(path: str, method: str) -> tuple[str, str] | None:
-    """Какое право изменения закрывает запрос, и текст отказа.
-
-    `None` — запрос читающий или относится к белому списку. Проверка отдельная
-    от «видеть раздел»: должность может открывать Обзор, Персонал и Статистику
-    только для чтения.
-    """
+    """Какое право изменения закрывает запрос, и текст отказа."""
     if method.upper() in READ_METHODS:
         return None
     if path.startswith("/api/dashboard"):
-        if path == "/api/dashboard/preview":
+        if path.endswith("/preview"):
             return None
-        return ("overview_edit_enabled", OVERVIEW_EDIT_DETAIL)
+        return ("overview", OVERVIEW_EDIT_DETAIL)
     if path.startswith("/api/statistics"):
-        if path == "/api/statistics/preview":
+        if path.endswith("/preview"):
             return None
-        return ("statistics_edit_enabled", STATISTICS_EDIT_DETAIL)
+        return ("statistics", STATISTICS_EDIT_DETAIL)
     if path.startswith("/api/personnel"):
+        if path.startswith("/api/personnel/bindings/"):
+            return None
         if path in PERSONNEL_WRITE_EXEMPT or path.startswith(PERSONNEL_IMPORT_PREFIX):
             return None
         if EMPLOYEE_CARD.fullmatch(path) or EMPLOYEE_CARD_FIELD_CHOICE.fullmatch(path):
-            return ("personnel_card_edit_enabled", CARD_EDIT_DETAIL)
-        return ("personnel_edit_enabled", PERSONNEL_EDIT_DETAIL)
+            return ("personnel_card", CARD_EDIT_DETAIL)
+        return ("personnel", PERSONNEL_EDIT_DETAIL)
+    if path.startswith("/api/organization"):
+        if (
+            path == "/api/organization/role-options"
+            or path == "/api/organization/roles"
+            or path.startswith("/api/organization/roles/")
+        ):
+            return None
+        if path.startswith(("/api/organization/members", "/api/organization/invitations")):
+            return ("members", edit_detail("members"))
+        if path == "/api/organization/lookup":
+            return None
+        return ("organization", edit_detail("organization"))
+    if path.startswith("/api/billing/invoices"):
+        if method.upper() == "POST":
+            return ("shop", edit_detail("shop"))
+        return ("documents", edit_detail("documents"))
+    if path.startswith("/api/solutions"):
+        return ("shop", edit_detail("shop"))
     return None
+
+
+def _section_labels(keys: tuple[str, ...]) -> str:
+    labels: list[str] = []
+    for key in keys:
+        label = SECTION_LABELS.get(key, key)
+        if label not in labels:
+            labels.append(label)
+    return ", ".join(labels)
 
 
 def require_section_access(request: Request, user: CurrentUser, db: DbSession) -> None:
     sections = request_sections(request.url.path, request.method)
     if not sections:
         return
-    role = membership_role(user, db)
-    if role is None:
-        # Сохраняем штатный отказ членства/активации нижележащей ручки.
+    membership = membership_for_user(db, user)
+    if membership is None or membership.deactivated_at is not None:
         return
-    permissions = permissions_for(db, role)
-    if not any(_section_allowed(permissions, section) for section in sections):
-        labels = ", ".join(SECTION_LABELS[section] for section in sections)
-        raise HTTPException(403, f"Доступ к разделу «{labels}» отключён для вашей должности")
+    if not user.is_active:
+        raise HTTPException(403, ACTIVATION_REQUIRED_DETAIL)
+    permissions = permissions_for(db, membership)
+
+    if not any(has_view(permissions, key) for key in sections):
+        raise HTTPException(
+            403,
+            f"Доступ к разделу «{_section_labels(sections)}» отключён для вашей должности",
+        )
+
+    if (
+        request.method.upper() in READ_METHODS
+        and (
+            EMPLOYEE_CARD.fullmatch(request.url.path)
+            or EMPLOYEE_CARD_PROFILE.fullmatch(request.url.path)
+        )
+        and not has_view(permissions, "personnel_card")
+    ):
+        raise HTTPException(
+            403,
+            "Доступ к разделу «Карточка персонала» отключён для вашей должности",
+        )
+
     action = required_action(request.url.path, request.method)
-    if action is not None and not getattr(permissions, action + "_enabled"):
-        raise HTTPException(403, ACTION_DETAILS[action])
+    if action is not None:
+        action_key, action_detail = ACTION_PERMISSIONS.get(
+            action, (action, ACTION_DETAILS.get(action, "Недостаточно прав"))
+        )
+        parent = CATALOG_BY_KEY[action_key].parent
+        parent_ok = parent is None or has_view(permissions, parent)
+        if not (has_edit(permissions, action_key) and parent_ok):
+            raise HTTPException(403, action_detail)
+
     edit = required_edit(request.url.path, request.method)
-    if edit is not None and not getattr(permissions, edit[0]):
+    if edit is not None and not has_edit(permissions, edit[0]):
         raise HTTPException(403, edit[1])

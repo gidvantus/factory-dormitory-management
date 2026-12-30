@@ -15,8 +15,7 @@ from app.models.custom_tab import CustomTabEntry
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
 from app.models.personnel import Employee
-from app.models.role_permission import RolePermission
-from tests.conftest import sign_in
+from tests.conftest import set_role_permissions, sign_in
 from tests.test_arrival_fields import API, body
 from tests.test_custom_tab_options import create
 from tests.test_personnel import create as create_employee
@@ -94,12 +93,13 @@ def test_live_tab_follows_status_date_and_extra_fields_without_copying(
         select(OrganizationMember).where(OrganizationMember.user_id == user.id)
     )
     assert member is not None
-    member.role = "commandant"
+    from tests.conftest import set_member_role
+
+    set_member_role(db_session, member, "commandant")
     stored = db_session.get(Dormitory, dorm)
     assert stored is not None
     stored.curator_id = user.id
-    db_session.add(RolePermission(role="commandant", personnel_enabled=False))
-    db_session.commit()
+    set_role_permissions(db_session, member.organization_id, "commandant", personnel_enabled=False)
     assert client.get(API).status_code == 403
     assert len(client.get(base + "/arrival-rows" + query).json()) == 2
     assert (

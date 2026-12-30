@@ -1,18 +1,20 @@
 """CRM-карточки физических и юридических лиц организации."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
     Integer,
     String,
     Text,
+    UniqueConstraint,
     false,
     func,
     text,
@@ -25,8 +27,6 @@ from app.models.base import Base
 # в модели и в миграции `0001_crm_cards` одинаково.
 CRM_KINDS = ("individual", "legal_entity")
 CRM_KINDS_SQL = ", ".join(f"'{kind}'" for kind in CRM_KINDS)
-PHONE_INDEX = "uq_crm_cards_org_phone_individual"
-PHONE_INDEX_WHERE = text("kind = 'individual' AND phone_normalized IS NOT NULL")
 
 
 class CrmCard(Base):
@@ -43,12 +43,12 @@ class CrmCard(Base):
         CheckConstraint(f"kind IN ({CRM_KINDS_SQL})", name="ck_crm_cards_kind"),
         Index("ix_crm_cards_organization_created_id", "organization_id", "created_at", "id"),
         Index(
-            PHONE_INDEX,
+            "uq_crm_cards_org_phone_individual",
             "organization_id",
             "phone_normalized",
             unique=True,
-            postgresql_where=PHONE_INDEX_WHERE,
-            sqlite_where=PHONE_INDEX_WHERE,
+            postgresql_where=text("kind = 'individual' AND phone_normalized IS NOT NULL"),
+            sqlite_where=text("kind = 'individual' AND phone_normalized IS NOT NULL"),
         ),
     )
 
@@ -79,6 +79,84 @@ class CrmSettings(Base):
     revision: Mapped[int] = mapped_column(Integer)
     fields: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     tile_field_ids: Mapped[list[str]] = mapped_column(JSON)
+
+
+class CrmConnector(Base):
+    """Настройки коннектора Avito Job организации.
+
+    Секрет хранится только шифротекстом (`client_secret_encrypted`): открытое
+    значение не попадает ни в базу, ни в ответы API. Уникальность
+    `(organization_id, provider, client_id)` не даёт добавить один аккаунт дважды.
+    """
+
+    __tablename__ = "crm_connectors"
+    __table_args__ = (
+        CheckConstraint("provider IN ('avito')", name="ck_crm_connectors_provider"),
+        UniqueConstraint(
+            "organization_id", "provider", "client_id", name="uq_crm_connectors_org_provider_client"
+        ),
+        Index("ix_crm_connectors_organization_id", "organization_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    provider: Mapped[str] = mapped_column(String(16), nullable=False, default="avito")
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    client_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    client_secret_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    fetch_limit: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=100, server_default="100"
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sync_cursor: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    sync_updated_at_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    sync_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CrmConnectorApplication(Base):
+    """Связь отклика Avito с CRM-карточкой и отметка его версии.
+
+    По `(connector_id, external_id)` хранится `external_updated_at`: отклик с той
+    же меткой обновления повторно не обрабатывается, а изменённый — обрабатывается.
+    """
+
+    __tablename__ = "crm_connector_applications"
+    __table_args__ = (
+        UniqueConstraint(
+            "connector_id", "external_id", name="uq_crm_connector_applications_external"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    connector_id: Mapped[int] = mapped_column(
+        ForeignKey("crm_connectors.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    external_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    card_id: Mapped[int | None] = mapped_column(
+        ForeignKey("crm_cards.id", ondelete="SET NULL"), nullable=True
+    )
+    external_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
 
 
 class CrmEvent(Base):

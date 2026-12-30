@@ -33,7 +33,6 @@ from app.mail import INVITATION_TEMPLATE_CODE
 from app.models.activation import ActivationToken
 from app.models.mail_template import MailTemplate
 from app.models.organization import Organization, OrganizationMember
-from app.models.role_permission import RolePermission
 from app.models.user import User
 from app.security import create_access_token, hash_activation_token
 from tests.conftest import add_colleague, create_user, login, organizations_for
@@ -147,16 +146,78 @@ def owner_ready(
     return owner, organization
 
 
+ROLE_NAMES = {
+    "owner": "Владелец",
+    "admin": "Администратор",
+    "manager": "Менеджер",
+    "commandant": "Комендант",
+}
+
+
+def role_id_for(client: TestClient, role: str) -> int:
+    """Найти роль организации по коду; недостающую системную роль создать."""
+
+    def create(name: str) -> dict[str, Any]:
+        permissions = dict.fromkeys(
+            (
+                "overview",
+                "dormitories",
+                "table_settings",
+                "export",
+                "report_structure",
+                "hostels",
+                "personnel",
+                "personnel_card",
+                "import",
+                "documents",
+                "statistics",
+                "crm_individual",
+                "crm_legal_entity",
+                "shop",
+                "organization",
+                "members",
+                "profile",
+            ),
+            "edit",
+        )
+        response = client.post(
+            "/api/organization/roles",
+            json={"name": ROLE_NAMES[role], "permissions": permissions},
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    roles_response = client.get("/api/organization/roles")
+    if roles_response.status_code != 200:
+        return 1
+    roles = roles_response.json()["roles"]
+    match = next((item for item in roles if item["name"] == ROLE_NAMES[role]), None)
+    if match is None:
+        match = create(ROLE_NAMES[role])
+    return int(match["id"])
+
+
 def invite(
     client: TestClient,
     *,
     email: str = INVITEE_EMAIL,
     full_name: str = INVITEE_NAME,
-    role: str = "commandant",
+    role: str = "manager",
 ) -> Response:
+    if role == "owner":
+        roles = client.get("/api/organization/roles")
+        if roles.status_code == 200:
+            role_body = next(item for item in roles.json()["roles"] if item["is_owner"])
+            role_id = int(role_body["id"])
+        else:
+            role_id = 1
+    elif role == "member":
+        role_id = 999_999
+    else:
+        role_id = role_id_for(client, role)
     return client.post(
         "/api/organization/invitations",
-        json={"email": email, "full_name": full_name, "role": role},
+        json={"email": email, "full_name": full_name, "role_id": role_id},
     )
 
 
@@ -247,7 +308,8 @@ def test_invitation_creates_an_inactive_user_membership_and_token(
     body = response.json()
     assert body["email"] == INVITEE_EMAIL  # email нормализован
     assert body["full_name"] == INVITEE_NAME  # пробелы схлопнуты
-    assert body["role"] == "commandant"
+    assert body["role_name"] == "Менеджер"
+    assert body["role"] == "manager"
     assert body["is_active"] is False
     assert body["created_at"]
     assert isinstance(body["id"], int)
@@ -261,7 +323,9 @@ def test_invitation_creates_an_inactive_user_membership_and_token(
     )
     assert membership is not None
     assert membership.organization_id == organization.id
-    assert membership.role == "commandant"
+    assert membership.role_id is not None
+    assert membership.role_ref is not None
+    assert membership.role_ref.name == "Менеджер"
 
     token = db_session.scalar(select(ActivationToken).where(ActivationToken.user_id == invited.id))
     assert token is not None
@@ -409,7 +473,7 @@ def test_activation_by_invitation_link_joins_the_owners_organization(
     assert members.status_code == 200, members.text
     invited_row = next(row for row in members.json() if row["email"] == INVITEE_EMAIL)
     assert invited_row["is_active"] is True
-    assert invited_row["role"] == "commandant"
+    assert invited_row["role_name"] == "Менеджер"
 
 
 def test_second_visit_to_the_same_invitation_link_returns_410(
@@ -475,13 +539,14 @@ def test_invitation_requires_an_email_and_a_full_name(
 
 def test_invitation_rejects_an_unknown_field(client: TestClient, db_session: Session) -> None:
     owner_ready(client, db_session)
+    manager_role_id = role_id_for(client, "manager")
 
     response = client.post(
         "/api/organization/invitations",
         json={
             "email": INVITEE_EMAIL,
             "full_name": INVITEE_NAME,
-            "role": "manager",
+            "role_id": manager_role_id,
             "is_active": True,
         },
     )
@@ -495,7 +560,7 @@ def test_invitation_without_a_session_returns_401(client: TestClient) -> None:
 
 
 def test_commandant_cannot_invite(client: TestClient, db_session: Session) -> None:
-    """Приглашение закрыто `owner`/`admin`: у коменданта — `403 Недостаточно прав`."""
+    """Приглашение закрыто правом `members` уровня edit."""
     _owner, organization = owner_ready(client, db_session)
     commandant = add_colleague(
         db_session, organization.id, "commandant@example.com", role="commandant"
@@ -505,7 +570,7 @@ def test_commandant_cannot_invite(client: TestClient, db_session: Session) -> No
     response = invite(client)
 
     assert response.status_code == 403, response.text
-    assert response.json()["detail"] == "Недостаточно прав"
+    assert response.json()["detail"] == "Доступ к разделу «Сотрудники» отключён для вашей должности"
 
 
 # --- 5. Список участников ----------------------------------------------------
@@ -604,7 +669,7 @@ def test_resend_invitation_creates_new_token_and_keeps_the_old_one_alive(
     assert body["id"] == member_id
     assert body["email"] == INVITEE_EMAIL
     assert body["is_active"] is False
-    assert body["role"] == "commandant"
+    assert body["role_name"] == "Менеджер"
 
     assert len(FakeSMTP.sent) == 2
     new_sent = FakeSMTP.sent[-1]
@@ -743,33 +808,6 @@ def test_resend_invitation_for_a_foreign_or_missing_member_returns_404(
         assert response.json()["detail"] == MEMBER_NOT_FOUND_DETAIL
 
 
-def seed_closed_members_section(db_session: Session, role: str) -> None:
-    """Права должности как после миграции 0097: раздел «Сотрудники» закрыт.
-
-    В тестовой базе миграции не выполняются, поэтому без этой строки
-    `permissions_for` отдаёт все флаги включёнными — и тест не видит, что
-    проверка раздела перехватывает ручку раньше проверки роли.
-    """
-    db_session.add(
-        RolePermission(
-            role=role,
-            export_enabled=False,
-            documents_enabled=False,
-            shop_enabled=False,
-            organization_enabled=False,
-            members_enabled=False,
-            dormitory_manage_enabled=role == "manager",
-            hostel_manage_enabled=False,
-            table_settings_enabled=False,
-            overview_edit_enabled=False,
-            personnel_edit_enabled=False,
-            statistics_edit_enabled=False,
-            report_structure_enabled=False,
-        )
-    )
-    db_session.commit()
-
-
 @pytest.mark.parametrize("role", ["manager", "commandant"])
 def test_manager_and_commandant_cannot_resend_invitation(
     client: TestClient, db_session: Session, role: str
@@ -779,13 +817,17 @@ def test_manager_and_commandant_cannot_resend_invitation(
     created = invite(client)
     assert created.status_code == 201, created.text
     colleague = add_colleague(db_session, organization.id, f"{role}@example.com", role=role)
-    seed_closed_members_section(db_session, role)
     assert login(client, colleague.email).status_code == 200
 
     response = resend_invitation(client, created.json()["id"])
 
     assert response.status_code == 403, response.text
-    assert response.json()["detail"] == "Недостаточно прав"
+    if role == "manager":
+        assert response.json()["detail"] == "Нет права на изменение раздела «Сотрудники»"
+    else:
+        assert response.json()["detail"] == (
+            "Доступ к разделу «Сотрудники» отключён для вашей должности"
+        )
     assert len(FakeSMTP.sent) == 1
 
 

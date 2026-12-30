@@ -7,8 +7,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from app.phone import normalize_phone
-
 CrmCardKind = Literal["individual", "legal_entity"]
 
 NAME_REQUIRED_MESSAGE = "Укажите ФИО или наименование"
@@ -23,10 +21,29 @@ ARCHIVE_STATUS_MESSAGE = "Укажите статус архива"
 
 NAME_MAX_LENGTH = 255
 PHONE_MAX_LENGTH = 30
+PHONE_NORMALIZED_MAX_LENGTH = 20
 EMAIL_MAX_LENGTH = 320
 INN_PATTERN = re.compile(r"^[0-9]{10}$|^[0-9]{12}$")
 PHONE_PATTERN = re.compile(r"\+?[0-9 ()-]+")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def normalize_phone_digits(value: str | None) -> str | None:
+    """Ключ дедупликации телефона: только цифры, российские 10/8 → 7.
+
+    Формат хранения и отдачи `phone` не меняется — это отдельное производное
+    значение для поиска дублей внутри организации.
+    """
+    if value is None:
+        return None
+    digits = re.sub(r"\D", "", value)
+    if not digits:
+        return None
+    if len(digits) == 10:
+        return "7" + digits
+    if len(digits) == 11 and digits[0] == "8":
+        return "7" + digits[1:]
+    return digits
 
 
 class CrmCardValidationError(ValueError):
@@ -98,12 +115,6 @@ class CrmCardData:
     email: str | None
     inn: str | None
     is_archived: bool = False
-
-    @property
-    def phone_normalized(self) -> str | None:
-        if self.kind == "individual" and self.phone:
-            return normalize_phone(self.phone)
-        return None
 
 
 def _normalize_name(value: str | None) -> str:

@@ -278,7 +278,9 @@ def require_owner_solution_access(
             OrganizationMember.deactivated_at.is_(None),
         )
     )
-    if member is None or member.role != "owner":
+    from app.role_permissions import is_owner_membership
+
+    if member is None or not is_owner_membership(db, member):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=SOLUTION_REQUIRED_DETAIL,

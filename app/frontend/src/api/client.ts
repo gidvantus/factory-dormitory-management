@@ -34,14 +34,58 @@ export const MEMBER_LIMIT_HEADER = 'X-Member-Limit';
 /** Значение этого заголовка: отказ именно по пределу мест. */
 export const MEMBER_LIMIT_HEADER_VALUE = 'seats';
 
-/**
- * Роль пользователя в организации.
- *
- * `null` — организации ещё нет (сразу после регистрации): разделы уровня
- * владельца такому пользователю недоступны. Значения те же, что
- * `ORGANIZATION_ROLES` на сервере.
- */
+/** Уровень права из каталога: «Просмотр / Изменение». */
+export type PermissionLevel = 'none' | 'view' | 'edit';
+
+/** Код системной роли для совместимых типов уведомлений и участников. */
 export type OrganizationRole = 'owner' | 'admin' | 'manager' | 'commandant' | 'member';
+
+/** Пункт каталога прав: ключ, подписи уровней и родительская связь. */
+export interface PermissionCatalogItem {
+  key: string;
+  group: string;
+  view_label: string | null;
+  edit_label: string;
+  levels: ('view' | 'edit')[];
+  parent: string | null;
+}
+
+/** Роль организации с полным словарём уровней по ключам каталога. */
+export interface Role {
+  id: number;
+  name: string;
+  description: string | null;
+  is_owner: boolean;
+  only_own_dormitories: boolean;
+  permissions: Record<string, PermissionLevel>;
+}
+
+/** Ответ списка ролей: каталог прав и роли организации. */
+export interface RoleListResponse {
+  catalog: PermissionCatalogItem[];
+  roles: Role[];
+}
+
+/** Роль для выбора при приглашении и смене роли (владелец не входит). */
+export interface RoleOption {
+  id: number;
+  name: string;
+  description: string | null;
+}
+
+export interface RoleInput {
+  name: string;
+  description?: string;
+  only_own_dormitories?: boolean;
+  permissions: Record<string, PermissionLevel>;
+}
+
+export interface RoleUpdateInput {
+  name?: string;
+  description?: string | null;
+  only_own_dormitories?: boolean;
+  permissions?: Record<string, PermissionLevel>;
+}
 
 export interface UserProfile {
   email: string;
@@ -50,13 +94,15 @@ export interface UserProfile {
   /** false — кабинет ещё не активирован по ссылке из письма. */
   is_active: boolean;
   /**
-   * Роль приходит только из `GET /api/me`: у ответов входа, регистрации и
-   * активации общий контракт `UserResponse`, и роль в них не входит. Поэтому
-   * поле необязательное, а `SessionProvider` дочитывает профиль после входа —
-   * иначе пункт «Журнал» не появился бы до перезагрузки страницы.
+   * Код роли или её название; приходит только из `GET /api/me`.
+   * `null` — организации ещё нет.
    */
-  role?: OrganizationRole | null;
-  /** Эффективные права на обмен данными из GET /api/me. */
+  role?: string | null;
+  /** Название роли с сервера (в том числе созданной владельцем). */
+  role_name?: string | null;
+  /** Ограничение роли «только свои общежития». */
+  only_own_dormitories?: boolean;
+  /** Эффективные уровни прав по ключам каталога из GET /api/me. */
   permissions?: ExchangePermissions;
   /**
    * Доступ сотрудника отключён владельцем или администратором организации.
@@ -612,14 +658,16 @@ export interface NotificationRulePreview {
   matched: number;
 }
 
-/** Роли, которые можно выдать приглашением. `owner` у организации один. */
-export type InviteRole = 'admin' | 'manager' | 'commandant';
 export interface OrganizationMember {
   /** Идентификатор строки членства, а не пользователя. */
   id: number;
   email: string;
   full_name: string;
-  /** Код роли: `owner`, `admin`, `manager`, `commandant` или устаревшее `member`. */
+  /** Идентификатор роли организации; `null` только у битых старых строк. */
+  role_id: number | null;
+  /** Название роли для показа в списке. */
+  role_name: string;
+  /** Код системной роли или название пользовательской; `owner` у владельца. */
   role: string;
   /** false — приглашение отправлено, пароль по ссылке ещё не задан. */
   is_active: boolean;
@@ -633,7 +681,7 @@ export interface OrganizationMember {
 export interface InviteMemberInput {
   email: string;
   full_name: string;
-  role: InviteRole;
+  role_id: number;
 }
 
 export interface ReportTemplate {
@@ -1583,6 +1631,47 @@ export interface CrmSettings {
   author: string;
 }
 
+/** Коннектор Avito Job организации. Секрет с сервера не приходит никогда. */
+export interface CrmConnector {
+  id: number;
+  name: string;
+  client_id: string;
+  fetch_limit: number;
+  is_active: boolean;
+  last_sync_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CrmConnectorInput {
+  name: string;
+  client_id: string;
+  client_secret: string;
+  fetch_limit?: number;
+  is_active?: boolean;
+}
+
+/** Правка коннектора: пустой/отсутствующий `client_secret` не меняет сохранённый. */
+export interface CrmConnectorUpdateInput {
+  name?: string;
+  client_id?: string;
+  client_secret?: string;
+  fetch_limit?: number;
+  is_active?: boolean;
+}
+
+export interface CrmConnectorTestResult {
+  ok: boolean;
+  imported: number;
+  card_id: number | null;
+  detail: string;
+}
+
+export interface CrmConnectorSyncResult {
+  queued: boolean;
+}
+
 export const api = {
   crmSettings(signal?: AbortSignal): Promise<CrmSettings> {
     return request<CrmSettings>('/crm/settings', { signal });
@@ -1623,6 +1712,49 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
+  },
+
+  /** Коннекторы Avito Job своей организации: сначала активные, затем по id. */
+  crmConnectors(signal?: AbortSignal): Promise<CrmConnector[]> {
+    return request<CrmConnector[]>('/crm/connectors', { signal });
+  },
+
+  createCrmConnector(payload: CrmConnectorInput): Promise<CrmConnector> {
+    return request<CrmConnector>('/crm/connectors', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateCrmConnector(id: string | number, payload: CrmConnectorUpdateInput): Promise<CrmConnector> {
+    return request<CrmConnector>(`/crm/connectors/${encodeURIComponent(String(id))}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteCrmConnector(id: string | number): Promise<void> {
+    return request<void>(`/crm/connectors/${encodeURIComponent(String(id))}`, {
+      method: 'DELETE',
+    });
+  },
+
+  testCrmConnector(id: string | number): Promise<CrmConnectorTestResult> {
+    return request<CrmConnectorTestResult>(
+      `/crm/connectors/${encodeURIComponent(String(id))}/test`,
+      {
+        method: 'POST',
+      },
+    );
+  },
+
+  syncCrmConnector(id: string | number): Promise<CrmConnectorSyncResult> {
+    return request<CrmConnectorSyncResult>(
+      `/crm/connectors/${encodeURIComponent(String(id))}/sync`,
+      {
+        method: 'POST',
+      },
+    );
   },
 
   arrivalInflowMap(id: string, tabId: number, signal: AbortSignal): Promise<ArrivalInflowMap> {
@@ -2093,15 +2225,17 @@ export const api = {
   },
 
   /**
-   * Сменить роль участника. Доступно `owner`/`admin`.
+   * Сменить роль участника на роль организации. Доступно с правом `members`
+   * уровня edit.
    *
-   * 403 — «Недостаточно прав», «Роль владельца изменить нельзя» или «Свою роль
-   * изменить нельзя»; 404 — «Участник не найден». Тексты показываются дословно.
+   * 403 — «Нет права на изменение раздела «Сотрудники»», «Роль владельца
+   * изменить нельзя» или «Свою роль изменить нельзя»; 404 — «Участник не
+   * найден»; 422 — «Роль не найдена». Тексты показываются дословно.
    */
-  updateMemberRole(memberId: number, role: InviteRole): Promise<OrganizationMember> {
+  updateMemberRole(memberId: number, roleId: number): Promise<OrganizationMember> {
     return request<OrganizationMember>(`/organization/members/${memberId}`, {
       method: 'PATCH',
-      body: JSON.stringify({ role }),
+      body: JSON.stringify({ role_id: roleId }),
     });
   },
 
@@ -2142,6 +2276,42 @@ export const api = {
     return request<OrganizationMember>(`/organization/members/${memberId}/activate`, {
       method: 'POST',
     });
+  },
+
+  /**
+   * Каталог прав и роли своей организации — раздел владельца «Права и доступы».
+   *
+   * 403 приходит не-владельцу («Недостаточно прав»), 404 — пользователю без
+   * организации. Текст отказа показывается на экране дословно.
+   */
+  roles(signal?: AbortSignal): Promise<RoleListResponse> {
+    return request<RoleListResponse>('/organization/roles', { signal });
+  },
+
+  /** Создать роль организации. Владелец неизменяем и в приглашении не виден. */
+  createRole(input: RoleInput): Promise<Role> {
+    return request<Role>('/organization/roles', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  /** Изменить имя, описание, scope или права роли. */
+  updateRole(roleId: number, input: RoleUpdateInput): Promise<Role> {
+    return request<Role>(`/organization/roles/${roleId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  },
+
+  /** Удалить роль, не назначенную ни одному сотруднику. */
+  deleteRole(roleId: number): Promise<void> {
+    return request<void>(`/organization/roles/${roleId}`, { method: 'DELETE' });
+  },
+
+  /** Роли организации для приглашения и смены роли (без владельца). */
+  roleOptions(signal?: AbortSignal): Promise<RoleOption[]> {
+    return request<RoleOption[]>('/organization/role-options', { signal });
   },
 
   /**

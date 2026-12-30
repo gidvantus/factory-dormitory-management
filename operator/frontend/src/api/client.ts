@@ -21,44 +21,6 @@ export interface Operator {
   username: string;
 }
 
-export type AccessRole = 'manager' | 'admin' | 'commandant';
-
-export interface RolePermission {
-  role: AccessRole;
-  import_enabled: boolean;
-  export_enabled: boolean;
-  overview_enabled: boolean;
-  dormitories_enabled: boolean;
-  personnel_enabled: boolean;
-  crm_individual_enabled: boolean;
-  crm_legal_entity_enabled: boolean;
-  statistics_enabled: boolean;
-  documents_enabled: boolean;
-  shop_enabled: boolean;
-  organization_enabled: boolean;
-  members_enabled: boolean;
-  profile_enabled: boolean;
-  dormitory_manage_enabled: boolean;
-  hostel_manage_enabled: boolean;
-  table_settings_enabled: boolean;
-  overview_edit_enabled: boolean;
-  personnel_edit_enabled: boolean;
-  statistics_edit_enabled: boolean;
-  personnel_card_edit_enabled: boolean;
-  report_structure_enabled: boolean;
-}
-
-export function getAccessRights(): Promise<RolePermission[]> {
-  return request('/access-rights');
-}
-
-export function updateAccessRights(
-  role: AccessRole,
-  rights: Partial<Omit<RolePermission, 'role'>>,
-): Promise<RolePermission> {
-  return request(`/access-rights/${role}`, { method: 'PATCH', body: JSON.stringify(rights) });
-}
-
 /**
  * Отказ API с кодом ответа и текстом, который сервер прислал в `detail`.
  *
@@ -300,8 +262,10 @@ export interface PlatformUser {
   is_active: boolean;
   organization_id: number | null;
   organization_name: string | null;
-  /** `owner` | `admin` | `manager` | `commandant` | `member`, без организации — `null`. */
+  /** Код системной роли или название пользовательской, без организации — `null`. */
   role: string | null;
+  /** Название роли с сервера (в том числе созданной владельцем организации). */
+  role_name?: string | null;
   /** ISO-8601 из API; показывается как дата без времени. */
   created_at: string;
 }

@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
 from app.models.personnel import Employee
-from app.models.role_permission import RolePermission
 from app.models.user import User
 from tests.conftest import add_colleague, create_user, login, organizations_for, sign_in
 
@@ -123,36 +122,42 @@ def test_foreign_organization_and_non_commandant_are_rejected(
         ("admin", 200),
         ("manager", 200),
         ("commandant", 403),
-        ("member", 403),
+        ("member", 200),
     ],
 )
 def test_curator_roles(client: TestClient, db_session: Session, role: str, code: int) -> None:
     user = create_user(db_session, email=f"{role}-actor@example.com")
     organization, _ = organizations_for(db_session, user, role=role)
-    assert login(client, user.email).status_code == 200
-    dormitory = _create_dormitory(client)
     if role == "commandant":
-        # Комендант-актор — куратор своего дома: иначе он его не увидит.
-        stored = db_session.get(Dormitory, dormitory["id"])
-        assert stored is not None
-        stored.curator_id = user.id
+        # Комендант-актор — куратор своего дома: напрямую в базе, создать
+        # общежитие ему не позволяет право dormitories.
+        stored = Dormitory(
+            organization_id=organization.id,
+            created_by_id=user.id,
+            curator_id=user.id,
+            name="Северное",
+            client_name="Стройкомплект",
+        )
+        db_session.add(stored)
         db_session.commit()
+        dormitory = {"id": stored.id}
+    else:
+        assert login(client, user.email).status_code == 200
+        dormitory = _create_dormitory(client)
+    if role == "commandant":
+        assert login(client, user.email).status_code == 200
     commandant = add_colleague(
         db_session, organization.id, email=f"{role}-com@example.com", role="commandant"
     )
     response = client.put(
         f"/api/dormitories/{dormitory['id']}/curator", json={"curator_id": commandant.id}
     )
-    assert response.status_code == code
+    assert response.status_code == code, response.text
     if code == 403:
-        assert response.json()["detail"] == "Недостаточно прав"
-        # Назначение не прошло: куратором остался сам актор (для команданта).
+        assert response.json()["detail"] == "Нет права на управление общежитием"
         curator = client.get(f"/api/dormitories/{dormitory['id']}").json()["curator"]
-        if role == "commandant":
-            assert curator is not None
-            assert curator["id"] == user.id
-        else:
-            assert curator is None
+        assert curator is not None
+        assert curator["id"] == user.id
     else:
         assert response.json()["curator"]["id"] == commandant.id
 
@@ -173,8 +178,9 @@ def test_role_change_masks_curator_on_read(client: TestClient, db_session: Sessi
         )
     )
     assert membership is not None
-    membership.role = "manager"
-    db_session.commit()
+    from tests.conftest import set_member_role
+
+    set_member_role(db_session, membership, "manager")
     db_session.expire_all()
 
     assert client.get(f"/api/dormitories/{dormitory['id']}").json()["curator"] is None
@@ -275,16 +281,7 @@ def test_commandant_sees_only_curated_dormitories(client: TestClient, db_session
     # Чужой подпуть прячется тем же гейтом, что и карточка.
     assert client.get(f"/api/dormitories/{foreign['id']}/settings").status_code == 404
 
-    # PATCH у коменданта закрыт раньше принадлежности — гейтом действия (403).
-    db_session.add(
-        RolePermission(
-            role="commandant",
-            dormitory_manage_enabled=False,
-            hostel_manage_enabled=False,
-            table_settings_enabled=False,
-        )
-    )
-    db_session.commit()
+    # PATCH у коменданта закрыт раньше принадлежности — правом dormitories edit (403).
     patched = client.patch(f"/api/dormitories/{foreign['id']}", json={"name": "Другое"})
     assert patched.status_code == 403
     assert patched.json() == {"detail": "Нет права на управление общежитием"}

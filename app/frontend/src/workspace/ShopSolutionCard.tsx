@@ -113,10 +113,12 @@ function seatsTotalLabel(solution: Solution, seats: number): string {
 export function ShopSolutionCard({
   solution,
   buying,
+  canBuy = true,
   onBuy,
 }: {
   solution: Solution;
   buying: number | null;
+  canBuy?: boolean;
   onBuy: (id: number, seats?: number) => void;
 }): JSX.Element {
   const pushNotifications = solution.code === PUSH_NOTIFICATIONS_CODE;
@@ -211,79 +213,81 @@ export function ShopSolutionCard({
         </div>
         <div className={styles.purchaseAction}>
           {extraSeats ? (
-            <>
-              <div className={styles.quantityRow}>
-                <label className="field__label" htmlFor={`seats-quantity-${solution.id}`}>
-                  Количество мест
-                </label>
-                <div className={styles.stepper}>
-                  <button
-                    className="btn btn--ghost btn--compact"
-                    type="button"
-                    aria-label="Уменьшить количество мест"
-                    disabled={pending || (seatsValid && seats === MIN_SEATS)}
-                    onClick={() => stepSeats(-1)}
-                  >
-                    −
-                  </button>
-                  <input
-                    id={`seats-quantity-${solution.id}`}
-                    data-testid="seats-quantity"
-                    type="number"
-                    inputMode="numeric"
-                    min={MIN_SEATS}
-                    max={MAX_SEATS_PER_PURCHASE}
-                    step={1}
-                    value={draft}
-                    disabled={pending}
-                    aria-invalid={!seatsValid || undefined}
-                    aria-describedby={`seats-quantity-hint-${solution.id}${
-                      seatsValid ? '' : ` seats-quantity-error-${solution.id}`
-                    }`}
-                    onChange={(event) => setDraft(event.target.value)}
-                  />
-                  <button
-                    className="btn btn--ghost btn--compact"
-                    type="button"
-                    aria-label="Увеличить количество мест"
-                    disabled={pending || (seatsValid && seats === MAX_SEATS_PER_PURCHASE)}
-                    onClick={() => stepSeats(1)}
-                  >
-                    +
-                  </button>
+            canBuy && (
+              <>
+                <div className={styles.quantityRow}>
+                  <label className="field__label" htmlFor={`seats-quantity-${solution.id}`}>
+                    Количество мест
+                  </label>
+                  <div className={styles.stepper}>
+                    <button
+                      className="btn btn--ghost btn--compact"
+                      type="button"
+                      aria-label="Уменьшить количество мест"
+                      disabled={pending || (seatsValid && seats === MIN_SEATS)}
+                      onClick={() => stepSeats(-1)}
+                    >
+                      −
+                    </button>
+                    <input
+                      id={`seats-quantity-${solution.id}`}
+                      data-testid="seats-quantity"
+                      type="number"
+                      inputMode="numeric"
+                      min={MIN_SEATS}
+                      max={MAX_SEATS_PER_PURCHASE}
+                      step={1}
+                      value={draft}
+                      disabled={pending}
+                      aria-invalid={!seatsValid || undefined}
+                      aria-describedby={`seats-quantity-hint-${solution.id}${
+                        seatsValid ? '' : ` seats-quantity-error-${solution.id}`
+                      }`}
+                      onChange={(event) => setDraft(event.target.value)}
+                    />
+                    <button
+                      className="btn btn--ghost btn--compact"
+                      type="button"
+                      aria-label="Увеличить количество мест"
+                      disabled={pending || (seatsValid && seats === MAX_SEATS_PER_PURCHASE)}
+                      onClick={() => stepSeats(1)}
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
-              </div>
-              {!seatsValid && (
-                <p
-                  className={styles.quantityError}
-                  id={`seats-quantity-error-${solution.id}`}
-                  role="alert"
-                  data-testid="seats-quantity-error"
+                {!seatsValid && (
+                  <p
+                    className={styles.quantityError}
+                    id={`seats-quantity-error-${solution.id}`}
+                    role="alert"
+                    data-testid="seats-quantity-error"
+                  >
+                    Введите целое число от {MIN_SEATS} до {MAX_SEATS_PER_PURCHASE}.
+                  </p>
+                )}
+                <span
+                  className={styles.seatsTotal}
+                  id={`seats-quantity-hint-${solution.id}`}
+                  aria-live="polite"
+                  data-testid="seats-total"
                 >
-                  Введите целое число от {MIN_SEATS} до {MAX_SEATS_PER_PURCHASE}.
-                </p>
-              )}
-              <span
-                className={styles.seatsTotal}
-                id={`seats-quantity-hint-${solution.id}`}
-                aria-live="polite"
-                data-testid="seats-total"
-              >
-                {seatsValid ? seatsTotalLabel(solution, seats) : '—'}
-              </span>
-              <button
-                className={`btn btn--primary btn--compact ${styles.action}`}
-                type="button"
-                data-testid="seats-buy"
-                aria-label={`${pending ? 'Выставляем счёт' : 'Купить места'}: ${solution.name}`}
-                aria-busy={pending || undefined}
-                disabled={buying !== null || !seatsValid}
-                onClick={() => onBuy(solution.id, seats)}
-              >
-                {pending ? 'Выставляем счёт…' : 'Купить места'}
-                <ArrowRightIcon />
-              </button>
-            </>
+                  {seatsValid ? seatsTotalLabel(solution, seats) : '—'}
+                </span>
+                <button
+                  className={`btn btn--primary btn--compact ${styles.action}`}
+                  type="button"
+                  data-testid="seats-buy"
+                  aria-label={`${pending ? 'Выставляем счёт' : 'Купить места'}: ${solution.name}`}
+                  aria-busy={pending || undefined}
+                  disabled={buying !== null || !seatsValid}
+                  onClick={() => onBuy(solution.id, seats)}
+                >
+                  {pending ? 'Выставляем счёт…' : 'Купить места'}
+                  <ArrowRightIcon />
+                </button>
+              </>
+            )
           ) : (
             <>
               {/* Купленное решение не продаётся второй раз: доплата за него —
@@ -294,18 +298,20 @@ export function ShopSolutionCard({
                   {expiryLabel(solution)}
                 </span>
               ) : (
-                <button
-                  className={`btn btn--primary btn--compact ${styles.action}`}
-                  type="button"
-                  data-testid="solution-buy"
-                  aria-label={`${pending ? 'Выставляем счёт' : 'Купить'}: ${solution.name}`}
-                  aria-busy={pending || undefined}
-                  disabled={buying !== null}
-                  onClick={() => onBuy(solution.id)}
-                >
-                  {pending ? 'Выставляем счёт…' : 'Купить'}
-                  <ArrowRightIcon />
-                </button>
+                canBuy && (
+                  <button
+                    className={`btn btn--primary btn--compact ${styles.action}`}
+                    type="button"
+                    data-testid="solution-buy"
+                    aria-label={`${pending ? 'Выставляем счёт' : 'Купить'}: ${solution.name}`}
+                    aria-busy={pending || undefined}
+                    disabled={buying !== null}
+                    onClick={() => onBuy(solution.id)}
+                  >
+                    {pending ? 'Выставляем счёт…' : 'Купить'}
+                    <ArrowRightIcon />
+                  </button>
+                )
               )}
             </>
           )}

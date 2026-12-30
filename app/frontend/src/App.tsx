@@ -13,6 +13,7 @@ import { Impersonate } from './pages/Impersonate';
 import { Landing } from './pages/Landing';
 import { NotFound } from './pages/NotFound';
 import { Pricing } from './pages/Pricing';
+import { AccessRights } from './workspace/AccessRights';
 import { Dormitories } from './workspace/Dormitories';
 import { DormitoryDetails } from './workspace/dormitories/DormitoryDetails';
 import { Documents } from './workspace/Documents';
@@ -367,6 +368,7 @@ export function App(): JSX.Element {
           <Route path="dormitories/:dormitoryId/*" element={<DormitoryDetails />} />
           <Route path="organization" element={<Organization />} />
           <Route path="organization/members" element={<Members />} />
+          <Route path="organization/access-rights" element={<AccessRights />} />
           {/* «Магазин улучшений» работает и на закрытом пробном периоде: решение
               покупают именно тогда, когда кабинет закрыт. */}
           <Route path="shop" element={<Shop />} />
@@ -386,6 +388,16 @@ export function App(): JSX.Element {
           />
           <Route
             path="crm"
+            element={
+              <Suspense fallback={<p role="status">Загружаем карточки…</p>}>
+                <Crm />
+              </Suspense>
+            }
+          />
+          {/* Вкладка «Интеграция» внутри CRM: статический маршрут стоит раньше
+              `crm/:cardId`, чтобы не открывать drawer карточки с id «integrations». */}
+          <Route
+            path="crm/integrations"
             element={
               <Suspense fallback={<p role="status">Загружаем карточки…</p>}>
                 <Crm />

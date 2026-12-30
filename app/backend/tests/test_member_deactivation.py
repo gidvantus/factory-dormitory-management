@@ -22,7 +22,6 @@ from app.models.activation import ActivationToken
 from app.models.audit import AuditEvent
 from app.models.organization import Organization, OrganizationMember
 from app.models.push import PushEventSetting
-from app.models.role_permission import RolePermission
 from app.models.telegram import NotificationDelivery
 from app.models.user import User
 from app.security import create_access_token, issue_activation_token
@@ -34,6 +33,7 @@ from tests.conftest import (
     give_tariff,
     login,
     organizations_for,
+    set_role_permissions,
 )
 from tests.test_file_access import KEY, store_import, user_with_dormitory
 from tests.test_inactive_guard import concrete, working_operations
@@ -165,19 +165,18 @@ def test_manager_and_commandant_cannot_change_access(
     target = add_colleague(db_session, organization.id, TARGET_EMAIL, role="manager")
     target_member = member_of(db_session, target)
     employee = add_colleague(db_session, organization.id, MANAGER_EMAIL, role=role)
-    # Как после миграции 0097: право раздела «Сотрудники» у должности закрыто,
-    # и проверка раздела не должна перехватить ручку раньше проверки роли.
-    db_session.add(RolePermission(role=role, members_enabled=False))
-    db_session.commit()
+    set_role_permissions(db_session, organization.id, role, members_enabled=False)
     assert login(client, employee.email).status_code == 200
 
     refused = deactivate(client, target_member.id)
     refused_activate = activate(client, target_member.id)
 
     assert refused.status_code == 403
-    assert refused.json()["detail"] == FORBIDDEN
     assert refused_activate.status_code == 403
-    assert refused_activate.json()["detail"] == FORBIDDEN
+    assert refused.json()["detail"] == (
+        "Доступ к разделу «Сотрудники» отключён для вашей должности"
+    )
+    assert refused_activate.json()["detail"] == refused.json()["detail"]
 
 
 def test_owner_and_self_cannot_be_deactivated(client: TestClient, db_session: Session) -> None:
@@ -257,7 +256,7 @@ def test_deactivated_existing_session_reads_me_but_working_handles_refuse(
     assert body["is_deactivated"] is True
     assert body["role"] is None
     assert body["permissions"]
-    assert all(value is False for value in body["permissions"].values())
+    assert all(value == "none" for value in body["permissions"].values())
 
     patch = client.patch("/api/me", json={"full_name": "Новое Имя"})
     assert patch.status_code == 403
@@ -395,7 +394,20 @@ def test_deactivated_employee_frees_a_seat(client: TestClient, db_session: Sessi
     give_tariff(db_session, organization, tariff=add_tariff(db_session, max_members=1))
     target = add_colleague(db_session, organization.id, TARGET_EMAIL, role="manager")
     target_member = member_of(db_session, target)
-    payload = {"email": "new@example.com", "full_name": "Новый Сотрудник", "role": "manager"}
+    from app.models.role_permission import OrganizationRole
+
+    manager_role = db_session.scalar(
+        select(OrganizationRole).where(
+            OrganizationRole.organization_id == organization.id,
+            OrganizationRole.code == "manager",
+        )
+    )
+    assert manager_role is not None
+    payload = {
+        "email": "new@example.com",
+        "full_name": "Новый Сотрудник",
+        "role_id": manager_role.id,
+    }
 
     full = client.post("/api/organization/invitations", json=payload)
     assert full.status_code == 409

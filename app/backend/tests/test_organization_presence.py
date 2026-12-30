@@ -10,9 +10,15 @@ from app.api import organization
 from app.config import get_settings
 from app.models.audit import AuditEvent
 from app.models.organization import OrganizationMember
-from app.models.role_permission import RolePermission
 from app.security import create_impersonation_token
-from tests.conftest import add_colleague, create_user, login, organizations_for, sign_in
+from tests.conftest import (
+    add_colleague,
+    create_user,
+    login,
+    organizations_for,
+    set_role_permissions,
+    sign_in,
+)
 
 HEARTBEAT = "/api/organization/presence"
 PRESENCE = "/api/organization/members/presence"
@@ -100,10 +106,13 @@ def test_heartbeat_works_even_when_the_organization_and_members_sections_are_clo
 ) -> None:
     user = create_user(db_session)
     _, member = organizations_for(db_session, user, role="manager")
-    db_session.add(
-        RolePermission(role="manager", organization_enabled=False, members_enabled=False)
+    set_role_permissions(
+        db_session,
+        member.organization_id,
+        "manager",
+        organization_enabled=False,
+        members_enabled=False,
     )
-    db_session.commit()
     assert login(client, user.email).status_code == 200
 
     assert client.get("/api/organization").status_code == 403

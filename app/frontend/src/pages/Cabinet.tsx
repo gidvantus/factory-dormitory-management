@@ -27,6 +27,7 @@ const sectionTitles: Record<string, string> = {
   '/cabinet/documents': 'Документы',
   '/cabinet/organization': 'Организация',
   '/cabinet/organization/members': 'Сотрудники',
+  '/cabinet/organization/access-rights': 'Права и доступы',
   '/cabinet/personnel': 'Персонал',
   '/cabinet/crm': 'CRM',
   '/cabinet/statistics': 'Статистика',
@@ -316,7 +317,7 @@ function CabinetShell(): JSX.Element {
         <nav aria-label="Основные разделы">
           <p className={styles['nav-label']}>Рабочее пространство</p>
           <ul className={styles['nav-list']}>
-            {canOpen('overview_enabled') && (
+            {canOpen('overview') && (
               <li>
                 <NavLink
                   className={styles['nav-link']}
@@ -330,7 +331,7 @@ function CabinetShell(): JSX.Element {
                 </NavLink>
               </li>
             )}
-            {canOpen('dormitories_enabled') && (
+            {canOpen('dormitories') && (
               <li>
                 <NavLink
                   className={styles['nav-link']}
@@ -348,7 +349,7 @@ function CabinetShell(): JSX.Element {
                 </NavLink>
               </li>
             )}
-            {canOpen('documents_enabled') && (
+            {canOpen('documents') && (
               <li>
                 {/* «Документы» не перечислены в `CLOSED_SECTIONS`: счета и акты
                   нужны именно на закрытом пробном периоде. */}
@@ -363,7 +364,7 @@ function CabinetShell(): JSX.Element {
                 </NavLink>
               </li>
             )}
-            {canOpen('personnel_enabled') && (
+            {canOpen('personnel') && (
               <li>
                 <NavLink
                   className={styles['nav-link']}
@@ -399,7 +400,7 @@ function CabinetShell(): JSX.Element {
                 </NavLink>
               </li>
             )}
-            {canOpen('statistics_enabled') && (
+            {canOpen('statistics') && (
               <li>
                 <NavLink
                   className={styles['nav-link']}
@@ -437,7 +438,7 @@ function CabinetShell(): JSX.Element {
                 </NavLink>
               </li>
             )}
-            {canOpen('shop_enabled') && (
+            {canOpen('shop') && (
               <li>
                 {/* «Магазин улучшений» открыт всегда: на закрытом кабинете он
                   показывает, что даёт тариф, и ведёт к его оплате — покупка самих
@@ -479,7 +480,7 @@ function CabinetShell(): JSX.Element {
               после меню. Читает ту же подписку, что обзор, — запроса не добавляет. */}
           <SidebarTariff />
           <nav className={styles['account-nav']} aria-label="Учётная запись">
-            {canOpen('organization_enabled') && (
+            {canOpen('organization') && (
               <NavLink
                 className={styles['nav-link']}
                 to="/cabinet/organization"
@@ -491,7 +492,7 @@ function CabinetShell(): JSX.Element {
                 Организация
               </NavLink>
             )}
-            {canOpen('members_enabled') && (
+            {canOpen('members') && (
               <NavLink
                 className={styles['nav-link']}
                 to="/cabinet/organization/members"
@@ -507,7 +508,21 @@ function CabinetShell(): JSX.Element {
                 Сотрудники
               </NavLink>
             )}
-            {canOpen('profile_enabled') && (
+            {/* «Права и доступы» — только владелец, независимо от флагов и
+                пробного периода: раздел принадлежит организации и остаётся
+                открытым, пока владелец не сменит роль. */}
+            {user?.role === 'owner' && (
+              <NavLink
+                className={styles['nav-link']}
+                to="/cabinet/organization/access-rights"
+                onClick={closeMenu}
+                data-testid="workspace-nav-access-rights"
+              >
+                <WorkspaceIcon name="lock" />
+                Права и доступы
+              </NavLink>
+            )}
+            {canOpen('profile') && (
               <NavLink
                 className={styles['nav-link']}
                 to="/cabinet/profile"
@@ -581,10 +596,10 @@ function CabinetShell(): JSX.Element {
           {(() => {
             // Обзор — обычный раздел с флагом. Без него вход в `/cabinet` вёл бы
             // в «Раздел недоступен», поэтому уводим в первый доступный раздел.
-            if (trimmedPath === '/cabinet' && !canOpen('overview_enabled')) {
+            if (trimmedPath === '/cabinet' && !canOpen('overview')) {
               return (
                 <Navigate
-                  to={canOpen('dormitories_enabled') ? '/cabinet/dormitories' : '/cabinet/profile'}
+                  to={canOpen('dormitories') ? '/cabinet/dormitories' : '/cabinet/profile'}
                   replace
                 />
               );
