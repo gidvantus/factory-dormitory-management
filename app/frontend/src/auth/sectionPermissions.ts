@@ -31,6 +31,15 @@ export function hasSectionAccess(
 }
 
 export function sectionForPath(path: string): (typeof sections)[number] | undefined {
+  // Доступ к «Правам и доступам» решает сервер (`OwnerMembership`), и прямой
+  // заход не-владельца должен дойти до страницы с 403, а не упираться в общий
+  // экран «Раздел недоступен» родительского раздела «Организация».
+  if (
+    path === '/cabinet/organization/access-rights' ||
+    path.startsWith('/cabinet/organization/access-rights/')
+  ) {
+    return undefined;
+  }
   return [...sections]
     .sort((a, b) => b.path.length - a.path.length)
     .find(

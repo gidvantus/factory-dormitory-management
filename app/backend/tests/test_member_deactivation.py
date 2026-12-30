@@ -167,7 +167,9 @@ def test_manager_and_commandant_cannot_change_access(
     employee = add_colleague(db_session, organization.id, MANAGER_EMAIL, role=role)
     # Как после миграции 0097: право раздела «Сотрудники» у должности закрыто,
     # и проверка раздела не должна перехватить ручку раньше проверки роли.
-    db_session.add(RolePermission(role=role, members_enabled=False))
+    db_session.add(
+        RolePermission(organization_id=organization.id, role=role, members_enabled=False)
+    )
     db_session.commit()
     assert login(client, employee.email).status_code == 200
 

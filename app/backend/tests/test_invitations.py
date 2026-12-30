@@ -743,7 +743,7 @@ def test_resend_invitation_for_a_foreign_or_missing_member_returns_404(
         assert response.json()["detail"] == MEMBER_NOT_FOUND_DETAIL
 
 
-def seed_closed_members_section(db_session: Session, role: str) -> None:
+def seed_closed_members_section(db_session: Session, organization_id: int, role: str) -> None:
     """Права должности как после миграции 0097: раздел «Сотрудники» закрыт.
 
     В тестовой базе миграции не выполняются, поэтому без этой строки
@@ -752,6 +752,7 @@ def seed_closed_members_section(db_session: Session, role: str) -> None:
     """
     db_session.add(
         RolePermission(
+            organization_id=organization_id,
             role=role,
             export_enabled=False,
             documents_enabled=False,
@@ -779,7 +780,7 @@ def test_manager_and_commandant_cannot_resend_invitation(
     created = invite(client)
     assert created.status_code == 201, created.text
     colleague = add_colleague(db_session, organization.id, f"{role}@example.com", role=role)
-    seed_closed_members_section(db_session, role)
+    seed_closed_members_section(db_session, organization.id, role)
     assert login(client, colleague.email).status_code == 200
 
     response = resend_invitation(client, created.json()["id"])

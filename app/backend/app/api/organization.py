@@ -46,6 +46,7 @@ from app.mail import send_invitation_email_task
 from app.membership_access import MEMBER_ACCESS_DISABLED_DETAIL
 from app.models.activation import ActivationToken
 from app.models.organization import Organization, OrganizationMember
+from app.models.role_permission import seed_role_permissions
 from app.models.tariff import Tariff
 from app.models.user import User, email_condition
 from app.schemas.organization import (
@@ -154,8 +155,9 @@ def create_organization_for_user(db: Session, user: User) -> Organization:
     """
     organization = Organization(name=None, inn=None)
     db.add(organization)
-    # `flush` нужен, чтобы получить `id` организации до вставки строки членства.
+    # `flush` нужен, чтобы получить `id` организации до вставки строк членства и прав.
     db.flush()
+    seed_role_permissions(db, organization.id)
     db.add(
         OrganizationMember(
             organization_id=organization.id,
@@ -231,26 +233,6 @@ def require_organization_owner(
     """
     _require_organization_owner(membership)
     return membership
-
-
-def membership_role(user: User, db: Session) -> str | None:
-    """Роль текущего пользователя в его организации. `None` — организации нет.
-
-    Проверяются те же два условия, что и в `require_organization_membership`, но
-    без 404: роль нужна и там, где пользователь ещё не активировал кабинет и
-    отказ был бы неверным ответом (`GET /api/me`).
-    """
-    if user.active_organization_id is None:
-        return None
-    return db.scalar(
-        select(OrganizationMember.role).where(
-            OrganizationMember.organization_id == user.active_organization_id,
-            OrganizationMember.user_id == user.id,
-            # Деактивированное членство роли не даёт: отказ отдаёт ручка
-            # (`403 «Доступ отключён»`), а не проверка раздела.
-            OrganizationMember.deactivated_at.is_(None),
-        )
-    )
 
 
 Membership = Annotated[OrganizationMember, Depends(require_organization_membership)]

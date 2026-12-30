@@ -33,16 +33,14 @@ from tests.conftest import (
 )
 
 API = "/api/crm/cards"
-PLATFORM = "/api/platform/access-rights"
-OPERATOR_HEADERS = {"X-Operator-Token": "unit-test-crm-gateway-operator-token"}
+ACCESS_RIGHTS = "/api/organization/access-rights"
 FORBIDDEN_DETAIL = "Доступ к разделу «CRM» отключён для вашей должности"
 NOT_FOUND_DETAIL = "Карточка не найдена"
 INDIVIDUAL_FORBIDDEN_DETAIL = "Доступ к карточкам физических лиц отключён для вашей должности"
 
 
 @pytest.fixture(autouse=True)
-def operator_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setenv("OPERATOR_SERVICE_TOKEN", OPERATOR_HEADERS["X-Operator-Token"])
+def clear_settings_cache() -> Iterator[None]:
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -137,7 +135,10 @@ def test_get_proxies_path_query_and_signed_context(
     assert context["sub"] == str(user.id)
     assert context["org_id"] == member.organization_id
     assert context["role"] == member.role
-    assert context["permissions"] == permissions_for(db_session, member.role).model_dump()
+    assert (
+        context["permissions"]
+        == permissions_for(db_session, member.organization_id, member.role).model_dump()
+    )
     assert context["impersonated"] is False
     assert context["exp"] - context["iat"] == get_settings().crm_context_ttl_seconds
 
@@ -285,13 +286,12 @@ def test_both_rights_disabled_returns_403_without_crm_call(
     client: TestClient, db_session: Session, crm_api: CrmApi
 ) -> None:
     user = sign_in(client, db_session)
-    set_role(db_session, user.id, "manager")
     patched = client.patch(
-        f"{PLATFORM}/manager",
-        headers=OPERATOR_HEADERS,
+        f"{ACCESS_RIGHTS}/manager",
         json={"crm_individual_enabled": False, "crm_legal_entity_enabled": False},
     )
     assert patched.status_code == 200, patched.text
+    set_role(db_session, user.id, "manager")
 
     listed = client.get(API)
     assert listed.status_code == 403, listed.text
@@ -310,13 +310,12 @@ def test_one_enabled_right_passes_actual_flags_in_context_and_keeps_kind(
     client: TestClient, db_session: Session, crm_api: CrmApi
 ) -> None:
     user = sign_in(client, db_session)
-    set_role(db_session, user.id, "manager")
     patched = client.patch(
-        f"{PLATFORM}/manager",
-        headers=OPERATOR_HEADERS,
+        f"{ACCESS_RIGHTS}/manager",
         json={"crm_individual_enabled": True, "crm_legal_entity_enabled": False},
     )
     assert patched.status_code == 200, patched.text
+    set_role(db_session, user.id, "manager")
 
     response = client.get(API)
     assert response.status_code == 200, response.text

@@ -43,9 +43,6 @@ EXEMPT_PATHS = frozenset(
         # неверный токен, включая пустой настроенный секрет), — поэтому cookie и
         # guard неактивного кабинета к ним неприменимы.
         "/api/platform/organizations",
-        # Общие права должностей открываются сервисным токеном оператора.
-        "/api/platform/access-rights",
-        "/api/platform/access-rights/{role}",
         "/api/platform/organizations/{organization_id}",
         # Пользователи платформы — второй раздел того же контура: авторизация
         # тоже заголовком `X-Operator-Token`, cookie и guard кабинета клиента
@@ -217,7 +214,7 @@ def test_me_stays_open_for_inactive_user(client: TestClient, db_session: Session
             "members_enabled": False,
             "profile_enabled": False,
             # Действия внутри общежития (#346): у неактивного кабинета их нет,
-            # как и разделов — `permissions_for(db, None)` отдаёт все флаги False.
+            # как и разделов — `permissions_for(db, None, None)` отдаёт все флаги False.
             "dormitory_manage_enabled": False,
             "hostel_manage_enabled": False,
             "table_settings_enabled": False,

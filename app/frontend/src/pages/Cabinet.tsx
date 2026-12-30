@@ -27,6 +27,7 @@ const sectionTitles: Record<string, string> = {
   '/cabinet/documents': 'Документы',
   '/cabinet/organization': 'Организация',
   '/cabinet/organization/members': 'Сотрудники',
+  '/cabinet/organization/access-rights': 'Права и доступы',
   '/cabinet/personnel': 'Персонал',
   '/cabinet/crm': 'CRM',
   '/cabinet/statistics': 'Статистика',
@@ -505,6 +506,20 @@ function CabinetShell(): JSX.Element {
               >
                 <WorkspaceIcon name="people" />
                 Сотрудники
+              </NavLink>
+            )}
+            {/* «Права и доступы» — только владелец, независимо от флагов и
+                пробного периода: раздел принадлежит организации и остаётся
+                открытым, пока владелец не сменит роль. */}
+            {user?.role === 'owner' && (
+              <NavLink
+                className={styles['nav-link']}
+                to="/cabinet/organization/access-rights"
+                onClick={closeMenu}
+                data-testid="workspace-nav-access-rights"
+              >
+                <WorkspaceIcon name="lock" />
+                Права и доступы
               </NavLink>
             )}
             {canOpen('profile_enabled') && (

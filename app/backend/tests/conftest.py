@@ -59,6 +59,7 @@ from app.main import app
 from app.models import Base
 from app.models.dormitory import Dormitory
 from app.models.organization import Organization, OrganizationMember
+from app.models.role_permission import RolePermission
 from app.models.solution import OrganizationSolution, Solution
 from app.models.tariff import Tariff
 from app.models.user import User
@@ -345,6 +346,21 @@ def add_colleague(
     db_session.commit()
     db_session.refresh(user)
     return user
+
+
+def set_role_permissions(
+    db_session: Session, organization_id: int, role: str, **values: bool
+) -> RolePermission:
+    """Записать или обновить права должности в организации для юнит-теста."""
+    permission = db_session.get(RolePermission, (organization_id, role))
+    if permission is None:
+        permission = RolePermission(organization_id=organization_id, role=role)
+        db_session.add(permission)
+    for field, value in values.items():
+        setattr(permission, field, value)
+    db_session.commit()
+    db_session.refresh(permission)
+    return permission
 
 
 # Код решения «Push-уведомления»: он же стоит в seed-строке каталога.
