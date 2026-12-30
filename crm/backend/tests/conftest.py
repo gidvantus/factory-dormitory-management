@@ -18,6 +18,13 @@ os.environ["CRM_CONTEXT_ALGORITHM"] = "HS256"
 os.environ["CRM_CONTEXT_TTL_SECONDS"] = "60"
 os.environ["CRM_CONTEXT_ISSUER"] = "domovoy"
 os.environ["CRM_CONTEXT_AUDIENCE"] = "crm"
+os.environ["CRM_CONNECTORS_SECRET_KEY"] = "pkcDtiVo8y00986tMT83X5NdVbakSOxX3WZtYhIsqyI="
+os.environ["CRM_AVITO_BASE_URL"] = "https://avito.test"
+os.environ["CRM_CONNECTOR_HTTP_TIMEOUT_SECONDS"] = "20"
+# Тесты окна синхронизации и ошибок рассчитывают на штатные 300 с и тик 5 с:
+# на стенде интервал настраиваемый, и тесты не должны зависеть от его .env.
+os.environ["CRM_CONNECTOR_SYNC_INTERVAL_SECONDS"] = "300"
+os.environ["CRM_CONNECTOR_WORKER_TICK_SECONDS"] = "5"
 
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta

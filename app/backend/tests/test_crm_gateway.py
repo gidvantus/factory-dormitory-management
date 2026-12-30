@@ -229,6 +229,48 @@ def test_post_forwards_body_content_type_and_audit_masks_fields(
     assert "Личные сведения клиента" not in str(body)
 
 
+def test_post_connectors_audit_hides_client_secret(
+    client: TestClient, db_session: Session, crm_api: CrmApi
+) -> None:
+    sign_in(client, db_session)
+    crm_api.handler = lambda request: httpx.Response(
+        201,
+        json={
+            "id": 1,
+            "name": "ООО «Ромашка»",
+            "client_id": "client-1",
+            "fetch_limit": 100,
+            "is_active": True,
+            "last_sync_at": None,
+            "last_error": None,
+            "created_at": "2026-12-30T10:00:00Z",
+            "updated_at": "2026-12-30T10:00:00Z",
+        },
+    )
+    secret = "super-secret-connector-value"
+    payload = {
+        "name": "ООО «Ромашка»",
+        "client_id": "client-1",
+        "client_secret": secret,
+    }
+    response = client.post("/api/crm/connectors", json=payload)
+    assert response.status_code == 201, response.text
+    assert json.loads(crm_api.requests[0].content) == payload
+
+    db_session.expire_all()
+    event = db_session.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.method == "POST", AuditEvent.path.like("/api/crm%"))
+        .order_by(AuditEvent.id.desc())
+        .limit(1)
+    ).first()
+    assert event is not None
+    body = event.request_body
+    assert isinstance(body, dict)
+    assert body["client_secret"] == "***"
+    assert secret not in str(body)
+
+
 def test_crm_message_not_copied_to_audit(
     client: TestClient, db_session: Session, crm_api: CrmApi
 ) -> None:
@@ -375,15 +417,27 @@ def test_crm_errors_pass_through_verbatim(
     assert response.json() == body
 
 
+def test_crm_503_contract_passes_through_verbatim(
+    client: TestClient, db_session: Session, crm_api: CrmApi
+) -> None:
+    sign_in(client, db_session)
+    detail = "Шифрование ключей интеграций не настроено: не задан CRM_CONNECTORS_SECRET_KEY"
+    crm_api.handler = lambda request: httpx.Response(503, json={"detail": detail})
+
+    response = client.post(
+        "/api/crm/connectors",
+        json={"name": "ООО «Ромашка»", "client_id": "client-1", "client_secret": "secret"},
+    )
+
+    assert response.status_code == 503, response.text
+    assert response.json() == {"detail": detail}
+
+
 @pytest.mark.parametrize(
     "handler,expected_detail",
     [
         (
             lambda request: httpx.Response(500, json={"detail": "boom"}),
-            CRM_UNAVAILABLE_DETAIL,
-        ),
-        (
-            lambda request: httpx.Response(503, json={"detail": "down"}),
             CRM_UNAVAILABLE_DETAIL,
         ),
         (

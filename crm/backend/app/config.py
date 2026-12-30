@@ -29,6 +29,18 @@ class Settings(BaseSettings):
     crm_context_ttl_seconds: int = 60
     crm_context_issuer: str = "domovoy"
     crm_context_audience: str = "crm"
+    # Ключ Fernet для шифрования Client Secret коннекторов интеграций.
+    # Пустой или невалидный ключ не роняет старт: ручки коннекторов отвечают
+    # 503, а фоновый воркер не запускается.
+    crm_connectors_secret_key: str = ""
+    # Базовый адрес Avito Job API; на стенде можно подменить на mock-сервер.
+    crm_avito_base_url: str = "https://api.avito.ru"
+    # Как часто воркер синхронизирует активные коннекторы, секунды.
+    crm_connector_sync_interval_seconds: int = 300
+    # Период тика фонового воркера, секунды.
+    crm_connector_worker_tick_seconds: int = 5
+    # Таймаут HTTP-запроса к Avito, секунды.
+    crm_connector_http_timeout_seconds: float = 20.0
 
 
 @lru_cache

@@ -16,6 +16,7 @@ from app.schemas.crm import (
     CrmCardResponse,
     CrmCardUpdate,
     CrmCardValidationError,
+    normalize_phone_digits,
     validate_card,
     validate_card_update,
 )
@@ -32,6 +33,7 @@ from app.security import CrmContext, CrmContextDep
 
 SECTION_FORBIDDEN_DETAIL = "Доступ к разделу «CRM» отключён для вашей должности"
 CARD_NOT_FOUND_DETAIL = "Карточка не найдена"
+PHONE_CONFLICT_DETAIL = "Карточка с этим телефоном уже существует"
 KIND_PERMISSION_FIELDS: dict[CrmCardKind, str] = {
     "individual": "crm_individual",
     "legal_entity": "crm_legal_entity",
@@ -142,6 +144,25 @@ def _event(card: CrmCard, context: CrmContext, action: str) -> CrmEvent:
     )
 
 
+def _phone_taken(
+    db: Session,
+    organization_id: int,
+    phone_normalized: str | None,
+    *,
+    exclude_id: int | None = None,
+) -> bool:
+    if phone_normalized is None:
+        return False
+    query = select(CrmCard.id).where(
+        CrmCard.organization_id == organization_id,
+        CrmCard.kind == "individual",
+        CrmCard.phone_normalized == phone_normalized,
+    )
+    if exclude_id is not None:
+        query = query.where(CrmCard.id != exclude_id)
+    return db.scalar(query.limit(1)) is not None
+
+
 @router.get("/cards", response_model=list[CrmCardResponse])
 def list_cards(context: CrmContextDep, db: DbSession) -> list[CrmCardResponse]:
     """Разрешённые виды карточек организации: сначала активные, затем архивные."""
@@ -169,21 +190,30 @@ def create_card(payload: CrmCardCreate, context: CrmContextDep, db: DbSession) -
         custom = merge_values({}, payload.custom_values, _settings(db, context.organization_id))
     except CrmCardValidationError as error:
         raise HTTPException(422, str(error)) from None
+    phone_normalized = normalize_phone_digits(data.phone) if data.kind == "individual" else None
+    if _phone_taken(db, context.organization_id, phone_normalized):
+        raise HTTPException(409, PHONE_CONFLICT_DETAIL)
     card = CrmCard(
         organization_id=context.organization_id,
         created_by_id=context.user_id,
         kind=data.kind,
         name=data.name,
         phone=data.phone,
+        phone_normalized=phone_normalized,
         email=data.email,
         inn=data.inn,
         is_archived=False,
         custom_values=custom,
     )
     db.add(card)
-    db.flush()
-    db.add(_event(card, context, "created"))
-    db.commit()
+    try:
+        db.flush()
+        db.add(_event(card, context, "created"))
+        db.commit()
+    except IntegrityError:
+        # Гонка двух одновременных создания: последний уникальный индекс.
+        db.rollback()
+        raise HTTPException(409, PHONE_CONFLICT_DETAIL) from None
     db.refresh(card)
     return card
 
@@ -237,6 +267,9 @@ def update_card(
         custom = merge_values(card.custom_values, payload.custom_values, settings)
     except CrmCardValidationError as error:
         raise HTTPException(422, str(error)) from None
+    phone_normalized = normalize_phone_digits(data.phone) if data.kind == "individual" else None
+    if _phone_taken(db, context.organization_id, phone_normalized, exclude_id=card.id):
+        raise HTTPException(409, PHONE_CONFLICT_DETAIL)
     before = {
         **card.custom_values,
         "name": card.name,
@@ -271,10 +304,15 @@ def update_card(
     card.custom_values = custom
     card.name = data.name
     card.phone = data.phone
+    card.phone_normalized = phone_normalized
     card.email = data.email
     card.inn = data.inn
     card.is_archived = data.is_archived
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, PHONE_CONFLICT_DETAIL) from None
     db.refresh(card)
     return card
 

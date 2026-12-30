@@ -1631,6 +1631,47 @@ export interface CrmSettings {
   author: string;
 }
 
+/** Коннектор Avito Job организации. Секрет с сервера не приходит никогда. */
+export interface CrmConnector {
+  id: number;
+  name: string;
+  client_id: string;
+  fetch_limit: number;
+  is_active: boolean;
+  last_sync_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CrmConnectorInput {
+  name: string;
+  client_id: string;
+  client_secret: string;
+  fetch_limit?: number;
+  is_active?: boolean;
+}
+
+/** Правка коннектора: пустой/отсутствующий `client_secret` не меняет сохранённый. */
+export interface CrmConnectorUpdateInput {
+  name?: string;
+  client_id?: string;
+  client_secret?: string;
+  fetch_limit?: number;
+  is_active?: boolean;
+}
+
+export interface CrmConnectorTestResult {
+  ok: boolean;
+  imported: number;
+  card_id: number | null;
+  detail: string;
+}
+
+export interface CrmConnectorSyncResult {
+  queued: boolean;
+}
+
 export const api = {
   crmSettings(signal?: AbortSignal): Promise<CrmSettings> {
     return request<CrmSettings>('/crm/settings', { signal });
@@ -1671,6 +1712,49 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
+  },
+
+  /** Коннекторы Avito Job своей организации: сначала активные, затем по id. */
+  crmConnectors(signal?: AbortSignal): Promise<CrmConnector[]> {
+    return request<CrmConnector[]>('/crm/connectors', { signal });
+  },
+
+  createCrmConnector(payload: CrmConnectorInput): Promise<CrmConnector> {
+    return request<CrmConnector>('/crm/connectors', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateCrmConnector(id: string | number, payload: CrmConnectorUpdateInput): Promise<CrmConnector> {
+    return request<CrmConnector>(`/crm/connectors/${encodeURIComponent(String(id))}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteCrmConnector(id: string | number): Promise<void> {
+    return request<void>(`/crm/connectors/${encodeURIComponent(String(id))}`, {
+      method: 'DELETE',
+    });
+  },
+
+  testCrmConnector(id: string | number): Promise<CrmConnectorTestResult> {
+    return request<CrmConnectorTestResult>(
+      `/crm/connectors/${encodeURIComponent(String(id))}/test`,
+      {
+        method: 'POST',
+      },
+    );
+  },
+
+  syncCrmConnector(id: string | number): Promise<CrmConnectorSyncResult> {
+    return request<CrmConnectorSyncResult>(
+      `/crm/connectors/${encodeURIComponent(String(id))}/sync`,
+      {
+        method: 'POST',
+      },
+    );
   },
 
   arrivalInflowMap(id: string, tabId: number, signal: AbortSignal): Promise<ArrivalInflowMap> {
