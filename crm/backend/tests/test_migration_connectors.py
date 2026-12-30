@@ -117,19 +117,48 @@ def test_phone_unique_migration_stops_on_duplicates_without_changes() -> None:
                     "name": "Дубль",
                     "phone": "8 (999) 000-00-01",
                 },
+                {
+                    "organization_id": 2,
+                    "kind": "individual",
+                    "name": "Первый",
+                    "phone": "+79990000001",
+                },
+                {
+                    "organization_id": 2,
+                    "kind": "individual",
+                    "name": "Архив",
+                    "phone": "9990000001",
+                    "is_archived": True,
+                },
+                {
+                    "organization_id": 1,
+                    "kind": "legal_entity",
+                    "name": "ООО «Ромашка»",
+                    "inn": "7707083893",
+                    "phone": "+79990000001",
+                },
+                {
+                    "organization_id": 1,
+                    "kind": "individual",
+                    "name": "Уникальный",
+                    "phone": "+79990000003",
+                },
             ],
         )
+        before = connection.execute(sa.select(cards).order_by(cards.c.id)).all()
         phone = run(connection, "0002_crm_phone_unique.py")
         with pytest.raises(RuntimeError) as error:
             phone.upgrade()
         assert str(error.value) == (
-            "Найдено 1 дублей телефона среди CRM-карточек; "
+            "Найдено 2 дублей телефона среди CRM-карточек; "
             "устраните дубли перед применением миграции"
         )
         columns = {column["name"] for column in sa.inspect(connection).get_columns("crm_cards")}
         assert "phone_normalized" not in columns
         indexes = {index["name"] for index in sa.inspect(connection).get_indexes("crm_cards")}
         assert "uq_crm_cards_org_phone_individual" not in indexes
+        after = connection.execute(sa.select(cards).order_by(cards.c.id)).all()
+        assert after == before
     finally:
         connection.close()
         engine.dispose()

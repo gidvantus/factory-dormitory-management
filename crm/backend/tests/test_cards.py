@@ -76,6 +76,7 @@ def test_creates_both_kinds_and_returns_them_without_client_owned_fields(
     assert body["kind"] == "individual"
     assert body["name"] == "Иванов Иван"
     assert body["phone"] == "+7 (921) 555-18-42"
+    assert "phone_normalized" not in body
     assert body["email"] == "ivanov@example.com"
     assert body["inn"] is None
     assert body["is_archived"] is False
@@ -101,6 +102,8 @@ def test_creates_both_kinds_and_returns_them_without_client_owned_fields(
     assert card is not None
     assert card.organization_id == ORG_ID
     assert card.created_by_id == USER_ID
+    assert card.phone == body["phone"]
+    assert card.phone_normalized == "79215551842"
 
     listed = client.get(API, headers=ctx)
     assert listed.status_code == 200, listed.text
@@ -258,6 +261,7 @@ def test_validation_returns_exact_detail_text(
     [
         {"user_id": 1},
         {"organization_id": 1},
+        {"phone_normalized": None},
         {"unexpected": "поле"},
     ],
 )
@@ -602,6 +606,7 @@ def test_patch_validation_error_does_not_change_any_field(client: TestClient) ->
         {"id": 2},
         {"organization_id": 1},
         {"created_by_id": 1},
+        {"phone_normalized": None},
         {"unexpected": "поле"},
         {"is_archived": "true"},
         {"is_archived": 1},
