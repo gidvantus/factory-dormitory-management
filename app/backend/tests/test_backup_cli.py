@@ -27,6 +27,9 @@ PAYLOAD = b"PGDMP not really a dump"
 FIRST = "crm_20261101_030000.dump"
 SECOND = "crm_20261102_030000.dump"
 THIRD = "crm_20261103_030000.dump"
+CRM_FIRST = "crm_db_20261101_030000.dump"
+CRM_SECOND = "crm_db_20261102_030000.dump"
+CRM_THIRD = "crm_db_20261230_030000.dump"
 
 
 class BackupSettings(TypedDict):
@@ -124,6 +127,74 @@ def test_rotate_leaves_foreign_names_and_folders_alone(tmp_path: Path) -> None:
     assert storage.exists(upload_key)
 
 
+def test_rotate_crm_db_folder_keeps_ten_and_leaves_main_folder_alone(tmp_path: Path) -> None:
+    """`backup/crm-db` ротируется отдельно: 10 самых новых `crm_db_*`,
+    а дампы основной базы в `backup/db` не трогаются."""
+    storage = local_storage(tmp_path)
+    for day in range(1, 13):
+        put_dump(storage, f"crm_db_202612{day:02d}_030000.dump", folder="backup/crm-db")
+    for day in range(1, 4):
+        put_dump(storage, f"crm_202611{day:02d}_030000.dump", folder="backup/db")
+    crm_in_main = put_dump(storage, CRM_FIRST, folder="backup/db")
+
+    removed = rotate(storage, "backup/crm-db", 10)
+
+    assert removed == [
+        "backup/crm-db/crm_db_20261201_030000.dump",
+        "backup/crm-db/crm_db_20261202_030000.dump",
+    ]
+    left_crm = storage.list_folder("backup/crm-db")
+    assert len(left_crm) == 10
+    assert "backup/crm-db/crm_db_20261201_030000.dump" not in left_crm
+    assert "backup/crm-db/crm_db_20261202_030000.dump" not in left_crm
+    assert "backup/crm-db/crm_db_20261203_030000.dump" in left_crm
+    assert "backup/crm-db/crm_db_20261212_030000.dump" in left_crm
+    # Основная папка не пострадала, включая лежащий в ней crm_db-дамп.
+    left_main = storage.list_folder("backup/db")
+    assert len(left_main) == 4
+    assert crm_in_main in left_main
+
+
+def test_rotate_main_folder_does_not_touch_crm_db_folder(tmp_path: Path) -> None:
+    """`rotate backup/db 10` не трогает `backup/crm-db` даже при переполнении."""
+    storage = local_storage(tmp_path)
+    for day in range(1, 13):
+        put_dump(storage, f"crm_202611{day:02d}_030000.dump", folder="backup/db")
+    for day in range(1, 4):
+        put_dump(storage, f"crm_db_202612{day:02d}_030000.dump", folder="backup/crm-db")
+
+    removed = rotate(storage, "backup/db", 10)
+
+    assert removed == [
+        "backup/db/crm_20261101_030000.dump",
+        "backup/db/crm_20261102_030000.dump",
+    ]
+    assert len(storage.list_folder("backup/crm-db")) == 3
+    assert storage.exists("backup/crm-db/crm_db_20261201_030000.dump")
+    assert storage.exists("backup/crm-db/crm_db_20261203_030000.dump")
+
+
+def test_rotate_crm_db_folder_leaves_user_files_alone(tmp_path: Path) -> None:
+    """В `backup/crm-db` файлы пользователей и чужое имя не удаляются."""
+    storage = local_storage(tmp_path)
+    for name in (CRM_FIRST, CRM_SECOND, CRM_THIRD):
+        put_dump(storage, name, folder="backup/crm-db")
+    user_file = storage.put_raw(PAYLOAD, "backup/crm-db/2026-12-30/user.xlsx")
+    note = storage.put_raw(PAYLOAD, "backup/crm-db/notes.txt")
+    nested = storage.put_raw(PAYLOAD, "backup/crm-db/old/crm_db_20261001_030000.dump")
+
+    removed = rotate(storage, "backup/crm-db", 1)
+
+    assert removed == [
+        f"backup/crm-db/{CRM_FIRST}",
+        f"backup/crm-db/{CRM_SECOND}",
+    ]
+    assert storage.exists(f"backup/crm-db/{CRM_THIRD}")
+    assert storage.exists(user_file)
+    assert storage.exists(note)
+    assert storage.exists(nested)
+
+
 @pytest.mark.parametrize("folder", ["uploads", "", "backup", "2026-11-01", "/"])
 def test_rotate_refuses_a_folder_outside_backup(tmp_path: Path, folder: str) -> None:
     """Папка обязана начинаться с `backup/`: иначе ротация ушла бы в файлы людей."""
@@ -157,6 +228,42 @@ def test_upload_returns_the_key_backup_db_name(tmp_path: Path) -> None:
     assert storage.read_bytes(key) == PAYLOAD
 
 
+def test_upload_accepts_crm_db_name_and_puts_into_backup_db(tmp_path: Path) -> None:
+    """Имя CRM-дампа проходит шаблон; без папки upload кладёт в `backup/db`."""
+    storage = local_storage(tmp_path)
+    file = tmp_path / CRM_THIRD
+    file.write_bytes(PAYLOAD)
+
+    key = upload(storage, file, CRM_THIRD)
+
+    assert key == f"backup/db/{CRM_THIRD}"
+    assert storage.read_bytes(key) == PAYLOAD
+
+
+def test_upload_puts_crm_db_into_explicit_crm_folder(tmp_path: Path) -> None:
+    """CRM-цепочка workflow передаёт папку `backup/crm-db` явно."""
+    storage = local_storage(tmp_path)
+    file = tmp_path / CRM_THIRD
+    file.write_bytes(PAYLOAD)
+
+    key = upload(storage, file, CRM_THIRD, "backup/crm-db")
+
+    assert key == f"backup/crm-db/{CRM_THIRD}"
+    assert storage.read_bytes(key) == PAYLOAD
+
+
+@pytest.mark.parametrize("folder", ["uploads", "", "backup", "/"])
+def test_upload_refuses_a_folder_outside_backup(tmp_path: Path, folder: str) -> None:
+    """Папка выгрузки, как и у ротации, только внутри `backup/`."""
+    storage = local_storage(tmp_path)
+    file = tmp_path / CRM_THIRD
+    file.write_bytes(PAYLOAD)
+
+    with pytest.raises(BackupError):
+        upload(storage, file, CRM_THIRD, folder)
+    assert storage.list_folder("") == []
+
+
 @pytest.mark.parametrize(
     "name",
     [
@@ -165,6 +272,8 @@ def test_upload_returns_the_key_backup_db_name(tmp_path: Path) -> None:
         "crm_20261103_030000.dump.bak",
         "dump.dump",
         "../crm_20261103_030000.dump",
+        "crm_extra_20261103_030000.dump",
+        "crm_db_20261230_030000.dumpx",
     ],
 )
 def test_upload_refuses_a_name_outside_the_dump_pattern(tmp_path: Path, name: str) -> None:
@@ -175,6 +284,20 @@ def test_upload_refuses_a_name_outside_the_dump_pattern(tmp_path: Path, name: st
     with pytest.raises(BackupError):
         upload(storage, file, name)
     assert storage.list_folder("") == []
+
+
+def test_upload_error_names_both_dump_patterns(tmp_path: Path) -> None:
+    """Текст отказа перечисляет оба вида дампов, а не только основной."""
+    storage = local_storage(tmp_path)
+    file = tmp_path / "dump.bin"
+    file.write_bytes(PAYLOAD)
+
+    with pytest.raises(BackupError) as err:
+        upload(storage, file, "dump.dump")
+
+    message = str(err.value)
+    assert "crm_ГГГГММДД_ЧЧММСС.dump" in message
+    assert "crm_db_ГГГГММДД_ЧЧММСС.dump" in message
 
 
 def test_upload_of_a_missing_file_exits_with_code_one(
