@@ -31,7 +31,7 @@ from app.api.organization import (
     require_organization_membership,
 )
 from app.db import get_db
-from app.dormitory_curator import curator_scope_blocks, membership_only_own
+from app.dormitory_curator import curator_scope_blocks, membership_only_own_dormitories
 from app.membership_access import MEMBER_ACCESS_DISABLED_DETAIL, ensure_membership_enabled
 from app.models.dormitory import Dormitory
 from app.models.organization import OrganizationMember
@@ -167,6 +167,6 @@ def role_dormitories(db: Session, membership: OrganizationMember) -> list[Dormit
 
 def curator_personnel_scope(db: Session, membership: OrganizationMember) -> list[int] | None:
     """Область кадровых выборок: свои дома роли, у остальных — вся организация."""
-    if not membership_only_own(membership):
+    if not membership_only_own_dormitories(db, membership):
         return None
     return [item.id for item in role_dormitories(db, membership)]

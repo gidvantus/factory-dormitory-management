@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.dormitory_curator import membership_only_own_dormitories
 from app.membership_access import (
     MEMBER_ACCESS_DISABLED_DETAIL,
     ensure_membership_enabled,
@@ -14,7 +15,6 @@ from app.membership_access import (
 from app.models.user import User
 from app.permission_catalog import empty_permissions, has_edit
 from app.role_permissions import (
-    membership_only_own_dormitories,
     membership_role_code,
     membership_role_name,
     permissions_for,

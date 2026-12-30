@@ -225,8 +225,8 @@ function OrganizationMembers(): JSX.Element {
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (inFlight.current) return;
-    inFlight.current = true;
     if (roleId === null) return;
+    inFlight.current = true;
     setSending(true);
     setSent('');
     setSendError('');

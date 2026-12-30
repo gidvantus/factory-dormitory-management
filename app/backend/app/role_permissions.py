@@ -33,6 +33,9 @@ ROLE_OWNER_IMMUTABLE_DETAIL = "Роль владельца изменить не
 ROLE_ASSIGNED_DETAIL = "Роль назначена сотрудникам"
 
 OWNER_ROLE_CODE = "owner"
+# Код в ответах для роли, созданной пользователем: имя роли в код не попадает,
+# иначе роль с именем `owner` получила бы интерфейс владельца.
+CUSTOM_ROLE_CODE = "custom"
 SYSTEM_ROLE_NAMES: dict[str, str] = {
     "owner": "Владелец",
     "admin": "Администратор",
@@ -158,7 +161,7 @@ def membership_role_code(db: Session, membership: OrganizationMember) -> str | N
     if role is not None:
         if role.is_owner:
             return OWNER_ROLE_CODE
-        return role.code or role.name
+        return role.code or CUSTOM_ROLE_CODE
     return canonical_role_code(membership.role)
 
 
@@ -168,17 +171,6 @@ def membership_role_name(db: Session, membership: OrganizationMember) -> str:
         return role.name
     code = canonical_role_code(membership.role)
     return SYSTEM_ROLE_NAMES.get(code or "", membership.role or "")
-
-
-def membership_only_own_dormitories(db: Session | None, membership: OrganizationMember) -> bool:
-    role = membership.role_ref
-    if role is not None and (membership.role_id is None or role.id == membership.role_id):
-        return bool(role.only_own_dormitories)
-    if db is not None and membership.role_id is not None:
-        stored = db.get(OrganizationRole, membership.role_id)
-        if stored is not None:
-            return bool(stored.only_own_dormitories)
-    return membership.role_id is None and canonical_role_code(membership.role) == "commandant"
 
 
 def permissions_for(
@@ -339,8 +331,6 @@ def set_role_permissions(
         set_pair("statistics", enabled=values["statistics_enabled"])
     if "statistics_edit_enabled" in values:
         set_pair("statistics", enabled=True, edit=values["statistics_edit_enabled"])
-    if "statistics_enabled" not in values and "statistics_edit_enabled" in values:
-        pass
     if "dormitories_enabled" in values:
         set_pair("dormitories", enabled=values["dormitories_enabled"])
     if "dormitory_manage_enabled" in values:

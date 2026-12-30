@@ -90,7 +90,7 @@ def test_upgrade_preserves_effective_rights_and_downgrade_returns_flags() -> Non
     with engine.begin() as connection:
         build_old_tables(connection)
         connection.execute(sa.text("INSERT INTO organizations (id) VALUES (1)"))
-        connection.execute(sa.text("INSERT INTO users (id) VALUES (1), (2), (3)"))
+        connection.execute(sa.text("INSERT INTO users (id) VALUES (1), (2), (3), (4)"))
         connection.execute(
             sa.text(
                 "INSERT INTO organization_members (id, organization_id, user_id, role) VALUES "
@@ -226,9 +226,39 @@ def test_upgrade_preserves_effective_rights_and_downgrade_returns_flags() -> Non
         assert members[2]["role"] == "manager"
         assert members[3]["role_id"] == roles["commandant"]["id"]
 
+        member_columns = {
+            column["name"]: column for column in inspector.get_columns("organization_members")
+        }
+        assert member_columns["role"]["nullable"] is True
+
+        custom_role_id = int(
+            connection.execute(
+                sa.text(
+                    "INSERT INTO organization_roles "
+                    "(organization_id, name, description, code, is_owner, only_own_dormitories) "
+                    "VALUES (1, 'Смотритель', NULL, NULL, 0, 0)"
+                )
+            ).lastrowid
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO organization_members (id, organization_id, user_id, role, role_id) "
+                "VALUES (4, 1, 4, NULL, :role_id)"
+            ),
+            {"role_id": custom_role_id},
+        )
+
         module.downgrade()
         inspector = sa.inspect(connection)
         assert "organization_roles" not in inspector.get_table_names()
+        member_columns = {
+            column["name"]: column for column in inspector.get_columns("organization_members")
+        }
+        assert member_columns["role"]["nullable"] is False
+        downgraded_member = connection.execute(
+            sa.text("SELECT role FROM organization_members WHERE id = 4")
+        ).scalar_one()
+        assert downgraded_member == "manager"
         old_columns = {
             column["name"] for column in inspector.get_columns("organization_role_permissions")
         }

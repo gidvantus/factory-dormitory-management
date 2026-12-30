@@ -288,6 +288,7 @@ def upgrade() -> None:
         with op.batch_alter_table("organization_members") as batch:
             if check_name:
                 batch.drop_constraint(check_name, type_="check")
+            batch.alter_column("role", existing_type=sa.String(30), nullable=True)
             batch.add_column(sa.Column("role_id", sa.Integer(), nullable=True))
             batch.create_foreign_key(
                 "fk_organization_members_role_id",
@@ -328,7 +329,10 @@ def downgrade() -> None:
     bind = op.get_bind()
     inspector = sa.inspect(bind)
     old_roles = {
-        int(row["id"]): (int(row["organization_id"]), str(row["code"]))
+        int(row["id"]): (
+            int(row["organization_id"]),
+            str(row["code"]) if row["code"] is not None else None,
+        )
         for row in bind.execute(
             sa.text("SELECT id, organization_id, code FROM organization_roles")
         ).mappings()
@@ -388,6 +392,21 @@ def downgrade() -> None:
         op.bulk_insert(old_table, rows_to_insert)
 
     if inspector.has_table("organization_members"):
+        # Участники пользовательских ролей получили `role = NULL`; до возврата
+        # NOT NULL и CHECK им нужен код из прежнего списка.
+        for row in bind.execute(
+            sa.text("SELECT id, role, role_id FROM organization_members WHERE role_id IS NOT NULL")
+        ).mappings():
+            role_id = int(row["role_id"])
+            code = old_roles.get(role_id, (0, None))[1]
+            legacy = code or "manager"
+            bind.execute(
+                sa.text("UPDATE organization_members SET role = :role WHERE id = :member_id"),
+                {"role": legacy, "member_id": int(row["id"])},
+            )
+        bind.execute(
+            sa.text("UPDATE organization_members SET role = 'manager' WHERE role IS NULL")
+        )
         index_names = {index["name"] for index in inspector.get_indexes("organization_members")}
         if "ix_organization_members_role_id" in index_names:
             op.drop_index("ix_organization_members_role_id", table_name="organization_members")
@@ -400,6 +419,7 @@ def downgrade() -> None:
             if fk_name:
                 batch.drop_constraint(fk_name, type_="foreignkey")
             batch.drop_column("role_id")
+            batch.alter_column("role", existing_type=sa.String(30), nullable=False)
             batch.create_check_constraint(
                 "ck_organization_members_role",
                 "role IN ('owner', 'admin', 'manager', 'commandant', 'member')",

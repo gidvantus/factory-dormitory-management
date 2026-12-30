@@ -335,6 +335,42 @@ def test_assigned_role_cannot_be_deleted_and_permissions_apply_next_me(
     assert client.delete(f"{ROLES}/{created['id']}").status_code == 409
 
 
+def test_custom_role_named_owner_does_not_get_owner_code(client: TestClient, db: Session) -> None:
+    owner = sign_in(client, db, email="owner-custom@example.com")
+    assert owner.active_organization_id is not None
+    organization_id = owner.active_organization_id
+    created = client.post(
+        ROLES,
+        json={"name": "owner", "description": "Просто имя", "permissions": {"overview": "view"}},
+    )
+    assert created.status_code == 201, created.text
+    role = created.json()
+
+    colleague = add_colleague(
+        db, organization_id, email="employee-of-owner-role@example.com", role="manager"
+    )
+    membership = db.scalar(
+        select(OrganizationMember).where(OrganizationMember.user_id == colleague.id)
+    )
+    assert membership is not None
+    assigned = client.patch(
+        f"/api/organization/members/{membership.id}", json={"role_id": role["id"]}
+    )
+    assert assigned.status_code == 200, assigned.text
+    body = assigned.json()
+    assert body["role_id"] == role["id"]
+    assert body["role_name"] == "owner"
+    assert body["role"] == "custom"
+
+    assert login(client, colleague.email).status_code == 200
+    me = client.get("/api/me").json()
+    assert me["role"] == "custom"
+    assert me["role_name"] == "owner"
+    assert me["permissions"]["overview"] == "view"
+    assert me["permissions"]["dormitories"] == "none"
+    assert client.get("/api/organization/roles").status_code == 403
+
+
 def test_invitation_and_member_role_require_members_edit(client: TestClient, db: Session) -> None:
     owner = sign_in(client, db, email="owner-invite@example.com")
     assert owner.active_organization_id is not None

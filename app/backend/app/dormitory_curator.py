@@ -24,11 +24,15 @@ CURATOR_ROLE = "commandant"
 CURATOR_NOT_AVAILABLE_DETAIL = "Выберите коменданта этой организации"
 
 
-def membership_only_own(membership: OrganizationMember) -> bool:
+def membership_only_own_dormitories(db: Session | None, membership: OrganizationMember) -> bool:
     """Ограничена ли роль участника только своими общежитиями."""
     role = membership.role_ref
     if role is not None and (membership.role_id is None or role.id == membership.role_id):
         return bool(role.only_own_dormitories)
+    if db is not None and membership.role_id is not None:
+        stored = db.get(OrganizationRole, membership.role_id)
+        if stored is not None:
+            return bool(stored.only_own_dormitories)
     return membership.role_id is None and membership.role == CURATOR_ROLE
 
 
@@ -38,7 +42,9 @@ def curator_scope_blocks(membership: OrganizationMember, dormitory: Dormitory) -
     Ограничение берётся из атрибута роли `only_own_dormitories`, а не из имени
     должности. Чужая строка неотличима от несуществующей, поэтому `404`.
     """
-    return membership_only_own(membership) and dormitory.curator_id != membership.user_id
+    return membership_only_own_dormitories(None, membership) and (
+        dormitory.curator_id != membership.user_id
+    )
 
 
 def _curator_membership_condition(organization_id: int | None = None) -> ColumnElement[bool]:

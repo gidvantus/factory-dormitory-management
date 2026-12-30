@@ -35,6 +35,7 @@ from app.db import get_db
 from app.models.organization import Organization, OrganizationMember
 from app.models.role_permission import OrganizationRole
 from app.models.user import User, email_condition
+from app.role_permissions import CUSTOM_ROLE_CODE
 from app.schemas.platform_user import (
     ImpersonationLink,
     PlatformUser,
@@ -174,7 +175,7 @@ def _user_query() -> Any:
 def _to_platform_user(row: Any) -> PlatformUser:
     """Строка выборки → схема ответа. Поля перечислены явно, а не `**row`."""
     if row.role_name is not None:
-        role = "owner" if row.role_is_owner else (row.role_code or row.role_name)
+        role = "owner" if row.role_is_owner else (row.role_code or CUSTOM_ROLE_CODE)
     else:
         role = row.legacy_role
     return PlatformUser(
