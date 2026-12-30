@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api, type CrmConnector, type CrmConnectorUpdateInput } from '../api/client';
 import s from './CrmIntegrations.module.css';
 
@@ -9,6 +9,18 @@ const NAME_TOO_LONG = 'Название компании не длиннее 255
 const CLIENT_ID_TOO_LONG = 'Client ID не длиннее 255 символов';
 const CLIENT_SECRET_TOO_LONG = 'Client Secret не длиннее 512 символов';
 const FETCH_LIMIT_INVALID = 'Количество откликов за один запуск — от 1 до 500';
+// Ручной синк исполняет воркер в ближайший тик (по умолчанию 5 с), поэтому после
+// 202 список опрашивается, пока не изменится last_sync_at/last_error строки.
+// 7 попыток по 2 с покрывают тик с запасом и не держат опрос дольше ~14 с.
+const SYNC_POLL_INTERVAL_MS = 2000;
+const SYNC_POLL_ATTEMPTS = 7;
+
+function syncChanged(before: CrmConnector, after: CrmConnector): boolean {
+  return (
+    before.last_sync_at !== after.last_sync_at ||
+    (before.last_error ?? null) !== (after.last_error ?? null)
+  );
+}
 
 function dateLabel(value: string): string {
   const date = new Date(value);
@@ -194,6 +206,19 @@ export function CrmIntegrations(): JSX.Element {
   const [syncState, setSyncState] = useState<Record<number, { busy: boolean; result?: string }>>(
     {},
   );
+  const aliveRef = useRef(true);
+  const pollTimersRef = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  const pollRunsRef = useRef(new Map<number, number>());
+
+  useEffect(() => {
+    aliveRef.current = true;
+    const timers = pollTimersRef.current;
+    return () => {
+      aliveRef.current = false;
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -246,6 +271,38 @@ export function CrmIntegrations(): JSX.Element {
     }
   }
 
+  function watchSync(connector: CrmConnector) {
+    const runId = (pollRunsRef.current.get(connector.id) ?? 0) + 1;
+    pollRunsRef.current.set(connector.id, runId);
+    const existing = pollTimersRef.current.get(connector.id);
+    if (existing !== undefined) clearTimeout(existing);
+
+    let attempts = 0;
+    const poll = async () => {
+      pollTimersRef.current.delete(connector.id);
+      if (!aliveRef.current || pollRunsRef.current.get(connector.id) !== runId) return;
+      attempts += 1;
+      try {
+        const items = await api.crmConnectors();
+        if (!aliveRef.current || pollRunsRef.current.get(connector.id) !== runId) return;
+        const updated = items.find((item) => item.id === connector.id);
+        if (updated) {
+          setConnectors(items);
+          if (syncChanged(connector, updated)) return;
+        }
+      } catch {
+        // Сбой опроса не отменяет запущенную синхронизацию: ждём следующий тик.
+      }
+      if (attempts < SYNC_POLL_ATTEMPTS) {
+        const timer = setTimeout(() => void poll(), SYNC_POLL_INTERVAL_MS);
+        pollTimersRef.current.set(connector.id, timer);
+      }
+    };
+
+    const timer = setTimeout(() => void poll(), SYNC_POLL_INTERVAL_MS);
+    pollTimersRef.current.set(connector.id, timer);
+  }
+
   async function handleSync(connector: CrmConnector) {
     setActionError('');
     setSyncState((current) => ({ ...current, [connector.id]: { busy: true } }));
@@ -256,6 +313,7 @@ export function CrmIntegrations(): JSX.Element {
         [connector.id]: { busy: false, result: 'Синхронизация запущена' },
       }));
       setAttempt((value) => value + 1);
+      watchSync(connector);
     } catch (err) {
       setSyncState((current) => ({
         ...current,

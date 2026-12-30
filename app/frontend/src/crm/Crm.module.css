@@ -25,6 +25,18 @@
   color: var(--color-text);
 }
 
+/* Действия шапки CRM: три кнопки не помещаются в 375 px, поэтому им разрешён
+   перенос, а на узких ширинах блок занимает всю строку под заголовком. */
+.actions {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 760px) {
+  .actions {
+    width: 100%;
+  }
+}
+
 .emptyActive {
   display: grid;
   gap: 4px;

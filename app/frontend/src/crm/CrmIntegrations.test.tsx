@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -335,6 +335,91 @@ describe('Экран интеграций CRM', () => {
           String(call[0]).endsWith('/api/crm/connectors/14/sync') && call[1]?.method === 'POST',
       ),
     ).toBe(true);
+  });
+
+  it('«Синхронизировать» опрашивает список до изменения last_sync_at', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      let queued = false;
+      let afterQueue = 0;
+      let listCalls = 0;
+      mockApi((url, init) => {
+        if (url.endsWith('/api/crm/connectors') && !init?.method) {
+          listCalls += 1;
+          if (queued) afterQueue += 1;
+          return {
+            status: 200,
+            body: [
+              queued && afterQueue > 1
+                ? { ...CONNECTOR, last_sync_at: '2026-12-30T09:00:00Z' }
+                : { ...CONNECTOR, last_sync_at: null },
+            ],
+          };
+        }
+        if (url.endsWith('/api/crm/connectors/14/sync') && init?.method === 'POST') {
+          queued = true;
+          return { status: 202, body: { queued: true } };
+        }
+        return { status: 200, body: {} };
+      });
+      const user = userEvent.setup();
+      render(
+        <MemoryRouter initialEntries={['/cabinet/crm/integrations']}>
+          <Routes>
+            <Route path="/cabinet/crm/integrations" element={<CrmIntegrations />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await screen.findByTestId('connector-row-14');
+      expect(screen.getByTestId('connector-last-sync-14')).toHaveTextContent('Ещё не запускалась');
+      await user.click(screen.getByTestId('connector-sync-14'));
+      expect(await screen.findByText('Синхронизация запущена')).toBeInTheDocument();
+      await waitFor(() => expect(listCalls).toBe(2));
+      expect(screen.getByTestId('connector-last-sync-14')).toHaveTextContent('Ещё не запускалась');
+      await act(async () => {
+        vi.advanceTimersByTime(2_000);
+      });
+      await waitFor(() => expect(listCalls).toBe(3));
+      expect(screen.getByTestId('connector-last-sync-14')).not.toHaveTextContent(
+        'Ещё не запускалась',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('опрос после синхронизации останавливается при размонтировании', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      let listCalls = 0;
+      mockApi((url, init) => {
+        if (url.endsWith('/api/crm/connectors') && !init?.method) {
+          listCalls += 1;
+          return { status: 200, body: [{ ...CONNECTOR, last_sync_at: null }] };
+        }
+        if (url.endsWith('/api/crm/connectors/14/sync') && init?.method === 'POST')
+          return { status: 202, body: { queued: true } };
+        return { status: 200, body: {} };
+      });
+      const user = userEvent.setup();
+      const view = render(
+        <MemoryRouter initialEntries={['/cabinet/crm/integrations']}>
+          <Routes>
+            <Route path="/cabinet/crm/integrations" element={<CrmIntegrations />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await screen.findByTestId('connector-row-14');
+      await user.click(screen.getByTestId('connector-sync-14'));
+      await waitFor(() => expect(listCalls).toBe(2));
+      view.unmount();
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(listCalls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('удаление спрашивает подтверждение и отменяется', async () => {

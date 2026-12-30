@@ -194,7 +194,7 @@ export function Crm(): JSX.Element {
           </h1>
           <p className={pageStyles.subtitle}>Карточки контактов и история изменений</p>
         </div>
-        <div className={s.actions}>
+        <div className={s.actions + ' ' + styles.actions}>
           {canCreate && (
             <button
               className="btn btn--ghost btn--compact"
