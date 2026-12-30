@@ -49,6 +49,7 @@ class CrmContext:
     role: str
     permissions: dict[str, bool]
     impersonated: bool
+    author: str
 
 
 def _secret_matches(provided: str, expected: str) -> bool:
@@ -104,6 +105,9 @@ def decode_context(token: str) -> CrmContext | None:
     impersonated = payload.get("impersonated")
     if not isinstance(impersonated, bool):
         return None
+    author = payload.get("author", "")
+    if not isinstance(author, str) or len(author) > 255 or "\x00" in author:
+        return None
 
     return CrmContext(
         user_id=int(subject),
@@ -111,6 +115,7 @@ def decode_context(token: str) -> CrmContext | None:
         role=role,
         permissions=checked,
         impersonated=impersonated,
+        author=author.strip() or f"Сотрудник №{subject}",
     )
 
 

@@ -133,6 +133,7 @@ def test_get_proxies_path_query_and_signed_context(
     assert context["iss"] == "domovoy"
     assert context["aud"] == "crm"
     assert context["sub"] == str(user.id)
+    assert context["author"] == user.full_name
     assert context["org_id"] == member.organization_id
     assert context["role"] == member.role
     assert (
@@ -178,6 +179,7 @@ def test_post_forwards_body_content_type_and_audit_masks_fields(
         "name": "Иванов Иван",
         "phone": "+7 (921) 555-18-42",
         "email": "ivanov@example.com",
+        "custom_values": {"client": "Личные сведения клиента"},
     }
     crm_api.handler = lambda request: httpx.Response(
         201,
@@ -219,6 +221,22 @@ def test_post_forwards_body_content_type_and_audit_masks_fields(
     assert body["email"]["_masked"] == "i***@example.com"
     assert "Иванов Иван" not in str(body)
     assert "ivanov@example.com" not in str(body)
+    assert "Личные сведения клиента" not in str(body)
+
+
+def test_crm_message_not_copied_to_audit(
+    client: TestClient, db_session: Session, crm_api: CrmApi
+) -> None:
+    sign_in(client, db_session)
+    crm_api.handler = lambda request: httpx.Response(201, json={})
+    payload = {"text": "Перезвонить Иванову в пятницу"}
+    response = client.post(f"{API}/1/messages", json=payload)
+    assert response.status_code == 201
+    assert json.loads(crm_api.requests[0].content) == payload
+    event = db_session.scalar(
+        select(AuditEvent).where(AuditEvent.method == "POST", AuditEvent.path.like("/api/crm%"))
+    )
+    assert event and event.request_body and payload["text"] not in str(event.request_body)
 
 
 def test_patch_forwards_body_and_audit_masks_fields(

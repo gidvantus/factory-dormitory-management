@@ -180,10 +180,10 @@
 .page h3 {
   font-family: var(--font-display);
 }
-.page button,
+.page button:where(:not(:global(.btn))),
 .page input,
 .page select,
-.modalTheme button,
+.modalTheme button:where(:not(:global(.btn))),
 .modalTheme input,
 .modalTheme select {
   font: inherit;
@@ -192,8 +192,8 @@
 .modalTheme button {
   cursor: pointer;
 }
-.page button:disabled,
-.modalTheme button:disabled {
+.page button:where(:not(:global(.btn))):disabled,
+.modalTheme button:where(:not(:global(.btn))):disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -250,7 +250,6 @@
   font-size: 13px;
   margin-top: 9px !important;
 }
-.primary,
 .secondary {
   display: inline-flex;
   align-items: center;
@@ -258,26 +257,17 @@
   gap: 8px;
   padding: 11px 16px;
   min-height: 42px;
-  border: 1px solid var(--mint-700);
+  border: 1px solid var(--cream-300);
   border-radius: 10px;
-  background: var(--mint-700);
-  color: #fff;
+  background: var(--color-bg-surface);
+  color: var(--ink-700);
   font-size: 12px !important;
   font-weight: 700 !important;
   white-space: nowrap;
 }
-.primary:hover {
-  background: #1e5543;
-}
-.secondary {
-  background: var(--color-bg-surface);
-  border-color: var(--cream-300);
-  color: var(--ink-700);
-}
 .secondary:hover {
   background: var(--cream-100);
 }
-.primary .icon,
 .secondary .icon {
   width: 17px;
   height: 17px;
@@ -1275,7 +1265,6 @@
   .subtitle {
     font-size: 12px;
   }
-  .primary,
   .secondary {
     padding: 10px 13px;
     font-size: 11px !important;
@@ -1423,7 +1412,7 @@
   .actions {
     width: 100%;
   }
-  .actions .primary {
+  .actions :global(.btn--primary) {
     flex: 1;
   }
   .modalFooter {

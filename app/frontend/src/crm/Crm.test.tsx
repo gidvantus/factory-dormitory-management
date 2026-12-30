@@ -7,10 +7,33 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ExchangePermissionsContext } from '../auth/exchangePermissions';
 import type { ExchangePermissions } from '../auth/exchangePermissions';
-import { mockFetch } from '../test/mockFetch';
+import { mockFetch as mockApi } from '../test/mockFetch';
 import { Crm } from './Crm';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const schema = {
+  revision: 1,
+  author: 'Орлова Анна Петровна',
+  tile_field_ids: ['phone', 'email'],
+  fields: [
+    { id: 'name', title: 'ФИО', format: 'text' },
+    { id: 'phone', title: 'Телефон', format: 'tel' },
+    { id: 'email', title: 'Email', format: 'email' },
+    { id: 'stage', title: 'Статус', format: 'select', options: ['Новый', 'В работе'] },
+    { id: 'city', title: 'Город', format: 'text' },
+  ],
+};
+function mockFetch(handler: Parameters<typeof mockApi>[0]) {
+  return mockApi((url, init) => {
+    if (url.endsWith('/crm/settings')) return { status: 200, body: schema };
+    if (url.endsWith('/history')) return { status: 200, body: [] };
+    return handler(url, init);
+  });
+}
 
 interface TestCard {
   id: number;
@@ -187,14 +210,14 @@ describe('список CRM', () => {
     expect(list).toContainElement(screen.getByTestId('crm-card-1'));
     expect(list).toContainElement(screen.getByTestId('crm-card-2'));
     expect(screen.getByTestId('crm-card-1')).toHaveTextContent('Мария Ковальчук');
-    expect(screen.getByTestId('crm-card-1')).toHaveTextContent('Физическое лицо');
+    expect(screen.getByTestId('crm-card-1')).toHaveTextContent('Без статуса');
     expect(screen.getByTestId('crm-card-2')).toHaveTextContent('ООО «Вектор Фасад»');
-    expect(screen.getByTestId('crm-card-2')).toHaveTextContent('7707083893');
-    expect(screen.getByText('2 контакта')).toBeInTheDocument();
+    expect(screen.getByTestId('crm-card-2')).toHaveTextContent(LEGAL.email!);
+    expect(screen.getByTitle('2 контакта')).toHaveTextContent(/^2$/);
     // Доступное имя строки — её видимый текст: отдельный aria-label его не подменяет.
     expect(screen.getByTestId('crm-card-1')).not.toHaveAttribute('aria-label');
     expect(screen.getByTestId('crm-card-1')).toHaveAccessibleName(
-      /Мария Ковальчук.*Физическое лицо.*\+7 \(921\) 555-18-42.*maria@example\.com/,
+      /Мария Ковальчук.*\+7 \(921\) 555-18-42.*maria@example\.com/,
     );
     expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument();
   });
@@ -205,7 +228,7 @@ describe('список CRM', () => {
     renderCrm('/cabinet/crm');
 
     await screen.findByTestId('crm-list');
-    expect(screen.getByText('1 контакт')).toBeInTheDocument();
+    expect(screen.getByTitle('1 контакт')).toHaveTextContent(/^1$/);
   });
 
   it('показывает пустое состояние с кнопкой добавления', async () => {
@@ -249,8 +272,8 @@ describe('список CRM', () => {
     expect(within(list).getByTestId('crm-card-1')).toBeInTheDocument();
     expect(within(list).getByTestId('crm-card-2')).toBeInTheDocument();
     expect(within(list).queryByTestId('crm-card-3')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Контакты' })).toBeInTheDocument();
-    expect(screen.getByText('2 контакта')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Контакты/ })).toBeInTheDocument();
+    expect(screen.getByTitle('2 контакта')).toHaveTextContent(/^2$/);
 
     const section = screen.getByTestId('crm-archive-section');
     expect(section).not.toHaveAttribute('open');
@@ -258,7 +281,7 @@ describe('список CRM', () => {
     const archivedRow = screen.getByTestId('crm-card-3');
     expect(section).toContainElement(archivedRow);
     expect(archivedRow).toHaveAttribute('data-archived', 'true');
-    expect(archivedRow).toHaveTextContent('Архив');
+    expect(archivedRow).toHaveTextContent('Без статуса');
     expect(archivedRow).toHaveTextContent('Елена Крылова');
 
     await user.click(screen.getByTestId('crm-archive-summary'));
@@ -275,7 +298,7 @@ describe('список CRM', () => {
     );
     expect(screen.queryByTestId('crm-empty')).not.toBeInTheDocument();
     expect(screen.queryByTestId('crm-list')).not.toBeInTheDocument();
-    expect(screen.getByText('0 контактов')).toBeInTheDocument();
+    expect(screen.getByTitle('0 контактов')).toHaveTextContent(/^0$/);
     expect(screen.getByTestId('crm-archive-section')).toHaveAttribute('open');
     expect(screen.getByTestId('crm-archive-summary')).toHaveTextContent('Архивные контакты (2)');
     expect(screen.getByTestId('crm-card-3')).toHaveAttribute('data-archived', 'true');
@@ -294,19 +317,27 @@ describe('карточка CRM в правом окне поверх списк�
 
     await user.click(row);
 
-    const drawer = await screen.findByTestId('crm-card-drawer');
-    expect(drawer).toHaveAttribute('role', 'dialog');
-    expect(drawer).toHaveAccessibleName('Карточка CRM');
+    await screen.findByTestId('crm-card-drawer');
+    await screen.findByTestId('crm-card');
+    expect(screen.getByRole('dialog')).toHaveAccessibleName(INDIVIDUAL.name);
     expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/1');
     // Список остался тем же смонтированным элементом, а не перерисовался заново.
     expect(screen.getByTestId('crm-list')).toBe(list);
     expect(screen.getByTestId('crm-card-1')).toHaveAttribute('aria-current', 'true');
-    expect(within(drawer).getByTestId('crm-card')).toBeInTheDocument();
-    expect(within(drawer).getByTestId('crm-card-name')).toHaveTextContent('Мария Ковальчук');
-    expect(within(drawer).getByTestId('crm-card-kind')).toHaveTextContent('Физическое лицо');
-    expect(within(drawer).getByTestId('crm-card-phone')).toHaveTextContent('+7 (921) 555-18-42');
-    expect(within(drawer).getByTestId('crm-card-email')).toHaveTextContent('maria@example.com');
-    expect(within(drawer).getByTestId('crm-card-inn')).toHaveTextContent('Не указан');
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-card'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-card-name'),
+    ).toHaveTextContent('Мария Ковальчук');
+    expect(within(screen.getByTestId('crm-card-drawer')).queryByTestId('crm-card-kind')).toBeNull();
+    expect(within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-edit-phone')).toHaveValue(
+      '+7 (921) 555-18-42',
+    );
+    expect(within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-edit-email')).toHaveValue(
+      'maria@example.com',
+    );
+    expect(within(screen.getByTestId('crm-card-drawer')).queryByTestId('crm-card-inn')).toBeNull();
 
     await user.click(screen.getByTestId('crm-card-drawer-close'));
 
@@ -326,9 +357,11 @@ describe('карточка CRM в правом окне поверх списк�
     row.focus();
     await user.click(row);
 
-    const drawer = await screen.findByTestId('crm-card-drawer');
-    expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
-    expect(within(drawer).getByTestId('crm-card-inn')).toHaveTextContent('7707083893');
+    await screen.findByTestId('crm-card-drawer');
+    expect(await screen.findByTestId('crm-card')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-card-inn'),
+    ).toHaveTextContent('7707083893');
     expect(screen.getByTestId('crm-list')).toBeInTheDocument();
 
     await user.keyboard('{Escape}');
@@ -336,7 +369,7 @@ describe('карточка CRM в правом окне поверх списк�
     await waitFor(() => expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument());
     expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
     expect(screen.getByTestId('crm-list')).toBeInTheDocument();
-    expect(row).toHaveFocus();
+    await waitFor(() => expect(row).toHaveFocus());
   });
 
   it('оставляет фокус в окне после эффекта оболочки и удерживает Tab внутри диалога', async () => {
@@ -347,15 +380,17 @@ describe('карточка CRM в правом окне поверх списк�
     await screen.findByTestId('crm-list');
     await user.click(screen.getByTestId('crm-card-1'));
 
-    const drawer = await screen.findByTestId('crm-card-drawer');
+    await screen.findByTestId('crm-card-drawer');
     const heading = screen.getByRole('heading', { level: 1, name: 'CRM' });
-    await waitFor(() => expect(drawer).toHaveFocus());
+    await waitFor(() =>
+      expect(screen.getByTestId('crm-card-drawer').contains(document.activeElement)).toBe(true),
+    );
     expect(heading).not.toHaveFocus();
 
     await user.tab();
-    expect(drawer.contains(document.activeElement)).toBe(true);
+    expect(screen.getByTestId('crm-card-drawer').contains(document.activeElement)).toBe(true);
     await user.tab();
-    expect(drawer.contains(document.activeElement)).toBe(true);
+    expect(screen.getByTestId('crm-card-drawer').contains(document.activeElement)).toBe(true);
   });
 
   it('возвращает фокус строке после закрытия, хотя оболочка переводит его на заголовок', async () => {
@@ -388,12 +423,12 @@ describe('карточка CRM в правом окне поверх списк�
 
     renderCrm('/cabinet/crm/2');
 
-    const drawer = await screen.findByTestId('crm-card-drawer');
+    await screen.findByTestId('crm-card-drawer');
     expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/2');
-    expect(await within(drawer).findByTestId('crm-card-name')).toHaveTextContent(
-      'ООО «Вектор Фасад»',
-    );
-    expect(within(drawer).getByTestId('crm-card-kind')).toHaveTextContent('Юридическое лицо');
+    expect(await screen.findByTestId('crm-card-name')).toHaveTextContent('ООО «Вектор Фасад»');
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-card-inn'),
+    ).toHaveTextContent(LEGAL.inn!);
     const list = await screen.findByTestId('crm-list');
     expect(list).toContainElement(screen.getByTestId('crm-card-1'));
     expect(list).toContainElement(screen.getByTestId('crm-card-2'));
@@ -406,20 +441,29 @@ describe('карточка CRM в правом окне поверх списк�
   });
 
   it('показывает загрузку карточки внутри окна, оставляя список на месте', async () => {
-    mockFetch(listRoutes);
-
+    const fetch = mockFetch(listRoutes);
+    const original = fetch.getMockImplementation()!;
+    let complete!: (response: Response) => void;
+    fetch.mockImplementation((input, init) =>
+      String(input).endsWith('/crm/cards/1')
+        ? new Promise<Response>((resolve) => {
+            complete = resolve;
+          })
+        : original(input, init),
+    );
     renderCrm('/cabinet/crm/1');
-
-    const drawer = screen.getByTestId('crm-card-drawer');
-    expect(within(drawer).getByTestId('crm-card-drawer-status')).toHaveTextContent(
+    expect(await screen.findByTestId('crm-card-drawer-status')).toHaveTextContent(
       'Загружаем карточку…',
     );
-    // У списка и окна разные test id: в документе не два crm-status одновременно.
-    expect(screen.getAllByTestId('crm-status')).toHaveLength(1);
-    expect(screen.getByTestId('crm-page')).toBeInTheDocument();
-    expect(await screen.findByTestId('crm-list')).toBeInTheDocument();
-    expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
-    expect(screen.getByTestId('crm-list')).toBeInTheDocument();
+    const list = await screen.findByTestId('crm-list');
+    complete(
+      new Response(JSON.stringify(INDIVIDUAL), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    expect(await screen.findByTestId('crm-card')).toBeInTheDocument();
+    expect(screen.getByTestId('crm-list')).toBe(list);
   });
 
   it('показывает ошибку загрузки карточки в окне и повторяет запрос', async () => {
@@ -435,17 +479,21 @@ describe('карточка CRM в правом окне поверх списк�
 
     renderCrm('/cabinet/crm/2');
 
-    const drawer = await screen.findByTestId('crm-card-drawer');
-    expect(await within(drawer).findByTestId('crm-card-drawer-error')).toHaveTextContent(
-      'Запрос не удался (500)',
-    );
+    await screen.findByTestId('crm-card-drawer');
+    expect(
+      await within(screen.getByTestId('crm-card-drawer')).findByTestId('crm-card-drawer-error'),
+    ).toHaveTextContent('Запрос не удался (500)');
     expect(await screen.findByTestId('crm-list')).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/2');
 
-    await user.click(within(drawer).getByTestId('crm-card-drawer-retry'));
+    await user.click(
+      within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-card-drawer-retry'),
+    );
 
-    expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
-    expect(within(drawer).getByTestId('crm-card-inn')).toHaveTextContent('7707083893');
+    expect(await screen.findByTestId('crm-card')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-card-inn'),
+    ).toHaveTextContent('7707083893');
     await waitFor(() => expect(cardCalls).toBe(2));
     expect(screen.getByTestId('crm-list')).toBeInTheDocument();
   });
@@ -461,14 +509,16 @@ describe('карточка CRM в правом окне поверх списк�
 
     renderCrm('/cabinet/crm/999');
 
-    const drawer = await screen.findByTestId('crm-card-drawer');
-    expect(await within(drawer).findByTestId('crm-card-drawer-error')).toHaveTextContent(
-      'Карточка не найдена',
-    );
-    expect(within(drawer).queryByTestId('crm-card-drawer-retry')).not.toBeInTheDocument();
+    await screen.findByTestId('crm-card-drawer');
+    expect(
+      await within(screen.getByTestId('crm-card-drawer')).findByTestId('crm-card-drawer-error'),
+    ).toHaveTextContent('Карточка не найдена');
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).queryByTestId('crm-card-drawer-retry'),
+    ).not.toBeInTheDocument();
     expect(await screen.findByTestId('crm-list')).toBeInTheDocument();
 
-    await user.click(within(drawer).getByTestId('crm-back'));
+    await user.click(within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-back'));
 
     await waitFor(() => expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument());
     expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
@@ -484,14 +534,14 @@ describe('карточка CRM в правом окне поверх списк�
 
     renderCrm('/cabinet/crm/2');
 
-    const drawer = await screen.findByTestId('crm-card-drawer');
-    expect(await within(drawer).findByTestId('crm-card-name')).toHaveTextContent(
-      'ООО «Вектор Фасад»',
-    );
+    await screen.findByTestId('crm-card-drawer');
+    expect(await screen.findByTestId('crm-card-name')).toHaveTextContent('ООО «Вектор Фасад»');
     expect(await screen.findByTestId('crm-error')).toHaveTextContent('Запрос не удался (500)');
     expect(screen.getAllByTestId('crm-error')).toHaveLength(1);
     expect(screen.getAllByTestId('crm-retry')).toHaveLength(1);
-    expect(within(drawer).queryByTestId('crm-error')).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).queryByTestId('crm-error'),
+    ).not.toBeInTheDocument();
   });
 
   it('закрытие окна заменяет запись истории, и «Назад» не открывает карточку снова', async () => {
@@ -523,9 +573,9 @@ describe('карточка CRM в правом окне поверх списк�
 
     renderCrm('/cabinet/crm', '/cabinet/crm/999');
 
-    const drawer = await screen.findByTestId('crm-card-drawer');
-    await within(drawer).findByTestId('crm-card-drawer-error');
-    await user.click(within(drawer).getByTestId('crm-back'));
+    await screen.findByTestId('crm-card-drawer');
+    await within(screen.getByTestId('crm-card-drawer')).findByTestId('crm-card-drawer-error');
+    await user.click(within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-back'));
     await waitFor(() => expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument());
     expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm');
 
@@ -536,7 +586,7 @@ describe('карточка CRM в правом окне поверх списк�
 });
 
 describe('создание CRM-карточки', () => {
-  it('по умолчанию выбирает физлицо, отправляет поля и открывает карточку в окне', async () => {
+  it('создаёт контакт без выбора вида, отправляет поля и открывает карточку в окне', async () => {
     const requests: { url: string; body: unknown }[] = [];
     let listCalls = 0;
     const created = {
@@ -564,8 +614,8 @@ describe('создание CRM-карточки', () => {
     await screen.findByTestId('crm-empty');
     await user.click(screen.getByTestId('crm-add'));
 
-    expect(screen.getByTestId('crm-kind-individual')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('crm-kind-legal')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('crm-kind-individual')).toBeNull();
+    expect(screen.queryByTestId('crm-kind-legal')).toBeNull();
     expect(screen.getByTestId('crm-name')).toHaveFocus();
     expect(screen.queryByTestId('crm-inn')).not.toBeInTheDocument();
     await user.type(screen.getByTestId('crm-name'), 'Мария Ковальчук');
@@ -573,16 +623,18 @@ describe('создание CRM-карточки', () => {
     await user.type(screen.getByTestId('crm-email'), 'maria@example.com');
     await user.click(screen.getByTestId('crm-submit'));
 
-    const drawer = await screen.findByTestId('crm-card-drawer');
-    expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
-    expect(within(drawer).getByTestId('crm-card-name')).toHaveTextContent('Мария Ковальчук');
-    expect(within(drawer).getByTestId('crm-card-kind')).toHaveTextContent('Физическое лицо');
+    await screen.findByTestId('crm-card-drawer');
+    expect(await screen.findByTestId('crm-card')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-card-name'),
+    ).toHaveTextContent('Мария Ковальчук');
+    expect(within(screen.getByTestId('crm-card-drawer')).queryByTestId('crm-card-kind')).toBeNull();
     expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/7');
-    // Форма создания закрылась, а список под окном перезагрузился с новой карточкой.
+    // Форма создания закрылась, а список под окном обновился без лишнего запроса.
     expect(screen.queryByTestId('crm-submit')).not.toBeInTheDocument();
     expect(await screen.findByTestId('crm-card-7')).toBeInTheDocument();
     expect(screen.queryByTestId('crm-empty')).not.toBeInTheDocument();
-    expect(listCalls).toBe(2);
+    expect(listCalls).toBe(1);
 
     // После закрытия окна созданная карточка остаётся в списке.
     await user.click(screen.getByTestId('crm-card-drawer-close'));
@@ -594,6 +646,7 @@ describe('создание CRM-карточки', () => {
         url: '/api/crm/cards',
         body: {
           kind: 'individual',
+          custom_values: {},
           name: 'Мария Ковальчук',
           phone: '+7 (921) 555-18-42',
           email: 'maria@example.com',
@@ -603,49 +656,10 @@ describe('создание CRM-карточки', () => {
     ]);
   });
 
-  it('показывает поле ИНН для юрлица и отправляет его', async () => {
-    const requests: unknown[] = [];
-    const created = { ...LEGAL, id: 9, phone: null, email: null };
-    mockFetch((url, init) => {
-      if (url.endsWith('/api/crm/cards') && init?.method === 'POST') {
-        requests.push(JSON.parse(String(init.body)));
-        return { status: 201, body: created };
-      }
-      if (url.endsWith('/api/crm/cards/9')) return { status: 200, body: created };
-      return { status: 200, body: [] };
-    });
-    const user = userEvent.setup();
-
-    renderCrm('/cabinet/crm');
-    await screen.findByTestId('crm-empty');
-    await user.click(screen.getByTestId('crm-add'));
-    await user.click(screen.getByTestId('crm-kind-legal'));
-
-    expect(screen.getByTestId('crm-kind-legal')).toHaveAttribute('aria-pressed', 'true');
-    await user.type(screen.getByTestId('crm-name'), 'ООО «Вектор Фасад»');
-    await user.type(screen.getByTestId('crm-inn'), '7707083893');
-    await user.click(screen.getByTestId('crm-submit'));
-
-    const drawer = await screen.findByTestId('crm-card-drawer');
-    expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
-    expect(within(drawer).getByTestId('crm-card-kind')).toHaveTextContent('Юридическое лицо');
-    expect(within(drawer).getByTestId('crm-card-inn')).toHaveTextContent('7707083893');
-    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/9');
-    expect(requests).toEqual([
-      {
-        kind: 'legal_entity',
-        name: 'ООО «Вектор Фасад»',
-        phone: null,
-        email: null,
-        inn: '7707083893',
-      },
-    ]);
-  });
-
   it('показывает текст 422 под формой и не открывает карточку', async () => {
     mockFetch((url, init) => {
       if (url.endsWith('/api/crm/cards') && init?.method === 'POST') {
-        return { status: 422, body: { detail: 'Укажите телефон для физического лица' } };
+        return { status: 422, body: { detail: 'Укажите номер телефона из 10–15 цифр' } };
       }
       return { status: 200, body: [] };
     });
@@ -655,10 +669,11 @@ describe('создание CRM-карточки', () => {
     await screen.findByTestId('crm-empty');
     await user.click(screen.getByTestId('crm-add'));
     await user.type(screen.getByTestId('crm-name'), 'Иван');
+    await user.type(screen.getByTestId('crm-phone'), '555');
     await user.click(screen.getByTestId('crm-submit'));
 
     expect(await screen.findByTestId('crm-error')).toHaveTextContent(
-      'Укажите телефон для физического лица',
+      'Укажите номер телефона из 10–15 цифр',
     );
     expect(screen.getByTestId('crm-submit')).toBeEnabled();
     expect(screen.queryByTestId('crm-card-drawer')).not.toBeInTheDocument();
@@ -684,12 +699,20 @@ describe('действия CRM-карточки в окне', () => {
 
     renderCrm('/cabinet/crm/1');
 
-    const drawer = await screen.findByTestId('crm-card-drawer');
-    expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
-    expect(within(drawer).getByTestId('crm-edit')).toHaveTextContent('Редактировать');
-    expect(within(drawer).getByTestId('crm-archive')).toHaveTextContent('В архив');
-    expect(within(drawer).queryByTestId('crm-restore')).not.toBeInTheDocument();
-    expect(within(drawer).queryByTestId('crm-card-archive-badge')).not.toBeInTheDocument();
+    await screen.findByTestId('crm-card-drawer');
+    expect(await screen.findByTestId('crm-card')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-edit-name'),
+    ).toBeEnabled();
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-archive'),
+    ).toHaveTextContent('В архив');
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).queryByTestId('crm-restore'),
+    ).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).queryByTestId('crm-card-archive-badge'),
+    ).not.toBeInTheDocument();
   });
 
   it('показывает бейдж и восстановление на архивной карточке', async () => {
@@ -701,12 +724,20 @@ describe('действия CRM-карточки в окне', () => {
 
     renderCrm('/cabinet/crm/3');
 
-    const drawer = await screen.findByTestId('crm-card-drawer');
-    expect(await within(drawer).findByTestId('crm-card')).toBeInTheDocument();
-    expect(within(drawer).getByTestId('crm-card-archive-badge')).toHaveTextContent('Архив');
-    expect(within(drawer).getByTestId('crm-restore')).toHaveTextContent('Восстановить');
-    expect(within(drawer).queryByTestId('crm-edit')).not.toBeInTheDocument();
-    expect(within(drawer).queryByTestId('crm-archive')).not.toBeInTheDocument();
+    await screen.findByTestId('crm-card-drawer');
+    expect(await screen.findByTestId('crm-card')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-card-archive-badge'),
+    ).toHaveTextContent('Архив');
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-restore'),
+    ).toHaveTextContent('Восстановить');
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).queryByTestId('crm-edit'),
+    ).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).queryByTestId('crm-archive'),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -717,11 +748,9 @@ describe('редактирование CRM-карточки', () => {
 
     renderCrm('/cabinet/crm/1');
     await screen.findByTestId('crm-card');
-    await user.click(screen.getByTestId('crm-edit'));
 
-    expect(screen.getByTestId('crm-edit-modal')).toBeInTheDocument();
-    expect(screen.getByText('Редактировать карточку')).toBeInTheDocument();
-    expect(screen.getByTestId('crm-edit-kind')).toHaveTextContent('Физическое лицо');
+    expect(screen.getByTestId('crm-card')).toBeInTheDocument();
+    expect(screen.queryByText('Редактировать карточку')).toBeNull();
     expect(screen.getByTestId('crm-edit-name')).toHaveValue('Мария Ковальчук');
     expect(screen.getByTestId('crm-edit-phone')).toHaveValue('+7 (921) 555-18-42');
     expect(screen.getByTestId('crm-edit-email')).toHaveValue('maria@example.com');
@@ -743,31 +772,6 @@ describe('редактирование CRM-карточки', () => {
     );
   });
 
-  it('предзаполняет и сохраняет юрлицо с ИНН', async () => {
-    const { patches } = mutableCrm([LEGAL]);
-    const user = userEvent.setup();
-
-    renderCrm('/cabinet/crm/2');
-    await screen.findByTestId('crm-card');
-    await user.click(screen.getByTestId('crm-edit'));
-
-    expect(screen.getByTestId('crm-edit-kind')).toHaveTextContent('Юридическое лицо');
-    expect(screen.getByTestId('crm-edit-name')).toHaveValue('ООО «Вектор Фасад»');
-    expect(screen.getByTestId('crm-edit-inn')).toHaveValue('7707083893');
-    expect(screen.getByTestId('crm-edit-phone')).toHaveValue('');
-    expect(screen.getByTestId('crm-edit-email')).toHaveValue('office@example.com');
-    expect(screen.getByTestId('crm-edit-submit')).toBeDisabled();
-
-    await user.clear(screen.getByTestId('crm-edit-inn'));
-    await user.type(screen.getByTestId('crm-edit-inn'), '7707083894');
-    await user.click(screen.getByTestId('crm-edit-submit'));
-
-    await waitFor(() => expect(screen.queryByTestId('crm-edit-modal')).not.toBeInTheDocument());
-    expect(patches).toEqual([{ url: '/api/crm/cards/2', body: { inn: '7707083894' } }]);
-    expect(screen.getByTestId('crm-card-inn')).toHaveTextContent('7707083894');
-    expect(screen.getByTestId('crm-card-name')).toHaveTextContent('ООО «Вектор Фасад»');
-  });
-
   it('показывает ошибку 422 дословно и не закрывает модалку', async () => {
     mockFetch((url, init) => {
       if (url.endsWith('/api/crm/cards/1') && init?.method === 'PATCH') {
@@ -781,14 +785,14 @@ describe('редактирование CRM-карточки', () => {
 
     renderCrm('/cabinet/crm/1');
     await screen.findByTestId('crm-card');
-    await user.click(screen.getByTestId('crm-edit'));
     await user.clear(screen.getByTestId('crm-edit-name'));
+    await user.type(screen.getByTestId('crm-edit-name'), 'Проверка');
     await user.click(screen.getByTestId('crm-edit-submit'));
 
     expect(await screen.findByTestId('crm-edit-error')).toHaveTextContent(
       'Укажите ФИО или наименование',
     );
-    expect(screen.getByTestId('crm-edit-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('crm-card')).toBeInTheDocument();
     expect(screen.getByTestId('crm-card-name')).toHaveTextContent('Мария Ковальчук');
   });
 
@@ -806,7 +810,6 @@ describe('редактирование CRM-карточки', () => {
 
     renderCrm('/cabinet/crm/1');
     await screen.findByTestId('crm-card');
-    await user.click(screen.getByTestId('crm-edit'));
     await user.type(screen.getByTestId('crm-edit-name'), '!');
     await user.click(screen.getByTestId('crm-edit-submit'));
 
@@ -821,7 +824,6 @@ describe('редактирование CRM-карточки', () => {
       }
       return cardRoutes(url, init);
     });
-    await user.click(screen.getByTestId('crm-edit'));
     await user.type(screen.getByTestId('crm-edit-name'), '!');
     await user.click(screen.getByTestId('crm-edit-submit'));
 
@@ -830,21 +832,16 @@ describe('редактирование CRM-карточки', () => {
     );
   });
 
-  it('закрывает по Escape только модалку правки, оставляя карточку в окне', async () => {
+  it('по Escape предлагает сохранить несохранённую правку и оставляет карточку открытой при отказе', async () => {
     const { patches } = mutableCrm([INDIVIDUAL]);
     const user = userEvent.setup();
 
     renderCrm('/cabinet/crm/1');
     await screen.findByTestId('crm-card');
-    await user.click(screen.getByTestId('crm-edit'));
     await user.type(screen.getByTestId('crm-edit-name'), '!');
-    // Клик мимо поля уводит фокус на body: вложенный диалог всё равно
-    // должен закрыть только свой обработчик Esc.
-    await user.click(screen.getByText('Редактировать карточку'));
-    (document.activeElement as HTMLElement | null)?.blur();
-    expect(document.body).toHaveFocus();
-
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     await user.keyboard('{Escape}');
+    expect(confirm).toHaveBeenCalledOnce();
 
     await waitFor(() => expect(screen.queryByTestId('crm-edit-modal')).not.toBeInTheDocument());
     expect(screen.getByTestId('crm-card-drawer')).toBeInTheDocument();
@@ -853,13 +850,12 @@ describe('редактирование CRM-карточки', () => {
     expect(patches).toEqual([]);
   });
 
-  it('закрывает модалку правки по «Отмена» без запроса', async () => {
+  it('отменяет правку без запроса', async () => {
     const { patches } = mutableCrm([INDIVIDUAL]);
     const user = userEvent.setup();
 
     renderCrm('/cabinet/crm/1');
     await screen.findByTestId('crm-card');
-    await user.click(screen.getByTestId('crm-edit'));
     await user.type(screen.getByTestId('crm-edit-name'), '!');
     await user.click(screen.getByTestId('crm-edit-cancel'));
 
@@ -881,7 +877,7 @@ describe('архивирование и восстановление CRM-кар�
     expect(screen.getByTestId('crm-archive-modal')).toBeInTheDocument();
     expect(screen.getByText('Перенести «Мария Ковальчук» в архив?')).toBeInTheDocument();
     expect(screen.getByTestId('crm-archive-modal')).toHaveTextContent(
-      'Карточка уйдёт в архив. Данные сохранятся, восстановить можно в любой момент.',
+      'Карточку можно будет восстановить.',
     );
     await user.click(screen.getByTestId('crm-archive-cancel'));
     expect(screen.queryByTestId('crm-archive-modal')).not.toBeInTheDocument();
@@ -926,11 +922,11 @@ describe('архивирование и восстановление CRM-кар�
     await user.click(screen.getByTestId('crm-archive'));
     await user.click(screen.getByTestId('crm-archive-confirm'));
 
-    expect(await screen.findByTestId('crm-archive-error')).toHaveTextContent(
+    expect(await screen.findByTestId('crm-edit-error')).toHaveTextContent(
       'Доступ к разделу «CRM» отключён для вашей должности',
     );
     expect(screen.getByTestId('crm-archive-modal')).toBeInTheDocument();
-    expect(screen.getByTestId('crm-edit')).toBeInTheDocument();
+    expect(screen.getByTestId('crm-edit-name')).toBeEnabled();
   });
 
   it('восстанавливает карточку без подтверждения', async () => {
@@ -942,7 +938,7 @@ describe('архивирование и восстановление CRM-кар�
     expect(screen.getByTestId('crm-card-archive-badge')).toBeInTheDocument();
     await user.click(screen.getByTestId('crm-restore'));
 
-    await waitFor(() => expect(screen.getByTestId('crm-edit')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('crm-edit-name')).toBeEnabled());
     expect(patches).toEqual([{ url: '/api/crm/cards/3', body: { is_archived: false } }]);
     expect(screen.queryByTestId('crm-card-archive-badge')).not.toBeInTheDocument();
     expect(screen.queryByTestId('crm-restore')).not.toBeInTheDocument();
@@ -953,10 +949,10 @@ describe('архивирование и восстановление CRM-кар�
       expect(screen.getByTestId('crm-list')).toContainElement(screen.getByTestId('crm-card-3')),
     );
     expect(screen.queryByTestId('crm-archive-section')).not.toBeInTheDocument();
-    expect(screen.getByText('1 контакт')).toBeInTheDocument();
+    expect(screen.getByTitle('1 контакт')).toHaveTextContent(/^1$/);
   });
 
-  it('показывает ошибку восстановления в crm-action-error', async () => {
+  it('показывает ошибку восстановления в crm-edit-error', async () => {
     mockFetch((url, init) => {
       if (url.endsWith('/api/crm/cards/3') && init?.method === 'PATCH') {
         return {
@@ -974,7 +970,7 @@ describe('архивирование и восстановление CRM-кар�
     await screen.findByTestId('crm-card');
     await user.click(screen.getByTestId('crm-restore'));
 
-    expect(await screen.findByTestId('crm-action-error')).toHaveTextContent(
+    expect(await screen.findByTestId('crm-edit-error')).toHaveTextContent(
       'Доступ к разделу «CRM» отключён для вашей должности',
     );
     expect(screen.getByTestId('crm-card-archive-badge')).toBeInTheDocument();
@@ -1000,17 +996,16 @@ describe('архивирование и восстановление CRM-кар�
       '/cabinet/crm/1',
     );
     await screen.findByTestId('crm-card');
-    await user.click(screen.getByTestId('crm-edit'));
     await user.type(screen.getByTestId('crm-edit-name'), '!');
     await user.click(screen.getByTestId('crm-edit-submit'));
 
     expect(await screen.findByTestId('crm-edit-error')).toHaveTextContent(
       'Доступ к карточкам физических лиц отключён для вашей должности',
     );
-    expect(screen.getByTestId('crm-edit-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('crm-card')).toBeInTheDocument();
   });
 
-  it('показывает 403 вида при архивации дословно в crm-archive-error', async () => {
+  it('показывает 403 вида при архивации дословно в crm-edit-error', async () => {
     mockFetch((url, init) => {
       if (url.endsWith('/api/crm/cards/1') && init?.method === 'PATCH') {
         return {
@@ -1032,13 +1027,13 @@ describe('архивирование и восстановление CRM-кар�
     await user.click(screen.getByTestId('crm-archive'));
     await user.click(screen.getByTestId('crm-archive-confirm'));
 
-    expect(await screen.findByTestId('crm-archive-error')).toHaveTextContent(
+    expect(await screen.findByTestId('crm-edit-error')).toHaveTextContent(
       'Доступ к карточкам физических лиц отключён для вашей должности',
     );
     expect(screen.getByTestId('crm-archive-modal')).toBeInTheDocument();
   });
 
-  it('показывает 403 вида при восстановлении дословно в crm-action-error', async () => {
+  it('показывает 403 вида при восстановлении дословно в crm-edit-error', async () => {
     mockFetch((url, init) => {
       if (url.endsWith('/api/crm/cards/4') && init?.method === 'PATCH') {
         return {
@@ -1059,7 +1054,7 @@ describe('архивирование и восстановление CRM-кар�
     await screen.findByTestId('crm-card');
     await user.click(screen.getByTestId('crm-restore'));
 
-    expect(await screen.findByTestId('crm-action-error')).toHaveTextContent(
+    expect(await screen.findByTestId('crm-edit-error')).toHaveTextContent(
       'Доступ к карточкам юридических лиц отключён для вашей должности',
     );
     expect(screen.getByTestId('crm-card-archive-badge')).toBeInTheDocument();
@@ -1071,7 +1066,7 @@ describe('архивирование и восстановление CRM-кар�
 
     renderCrm('/cabinet/crm/1');
     await screen.findByTestId('crm-card');
-    await waitFor(() => expect(screen.getByText('1 контакт')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTitle('1 контакт')).toHaveTextContent(/^1$/));
     await user.click(screen.getByTestId('crm-archive'));
     await user.click(screen.getByTestId('crm-archive-confirm'));
     await waitFor(() => expect(screen.queryByTestId('crm-archive-modal')).not.toBeInTheDocument());
@@ -1079,17 +1074,17 @@ describe('архивирование и восстановление CRM-кар�
     expect(await screen.findByTestId('crm-empty-active')).toHaveTextContent(
       'Активных контактов нет',
     );
-    expect(screen.getByText('0 контактов')).toBeInTheDocument();
+    expect(screen.getByTitle('0 контактов')).toHaveTextContent(/^0$/);
     expect(screen.getByTestId('crm-archive-summary')).toHaveTextContent('Архивные контакты (2)');
     expect(screen.getByTestId('crm-archive-section')).toHaveAttribute('open');
 
     await user.click(screen.getByTestId('crm-restore'));
-    await waitFor(() => expect(screen.getByTestId('crm-edit')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('crm-edit-name')).toBeEnabled());
 
     expect(await screen.findByTestId('crm-list')).toContainElement(
       screen.getByTestId('crm-card-1'),
     );
-    expect(screen.getByText('1 контакт')).toBeInTheDocument();
+    expect(screen.getByTitle('1 контакт')).toHaveTextContent(/^1$/);
     expect(screen.getByTestId('crm-archive-summary')).toHaveTextContent('Архивные контакты (1)');
     expect(screen.queryByTestId('crm-empty-active')).not.toBeInTheDocument();
     expect(patches).toEqual([
@@ -1099,170 +1094,142 @@ describe('архивирование и восстановление CRM-кар�
   });
 });
 
-describe('права на виды CRM', () => {
-  const KIND_CASES: [string, Partial<ExchangePermissions>, string, string][] = [
-    [
-      'оба вида',
-      { crm_individual_enabled: true, crm_legal_entity_enabled: true },
-      'Карточки физических и юридических лиц',
-      'Добавьте первую карточку физического или юридического лица.',
-    ],
-    [
-      'только физлица',
-      { crm_individual_enabled: true, crm_legal_entity_enabled: false },
-      'Карточки физических лиц',
-      'Добавьте первую карточку физического лица.',
-    ],
-    [
-      'только юрлица',
-      { crm_individual_enabled: false, crm_legal_entity_enabled: true },
-      'Карточки юридических лиц',
-      'Добавьте первую карточку юридического лица.',
-    ],
-  ];
-
-  it.each(KIND_CASES)(
-    'подзаголовок и пустой текст соответствуют доступным видам (%s)',
-    async (_label, rights, subtitle, emptyText) => {
+describe('Единая карточка CRM', () => {
+  it.each([true, false])(
+    'показывает единую форму при доступе к контактам, право на старые записи %s',
+    async (legal) => {
       mockFetch(() => ({ status: 200, body: [] }));
-
-      renderCrmWithPermissions(rights, '/cabinet/crm');
-
-      const empty = await screen.findByTestId('crm-empty');
-      expect(screen.getByText(subtitle)).toBeInTheDocument();
-      expect(empty).toHaveTextContent(emptyText);
+      renderCrmWithPermissions(
+        { crm_individual_enabled: true, crm_legal_entity_enabled: legal },
+        '/cabinet/crm',
+      );
+      const user = userEvent.setup();
+      await screen.findByTestId('crm-empty');
+      await user.click(screen.getByTestId('crm-add'));
+      expect(screen.queryByTestId('crm-kind-legal')).not.toBeInTheDocument();
+      expect(screen.getByTestId('crm-name')).toBeEnabled();
+      expect(screen.getByLabelText('Город')).toBeInTheDocument();
     },
   );
 
-  it('при праве только физлица форма показывает только кнопку физлица и отправляет individual', async () => {
-    const requests: unknown[] = [];
-    const created = { ...INDIVIDUAL, id: 7 };
-    mockFetch((url, init) => {
-      if (url.endsWith('/api/crm/cards') && init?.method === 'POST') {
-        requests.push(JSON.parse(String(init.body)));
-        return { status: 201, body: created };
-      }
-      if (url.endsWith('/api/crm/cards/7')) return { status: 200, body: created };
-      return { status: 200, body: [] };
-    });
-    const user = userEvent.setup();
-
-    renderCrmWithPermissions(
-      { crm_individual_enabled: true, crm_legal_entity_enabled: false },
-      '/cabinet/crm',
-    );
-    await screen.findByTestId('crm-empty');
-    await user.click(screen.getByTestId('crm-add'));
-
-    expect(screen.getByTestId('crm-kind-individual')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByTestId('crm-kind-legal')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('crm-inn')).not.toBeInTheDocument();
-    await user.type(screen.getByTestId('crm-name'), 'Мария Ковальчук');
-    await user.type(screen.getByTestId('crm-phone'), '+7 (921) 555-18-42');
-    await user.click(screen.getByTestId('crm-submit'));
-
-    await screen.findByTestId('crm-card-drawer');
-    expect(requests).toEqual([
-      {
-        kind: 'individual',
-        name: 'Мария Ковальчук',
-        phone: '+7 (921) 555-18-42',
-        email: null,
-        inn: null,
-      },
-    ]);
-  });
-
-  it('при праве только юрлица форма показывает только юрлицо и ИНН сразу', async () => {
-    const requests: unknown[] = [];
-    const created = { ...LEGAL, id: 9 };
-    mockFetch((url, init) => {
-      if (url.endsWith('/api/crm/cards') && init?.method === 'POST') {
-        requests.push(JSON.parse(String(init.body)));
-        return { status: 201, body: created };
-      }
-      if (url.endsWith('/api/crm/cards/9')) return { status: 200, body: created };
-      return { status: 200, body: [] };
-    });
-    const user = userEvent.setup();
-
+  it('сохраняет прежние права, не открывает создание при доступе только к старому виду', async () => {
+    mockFetch(() => ({ status: 200, body: [LEGAL] }));
     renderCrmWithPermissions(
       { crm_individual_enabled: false, crm_legal_entity_enabled: true },
       '/cabinet/crm',
     );
-    await screen.findByTestId('crm-empty');
-    await user.click(screen.getByTestId('crm-add'));
-
-    expect(screen.getByTestId('crm-kind-legal')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByTestId('crm-kind-individual')).not.toBeInTheDocument();
-    expect(screen.getByTestId('crm-inn')).toBeInTheDocument();
-    await user.type(screen.getByTestId('crm-name'), 'ООО «Вектор Фасад»');
-    await user.type(screen.getByTestId('crm-inn'), '7707083893');
-    await user.type(screen.getByTestId('crm-email'), 'office@example.com');
-    await user.click(screen.getByTestId('crm-submit'));
-
-    await screen.findByTestId('crm-card-drawer');
-    expect(requests).toEqual([
-      {
-        kind: 'legal_entity',
-        name: 'ООО «Вектор Фасад»',
-        phone: null,
-        email: 'office@example.com',
-        inn: '7707083893',
-      },
-    ]);
+    expect(await screen.findByTestId('crm-card-2')).toHaveTextContent(LEGAL.name);
+    expect(screen.queryByTestId('crm-add')).toBeNull();
+    expect(screen.queryByText('Настройки')).toBeNull();
   });
 
-  it('при обоих правах форма оставляет обе кнопки и позволяет выбрать юрлицо', async () => {
-    mockFetch(() => ({ status: 200, body: [] }));
+  it('показывает старый ИНН и не меняет его при редактировании контакта', async () => {
+    const { patches } = mutableCrm([LEGAL]);
+    renderCrm('/cabinet/crm/2');
     const user = userEvent.setup();
-
-    renderCrmWithPermissions(
-      { crm_individual_enabled: true, crm_legal_entity_enabled: true },
-      '/cabinet/crm',
+    await user.type(await screen.findByTestId('crm-edit-name'), '!');
+    await user.click(screen.getByTestId('crm-edit-submit'));
+    await waitFor(() =>
+      expect(patches).toEqual([{ url: '/api/crm/cards/2', body: { name: LEGAL.name + '!' } }]),
     );
-    await screen.findByTestId('crm-empty');
-    await user.click(screen.getByTestId('crm-add'));
-
-    expect(screen.getByTestId('crm-kind-individual')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('crm-kind-legal')).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.queryByTestId('crm-inn')).not.toBeInTheDocument();
-    await user.click(screen.getByTestId('crm-kind-legal'));
-    expect(screen.getByTestId('crm-kind-legal')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('crm-kind-individual')).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByTestId('crm-inn')).toBeInTheDocument();
+    expect(screen.getByTestId('crm-card-inn')).toHaveTextContent(LEGAL.inn!);
   });
 
-  it.each([
-    [
-      'физлицами',
-      { crm_individual_enabled: true, crm_legal_entity_enabled: false },
-      LEGAL,
-      'Доступ к карточкам юридических лиц отключён для вашей должности',
-    ],
-    [
-      'юрлицами',
-      { crm_individual_enabled: false, crm_legal_entity_enabled: true },
-      INDIVIDUAL,
-      'Доступ к карточкам физических лиц отключён для вашей должности',
-    ],
-  ])(
-    'прямой адрес карточки запрещённого вида показывает 403 (%s) без повтора',
-    async (_label, rights, card, detail) => {
-      mockFetch((url) => {
-        if (url.endsWith(`/api/crm/cards/${card.id}`)) {
-          return { status: 403, body: { detail } };
-        }
-        if (url.endsWith('/api/crm/cards')) return { status: 200, body: [card] };
-        return { status: 404, body: {} };
-      });
+  it('сохраняет оба вида настройки одним запросом и меняет уже созданные карточки', async () => {
+    let sent: typeof schema | undefined;
+    mockApi((url, init) => {
+      if (url.endsWith('/settings')) {
+        if (init?.method === 'PUT') sent = JSON.parse(String(init.body));
+        return { status: 200, body: { ...schema, ...sent } };
+      }
+      return { status: 200, body: [{ ...INDIVIDUAL, custom_values: { city: 'Тула' } }] };
+    });
+    const user = userEvent.setup();
+    renderCrm('/cabinet/crm');
+    await screen.findByTestId('crm-list');
+    await user.click(screen.getByRole('button', { name: 'Настройки' }));
+    const settings = within(screen.getByRole('dialog'));
+    await user.click(settings.getByRole('button', { name: /Город/ }));
+    const title = settings.getByLabelText('Название поля');
+    await user.clear(title);
+    await user.type(title, 'Город проживания');
+    await user.click(settings.getByRole('tab', { name: 'Внешняя' }));
+    await user.click(settings.getByLabelText('Email'));
+    await user.click(settings.getByLabelText('Город проживания'));
+    await user.click(settings.getByRole('button', { name: 'Сохранить настройки' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sent?.tile_field_ids).toEqual(['phone', 'city']);
+    expect(sent?.revision).toBe(1);
+    expect(sent).not.toHaveProperty('author');
+    expect(screen.getByTestId('crm-card-1')).toHaveTextContent('Город проживания Тула');
+    expect(screen.getByTestId('crm-card-1')).not.toHaveTextContent(INDIVIDUAL.email!);
+    const input = screen.getByRole('searchbox');
+    await user.type(input, 'Тула');
+    expect(screen.getByTestId('crm-card-1')).toBeInTheDocument();
+    await user.type(input, 'Ц');
+    expect(screen.queryByTestId('crm-card-1')).toBeNull();
+  });
 
-      renderCrmWithPermissions(rights, `/cabinet/crm/${card.id}`);
-
-      const drawer = await screen.findByTestId('crm-card-drawer');
-      expect(await within(drawer).findByTestId('crm-card-drawer-error')).toHaveTextContent(detail);
-      expect(within(drawer).queryByTestId('crm-card-drawer-retry')).not.toBeInTheDocument();
-      expect(within(drawer).queryByTestId('crm-card')).not.toBeInTheDocument();
-    },
-  );
+  it('отправляет сообщение отдельно от правок и использует автора, время и историю с сервера', async () => {
+    const messages: unknown[] = [];
+    const history: unknown[] = [];
+    let card = { ...INDIVIDUAL, custom_values: { city: 'Клин', stage: 'Новый' }, revision: 7 };
+    const patches: unknown[] = [];
+    mockApi((url, init) => {
+      if (url.endsWith('/settings')) return { status: 200, body: schema };
+      if (url.endsWith('/cards')) return { status: 200, body: [card] };
+      if (url.endsWith('/history')) return { status: 200, body: history };
+      if (url.endsWith('/messages')) {
+        messages.push(JSON.parse(String(init?.body)));
+        if (messages.length === 1) return { status: 409, body: { detail: 'Повторите отправку' } };
+        const entry = {
+          author: 'Котов Иван Иванович',
+          at: '2026-12-10T12:31:00Z',
+          action: 'message',
+          text: 'Звонок',
+        };
+        history.unshift(entry);
+        return { status: 201, body: entry };
+      }
+      if (init?.method === 'PATCH') {
+        patches.push(JSON.parse(String(init.body)));
+        card = {
+          ...card,
+          revision: 8,
+          custom_values: { ...card.custom_values, stage: 'В работе' },
+        };
+        history.unshift({
+          action: 'changed',
+          author: schema.author,
+          at: '2026-12-10T12:32:00Z',
+          field: schema.fields[3],
+          before: 'Новый',
+          after: 'В работе',
+        });
+      }
+      return { status: 200, body: card };
+    });
+    const user = userEvent.setup();
+    renderCrm('/cabinet/crm/1');
+    const status = await screen.findByLabelText('Статус');
+    await user.selectOptions(status, 'В работе');
+    const input = screen.getByLabelText('Сообщение');
+    await user.type(input, 'Звонок');
+    const send = screen.getByRole('button', { name: 'Отправить' });
+    await user.click(send);
+    await screen.findByText('Повторите отправку');
+    expect(input).toHaveValue('Звонок');
+    await user.click(send);
+    const table = await screen.findByRole('table');
+    expect(table).toHaveTextContent('Котов Иван Иванович');
+    expect(table).toHaveTextContent('10.12.2026');
+    expect(messages).toEqual([{ text: 'Звонок' }, { text: 'Звонок' }]);
+    expect(patches).toEqual([]);
+    expect(status).toHaveValue('В работе');
+    await user.click(screen.getByTestId('crm-edit-submit'));
+    await waitFor(() => expect(screen.getByRole('table')).toHaveTextContent('изменено на'));
+    expect(patches).toEqual([{ revision: 7, custom_values: { stage: 'В работе' } }]);
+    expect(screen.getByTestId('crm-card-1')).toHaveTextContent('В работе');
+    expect(screen.getByRole('button', { name: 'В план заезда' })).toBeDisabled();
+  });
 });

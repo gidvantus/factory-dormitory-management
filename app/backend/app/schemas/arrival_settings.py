@@ -41,6 +41,7 @@ class ArrivalField(ArrivalSchema):
 class ArrivalDisplay(ArrivalSchema):
     order: list[str] = Field(max_length=43)
     visible: list[str] = Field(max_length=43)
+    titleSource: Literal["dormitory", "client"] = "dormitory"
     namesInForm: bool = True
     summary: bool = True
     hideEmpty: bool = True
