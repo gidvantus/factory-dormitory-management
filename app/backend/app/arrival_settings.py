@@ -374,13 +374,26 @@ def manager_snapshot(user: User) -> dict[str, int | str]:
 
 
 def arrival_managers(db: Session, organization_id: int) -> list[dict[str, int | str]]:
-    # У прежних участников с ролью member те же права, что у менеджеров.
+    from sqlalchemy import and_
+
+    from app.models.role_permission import OrganizationRole, RolePermission
+
     rows = db.execute(
         select(User.id, User.full_name)
         .join(OrganizationMember, OrganizationMember.user_id == User.id)
+        .join(OrganizationRole, OrganizationRole.id == OrganizationMember.role_id)
+        .join(
+            RolePermission,
+            and_(
+                RolePermission.role_id == OrganizationRole.id,
+                RolePermission.permission_key == "dormitories",
+                RolePermission.level == "edit",
+            ),
+        )
         .where(
             OrganizationMember.organization_id == organization_id,
-            OrganizationMember.role.in_(("manager", "member")),
+            OrganizationRole.organization_id == organization_id,
+            OrganizationRole.is_owner.is_(False),
             OrganizationMember.deactivated_at.is_(None),
             User.is_active.is_(True),
         )

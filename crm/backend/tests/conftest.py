@@ -52,7 +52,7 @@ def make_context(
     user_id: int = 1,
     organization_id: int = 1,
     role: str = "owner",
-    permissions: dict[str, bool] | None = None,
+    permissions: dict[str, str] | None = None,
     impersonated: bool = False,
     now: datetime | None = None,
     ttl_seconds: int = 60,
@@ -74,7 +74,7 @@ def make_context(
         "permissions": (
             permissions
             if permissions is not None
-            else {"crm_individual_enabled": True, "crm_legal_entity_enabled": True}
+            else {"crm_individual": "edit", "crm_legal_entity": "edit"}
         ),
         "impersonated": impersonated,
         "iat": moment,

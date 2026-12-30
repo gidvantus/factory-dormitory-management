@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 
 import { api } from '../api/client';
 import type { Dormitory } from '../api/client';
-import { useExchangePermissions } from '../auth/exchangePermissions';
+import { canEdit, useExchangePermissions } from '../auth/exchangePermissions';
 import { useSession } from '../auth/SessionProvider';
 import { CreateDormitoryDialog } from './dormitories/CreateDormitoryDialog';
 import { DormitoryActions } from './dormitories/DormitoryActions';
@@ -15,8 +15,8 @@ import listStyles from './dormitories/Dormitories.module.css';
 export function Dormitories(): JSX.Element {
   const permissions = useExchangePermissions();
   const { user } = useSession();
-  const isCommandant = user?.role === 'commandant';
-  const canCreate = permissions.dormitory_manage_enabled !== false;
+  const onlyOwnDormitories = user?.only_own_dormitories === true;
+  const canCreate = canEdit(permissions, 'dormitories');
   const [dormitories, setDormitories] = useState<Dormitory[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -149,7 +149,7 @@ export function Dormitories(): JSX.Element {
           <span className={styles['empty-state-icon']}>
             <WorkspaceIcon name="house" />
           </span>
-          {isCommandant ? (
+          {onlyOwnDormitories ? (
             <>
               <h2>Общежития не назначены</h2>
               <p>

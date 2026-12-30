@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { api, ApiError } from '../api/client';
+import { canEdit, useExchangePermissions } from '../auth/exchangePermissions';
 import { ShopSolutionCard } from './ShopSolutionCard';
 import { useSolutions } from './SolutionsProvider';
 import styles from './Workspace.module.css';
@@ -33,6 +34,8 @@ function purchaseErrorMessage(error: unknown): string {
  * оно действует, пока действует тариф.
  */
 export function Shop(): JSX.Element {
+  const permissions = useExchangePermissions();
+  const canBuy = canEdit(permissions, 'shop');
   const { status, items, reload } = useSolutions();
   const [buying, setBuying] = useState<number | null>(null);
   const [buyError, setBuyError] = useState('');
@@ -111,6 +114,7 @@ export function Shop(): JSX.Element {
               <ShopSolutionCard
                 solution={solution}
                 buying={buying}
+                canBuy={canBuy}
                 onBuy={(id, seats) => void buySolution(id, seats)}
               />
             </li>

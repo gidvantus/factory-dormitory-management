@@ -600,10 +600,11 @@ describe('пункт меню «CRM»', () => {
           body: options.profile ?? {
             ...ACTIVE,
             permissions: {
-              import_enabled: true,
-              export_enabled: true,
-              crm_individual_enabled: options.individualEnabled ?? true,
-              crm_legal_entity_enabled: options.legalEnabled ?? true,
+              overview: 'view',
+              dormitories: 'view',
+              profile: 'view',
+              crm_individual: (options.individualEnabled ?? true) ? 'view' : 'none',
+              crm_legal_entity: (options.legalEnabled ?? true) ? 'view' : 'none',
             },
           },
         };

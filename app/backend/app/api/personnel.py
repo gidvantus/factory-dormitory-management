@@ -701,7 +701,9 @@ def legacy_backfill(
     изменилось бы. Подтверждённый прогон доступен только владельцу организации;
     карточки не создаются, история и снимки строк не переписываются.
     """
-    if membership.role != "owner":
+    from app.role_permissions import is_owner_membership
+
+    if not is_owner_membership(db, membership):
         raise HTTPException(403, "Привязку старых строк выполняет владелец организации")
     identity_lock(db)
     result = apply_backfill(db, membership.organization_id)

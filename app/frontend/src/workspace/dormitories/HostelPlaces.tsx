@@ -6,7 +6,7 @@ import { formatWholeNumber } from '../../components/formatWholeNumber';
 import type { FormEvent } from 'react';
 
 import { api, ApiError } from '../../api/client';
-import { useExchangePermissions } from '../../auth/exchangePermissions';
+import { canEdit, useExchangePermissions } from '../../auth/exchangePermissions';
 import type { HostelPlaces } from '../../api/client';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import { formatDate, isCalendarDate } from '../dashboard/dates';
@@ -336,7 +336,8 @@ export function HostelPlaces({
   legacyImport = true,
 }: Props): JSX.Element {
   const permissions = useExchangePermissions();
-  const canManageHostels = permissions.hostel_manage_enabled !== false;
+  const canManageHostels = canEdit(permissions, 'hostels');
+  const canImport = canEdit(permissions, 'import');
   const settings = useSettingsNavigation();
   const revision = settings?.revision ?? 0;
   const [data, setData] = useState<HostelPlaces>({ months: [] });
@@ -508,7 +509,7 @@ export function HostelPlaces({
                   <div className={styles.hostelActions}>
                     {/* Импорт открывается из строки хостела: шаблон и разбор
                         остаются месячными, но кнопка стоит там, где хостел. */}
-                    {legacyImport && permissions.import_enabled && (
+                    {legacyImport && canImport && (
                       <button
                         type="button"
                         className="btn btn--ghost btn--compact"
@@ -672,7 +673,7 @@ export function HostelPlaces({
           onRemoved={refresh}
         />
       )}
-      {importingMonth && permissions.import_enabled && (
+      {importingMonth && canImport && (
         <ImportPlacesDialog
           dormitoryId={dormitoryId}
           month={importingMonth.slice(0, 7)}

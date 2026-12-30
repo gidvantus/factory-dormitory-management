@@ -145,20 +145,14 @@ class OrganizationLookupResponse(BaseModel):
     details: OrganizationLookupDetails | None
 
 
-# Роли, которые выдаёт приглашение. `owner` сюда не входит — он у организации
-# один и появляется при активации кабинета, а `member` — устаревшее значение,
-# которое осталось в базе только ради строк, заведённых прежними версиями.
-InviteRole = Literal["admin", "manager", "commandant"]
-
-
 class InviteMemberRequest(BaseModel):
-    """Приглашение сотрудника: email, ФИО и роль в организации."""
+    """Приглашение сотрудника: email, ФИО и роль организации."""
 
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
     full_name: str = Field(min_length=1, max_length=255)
-    role: InviteRole
+    role_id: int = Field(strict=True)
 
     @field_validator("full_name")
     @classmethod
@@ -168,11 +162,11 @@ class InviteMemberRequest(BaseModel):
 
 
 class UpdateMemberRoleRequest(BaseModel):
-    """Смена роли участника. Роли те же, что выдаёт приглашение."""
+    """Смена роли участника на роль организации."""
 
     model_config = ConfigDict(extra="forbid")
 
-    role: InviteRole
+    role_id: int = Field(strict=True)
 
 
 class OrganizationMemberResponse(BaseModel):
@@ -188,6 +182,8 @@ class OrganizationMemberResponse(BaseModel):
     id: int
     email: EmailStr
     full_name: str
+    role_id: int | None
+    role_name: str
     role: str
     is_active: bool
     is_deactivated: bool

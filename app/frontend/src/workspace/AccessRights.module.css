@@ -250,3 +250,239 @@
     font-size: 12px;
   }
 }
+
+.toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
+.addButton {
+  min-height: 38px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: var(--radius-2xs);
+  background: var(--color-accent);
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.roles {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.roleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.roleRow:last-child {
+  border-bottom: 0;
+}
+
+.roleInfo {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.roleInfo strong {
+  color: var(--color-text);
+  font-size: 15px;
+}
+
+.roleInfo p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.scope {
+  color: var(--mint-700);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ownerNote {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.roleActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.deletePanel {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 14px 18px;
+  border: 1px solid var(--peach-200);
+  border-radius: var(--radius-3xs);
+  background: #fffaf7;
+}
+
+.deletePanel p {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 14px;
+}
+
+.deleteActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.formCard {
+  display: grid;
+  gap: 18px;
+  padding: 20px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-surface);
+}
+
+.formHead h2 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 20px;
+}
+
+.formHead p {
+  margin: 4px 0 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.fieldGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.scopeControl {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-3xs);
+  background: var(--color-bg-alt);
+  cursor: pointer;
+}
+
+.scopeControl input {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--color-accent);
+}
+
+.scopeControl span {
+  display: grid;
+  gap: 2px;
+}
+
+.scopeControl small {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.permissionList {
+  display: grid;
+  border-top: 1px solid var(--color-border);
+}
+
+.permissionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.permissionName {
+  display: grid;
+  gap: 2px;
+  min-width: 180px;
+  flex: 1 1 220px;
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.permissionName small {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.permissionLevels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.levelControl {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-text-body);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.levelControl input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.levelControl input:disabled {
+  cursor: not-allowed;
+}
+
+.formActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+@media (max-width: 760px) {
+  .formCard {
+    padding: 14px;
+  }
+
+  .roleRow {
+    padding: 12px 12px;
+  }
+
+  .permissionRow {
+    align-items: flex-start;
+  }
+}

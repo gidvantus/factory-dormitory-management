@@ -116,7 +116,7 @@ def test_role_manager_or_member_gets_403(client: TestClient) -> None:
 def test_section_permission_is_checked_before_role(client: TestClient) -> None:
     ctx = headers(
         role="owner",
-        permissions={"crm_individual_enabled": False, "crm_legal_entity_enabled": False},
+        permissions={"crm_individual": "none", "crm_legal_entity": "none"},
     )
     response = client.get(API, headers=ctx)
     assert response.status_code == 403

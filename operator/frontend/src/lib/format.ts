@@ -31,8 +31,9 @@ const ROLE_LABELS: Readonly<Record<string, string>> = {
   member: 'Участник',
 };
 
-/** Роль словами: `owner` → «Владелец», `null` → «—». */
-export function roleLabel(role: string | null): string {
+/** Роль словами: название с сервера, иначе код по словарю, `null` → «—». */
+export function roleLabel(role: string | null, roleName?: string | null): string {
+  if (roleName) return roleName;
   if (role === null) return NONE;
   return ROLE_LABELS[role] ?? role;
 }

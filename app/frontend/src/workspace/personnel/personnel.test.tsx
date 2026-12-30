@@ -1354,10 +1354,10 @@ it('read-only Персонал: плашка, без добавления, ка�
       <Personnel />
     </MemoryRouter>,
     {
-      import_enabled: true,
-      export_enabled: false,
-      personnel_edit_enabled: false,
-      personnel_card_edit_enabled: true,
+      import: 'edit',
+      export: 'none',
+      personnel: 'view',
+      personnel_card: 'edit',
     },
   );
   expect(await screen.findByTestId('personnel-readonly')).toBeInTheDocument();
@@ -1407,10 +1407,10 @@ it('карточка сотрудника закрыта правом карто
       <Personnel />
     </MemoryRouter>,
     {
-      import_enabled: true,
-      export_enabled: false,
-      personnel_edit_enabled: false,
-      personnel_card_edit_enabled: false,
+      import: 'edit',
+      export: 'none',
+      personnel: 'view',
+      personnel_card: 'view',
     },
   );
   expect(await screen.findByTestId('personnel-readonly')).toBeInTheDocument();

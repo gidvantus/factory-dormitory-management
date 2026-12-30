@@ -3,7 +3,7 @@ import { WorkingTable } from '../../components/WorkingTable';
 import { useContext, useState } from 'react';
 import { personnelApi } from '../../api/personnel';
 import { downloadBlob } from '../../api/download';
-import { useExchangePermissions } from '../../auth/exchangePermissions';
+import { canEdit, useExchangePermissions } from '../../auth/exchangePermissions';
 import type { Employee, PersonnelData } from '../../api/personnel';
 import { Modal } from '../../components/Modal';
 import type { EmployeeListField, ListCriteria } from './employeeListFilters';
@@ -29,11 +29,12 @@ export function SelectedEmployeesDialog({
 }): JSX.Element {
   const environment = useContext(BuilderEnvironmentContext);
   const permissions = useExchangePermissions();
+  const canExport = canEdit(permissions, 'export');
   const [name, setName] = useState('Выбранные сотрудники');
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
   async function exportList(): Promise<void> {
-    if (!permissions.export_enabled || exporting || !people.length) return;
+    if (!canExport || exporting || !people.length) return;
     setExporting(true);
     setError('');
     try {
@@ -64,7 +65,7 @@ export function SelectedEmployeesDialog({
           Название списка
           <input value={name} maxLength={120} onChange={(event) => setName(event.target.value)} />
         </label>
-        {permissions.export_enabled && (
+        {canExport && (
           <button
             type="button"
             className="btn btn--primary btn--compact"

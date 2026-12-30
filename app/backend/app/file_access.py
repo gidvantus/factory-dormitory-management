@@ -188,10 +188,9 @@ def can_read(session: Session, key: str | None, user: User | None = None) -> boo
         # Ссылка на организацию без строки членства или с отключённым доступом
         # правом не является.
         return False
+    from app.permission_catalog import has_view
     from app.role_permissions import permissions_for
 
-    if not permissions_for(
-        session, membership.organization_id, membership.role
-    ).dormitories_enabled:
+    if not has_view(permissions_for(session, membership), "dormitories"):
         return False
     return _import_file_organization_id(session, normalized) == user.active_organization_id

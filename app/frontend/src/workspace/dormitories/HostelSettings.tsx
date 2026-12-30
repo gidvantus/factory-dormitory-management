@@ -4,7 +4,7 @@ import { api, ApiError } from '../../api/client';
 import type { HostelRow, HostelSettings as Settings } from '../../api/client';
 import { FormulaResultFormat } from '../../components/FormulaResultFormat';
 import { useUnsavedChanges } from '../../components/useUnsavedChanges';
-import { useExchangePermissions } from '../../auth/exchangePermissions';
+import { canEdit, useExchangePermissions } from '../../auth/exchangePermissions';
 import { formatDate, isCalendarDate } from '../dashboard/dates';
 import { ReportLinkEditor } from './ReportLinkEditor';
 import reportStyles from './ReportTable.module.css';
@@ -89,7 +89,7 @@ function HostelEditor({
   onBusy: (busy: boolean) => void;
 }): JSX.Element {
   const permissions = useExchangePermissions();
-  const canManageHostels = permissions.hostel_manage_enabled !== false;
+  const canManageHostels = canEdit(permissions, 'hostels');
   const [draft, setDraft] = useState(initial);
   const defaultStartMonth = month.slice(0, 7);
   const [startMonth, setStartMonth] = useState(defaultStartMonth);
@@ -552,7 +552,7 @@ export function HostelSettings({
   onBusy: (busy: boolean) => void;
 }): JSX.Element {
   const permissions = useExchangePermissions();
-  const canManageHostels = permissions.hostel_manage_enabled !== false;
+  const canManageHostels = canEdit(permissions, 'hostels');
   const [data, setData] = useState<Settings | null>(null);
   const [editor, setEditor] = useState<Draft | null>(null);
   const [renaming, setRenaming] = useState<{ hostel: HostelListItem; name: string } | null>(null);

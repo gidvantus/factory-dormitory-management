@@ -16,9 +16,9 @@ afterEach(() => vi.restoreAllMocks());
 it('в режиме только просмотра скрывает создание и правку отчётов', async () => {
   mocks();
   renderWithExchangePermissions(page('/cabinet/statistics'), {
-    import_enabled: true,
-    export_enabled: false,
-    statistics_edit_enabled: false,
+    import: 'edit',
+    export: 'none',
+    statistics: 'view',
   });
   expect(await screen.findByTestId('statistics-readonly')).toBeInTheDocument();
   expect(await screen.findByText('Ваши отчёты')).toBeInTheDocument();

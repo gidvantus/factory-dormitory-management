@@ -784,8 +784,13 @@ def test_role_change_hook_notifies_owner(client: TestClient, db_session: Session
     subscribe(db_session, owner)
     enable(db_session, owner, push_events.OWNER_MEMBER_ACCEPTED_OR_ROLE_CHANGED)
     assert login(client, owner.email).status_code == 200
+    roles = client.get("/api/organization/roles").json()["roles"]
+    manager_role_id = next(item["id"] for item in roles if item["name"] == "Менеджер")
+    commandant_role_id = next(item["id"] for item in roles if item["name"] == "Комендант")
 
-    response = client.patch(f"/api/organization/members/{membership.id}", json={"role": "manager"})
+    response = client.patch(
+        f"/api/organization/members/{membership.id}", json={"role_id": manager_role_id}
+    )
     assert response.status_code == 200, response.text
     rows = deliveries(db_session, owner)
     assert len(rows) == 1
@@ -797,7 +802,7 @@ def test_role_change_hook_notifies_owner(client: TestClient, db_session: Session
     # Повторная смена роли тому же сотруднику не плодит одинаковые доставки.
     assert (
         client.patch(
-            f"/api/organization/members/{membership.id}", json={"role": "commandant"}
+            f"/api/organization/members/{membership.id}", json={"role_id": commandant_role_id}
         ).status_code
         == 200
     )

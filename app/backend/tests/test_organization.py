@@ -403,7 +403,7 @@ def test_member_role_can_read_but_not_edit(client: TestClient, db_session: Sessi
     assert client.get("/api/organization").status_code == 200
     patch = client.patch("/api/organization", json={"name": "ООО Ромашка-2"})
     assert patch.status_code == 403, patch.text
-    assert patch.json()["detail"] == "Недостаточно прав"
+    assert patch.json()["detail"] == "Нет права на изменение раздела «Организация»"
 
 
 def test_admin_role_can_edit(client: TestClient, db_session: Session) -> None:

@@ -69,7 +69,7 @@ it('показывает дочерние вкладки внутри их ра�
           email: 'test@example.com',
           full_name: 'Тест',
           is_active: true,
-          permissions: { import_enabled: true, export_enabled: true },
+          permissions: { import: 'edit', export: 'edit' },
         },
       };
     if (url === '/api/dormitories/7')
@@ -101,7 +101,7 @@ it('скрывает стандартную подвкладку отдельн�
           email: 'test@example.com',
           full_name: 'Тест',
           is_active: true,
-          permissions: { import_enabled: true, export_enabled: true },
+          permissions: { import: 'edit', export: 'edit' },
         },
       };
     if (url === '/api/dormitories/7')

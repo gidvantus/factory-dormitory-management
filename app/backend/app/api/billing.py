@@ -3,7 +3,7 @@
 Роутер закрытого кабинета, но **не** рабочих разделов: на закрытом пробном
 периоде покупка обязана работать (ради неё кабинет и открывается), поэтому
 вместо `SubscribedUser` здесь стоит `ActiveUser`. Правка статуса и покупка
-требуют роли с правом редактирования (`EditableMembership`), чтение счетов и
+требуют права `edit` (`documents`/`shop`), чтение счетов и
 скачивание файлов — любого участия в организации (`Membership`).
 
 Предмет счёта бывает трёх видов: тариф (`item_kind = 'tariff'`), решение
@@ -40,10 +40,8 @@ from sqlalchemy.orm import Session
 
 from app import invoice_files, push_events
 from app.api.organization import (
-    EDIT_ROLES,
     ORGANIZATION_EDIT_FORBIDDEN_DETAIL,
     ORGANIZATION_NOT_FOUND_DETAIL,
-    EditableMembership,
     Membership,
 )
 from app.db import get_db
@@ -73,6 +71,8 @@ from app.models.organization import Organization
 from app.models.solution import Solution
 from app.models.tariff import Tariff
 from app.offer import OFFER_ACCEPTANCE_REQUIRED_DETAIL, has_acceptance, record_acceptance
+from app.permission_catalog import has_edit
+from app.role_permissions import permissions_for
 from app.schemas.invoice import (
     CreateInvoiceRequest,
     InvoiceResponse,
@@ -161,7 +161,7 @@ def _one_response(db: Session, invoice: Invoice, membership: Membership) -> Invo
     return invoice_response(
         invoice,
         invoice.id in act_invoice_ids(db, [invoice.id]),
-        membership.role in EDIT_ROLES,
+        has_edit(permissions_for(db, membership), "documents"),
     )
 
 
@@ -305,7 +305,7 @@ def _solution_position(solution: Solution, position: int) -> InvoiceItem:
 def purchase_invoice(
     payload: CreateInvoiceRequest,
     user: ActiveUser,
-    membership: EditableMembership,
+    membership: Membership,
     db: DbSession,
     response: Response,
 ) -> InvoiceResponse:
@@ -549,7 +549,7 @@ def list_invoices(membership: Membership, db: DbSession) -> list[InvoiceResponse
         )
     )
     acts = act_invoice_ids(db, [invoice.id for invoice in invoices])
-    can_manage = membership.role in EDIT_ROLES
+    can_manage = has_edit(permissions_for(db, membership), "documents")
     return [invoice_response(invoice, invoice.id in acts, can_manage) for invoice in invoices]
 
 
@@ -583,7 +583,7 @@ def read_invoice(invoice_id: int, membership: Membership, db: DbSession) -> Invo
 def update_invoice_status(
     invoice_id: int,
     payload: UpdateInvoiceStatusRequest,
-    membership: EditableMembership,
+    membership: Membership,
     db: DbSession,
 ) -> InvoiceResponse:
     """Смена статуса. Все переходы и тексты отказов — в `app/invoice_status.py`.

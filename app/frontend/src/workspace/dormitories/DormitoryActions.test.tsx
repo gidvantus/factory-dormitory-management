@@ -218,10 +218,11 @@ it('для коменданта без назначения показывает
           full_name: 'Соколова Марина Александровна',
           created_at: initial.created_at,
           role: 'commandant',
+          only_own_dormitories: true,
           permissions: {
-            import_enabled: false,
-            export_enabled: false,
-            dormitory_manage_enabled: false,
+            import: 'none',
+            export: 'none',
+            dormitories: 'view',
           },
         },
       };
@@ -289,6 +290,11 @@ function curatorSetup(options: CuratorSetup = {}) {
           full_name: 'Пользователь',
           created_at: initial.created_at,
           role: options.role ?? 'owner',
+          permissions: {
+            overview: 'edit',
+            dormitories: options.role === 'commandant' ? 'view' : 'edit',
+            profile: 'edit',
+          },
         },
       };
     if (url.endsWith('/api/dormitories/7/curator-candidates'))
@@ -375,14 +381,14 @@ it('показывает подсказку при пустом списке к�
   expect(within(select).getByRole('option', { name: 'Не назначен' })).toBeInTheDocument();
 });
 
-it('не показывает селект роли без прав и не запрашивает кандидатов', async () => {
+it('не показывает редактирование и селект роли без права dormitories edit', async () => {
   const fetchMock = curatorSetup({ role: 'commandant' });
-  const user = userEvent.setup();
   renderApp('/cabinet/dormitories');
   const card = await screen.findByTestId('dormitory-card-7');
-  await user.click(within(card).getByRole('button', { name: 'Редактировать' }));
-  expect(screen.queryByTestId('curator-select')).not.toBeInTheDocument();
-  expect(screen.getByTestId('curator-readonly')).toHaveTextContent('Комендант не назначен');
+  expect(within(card).queryByRole('button', { name: 'Редактировать' })).not.toBeInTheDocument();
+  expect(within(card).getByTestId('dormitory-curator-7')).toHaveTextContent(
+    'Комендант не назначен',
+  );
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/curator-candidates'))).toBe(
     false,
   );

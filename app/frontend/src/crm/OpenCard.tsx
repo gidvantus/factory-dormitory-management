@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, ApiError, type CrmCard, type CrmSettings } from '../api/client';
+import { canEdit, useExchangePermissions } from '../auth/exchangePermissions';
 import { CardForm } from './cards/CardForm';
 import type { Entry, Values } from './cards/model';
 import { WindowFrame } from './cards/Shared';
@@ -19,6 +20,7 @@ export function OpenCard({
   onChanged: (next: CrmCard) => void;
 }) {
   const navigate = useNavigate();
+  const permissions = useExchangePermissions();
   const close = () => navigate('/cabinet/crm', { replace: true });
   const [attempt, setAttempt] = useState(0);
   const [card, setCard] = useState<CrmCard | null>(null);
@@ -163,6 +165,11 @@ export function OpenCard({
     }
   }
 
+  const canEditCard = canEdit(
+    permissions,
+    card.kind === 'legal_entity' ? 'crm_legal_entity' : 'crm_individual',
+  );
+
   return (
     <CardForm
       testId={drawerId}
@@ -172,9 +179,10 @@ export function OpenCard({
       person={asContact(card, entries)}
       legacyInn={card.inn}
       archived={card.is_archived}
+      readOnly={!canEditCard}
       onClose={close}
       onSave={(values) => update(card, values)}
-      onSend={send}
+      onSend={canEditCard ? send : undefined}
       busy={busy}
       error={error}
       historyNotice={
@@ -194,7 +202,7 @@ export function OpenCard({
         ) : undefined
       }
       archiveAction={
-        card.is_archived ? (
+        !canEditCard ? undefined : card.is_archived ? (
           <button
             type="button"
             className="btn btn--ghost btn--compact"

@@ -27,7 +27,7 @@ from app.access import SUBSCRIBED_USER_RESPONSES, SubscribedUser
 from app.api.organization import Membership
 from app.config import get_settings
 from app.db import get_db
-from app.role_permissions import permissions_for
+from app.role_permissions import membership_role_code, permissions_for
 from app.schemas.user import ErrorResponse
 
 CRM_SERVICE_TOKEN_HEADER = "X-CRM-Service-Token"
@@ -123,10 +123,8 @@ def _context_token(
         "sub": str(user.id),
         "author": user.full_name,
         "org_id": membership.organization_id,
-        "role": membership.role,
-        "permissions": permissions_for(
-            db, membership.organization_id, membership.role
-        ).model_dump(),
+        "role": membership_role_code(db, membership),
+        "permissions": permissions_for(db, membership),
         "impersonated": bool(getattr(request.state, "impersonated_session", False)),
         "iat": now,
         "exp": now + timedelta(seconds=settings.crm_context_ttl_seconds),

@@ -33,7 +33,7 @@ from tests.conftest import (
 )
 
 API = "/api/crm/cards"
-ACCESS_RIGHTS = "/api/organization/access-rights"
+ACCESS_RIGHTS = "/api/organization/roles"
 FORBIDDEN_DETAIL = "Доступ к разделу «CRM» отключён для вашей должности"
 NOT_FOUND_DETAIL = "Карточка не найдена"
 INDIVIDUAL_FORBIDDEN_DETAIL = "Доступ к карточкам физических лиц отключён для вашей должности"
@@ -80,12 +80,20 @@ def crm_api(client: TestClient) -> Iterator[CrmApi]:
 
 
 def set_role(db_session: Session, user_id: int, role: str) -> None:
+    from tests.conftest import set_member_role
+
     member = db_session.scalar(
         select(OrganizationMember).where(OrganizationMember.user_id == user_id)
     )
     assert member is not None
-    member.role = role
-    db_session.commit()
+    set_member_role(db_session, member, role)
+
+
+def patch_role_permissions(client: TestClient, role_name: str, permissions: dict[str, str]) -> None:
+    roles = client.get(ACCESS_RIGHTS).json()["roles"]
+    role = next(item for item in roles if item["name"] == role_name)
+    response = client.patch(f"{ACCESS_RIGHTS}/{role['id']}", json={"permissions": permissions})
+    assert response.status_code == 200, response.text
 
 
 def decode_context(request: httpx.Request) -> dict[str, Any]:
@@ -136,10 +144,7 @@ def test_get_proxies_path_query_and_signed_context(
     assert context["author"] == user.full_name
     assert context["org_id"] == member.organization_id
     assert context["role"] == member.role
-    assert (
-        context["permissions"]
-        == permissions_for(db_session, member.organization_id, member.role).model_dump()
-    )
+    assert context["permissions"] == permissions_for(db_session, member)
     assert context["impersonated"] is False
     assert context["exp"] - context["iat"] == get_settings().crm_context_ttl_seconds
 
@@ -346,11 +351,9 @@ def test_both_rights_disabled_returns_403_without_crm_call(
     client: TestClient, db_session: Session, crm_api: CrmApi
 ) -> None:
     user = sign_in(client, db_session)
-    patched = client.patch(
-        f"{ACCESS_RIGHTS}/manager",
-        json={"crm_individual_enabled": False, "crm_legal_entity_enabled": False},
+    patch_role_permissions(
+        client, "Менеджер", {"crm_individual": "none", "crm_legal_entity": "none"}
     )
-    assert patched.status_code == 200, patched.text
     set_role(db_session, user.id, "manager")
 
     listed = client.get(API)
@@ -370,18 +373,16 @@ def test_one_enabled_right_passes_actual_flags_in_context_and_keeps_kind(
     client: TestClient, db_session: Session, crm_api: CrmApi
 ) -> None:
     user = sign_in(client, db_session)
-    patched = client.patch(
-        f"{ACCESS_RIGHTS}/manager",
-        json={"crm_individual_enabled": True, "crm_legal_entity_enabled": False},
+    patch_role_permissions(
+        client, "Менеджер", {"crm_individual": "edit", "crm_legal_entity": "none"}
     )
-    assert patched.status_code == 200, patched.text
     set_role(db_session, user.id, "manager")
 
     response = client.get(API)
     assert response.status_code == 200, response.text
     context = decode_context(crm_api.requests[0])
-    assert context["permissions"]["crm_individual_enabled"] is True
-    assert context["permissions"]["crm_legal_entity_enabled"] is False
+    assert context["permissions"]["crm_individual"] == "edit"
+    assert context["permissions"]["crm_legal_entity"] == "none"
 
     body = {"kind": "legal_entity", "name": "ООО «Ромашка»", "inn": "7707083893"}
     created = client.post(API, json=body)

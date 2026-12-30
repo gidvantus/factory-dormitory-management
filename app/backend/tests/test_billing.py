@@ -381,14 +381,19 @@ def test_purchase_of_unknown_tariff_is_not_found(client: TestClient, db_session:
 def test_purchase_is_forbidden_to_a_role_without_edit_rights(
     client: TestClient, db_session: Session
 ) -> None:
-    """`manager` счета видит, но не выставляет."""
-    owner(client, db_session, role="manager")
+    """Роль без права магазина счета видит, но не выставляет."""
+    from tests.conftest import set_role_permissions
+
+    organization = owner(client, db_session, role="manager")
+    set_role_permissions(db_session, organization.id, "manager", shop_enabled=False)
     tariff = add_tariff(db_session)
 
     response = purchase(client, tariff.id)
 
     assert response.status_code == 403
-    assert response.json()["detail"] == "Недостаточно прав"
+    assert response.json()["detail"] == (
+        "Доступ к разделу «Магазин улучшений» отключён для вашей должности"
+    )
 
 
 def test_purchase_requires_a_session(client: TestClient, db_session: Session) -> None:
@@ -692,7 +697,7 @@ def test_status_change_is_forbidden_to_a_role_without_edit_rights(
     response = set_status(client, invoice.id, PAID)
 
     assert response.status_code == 403
-    assert response.json()["detail"] == "Недостаточно прав"
+    assert response.json()["detail"] == "Нет права на изменение раздела «Документы»"
 
 
 def test_foreign_invoice_is_not_found(client: TestClient, db_session: Session) -> None:
@@ -1721,9 +1726,11 @@ def owner_with_tariff(
 
 def invite(client: TestClient, email: str) -> Response:
     """Приглашение сотрудника: единственный путь, который упирается в предел мест."""
+    roles = client.get("/api/organization/roles").json()["roles"]
+    role_id = next(item["id"] for item in roles if item["name"] == "Менеджер")
     return client.post(
         "/api/organization/invitations",
-        json={"email": email, "full_name": "Петров Пётр", "role": "manager"},
+        json={"email": email, "full_name": "Петров Пётр", "role_id": role_id},
     )
 
 

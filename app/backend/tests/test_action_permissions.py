@@ -70,11 +70,7 @@ ALLOWED_REQUESTS = [
     ("POST", "/api/dormitories/{id}/data-transfer/residents/import/jobs/1/cancel", {}),
     ("PUT", "/api/dormitories/{id}/cell-fill/residents/rows/1/selection/1", {"source": ""}),
     ("PUT", "/api/dormitories/{id}/report/cells", {"cells": []}),
-    ("POST", "/api/dormitories/{id}/report/rows", {"name": "Строка", "formula": None}),
-    ("DELETE", "/api/dormitories/{id}/report/rows/1", {}),
-    ("PATCH", "/api/dormitories/{id}/report/rows/1", {"name": "Строка", "formula": None}),
     ("PUT", "/api/dormitories/{id}/report/rows/1/cells/2026-12-01", {"value": "1"}),
-    ("PATCH", "/api/dormitories/{id}/report/rows/1/move", {"direction": "up"}),
     ("POST", "/api/dormitories/{id}/residents", {"full_name": "Иванов"}),
     ("DELETE", "/api/dormitories/{id}/residents/1", {}),
     ("PATCH", "/api/dormitories/{id}/residents/1", {"notes": ""}),
@@ -192,12 +188,12 @@ def test_action_permission_is_independent_of_section_flag(
     """Раздел открыт, но действие закрыто — отказ именно по действию."""
     dorm = commandant(client, db_session)
     assert client.get(f"/api/dormitories/{dorm}").status_code == 200
-    assert client.get("/api/me").json()["permissions"]["dormitory_manage_enabled"] is False
+    assert client.get("/api/me").json()["permissions"]["dormitories"] == "view"
 
 
 def test_me_reports_the_new_flags(client: TestClient, db_session: Session) -> None:
     commandant(client, db_session)
     permissions = client.get("/api/me").json()["permissions"]
-    assert permissions["dormitory_manage_enabled"] is False
-    assert permissions["hostel_manage_enabled"] is False
-    assert permissions["table_settings_enabled"] is False
+    assert permissions["dormitories"] == "view"
+    assert permissions["hostels"] == "view"
+    assert permissions["table_settings"] == "none"

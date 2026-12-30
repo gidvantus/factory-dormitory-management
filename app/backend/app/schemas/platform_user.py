@@ -43,6 +43,7 @@ class PlatformUser(BaseModel):
     organization_id: int | None
     organization_name: str | None
     role: str | None
+    role_name: str | None
     created_at: datetime
 
 

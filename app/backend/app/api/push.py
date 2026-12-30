@@ -115,7 +115,9 @@ def require_owner_solution_user(user: SolutionUser, db: DbSession) -> User:
             OrganizationMember.deactivated_at.is_(None),
         )
     )
-    if member is None or member.role != "owner":
+    from app.role_permissions import is_owner_membership
+
+    if member is None or not is_owner_membership(db, member):
         raise HTTPException(status.HTTP_403_FORBIDDEN, push_events.OWNER_REQUIRED_DETAIL)
     return user
 
