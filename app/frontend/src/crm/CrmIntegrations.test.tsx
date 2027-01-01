@@ -505,10 +505,11 @@ describe('Экран интеграций CRM', () => {
 });
 
 describe('Вход в интеграции из CRM', () => {
-  it('кнопка «Интеграции» ведёт на /cabinet/crm/integrations и не открывает drawer', async () => {
+  it('кнопки «Интеграции» в шапке нет, вкладка ведёт на /cabinet/crm/integrations', async () => {
     mockApi((url) => {
       if (url.endsWith('/api/crm/settings'))
         return { status: 200, body: { revision: 1, author: 'А', fields: [], tile_field_ids: [] } };
+      if (url.endsWith('/api/crm/statuses')) return { status: 200, body: [] };
       if (url.endsWith('/api/crm/connectors')) return { status: 200, body: [CONNECTOR] };
       if (url.endsWith('/api/crm/cards')) return { status: 200, body: [] };
       return { status: 200, body: {} };
@@ -524,7 +525,8 @@ describe('Вход в интеграции из CRM', () => {
       </MemoryRouter>,
     );
     await screen.findByTestId('crm-empty');
-    await userEvent.click(screen.getByTestId('crm-integrations-open'));
+    expect(screen.queryByTestId('crm-integrations-open')).toBeNull();
+    await userEvent.click(screen.getByRole('link', { name: 'Интеграция' }));
     await waitFor(() =>
       expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/integrations'),
     );

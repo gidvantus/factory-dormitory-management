@@ -89,24 +89,32 @@ it('сохраняет значения после переименования 
 });
 
 it('добавляет варианты списка, сохраняя прежние значения и запрещая дубли', async () => {
-  const { user, dialog, click } = start();
+  const { user, dialog, click, title } = start();
   await click('Настройки');
   expect(dialog().queryByRole('combobox')).toBeNull();
+  await click('Добавить поле');
+  await title('Источник');
+  await user.selectOptions(dialog().getByRole('combobox'), 'select');
+  await user.type(dialog().getByLabelText('Новый вариант'), 'Сайт');
+  await click('Добавить');
+  await click('Сохранить настройки');
+  await click('Настройки');
+  await click(/Источник/);
   const option = dialog().getByLabelText('Новый вариант');
-  await user.type(option, ' новый ');
+  await user.type(option, ' сайт ');
   await click('Добавить');
   expect(dialog().getByRole('alert')).toHaveTextContent('Такой вариант уже есть');
   await user.clear(option);
   await user.type(option, 'На согласовании{Enter}');
   await click('Сохранить настройки');
   await click(/Открыть Орлов/);
-  const select = dialog().getByRole('combobox');
-  expect(select).toHaveValue('Договор заключён');
+  const select = dialog().getByLabelText('Источник');
+  expect(select).toHaveValue('');
   await user.selectOptions(select, 'На согласовании');
   await click('Сохранить изменения');
   const history = within(dialog().getByRole('table'));
   expect(history.getByText('На согласовании')).toBeInTheDocument();
-  expect(history.getByText('Договор заключён')).toBeInTheDocument();
+  expect(history.getByText('Не заполнено')).toBeInTheDocument();
 });
 
 it('проверяет название и варианты, отмена сохраняет исходные поля', async () => {
@@ -339,16 +347,14 @@ it('оставляет раздел в меню и переключает вкл
   expect(editor.getByRole('tabpanel', { name: 'Внутренняя' })).toHaveTextContent('Поля карточки');
 });
 
-it('закрепляет ФИО и статус и меняет до двух полей в предпросмотре и списке', async () => {
+it('закрепляет ФИО и меняет до двух полей в предпросмотре и списке', async () => {
   const { click, switchTab, dialog, user } = start();
   await click('Настройки');
   await switchTab('Внешняя');
   const box = (name: string) => dialog().getByRole('checkbox', { name });
   expect(dialog().getAllByRole('checkbox')).toHaveLength(loadDemo().fields.length);
-  for (const name of ['ФИО', 'Статус']) {
-    expect(box(name)).toBeChecked();
-    expect(box(name)).toBeDisabled();
-  }
+  expect(box('ФИО')).toBeChecked();
+  expect(box('ФИО')).toBeDisabled();
   expect(box('Телефон')).toBeChecked();
   expect(box('Email')).toBeChecked();
   expect(box('Ответственный')).toBeDisabled();
@@ -379,7 +385,7 @@ it('разрешает убрать оба дополнительных поля
   expect(loadDemo().tileFieldIds).toEqual([]);
   await click('Настройки');
   await switchTab('Внешняя');
-  expect(dialog().getAllByRole('checkbox', { checked: true })).toHaveLength(2);
+  expect(dialog().getAllByRole('checkbox', { checked: true })).toHaveLength(1);
   await user.click(dialog().getByLabelText('Ответственный'));
   expect(dialog().getByLabelText('Предпросмотр')).toHaveTextContent('Ольга Орлова');
   await click('Отмена');

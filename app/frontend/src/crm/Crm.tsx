@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { api, type CrmCard, type CrmSettings } from '../api/client';
+import { api, type CrmCard, type CrmSettings, type CrmStatus } from '../api/client';
 import { canEdit as canEditPermission, useExchangePermissions } from '../auth/exchangePermissions';
 import pageStyles from '../workspace/Workspace.module.css';
 import { CardForm } from './cards/CardForm';
 import { Settings } from './cards/Settings';
 import { ContactTile, Icon } from './cards/Shared';
-import { normal, tileExtras, displayValue, type Field, type Values } from './cards/model';
+import { normal, tileExtras, displayValue, type CardDraft, type Field } from './cards/model';
 import { asContact, errorMessage } from './cardApi';
 import { CrmIntegrations } from './CrmIntegrations';
+import { CrmSettings as CrmSettingsPage } from './CrmSettings';
 import { OpenCard } from './OpenCard';
 import s from './cards/Cards.module.css';
 import styles from './Crm.module.css';
@@ -35,11 +36,12 @@ export function Crm(): JSX.Element {
   const permissions = useExchangePermissions();
   const canCreate = canEditPermission(permissions, 'crm_individual');
   const location = useLocation();
-  const isIntegrations = location.pathname
-    .replace(/\/+$/, '')
-    .endsWith('/cabinet/crm/integrations');
+  const pathname = location.pathname.replace(/\/+$/, '');
+  const isIntegrations = pathname.endsWith('/cabinet/crm/integrations');
+  const isSettings = pathname.endsWith('/cabinet/crm/settings');
   const [settings, setSettings] = useState<CrmSettings>();
   const [cards, setCards] = useState<CrmCard[]>();
+  const [statuses, setStatuses] = useState<CrmStatus[]>();
   const [attempt, setAttempt] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [settingsError, setSettingsError] = useState('');
@@ -51,7 +53,7 @@ export function Crm(): JSX.Element {
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
-    if (isIntegrations) return;
+    if (isIntegrations || isSettings) return;
     const controller = new AbortController();
     const { signal } = controller;
     setLoadError('');
@@ -79,8 +81,16 @@ export function Crm(): JSX.Element {
           );
       },
     );
+    void api.crmStatuses(signal).then(
+      (items) => {
+        if (!signal.aborted) setStatuses(items);
+      },
+      (err: unknown) => {
+        if (!signal.aborted) setLoadError(errorMessage(err, 'Не удалось загрузить статусы CRM.'));
+      },
+    );
     return () => controller.abort();
-  }, [attempt, isIntegrations]);
+  }, [attempt, isIntegrations, isSettings]);
 
   useEffect(() => {
     if (cardId) setDialog(undefined);
@@ -115,11 +125,12 @@ export function Crm(): JSX.Element {
       setBusy(false);
     }
   }
-  async function create({ name, phone, email, ...custom }: Values) {
+  async function create({ values, statusId }: CardDraft) {
     if (busy) return;
     setError('');
     setBusy(true);
     try {
+      const { name, phone, email, ...custom } = values;
       const custom_values = Object.fromEntries(Object.entries(custom).filter(([, value]) => value));
       const card = await api.createCrmCard({
         kind: 'individual',
@@ -127,6 +138,7 @@ export function Crm(): JSX.Element {
         phone,
         email: email || null,
         inn: null,
+        status_id: statusId,
         custom_values,
       });
       applyCard(card);
@@ -147,7 +159,7 @@ export function Crm(): JSX.Element {
   }
 
   const failure = settingsError || loadError;
-  const ready = !!settings && !!cards && !failure;
+  const ready = !!settings && !!cards && !!statuses && !failure;
   const fields = settings?.fields ?? [];
   const extras = tileExtras(fields, settings?.tile_field_ids);
   const query = normal(search);
@@ -156,6 +168,7 @@ export function Crm(): JSX.Element {
     const { values } = asContact(card);
     return (
       card.inn?.includes(query) ||
+      normal(card.status_name ?? '').includes(query) ||
       fields.some((field) => {
         const raw = values[field.id];
         return (
@@ -206,15 +219,6 @@ export function Crm(): JSX.Element {
               Настройки
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn--ghost btn--compact"
-            data-testid="crm-integrations-open"
-            onClick={() => navigate('/cabinet/crm/integrations')}
-          >
-            <Icon name="swap" />
-            Интеграции
-          </button>
           {canCreate && (
             <button
               className="btn btn--primary btn--compact"
@@ -232,7 +236,7 @@ export function Crm(): JSX.Element {
         <Link
           to="/cabinet/crm"
           className={styles.crmTab}
-          aria-current={!isIntegrations ? 'page' : undefined}
+          aria-current={!isIntegrations && !isSettings ? 'page' : undefined}
         >
           Лиды
         </Link>
@@ -243,9 +247,19 @@ export function Crm(): JSX.Element {
         >
           Интеграция
         </Link>
+        <Link
+          to="/cabinet/crm/settings"
+          className={styles.crmTab}
+          data-testid="crm-tab-settings"
+          aria-current={isSettings ? 'page' : undefined}
+        >
+          Настройки
+        </Link>
       </nav>
       {isIntegrations ? (
         <CrmIntegrations />
+      ) : isSettings ? (
+        <CrmSettingsPage />
       ) : (
         <>
           {notice && (
@@ -344,6 +358,7 @@ export function Crm(): JSX.Element {
           {settings && !cardId && canCreate && dialog === 'create' && (
             <CardForm
               fields={fields}
+              statuses={statuses ?? []}
               author={settings.author}
               onClose={() => setDialog(undefined)}
               onSave={create}
@@ -351,8 +366,14 @@ export function Crm(): JSX.Element {
               error={error}
             />
           )}
-          {cardId && settings && (
-            <OpenCard key={cardId} id={cardId} settings={settings} onChanged={applyCard} />
+          {cardId && settings && statuses && (
+            <OpenCard
+              key={cardId}
+              id={cardId}
+              settings={settings}
+              statuses={statuses}
+              onChanged={applyCard}
+            />
           )}
         </>
       )}

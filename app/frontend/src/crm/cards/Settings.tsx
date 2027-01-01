@@ -36,7 +36,7 @@ export function Settings({
     tileExtras(config.fields, config.tileFieldIds).map((field) => field.id),
   );
   const [fields, setFields] = useState(config.fields);
-  const [selected, setSelected] = useState('stage');
+  const [selected, setSelected] = useState('name');
   const [reverse, setReverse] = useState(false);
   const [showBase, setShowBase] = useState(false);
   const [pending, setPending] = useState<Record<string, string>>({});
@@ -52,9 +52,10 @@ export function Settings({
             name: 'Имя контакта',
             phone: '+7 (900) 000-00-00',
             email: 'contact@example.org',
-            stage: 'Новый',
           },
           history: [],
+          statusId: null,
+          statusName: null,
         },
       ];
   const person = previews[0];

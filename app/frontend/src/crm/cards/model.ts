@@ -34,7 +34,14 @@ export type Entry = { at: string; author?: string } & (
       after: string;
     }
 );
-export type Contact = { id: string; values: Values; history: Entry[] };
+export type Contact = {
+  id: string;
+  values: Values;
+  history: Entry[];
+  statusId?: number | null;
+  statusName?: string | null;
+};
+export type CardDraft = { values: Values; statusId: number | null };
 
 export function changedFields(fields: Field[], previous: Values, next: Values) {
   return fields.filter(({ id }) => (previous[id] ?? '') !== (next[id] ?? ''));

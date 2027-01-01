@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Demo } from './model';
-import { demoManagers, saveContact, example, loadDemo, storageKey } from './model';
+import { demoManagers, demoStatuses, saveContact, example, loadDemo, storageKey } from './model';
 import { type Contact, normal, tileExtras } from '../../crm/cards/model';
 import { ContactTile, Icon, WindowFrame } from '../../crm/cards/Shared';
 import { Settings } from '../../crm/cards/Settings';
@@ -158,17 +158,19 @@ export function CardsLab() {
           key={screen}
           author={author}
           fields={demo.fields}
+          statuses={demoStatuses}
           person={screen === 'card' ? person : undefined}
           onClose={close}
-          onSave={(values) => {
+          onSave={({ values, statusId }) => {
             const updated = saveContact(
               demo.fields,
               values,
               author,
               screen === 'card' ? person : undefined,
+              statusId,
             );
             saveCard(updated);
-            return updated.values;
+            return { values: updated.values, statusId: updated.statusId ?? null };
           }}
           onSend={(text) =>
             saveCard({

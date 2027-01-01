@@ -405,6 +405,14 @@ export function App(): JSX.Element {
             }
           />
           <Route
+            path="crm/settings"
+            element={
+              <Suspense fallback={<p role="status">Загружаем карточки…</p>}>
+                <Crm />
+              </Suspense>
+            }
+          />
+          <Route
             path="crm/:cardId"
             element={
               <Suspense fallback={<p role="status">Загружаем карточки…</p>}>

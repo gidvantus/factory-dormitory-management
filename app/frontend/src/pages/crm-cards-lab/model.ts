@@ -13,17 +13,33 @@ export const demoManagers = [
   'Иванова Дарья Олеговна',
 ];
 
+export const demoStatuses = [
+  { id: 1, name: 'Новый' },
+  { id: 2, name: 'В работе' },
+  { id: 3, name: 'Договор заключён' },
+];
+
 export function saveContact(
   fields: Field[],
   values: Values,
   author: string,
   previous?: Contact,
+  statusId: number | null = null,
 ): Contact {
   const at = new Date().toISOString();
+  const status = demoStatuses.find((item) => item.id === statusId) ?? null;
+  const statusName = status?.name ?? null;
   if (!previous)
-    return { id: crypto.randomUUID(), values, history: [{ at, author, action: 'created' }] };
+    return {
+      id: crypto.randomUUID(),
+      values,
+      history: [{ at, author, action: 'created' }],
+      statusId,
+      statusName,
+    };
   const changes = changedFields(fields, previous.values, values);
-  if (!changes.length) return previous;
+  const statusChanged = (previous.statusId ?? null) !== (statusId ?? null);
+  if (!changes.length && !statusChanged) return previous;
   // Название на момент правки остаётся в истории и после переименования поля.
   const entries: Entry[] = changes.map(({ id, title, format }) => ({
     at,
@@ -33,7 +49,22 @@ export function saveContact(
     before: previous.values[id] ?? '',
     after: values[id] ?? '',
   }));
-  return { ...previous, values, history: [...entries, ...previous.history] };
+  if (statusChanged)
+    entries.push({
+      at,
+      author,
+      action: 'changed',
+      field: { id: 'status', title: 'Статус', format: 'select' },
+      before: previous.statusName ?? '',
+      after: statusName ?? '',
+    });
+  return {
+    ...previous,
+    values,
+    statusId,
+    statusName,
+    history: [...entries, ...previous.history],
+  };
 }
 
 export type Demo = CardLayout & { currentManager?: string };
@@ -50,12 +81,6 @@ function created(daysAgo: number): Entry {
 export const example: Demo = {
   fields: [
     ...core,
-    {
-      id: 'stage',
-      title: 'Статус',
-      format: 'select',
-      options: ['Новый', 'В работе', 'Договор заключён'],
-    },
     { id: 'manager', title: 'Ответственный', format: 'text' },
     { id: 'beds', title: 'Количество мест', format: 'number' },
     { id: 'meeting', title: 'Дата встречи', format: 'date' },
@@ -104,11 +129,12 @@ export const example: Demo = {
         },
         created(2),
       ],
+      statusId: 2,
+      statusName: 'В работе',
       values: {
         name: 'Соколова Анна Игоревна',
         phone: '+7 (900) 000-01-03',
         email: 'sokolova@example.org',
-        stage: 'В работе',
         manager: 'Ольга Орлова',
         beds: '24',
         meeting: '2026-12-29',
@@ -117,11 +143,12 @@ export const example: Demo = {
     {
       id: '2',
       history: [created(2)],
+      statusId: 3,
+      statusName: 'Договор заключён',
       values: {
         name: 'Орлов Михаил Петрович',
         phone: '+7 (900) 000-02-04',
         email: 'orlov@example.org',
-        stage: 'Договор заключён',
         manager: 'Павел Морозов',
         beds: '68',
         meeting: '2026-12-17',
@@ -130,11 +157,12 @@ export const example: Demo = {
     {
       id: '3',
       history: [created(3)],
+      statusId: 1,
+      statusName: 'Новый',
       values: {
         name: 'Поляков Максим Олегович',
         phone: '+7 (900) 000-03-05',
         email: 'polyakov@example.org',
-        stage: 'Новый',
         manager: 'Ольга Орлова',
         beds: '15',
       },
@@ -142,11 +170,12 @@ export const example: Demo = {
     {
       id: '4',
       history: [created(4)],
+      statusId: 2,
+      statusName: 'В работе',
       values: {
         name: 'Зайцева Елена Николаевна',
         phone: '+7 (900) 000-04-06',
         email: 'zaitseva@example.org',
-        stage: 'В работе',
         manager: 'Павел Морозов',
         beds: '32',
         meeting: '2026-12-27',
@@ -155,11 +184,12 @@ export const example: Demo = {
     {
       id: '5',
       history: [created(5)],
+      statusId: 1,
+      statusName: 'Новый',
       values: {
         name: 'Миронова Вера Петровна',
         phone: '+7 (900) 000-05-07',
         email: 'mironova@example.org',
-        stage: 'Новый',
         beds: '8',
       },
     },
@@ -167,7 +197,7 @@ export const example: Demo = {
 };
 
 // Макет живёт только в этой вкладке браузера, без запросов к CRM.
-export const storageKey = 'domovoy.crm-cards-lab.v2';
+export const storageKey = 'domovoy.crm-cards-lab.v3';
 export function loadDemo(): Demo {
   try {
     const saved = sessionStorage.getItem(storageKey);
@@ -176,11 +206,15 @@ export function loadDemo(): Demo {
     if (previous) {
       const old = JSON.parse(previous) as Demo;
       const fields = old.fields
-        .filter((field) => field.id !== 'inn' && field.id !== 'company')
+        .filter((field) => field.id !== 'inn' && field.id !== 'company' && field.id !== 'stage')
         .map(({ id, title, format, options }) => ({ id, title, format, options }));
       const contacts = old.contacts
         .filter((contact) => contact.values.name)
-        .map(({ id, values }) => ({ id, values, history: [] }));
+        .map(({ id, values }) => {
+          const rest = { ...values };
+          delete rest.stage;
+          return { id, values: rest, history: [] };
+        });
       if (contacts.length) return { fields, contacts };
     }
   } catch {

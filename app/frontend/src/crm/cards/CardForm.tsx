@@ -1,11 +1,20 @@
 import { useState, type ReactNode } from 'react';
-import { type Values, type Field, type Contact, contactName, changedFields, isCore } from './model';
+import type { CrmStatus } from '../../api/client';
+import {
+  type CardDraft,
+  type Field,
+  type Contact,
+  contactName,
+  changedFields,
+  isCore,
+} from './model';
 import { History } from './History';
 import { WindowFrame, Icon } from './Shared';
 import s from './Cards.module.css';
 
 export function CardForm({
   fields,
+  statuses = [],
   author,
   person,
   onClose,
@@ -29,17 +38,22 @@ export function CardForm({
   archiveAction?: ReactNode;
   legacyInn?: string | null;
   testId?: string;
+  statuses?: CrmStatus[];
   onSend?: (text: string) => Promise<boolean> | void;
   historyNotice?: ReactNode;
   fields: Field[];
   author: string;
   person?: Contact;
   onClose: () => void;
-  onSave: (values: Values) => Promise<Values | undefined> | Values | void;
+  onSave: (draft: CardDraft) => Promise<CardDraft | undefined> | CardDraft | void;
 }) {
   const [values, setValues] = useState<Record<string, string>>(person?.values ?? {});
+  const [statusId, setStatusId] = useState<number | null>(person?.statusId ?? null);
   const saved = Object.fromEntries(fields.map(({ id }) => [id, values[id]?.trim() ?? '']));
-  const changes = person ? changedFields(fields, person.values, saved).length : 0;
+  const changes = person
+    ? changedFields(fields, person.values, saved).length +
+      (statusId !== (person.statusId ?? null) ? 1 : 0)
+    : 0;
   function close() {
     if (busy) return;
     if (
@@ -107,6 +121,34 @@ export function CardForm({
       </label>
     );
   }
+  function statusInput() {
+    const current = statusId === null ? '' : String(statusId);
+    const known = statusId !== null && statuses.some((status) => status.id === statusId);
+    return (
+      <label className={s.inputField} key="status">
+        <span>Статус</span>
+        <select
+          value={current}
+          disabled={busy || archived || readOnly}
+          data-testid={(person ? 'crm-edit-' : 'crm-') + 'status'}
+          onChange={(event) =>
+            setStatusId(event.target.value === '' ? null : Number(event.target.value))
+          }
+        >
+          <option value="">Не выбрано</option>
+          {statusId !== null && !known && (
+            <option value={current}>{person?.statusName ?? 'Статус'}</option>
+          )}
+          {statuses.map((status) => (
+            <option key={status.id} value={status.id}>
+              {status.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+
   return (
     <WindowFrame
       title={person ? contactName(person) : 'Создать карточку'}
@@ -119,9 +161,9 @@ export function CardForm({
           <span className={s.tag} data-testid="crm-card-archive-badge">
             Архив
           </span>
-        ) : person?.values.stage ? (
-          <span className={s.tag} data-stage={person.values.stage}>
-            {person.values.stage}
+        ) : person ? (
+          <span className={s.tag} data-stage={person.statusName || ''}>
+            {person.statusName || 'Без статуса'}
           </span>
         ) : undefined
       }
@@ -131,15 +173,21 @@ export function CardForm({
         onSubmit={async (event) => {
           event.preventDefault();
           if (busy || archived || (person && !changes)) return;
-          const updated = await onSave(saved);
-          if (updated) setValues(updated);
+          const updated = await onSave({ values: saved, statusId });
+          if (updated) {
+            setValues(updated.values);
+            setStatusId(updated.statusId);
+          }
         }}
       >
         {person ? (
           <div className={s.content} data-testid="crm-card">
             <section className={s.data} aria-label="Данные карточки">
               <h3>Данные карточки</h3>
-              <div className={s.inlineFields}>{fields.map(input)}</div>
+              <div className={s.inlineFields}>
+                {fields.map(input)}
+                {statusInput()}
+              </div>
               {legacyInn && (
                 <p className={s.legacyInn}>
                   ИНН <span data-testid="crm-card-inn">{legacyInn}</span>
@@ -172,7 +220,10 @@ export function CardForm({
           </div>
         ) : (
           <div className={s.formScroll}>
-            <div className={s.formGrid}>{fields.filter(isCore).map(input)}</div>
+            <div className={s.formGrid}>
+              {fields.filter(isCore).map(input)}
+              {statusInput()}
+            </div>
             <h3>Дополнительные поля</h3>
             <div className={s.formGrid}>{fields.filter((field) => !isCore(field)).map(input)}</div>
           </div>
