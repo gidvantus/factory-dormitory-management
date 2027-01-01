@@ -67,6 +67,7 @@ class CrmCardCreate(BaseModel):
     phone: str | None = None
     email: str | None = None
     inn: str | None = None
+    status_id: int | None = None
 
 
 class CrmCardUpdate(BaseModel):
@@ -86,6 +87,7 @@ class CrmCardUpdate(BaseModel):
     is_archived: StrictBool | None = None
     custom_values: dict[str, str] = Field(default_factory=dict)
     revision: int | None = Field(default=None, ge=1, strict=True)
+    status_id: int | None = None
 
 
 class CrmCardResponse(BaseModel):
@@ -99,6 +101,8 @@ class CrmCardResponse(BaseModel):
     phone: str | None
     email: str | None
     inn: str | None
+    status_id: int | None = None
+    status_name: str | None = None
     is_archived: bool
     created_at: datetime
     custom_values: dict[str, str]

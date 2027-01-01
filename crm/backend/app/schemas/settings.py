@@ -60,12 +60,6 @@ def default_settings() -> CardSettings:
             CardField(id="name", title="ФИО", format="text"),
             CardField(id="phone", title="Телефон", format="tel"),
             CardField(id="email", title="Email", format="email"),
-            CardField(
-                id="stage",
-                title="Статус",
-                format="select",
-                options=["Новый", "В работе", "Договор заключён"],
-            ),
             CardField(id="manager", title="Ответственный", format="text"),
             CardField(id="beds", title="Количество мест", format="number"),
             CardField(id="meeting", title="Дата встречи", format="date"),
@@ -79,7 +73,7 @@ def validate_settings(previous: CardSettings, changes: CardSettings) -> None:
     ids: set[str] = set()
     titles: set[str] = set()
     for field in changes.fields:
-        if field.id in ids or field.id in {"inn", "constructor", "prototype"}:
+        if field.id in ids or field.id in {"inn", "constructor", "prototype", "stage"}:
             raise CrmCardValidationError("Недопустимый или повторный идентификатор поля")
         ids.add(field.id)
         field.title = field.title.strip()
@@ -106,7 +100,7 @@ def validate_settings(previous: CardSettings, changes: CardSettings) -> None:
     if not ids.issuperset(saved):
         raise CrmCardValidationError("Сохранённые поля удалять нельзя")
     extra = changes.tile_field_ids
-    if len(extra) > 2 or len(set(extra)) != len(extra) or not set(extra) <= ids - {"name", "stage"}:
+    if len(extra) > 2 or len(set(extra)) != len(extra) or not set(extra) <= ids - {"name"}:
         raise CrmCardValidationError("К ФИО и статусу можно добавить до двух разных полей")
 
 
