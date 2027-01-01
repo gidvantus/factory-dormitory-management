@@ -38,15 +38,16 @@ def test_revision_has_no_parent_and_single_head() -> None:
     assert module.revision == REVISION
     assert module.down_revision is None
     scripts = ScriptDirectory(str(ALEMBIC_DIR))
-    assert scripts.get_heads() == ["0003_crm_connectors"]
+    assert scripts.get_heads() == ["0004_crm_statuses_funnels"]
     assert scripts.get_revision("0002_card_settings_history").down_revision == REVISION
     assert (
         scripts.get_revision("0002_crm_phone_unique").down_revision == "0002_card_settings_history"
     )
     assert scripts.get_revision("0003_crm_connectors").down_revision == "0002_crm_phone_unique"
+    assert scripts.get_revision("0004_crm_statuses_funnels").down_revision == "0003_crm_connectors"
 
 
-def test_model_declares_archive_column_and_no_foreign_keys() -> None:
+def test_model_declares_archive_column_and_status_foreign_key() -> None:
     table = CrmCard.__table__
     assert isinstance(table, sa.Table)
     assert table.name == "crm_cards"
@@ -55,9 +56,15 @@ def test_model_declares_archive_column_and_no_foreign_keys() -> None:
     assert column.nullable is False
     assert column.default is not None
     assert column.server_default is not None
-    assert list(table.foreign_keys) == []
+    foreign_keys = list(table.foreign_keys)
+    assert len(foreign_keys) == 1
+    assert foreign_keys[0].column.table.name == "crm_statuses"
+    assert foreign_keys[0].column.name == "id"
+    assert foreign_keys[0].ondelete == "SET NULL"
+    assert table.columns["status_id"].nullable is True
     assert "ck_crm_cards_kind" in {constraint.name for constraint in table.constraints}
     assert "ix_crm_cards_organization_created_id" in {index.name for index in table.indexes}
+    assert "ix_crm_cards_status_id" in {index.name for index in table.indexes}
 
 
 def test_upgrade_downgrade_and_repeated_cycle() -> None:

@@ -189,12 +189,8 @@ export function ContactTile({
             </span>
           );
         })}
-        <span
-          className={s.tag}
-          data-stage={person.values.stage || ''}
-          title={fields.find((field) => field.id === 'stage')?.title}
-        >
-          {person.values.stage || 'Без статуса'}
+        <span className={s.tag} data-stage={person.statusName || ''} title="Статус">
+          {person.statusName || 'Без статуса'}
         </span>
       </span>
     </>
@@ -253,6 +249,14 @@ export function CardData({
         </div>
       </div>
       <dl>
+        <div ref={selected === 'status' ? ref : undefined} data-active={selected === 'status'}>
+          <dt>Статус</dt>
+          <dd>
+            <span className={s.tag} data-stage={person.statusName || ''}>
+              {person.statusName || 'Без статуса'}
+            </span>
+          </dd>
+        </div>
         {fields
           .filter((field) => field.id !== 'name')
           .map((field) => {

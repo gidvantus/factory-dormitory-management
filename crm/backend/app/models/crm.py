@@ -62,6 +62,9 @@ class CrmCard(Base):
     phone_normalized: Mapped[str | None] = mapped_column(String(20), nullable=True)
     email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     custom_values: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, server_default="{}")
+    status_id: Mapped[int | None] = mapped_column(
+        ForeignKey("crm_statuses.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     is_archived: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
@@ -69,6 +72,61 @@ class CrmCard(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class CrmStatus(Base):
+    """Настраиваемый статус лида организации."""
+
+    __tablename__ = "crm_statuses"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "name", name="uq_crm_statuses_organization_name"),
+        Index("ix_crm_statuses_organization_id", "organization_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CrmFunnel(Base):
+    """Воронка продаж: именованный набор статусов организации."""
+
+    __tablename__ = "crm_funnels"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "name", name="uq_crm_funnels_organization_name"),
+        Index("ix_crm_funnels_organization_id", "organization_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CrmFunnelStatus(Base):
+    """Упорядоченный этап воронки: статус в позиции `position`."""
+
+    __tablename__ = "crm_funnel_statuses"
+    __table_args__ = (Index("ix_crm_funnel_statuses_funnel_position", "funnel_id", "position"),)
+
+    funnel_id: Mapped[int] = mapped_column(
+        ForeignKey("crm_funnels.id", ondelete="CASCADE"), primary_key=True
+    )
+    status_id: Mapped[int] = mapped_column(
+        ForeignKey("crm_statuses.id", ondelete="RESTRICT"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class CrmSettings(Base):

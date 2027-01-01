@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { api, ApiError, type CrmCard, type CrmSettings } from '../api/client';
+import { api, ApiError, type CrmCard, type CrmSettings, type CrmStatus } from '../api/client';
 import { canEdit, useExchangePermissions } from '../auth/exchangePermissions';
 import { CardForm } from './cards/CardForm';
-import type { Entry, Values } from './cards/model';
+import type { CardDraft, Entry } from './cards/model';
 import { WindowFrame } from './cards/Shared';
 import { asContact, cardPatch, errorMessage } from './cardApi';
 import s from './cards/Cards.module.css';
@@ -13,10 +13,12 @@ const drawerId = 'crm-card-drawer';
 export function OpenCard({
   id,
   settings,
+  statuses,
   onChanged,
 }: {
   id: string;
   settings: CrmSettings;
+  statuses: CrmStatus[];
   onChanged: (next: CrmCard) => void;
 }) {
   const navigate = useNavigate();
@@ -123,19 +125,19 @@ export function OpenCard({
       </WindowFrame>
     );
 
-  async function update(current: CrmCard, values?: Values) {
+  async function update(current: CrmCard, draft?: CardDraft): Promise<CardDraft | undefined> {
     if (busy) return;
     setBusy(true);
     setError('');
     try {
-      const data = values
-        ? cardPatch(current, values)
+      const data = draft
+        ? cardPatch(current, draft.values, draft.statusId)
         : { is_archived: !current.is_archived, revision: current.revision };
       const next = await api.updateCrmCard(current.id, data);
       setCard(next);
       setConfirming(false);
       onChanged(next);
-      return asContact(next).values;
+      return { values: asContact(next).values, statusId: next.status_id ?? null };
     } catch (err) {
       setError(
         errorMessage(
@@ -174,6 +176,7 @@ export function OpenCard({
     <CardForm
       testId={drawerId}
       fields={settings.fields}
+      statuses={statuses}
       protectChanges
       author={settings.author}
       person={asContact(card, entries)}
@@ -181,7 +184,7 @@ export function OpenCard({
       archived={card.is_archived}
       readOnly={!canEditCard}
       onClose={close}
-      onSave={(values) => update(card, values)}
+      onSave={(draft) => update(card, draft)}
       onSend={canEditCard ? send : undefined}
       busy={busy}
       error={error}

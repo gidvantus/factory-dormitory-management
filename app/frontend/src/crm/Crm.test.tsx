@@ -24,13 +24,17 @@ const schema = {
     { id: 'name', title: 'ФИО', format: 'text' },
     { id: 'phone', title: 'Телефон', format: 'tel' },
     { id: 'email', title: 'Email', format: 'email' },
-    { id: 'stage', title: 'Статус', format: 'select', options: ['Новый', 'В работе'] },
     { id: 'city', title: 'Город', format: 'text' },
   ],
 };
+const statuses = [
+  { id: 1, name: 'Новый' },
+  { id: 2, name: 'В работе' },
+];
 function mockFetch(handler: Parameters<typeof mockApi>[0]) {
   return mockApi((url, init) => {
     if (url.endsWith('/crm/settings')) return { status: 200, body: schema };
+    if (url.endsWith('/crm/statuses')) return { status: 200, body: statuses };
     if (url.endsWith('/history')) return { status: 200, body: [] };
     return handler(url, init);
   });
@@ -43,6 +47,8 @@ interface TestCard {
   phone: string | null;
   email: string | null;
   inn: string | null;
+  status_id?: number | null;
+  status_name?: string | null;
   is_archived: boolean;
   created_at: string;
 }
@@ -109,6 +115,7 @@ function renderCrm(...initial: string[]): ReturnType<typeof render> {
         <LocationProbe />
         <Routes>
           <Route path="/cabinet/crm" element={<Crm />} />
+          <Route path="/cabinet/crm/settings" element={<Crm />} />
           <Route path="/cabinet/crm/:cardId" element={<Crm />} />
         </Routes>
       </MemoryRouter>
@@ -126,6 +133,7 @@ function renderCrmWithPermissions(
         <LocationProbe />
         <Routes>
           <Route path="/cabinet/crm" element={<Crm />} />
+          <Route path="/cabinet/crm/settings" element={<Crm />} />
           <Route path="/cabinet/crm/:cardId" element={<Crm />} />
         </Routes>
       </MemoryRouter>
@@ -155,6 +163,7 @@ function renderCrmInShell(...initial: string[]): ReturnType<typeof render> {
       <FocusStealingShell>
         <Routes>
           <Route path="/cabinet/crm" element={<Crm />} />
+          <Route path="/cabinet/crm/settings" element={<Crm />} />
           <Route path="/cabinet/crm/:cardId" element={<Crm />} />
         </Routes>
       </FocusStealingShell>
@@ -230,6 +239,29 @@ describe('список CRM', () => {
 
     await screen.findByTestId('crm-list');
     expect(screen.getByTitle('1 контакт')).toHaveTextContent(/^1$/);
+  });
+
+  it('показывает статус из справочника, ищет по его названию и не ищет по полю stage', async () => {
+    const card = {
+      ...INDIVIDUAL,
+      status_id: 2,
+      status_name: 'В работе',
+      custom_values: { city: 'Тула' },
+    };
+    mockFetch(() => ({ status: 200, body: [card] }));
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm');
+
+    const tile = await screen.findByTestId('crm-card-1');
+    expect(tile).toHaveTextContent('В работе');
+    expect(tile.querySelector('[data-stage="В работе"]')).not.toBeNull();
+    const input = screen.getByRole('searchbox');
+    await user.type(input, 'в работе');
+    expect(screen.getByTestId('crm-card-1')).toBeInTheDocument();
+    await user.clear(input);
+    await user.type(input, 'Новый');
+    expect(screen.queryByTestId('crm-card-1')).toBeNull();
   });
 
   it('показывает пустое состояние с кнопкой добавления', async () => {
@@ -652,9 +684,49 @@ describe('создание CRM-карточки', () => {
           phone: '+7 (921) 555-18-42',
           email: 'maria@example.com',
           inn: null,
+          status_id: null,
         },
       },
     ]);
+  });
+
+  it('создаёт карточку с выбранным статусом из справочника', async () => {
+    const requests: { url: string; body: unknown }[] = [];
+    const created = {
+      ...INDIVIDUAL,
+      id: 8,
+      status_id: 2,
+      status_name: 'В работе',
+      custom_values: {},
+    };
+    mockFetch((url, init) => {
+      if (url.endsWith('/api/crm/cards') && init?.method === 'POST') {
+        requests.push({ url, body: JSON.parse(String(init.body)) });
+        return { status: 201, body: created };
+      }
+      if (url.endsWith('/api/crm/cards/8')) return { status: 200, body: created };
+      if (url.endsWith('/api/crm/cards')) return { status: 200, body: [] };
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm');
+    await screen.findByTestId('crm-empty');
+    await user.click(screen.getByTestId('crm-add'));
+    await user.type(screen.getByTestId('crm-name'), 'Мария Ковальчук');
+    await user.type(screen.getByTestId('crm-phone'), '+7 (921) 555-18-42');
+    expect(screen.getByTestId('crm-status')).toHaveValue('');
+    expect(screen.getByTestId('crm-status')).toHaveDisplayValue('Не выбрано');
+    await user.selectOptions(screen.getByTestId('crm-status'), 'В работе');
+    await user.click(screen.getByTestId('crm-submit'));
+
+    await screen.findByTestId('crm-card-drawer');
+    expect(await screen.findByTestId('crm-card')).toBeInTheDocument();
+    expect(requests).toHaveLength(1);
+    expect(requests[0].body).toMatchObject({ status_id: 2 });
+    expect(
+      within(screen.getByTestId('crm-card-drawer')).getByTestId('crm-edit-status'),
+    ).toHaveValue('2');
   });
 
   it('показывает текст 422 под формой и не открывает карточку', async () => {
@@ -863,6 +935,24 @@ describe('редактирование CRM-карточки', () => {
     expect(screen.queryByTestId('crm-edit-modal')).not.toBeInTheDocument();
     expect(patches).toHaveLength(0);
     expect(screen.getByTestId('crm-card-name')).toHaveTextContent('Мария Ковальчук');
+  });
+
+  it('отменяет несохранённый статус вместе с полями', async () => {
+    const { patches } = mutableCrm([{ ...INDIVIDUAL, status_id: 1, status_name: 'Новый' }]);
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm/1');
+    await screen.findByTestId('crm-card');
+    expect(screen.getByTestId('crm-edit-status')).toHaveValue('1');
+    await user.selectOptions(screen.getByTestId('crm-edit-status'), '2');
+    expect(screen.getByTestId('crm-edit-submit')).toBeEnabled();
+
+    await user.click(screen.getByTestId('crm-edit-cancel'));
+
+    expect(screen.getByTestId('crm-edit-status')).toHaveValue('1');
+    expect(screen.getByTestId('crm-edit-submit')).toBeDisabled();
+    expect(screen.getByTestId('crm-edit-name')).toHaveValue('Мария Ковальчук');
+    expect(patches).toEqual([]);
   });
 });
 
@@ -1118,7 +1208,8 @@ describe('Единая карточка CRM', () => {
     renderCrmWithPermissions({ crm_individual: 'none', crm_legal_entity: 'view' }, '/cabinet/crm');
     expect(await screen.findByTestId('crm-card-2')).toHaveTextContent(LEGAL.name);
     expect(screen.queryByTestId('crm-add')).toBeNull();
-    expect(screen.queryByText('Настройки')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Настройки' })).toBeNull();
+    expect(screen.getByTestId('crm-tab-settings')).toBeInTheDocument();
   });
 
   it('показывает старый ИНН и не меняет его при редактировании контакта', async () => {
@@ -1136,6 +1227,7 @@ describe('Единая карточка CRM', () => {
   it('сохраняет оба вида настройки одним запросом и меняет уже созданные карточки', async () => {
     let sent: typeof schema | undefined;
     mockApi((url, init) => {
+      if (url.endsWith('/crm/statuses')) return { status: 200, body: statuses };
       if (url.endsWith('/settings')) {
         if (init?.method === 'PUT') sent = JSON.parse(String(init.body));
         return { status: 200, body: { ...schema, ...sent } };
@@ -1147,6 +1239,7 @@ describe('Единая карточка CRM', () => {
     await screen.findByTestId('crm-list');
     await user.click(screen.getByRole('button', { name: 'Настройки' }));
     const settings = within(screen.getByRole('dialog'));
+    expect(settings.getByLabelText('Предпросмотр')).toHaveTextContent('Без статуса');
     await user.click(settings.getByRole('button', { name: /Город/ }));
     const title = settings.getByLabelText('Название поля');
     await user.clear(title);
@@ -1171,9 +1264,16 @@ describe('Единая карточка CRM', () => {
   it('отправляет сообщение отдельно от правок и использует автора, время и историю с сервера', async () => {
     const messages: unknown[] = [];
     const history: unknown[] = [];
-    let card = { ...INDIVIDUAL, custom_values: { city: 'Клин', stage: 'Новый' }, revision: 7 };
+    let card = {
+      ...INDIVIDUAL,
+      status_id: 1,
+      status_name: 'Новый',
+      custom_values: { city: 'Клин' },
+      revision: 7,
+    };
     const patches: unknown[] = [];
     mockApi((url, init) => {
+      if (url.endsWith('/crm/statuses')) return { status: 200, body: statuses };
       if (url.endsWith('/settings')) return { status: 200, body: schema };
       if (url.endsWith('/cards')) return { status: 200, body: [card] };
       if (url.endsWith('/history')) return { status: 200, body: history };
@@ -1194,13 +1294,14 @@ describe('Единая карточка CRM', () => {
         card = {
           ...card,
           revision: 8,
-          custom_values: { ...card.custom_values, stage: 'В работе' },
+          status_id: 2,
+          status_name: 'В работе',
         };
         history.unshift({
           action: 'changed',
           author: schema.author,
           at: '2026-12-10T12:32:00Z',
-          field: schema.fields[3],
+          field: { id: 'status', title: 'Статус', format: 'select' },
           before: 'Новый',
           after: 'В работе',
         });
@@ -1223,11 +1324,47 @@ describe('Единая карточка CRM', () => {
     expect(table).toHaveTextContent('10.12.2026');
     expect(messages).toEqual([{ text: 'Звонок' }, { text: 'Звонок' }]);
     expect(patches).toEqual([]);
-    expect(status).toHaveValue('В работе');
+    expect(status).toHaveValue('2');
     await user.click(screen.getByTestId('crm-edit-submit'));
     await waitFor(() => expect(screen.getByRole('table')).toHaveTextContent('изменено на'));
-    expect(patches).toEqual([{ revision: 7, custom_values: { stage: 'В работе' } }]);
+    expect(patches).toEqual([{ revision: 7, status_id: 2 }]);
     expect(screen.getByTestId('crm-card-1')).toHaveTextContent('В работе');
     expect(screen.getByRole('button', { name: 'В план заезда' })).toBeDisabled();
+  });
+});
+
+describe('вкладка настроек CRM', () => {
+  it('открывается на /cabinet/crm/settings и не запрашивает карточки и настройки полей', async () => {
+    const requests: string[] = [];
+    mockApi((url) => {
+      requests.push(url);
+      if (url.endsWith('/crm/statuses')) return { status: 200, body: statuses };
+      if (url.endsWith('/crm/funnels')) return { status: 200, body: [] };
+      return { status: 404, body: {} };
+    });
+
+    renderCrm('/cabinet/crm/settings');
+
+    expect(await screen.findByTestId('crm-settings-page')).toBeInTheDocument();
+    expect(await screen.findByTestId('crm-statuses')).toBeInTheDocument();
+    expect(screen.getByTestId('crm-tab-settings')).toHaveAttribute('aria-current', 'page');
+    expect(
+      requests.some((url) => url.endsWith('/crm/cards') || url.endsWith('/crm/settings')),
+    ).toBe(false);
+    expect(screen.queryByTestId('crm-card-drawer')).toBeNull();
+    expect(screen.queryByTestId('crm-integrations-open')).toBeNull();
+  });
+
+  it('переходит на вкладку «Настройки» по ссылке, не открывая карточку с id settings', async () => {
+    mockFetch(() => ({ status: 200, body: [] }));
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm');
+    await screen.findByTestId('crm-empty');
+    await user.click(screen.getByTestId('crm-tab-settings'));
+
+    expect(await screen.findByTestId('crm-settings-page')).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/settings');
+    expect(screen.queryByTestId('crm-card-drawer')).toBeNull();
   });
 });
