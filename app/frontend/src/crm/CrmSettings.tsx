@@ -106,6 +106,13 @@ export function CrmSettings(): JSX.Element {
     setBusy(true);
     try {
       await api.deleteCrmStatus(statusId);
+      setForm(
+        (current) =>
+          current && {
+            ...current,
+            statusIds: current.statusIds.filter((id) => id !== statusId),
+          },
+      );
       await refreshStatuses();
     } catch (err) {
       setActionError(errorMessage(err, 'Не удалось удалить статус. Попробуйте ещё раз.'));

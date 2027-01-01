@@ -50,7 +50,7 @@ export function changedFields(fields: Field[], previous: Values, next: Values) {
 export type CardLayout = { fields: Field[]; contacts: Contact[]; tileFieldIds?: string[] };
 
 export const maxTileExtras = 2;
-export const fixedOnTile = (field: Field) => field.id === 'name' || field.id === 'stage';
+export const fixedOnTile = (field: Field) => field.id === 'name';
 
 export function tileExtras(fields: Field[], ids: string[] = ['phone', 'email']) {
   return fields

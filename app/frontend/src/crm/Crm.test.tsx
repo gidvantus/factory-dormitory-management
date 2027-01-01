@@ -936,6 +936,24 @@ describe('редактирование CRM-карточки', () => {
     expect(patches).toHaveLength(0);
     expect(screen.getByTestId('crm-card-name')).toHaveTextContent('Мария Ковальчук');
   });
+
+  it('отменяет несохранённый статус вместе с полями', async () => {
+    const { patches } = mutableCrm([{ ...INDIVIDUAL, status_id: 1, status_name: 'Новый' }]);
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm/1');
+    await screen.findByTestId('crm-card');
+    expect(screen.getByTestId('crm-edit-status')).toHaveValue('1');
+    await user.selectOptions(screen.getByTestId('crm-edit-status'), '2');
+    expect(screen.getByTestId('crm-edit-submit')).toBeEnabled();
+
+    await user.click(screen.getByTestId('crm-edit-cancel'));
+
+    expect(screen.getByTestId('crm-edit-status')).toHaveValue('1');
+    expect(screen.getByTestId('crm-edit-submit')).toBeDisabled();
+    expect(screen.getByTestId('crm-edit-name')).toHaveValue('Мария Ковальчук');
+    expect(patches).toEqual([]);
+  });
 });
 
 describe('архивирование и восстановление CRM-карточки', () => {

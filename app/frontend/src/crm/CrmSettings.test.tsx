@@ -258,6 +258,36 @@ describe('экран настроек CRM', () => {
     );
   });
 
+  it('убирает удалённый статус из черновика воронки', async () => {
+    const server = mockServer({
+      statuses: TWO_STATUSES,
+      funnels: [{ id: 10, name: 'Основная воронка', status_ids: [1] }],
+    });
+    const user = userEvent.setup();
+
+    renderSettings();
+    await screen.findByTestId('crm-funnels');
+
+    await user.click(screen.getByTestId('crm-funnel-add'));
+    const form = await screen.findByTestId('crm-funnel-form');
+    await user.click(within(form).getByTestId('crm-funnel-form-status-1'));
+    await user.click(within(form).getByTestId('crm-funnel-form-status-2'));
+    expect(within(form).getByTestId('crm-funnel-form-order-up-2')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('crm-status-delete-2'));
+    await waitFor(() => expect(screen.queryByTestId('crm-status-row-2')).toBeNull());
+
+    expect(within(form).queryByTestId('crm-funnel-form-order-up-2')).toBeNull();
+    expect(within(form).queryByTestId('crm-funnel-form-order-down-2')).toBeNull();
+    expect(within(form).getByTestId('crm-funnel-form-order-up-1')).toBeInTheDocument();
+
+    await user.type(within(form).getByTestId('crm-funnel-form-name'), 'Новая воронка');
+    await user.click(within(form).getByTestId('crm-funnel-form-save'));
+    await waitFor(() => expect(screen.queryByTestId('crm-funnel-form')).toBeNull());
+    const createdCall = server.calls.find((call) => call.method === 'POST');
+    expect(createdCall?.body).toEqual({ name: 'Новая воронка', status_ids: [1] });
+  });
+
   it('создаёт и редактирует воронку с порядком этапов и перечитывает список', async () => {
     const server = mockServer({
       statuses: [...TWO_STATUSES, { id: 3, name: 'Договор заключён' }],

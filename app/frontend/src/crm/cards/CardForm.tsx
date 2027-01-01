@@ -254,7 +254,10 @@ export function CardForm({
               className="btn btn--ghost btn--compact"
               disabled={busy}
               data-testid="crm-edit-cancel"
-              onClick={() => setValues(person.values)}
+              onClick={() => {
+                setValues(person.values);
+                setStatusId(person.statusId ?? null);
+              }}
             >
               Отменить правки
             </button>
