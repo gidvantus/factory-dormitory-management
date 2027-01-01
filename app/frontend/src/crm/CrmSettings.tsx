@@ -302,6 +302,7 @@ export function CrmSettings(): JSX.Element {
                         </form>
                       ) : (
                         <>
+                          <span className={styles.statusDot} aria-hidden="true" />
                           <span
                             className={styles.statusName}
                             data-testid={`crm-status-name-${status.id}`}
@@ -309,25 +310,26 @@ export function CrmSettings(): JSX.Element {
                             {status.name}
                           </span>
                           {editable && (
-                            <span className={styles.rowActions}>
+                            <span className={styles.statusActions}>
                               <button
                                 type="button"
-                                className="btn btn--ghost btn--compact"
+                                className={styles.iconButton}
+                                aria-label={`Переименовать ${status.name}`}
                                 data-testid={`crm-status-rename-${status.id}`}
                                 disabled={busy}
                                 onClick={() => startRename(status)}
                               >
                                 <Icon name="edit" size={15} />
-                                Переименовать
                               </button>
                               <button
                                 type="button"
-                                className="btn btn--ghost btn--compact"
+                                className={`${styles.iconButton} ${styles.danger}`}
+                                aria-label={`Удалить ${status.name}`}
                                 data-testid={`crm-status-delete-${status.id}`}
                                 disabled={busy}
                                 onClick={() => void removeStatus(status.id)}
                               >
-                                Удалить
+                                <Icon name="close" size={15} />
                               </button>
                             </span>
                           )}
