@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 
 from app import connector_sync, crypto
-from app.api import cards, connectors, health
+from app.api import cards, connectors, funnels, health, statuses
 from app.config import get_settings
 
 API_PREFIX = "/api"
@@ -67,6 +67,8 @@ def create_app() -> FastAPI:
     )
     application.include_router(health.router, prefix=API_PREFIX)
     application.include_router(cards.router, prefix=API_PREFIX)
+    application.include_router(statuses.router, prefix=API_PREFIX)
+    application.include_router(funnels.router, prefix=API_PREFIX)
     application.include_router(connectors.router, prefix=API_PREFIX)
     return application
 

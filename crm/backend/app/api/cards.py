@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models.crm import CrmCard, CrmEvent, CrmSettings
+from app.models.crm import CrmCard, CrmEvent, CrmSettings, CrmStatus
 from app.schemas.crm import (
     CrmCardCreate,
     CrmCardData,
@@ -29,6 +29,7 @@ from app.schemas.settings import (
     merge_values,
     validate_settings,
 )
+from app.schemas.statuses import CARD_STATUS_MESSAGE
 from app.security import CrmContext, CrmContextDep
 
 SECTION_FORBIDDEN_DETAIL = "Доступ к разделу «CRM» отключён для вашей должности"
@@ -163,26 +164,63 @@ def _phone_taken(
     return db.scalar(query.limit(1)) is not None
 
 
+def _status_names(db: Session, organization_id: int, status_ids: set[int]) -> dict[int, str]:
+    if not status_ids:
+        return {}
+    rows = db.scalars(
+        select(CrmStatus).where(
+            CrmStatus.organization_id == organization_id,
+            CrmStatus.id.in_(status_ids),
+        )
+    )
+    return {status.id: status.name for status in rows}
+
+
+def _organization_status(db: Session, context: CrmContext, status_id: int) -> CrmStatus:
+    status = db.scalar(
+        select(CrmStatus).where(
+            CrmStatus.id == status_id,
+            CrmStatus.organization_id == context.organization_id,
+        )
+    )
+    if status is None:
+        raise HTTPException(422, CARD_STATUS_MESSAGE)
+    return status
+
+
+def _card_response(card: CrmCard, names: dict[int, str]) -> CrmCardResponse:
+    response = CrmCardResponse.model_validate(card)
+    response.status_name = names.get(card.status_id) if card.status_id is not None else None
+    return response
+
+
 @router.get("/cards", response_model=list[CrmCardResponse])
 def list_cards(context: CrmContextDep, db: DbSession) -> list[CrmCardResponse]:
     """Разрешённые виды карточек организации: сначала активные, затем архивные."""
-    cards = db.scalars(
-        select(CrmCard)
-        .where(
-            CrmCard.organization_id == context.organization_id,
-            CrmCard.kind.in_(_allowed_kinds(context)),
-        )
-        .order_by(
-            CrmCard.is_archived.asc(),
-            CrmCard.created_at.desc(),
-            CrmCard.id.desc(),
+    cards = list(
+        db.scalars(
+            select(CrmCard)
+            .where(
+                CrmCard.organization_id == context.organization_id,
+                CrmCard.kind.in_(_allowed_kinds(context)),
+            )
+            .order_by(
+                CrmCard.is_archived.asc(),
+                CrmCard.created_at.desc(),
+                CrmCard.id.desc(),
+            )
         )
     )
-    return [CrmCardResponse.model_validate(card) for card in cards]
+    names = _status_names(
+        db,
+        context.organization_id,
+        {card.status_id for card in cards if card.status_id is not None},
+    )
+    return [_card_response(card, names) for card in cards]
 
 
 @router.post("/cards", response_model=CrmCardResponse, status_code=201)
-def create_card(payload: CrmCardCreate, context: CrmContextDep, db: DbSession) -> CrmCard:
+def create_card(payload: CrmCardCreate, context: CrmContextDep, db: DbSession) -> CrmCardResponse:
     """Создать карточку в организации из контекста; автора и организацию ставит сервер."""
     _require_kind_edit(context, payload.kind)
     try:
@@ -190,6 +228,10 @@ def create_card(payload: CrmCardCreate, context: CrmContextDep, db: DbSession) -
         custom = merge_values({}, payload.custom_values, _settings(db, context.organization_id))
     except CrmCardValidationError as error:
         raise HTTPException(422, str(error)) from None
+    names: dict[int, str] = {}
+    if payload.status_id is not None:
+        status = _organization_status(db, context, payload.status_id)
+        names[status.id] = status.name
     phone_normalized = normalize_phone_digits(data.phone) if data.kind == "individual" else None
     if _phone_taken(db, context.organization_id, phone_normalized):
         raise HTTPException(409, PHONE_CONFLICT_DETAIL)
@@ -202,6 +244,7 @@ def create_card(payload: CrmCardCreate, context: CrmContextDep, db: DbSession) -
         phone_normalized=phone_normalized,
         email=data.email,
         inn=data.inn,
+        status_id=payload.status_id,
         is_archived=False,
         custom_values=custom,
     )
@@ -215,13 +258,17 @@ def create_card(payload: CrmCardCreate, context: CrmContextDep, db: DbSession) -
         db.rollback()
         raise HTTPException(409, PHONE_CONFLICT_DETAIL) from None
     db.refresh(card)
-    return card
+    return _card_response(card, names)
 
 
 @router.get("/cards/{card_id}", response_model=CrmCardResponse)
-def read_card(card_id: EntityId, context: CrmContextDep, db: DbSession) -> CrmCard:
+def read_card(card_id: EntityId, context: CrmContextDep, db: DbSession) -> CrmCardResponse:
     """Карточка организации из контекста; чужая и несуществующая неразличимы — 404."""
-    return _find_card(card_id, context, db)
+    card = _find_card(card_id, context, db)
+    names = _status_names(
+        db, context.organization_id, {card.status_id} if card.status_id is not None else set()
+    )
+    return _card_response(card, names)
 
 
 def _find_card(card_id: int, context: CrmContext, db: Session, *, lock: bool = False) -> CrmCard:
@@ -253,7 +300,7 @@ def update_card(
     payload: CrmCardUpdate,
     context: CrmContextDep,
     db: DbSession,
-) -> CrmCard:
+) -> CrmCardResponse:
     """Изменить переданные поля карточки и/или архивировать, восстановить её."""
     card = _find_card(card_id, context, db, lock=True)
     _require_kind_edit(context, cast(CrmCardKind, card.kind))
@@ -267,6 +314,20 @@ def update_card(
         custom = merge_values(card.custom_values, payload.custom_values, settings)
     except CrmCardValidationError as error:
         raise HTTPException(422, str(error)) from None
+    requested = payload.model_fields_set
+    status_changed = "status_id" in requested
+    new_status_id = card.status_id
+    referenced = {card.status_id} if card.status_id is not None else set()
+    if "status_id" in requested and payload.status_id is not None:
+        referenced.add(payload.status_id)
+    names = _status_names(db, context.organization_id, referenced)
+    if "status_id" in requested:
+        if payload.status_id is None:
+            new_status_id = None
+        else:
+            status = _organization_status(db, context, payload.status_id)
+            new_status_id = status.id
+            names[status.id] = status.name
     phone_normalized = normalize_phone_digits(data.phone) if data.kind == "individual" else None
     if _phone_taken(db, context.organization_id, phone_normalized, exclude_id=card.id):
         raise HTTPException(409, PHONE_CONFLICT_DETAIL)
@@ -284,8 +345,9 @@ def update_card(
         "email": data.email or "",
         "inn": data.inn or "",
     }
-    if before == after and card.is_archived == data.is_archived:
-        return card
+    status_changed = status_changed and new_status_id != card.status_id
+    if before == after and card.is_archived == data.is_archived and not status_changed:
+        return _card_response(card, names)
     for field in settings.fields:
         if before.get(field.id, "") != after.get(field.id, ""):
             event = _event(card, context, "changed")
@@ -298,6 +360,12 @@ def update_card(
         event.field = {"id": "inn", "title": "ИНН", "format": "text"}
         event.before, event.after = before["inn"], after["inn"]
         db.add(event)
+    if status_changed:
+        event = _event(card, context, "changed")
+        event.field = {"id": "status", "title": "Статус", "format": "select"}
+        event.before = names.get(card.status_id, "") if card.status_id is not None else ""
+        event.after = names.get(new_status_id, "") if new_status_id is not None else ""
+        db.add(event)
     if card.is_archived != data.is_archived:
         db.add(_event(card, context, "archived" if data.is_archived else "restored"))
     card.revision += 1
@@ -307,6 +375,7 @@ def update_card(
     card.phone_normalized = phone_normalized
     card.email = data.email
     card.inn = data.inn
+    card.status_id = new_status_id
     card.is_archived = data.is_archived
     try:
         db.commit()
@@ -314,7 +383,7 @@ def update_card(
         db.rollback()
         raise HTTPException(409, PHONE_CONFLICT_DETAIL) from None
     db.refresh(card)
-    return card
+    return _card_response(card, names)
 
 
 @router.get("/cards/{card_id}/history", response_model_exclude_none=True)

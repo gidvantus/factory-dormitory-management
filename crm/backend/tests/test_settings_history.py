@@ -25,27 +25,31 @@ def test_settings_for_existing_and_new_contacts(client: TestClient) -> None:
     url = f"{CARDS}/{old['id']}"
     data = settings(client)
     assert data["tile_field_ids"] == ["phone", "email"]
+    assert not any(field["id"] == "stage" for field in data["fields"])
     data["fields"].append({"id": "city", "format": "text", "title": "Город"})
+    data["fields"].append(
+        {"id": "source", "format": "select", "title": "Источник", "options": ["Сайт"]}
+    )
     data["tile_field_ids"] = ["city"]
     saved = client.put(SETTINGS, headers=BOB, json=data)
     assert saved.status_code == 200 and saved.json()["revision"] == 1
     assert client.put(SETTINGS, headers=ALICE, json=data).status_code == 409
     assert client.get(SETTINGS, headers=make_headers(organization_id=2)).json()["revision"] == 0
-    values = {"city": "Сочи", "stage": "Новый", "beds": "0", "meeting": "2026-12-10"}
+    values = {"city": "Сочи", "source": "Сайт", "beds": "0", "meeting": "2026-12-10"}
     assert client.patch(url, headers=BOB, json={"custom_values": values}).status_code == 200
     data = settings(client)
-    data["fields"][-1]["title"] = "Город проживания"
-    data["fields"][3]["options"].append("Перезвонить")
+    data["fields"][-2]["title"] = "Город проживания"
+    data["fields"][-1]["options"].append("Перезвонить")
     data["tile_field_ids"] = []
     assert client.put(SETTINGS, headers=ALICE, json=data).status_code == 200
     assert client.get(url, headers=BOB).json()["custom_values"] == values
     assert settings(client)["tile_field_ids"] == []
-    change = {"custom_values": {"stage": "Перезвонить", "city": ""}}
+    change = {"custom_values": {"source": "Перезвонить", "city": ""}}
     updated = client.patch(url, headers=ALICE, json=change).json()
     assert updated["custom_values"] == {
         "beds": "0",
         "meeting": "2026-12-10",
-        "stage": "Перезвонить",
+        "source": "Перезвонить",
     }
     new = client.post(
         CARDS,
@@ -61,19 +65,30 @@ def test_settings_for_existing_and_new_contacts(client: TestClient) -> None:
 
 def test_reject_invalid_settings(client: TestClient) -> None:
     original = settings(client)
-    for ids in (["stage"], ["name"], ["email", "email"], ["bad"], ["phone", "email", "beds"]):
+    for ids in (
+        ["stage"],
+        ["name"],
+        ["email", "email"],
+        ["bad"],
+        ["phone", "email", "beds"],
+    ):
         response = client.put(SETTINGS, headers=ALICE, json={**original, "tile_field_ids": ids})
-        assert response.status_code == 422
+        assert response.status_code == 422, ids
     for changes in (
         {"format": "date"},
         {"title": " телефон "},
-        {"id": "manager"},
+        {"id": "inn"},
         {"options": ["Новый"]},
         {"title": "  "},
     ):
         data = settings(client)
         data["fields"][3].update(changes)
-        assert client.put(SETTINGS, headers=ALICE, json=data).status_code == 422
+        assert client.put(SETTINGS, headers=ALICE, json=data).status_code == 422, changes
+    data = settings(client)
+    data["fields"].append(
+        {"id": "stage", "title": "Статус", "format": "select", "options": ["Новый"]}
+    )
+    assert client.put(SETTINGS, headers=ALICE, json=data).status_code == 422
     data = settings(client)
     data["fields"].pop()
     assert client.put(SETTINGS, headers=ALICE, json=data).status_code == 422
@@ -107,7 +122,11 @@ def test_bad_value_is_atomic(client: TestClient, value: dict[str, str]) -> None:
 def test_history_and_chat(client: TestClient) -> None:
     card = client.post(CARDS, headers=ALICE, json=CONTACT).json()
     url = f"{CARDS}/{card['id']}"
-    changes = {"phone": "+79990000002", "custom_values": {"stage": "В работе"}, "revision": 1}
+    changes = {
+        "phone": "+79990000002",
+        "custom_values": {"manager": "Петров Иван"},
+        "revision": 1,
+    }
     assert client.patch(url, headers=BOB, json=changes).status_code == 200
     assert client.patch(url, headers=ALICE, json=changes).status_code == 409
     assert client.patch(url, headers=BOB, json={"phone": "+79990000002"}).json()["revision"] == 2

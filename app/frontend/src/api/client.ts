@@ -1599,8 +1599,37 @@ export interface CrmCard {
   phone: string | null;
   email: string | null;
   inn: string | null;
+  status_id: number | null;
+  status_name: string | null;
   is_archived: boolean;
   created_at: string;
+}
+
+/** Настраиваемый статус лида организации. */
+export interface CrmStatus {
+  id: number;
+  name: string;
+}
+
+/** Воронка продаж: статусы в порядке этапов. */
+export interface CrmFunnel {
+  id: number;
+  name: string;
+  status_ids: number[];
+}
+
+export interface CrmStatusInput {
+  name: string;
+}
+
+export interface CrmFunnelInput {
+  name: string;
+  status_ids: number[];
+}
+
+export interface CrmFunnelUpdateInput {
+  name?: string;
+  status_ids?: number[];
 }
 
 /** Тело создания CRM-карточки: организация и автор подставляются сервером. */
@@ -1611,6 +1640,7 @@ export interface CrmCardInput {
   phone: string | null;
   email: string | null;
   inn: string | null;
+  status_id?: number | null;
 }
 
 /** Тело правки CRM-карточки: отправляются только изменённые поля, без `kind`. */
@@ -1621,6 +1651,7 @@ export interface CrmCardUpdateInput {
   phone?: string | null;
   email?: string | null;
   inn?: string | null;
+  status_id?: number | null;
   is_archived?: boolean;
 }
 
@@ -1678,6 +1709,44 @@ export const api = {
   },
   saveCrmSettings(payload: Omit<CrmSettings, 'author'>): Promise<CrmSettings> {
     return request<CrmSettings>('/crm/settings', { method: 'PUT', body: JSON.stringify(payload) });
+  },
+  /** Статусы лидов своей организации: сортировка по id. */
+  crmStatuses(signal?: AbortSignal): Promise<CrmStatus[]> {
+    return request<CrmStatus[]>('/crm/statuses', { signal });
+  },
+  createCrmStatus(payload: CrmStatusInput): Promise<CrmStatus> {
+    return request<CrmStatus>('/crm/statuses', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  renameCrmStatus(id: number, payload: CrmStatusInput): Promise<CrmStatus> {
+    return request<CrmStatus>(`/crm/statuses/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+  deleteCrmStatus(id: number): Promise<void> {
+    return request<void>(`/crm/statuses/${id}`, { method: 'DELETE' });
+  },
+  /** Воронки своей организации: сортировка по id, порядок этапов сохранён. */
+  crmFunnels(signal?: AbortSignal): Promise<CrmFunnel[]> {
+    return request<CrmFunnel[]>('/crm/funnels', { signal });
+  },
+  createCrmFunnel(payload: CrmFunnelInput): Promise<CrmFunnel> {
+    return request<CrmFunnel>('/crm/funnels', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  updateCrmFunnel(id: number, payload: CrmFunnelUpdateInput): Promise<CrmFunnel> {
+    return request<CrmFunnel>(`/crm/funnels/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+  deleteCrmFunnel(id: number): Promise<void> {
+    return request<void>(`/crm/funnels/${id}`, { method: 'DELETE' });
   },
   crmHistory(id: number, signal?: AbortSignal): Promise<Entry[]> {
     return request<Entry[]>(`/crm/cards/${id}/history`, { signal });
