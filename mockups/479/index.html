@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CRM — ответственный сотрудник</title>
+    <style>
+      :root {
+        --page: #fffdf9;
+        --surface: #ffffff;
+        --alt: #fbf6ec;
+        --border: #e8dcc7;
+        --border-strong: #d7c9b2;
+        --ink: #27313d;
+        --body: #4a5a6b;
+        --muted: #5c6a78;
+        --accent: #2f7d62;
+        --accent-hover: #26654f;
+        --mint: #dceee4;
+        --mint-line: #a9d6c1;
+        --danger: #9c3d24;
+        --danger-bg: #fbe0d2;
+        --focus: #34679e;
+        --display: "Nunito", "Segoe UI", system-ui, sans-serif;
+        --text: "Nunito Sans", "Nunito", "Segoe UI", system-ui, sans-serif;
+        --radius-sm: 9px;
+        --radius-xs: 6px;
+        color-scheme: light;
+      }
+
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: #f4ebdc;
+        color: var(--ink);
+        font: 14px/1.45 var(--text);
+      }
+      button, input, select { font: inherit; }
+      button, select { cursor: pointer; }
+      button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+      .board {
+        width: min(100% - 40px, 1180px);
+        margin: 28px auto 48px;
+      }
+      .board-title {
+        margin: 0 0 6px;
+        font: 800 24px/1.2 var(--display);
+      }
+      .board-intro {
+        max-width: 700px;
+        margin: 0 0 22px;
+        color: var(--muted);
+      }
+      .scene {
+        margin: 0 0 24px;
+        overflow: hidden;
+        border: 1px solid var(--border-strong);
+        border-radius: 12px;
+        background: var(--page);
+        box-shadow: 0 2px 6px rgb(39 49 61 / 5%);
+      }
+      .scene-label {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        padding: 14px 22px;
+        border-bottom: 1px solid var(--border);
+        background: var(--alt);
+      }
+      .scene-label strong {
+        font: 800 15px/1.3 var(--display);
+      }
+      .scene-label span { color: var(--muted); font-size: 12px; }
+      .screen { padding: 24px 28px 30px; background: var(--page); }
+      .screen-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 18px;
+      }
+      .screen-head h2 {
+        margin: 0;
+        font: 800 27px/1.18 var(--display);
+      }
+      .subtitle { margin: 5px 0 0; color: var(--muted); }
+      .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .btn {
+        display: inline-flex;
+        min-height: 38px;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 8px 13px;
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-xs);
+        background: var(--surface);
+        color: var(--ink);
+        font-weight: 700;
+      }
+      .btn-primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+      .btn-primary:hover { background: var(--accent-hover); }
+      .btn-quiet { background: transparent; }
+      .btn:disabled { cursor: default; opacity: .55; }
+      .tabs {
+        display: flex;
+        gap: 24px;
+        margin: 18px 0 0;
+        border-bottom: 1px solid var(--border);
+      }
+      .tab {
+        position: relative;
+        padding: 10px 2px 11px;
+        color: var(--body);
+        font-weight: 700;
+        text-decoration: none;
+      }
+      .tab.active { color: var(--ink); }
+      .tab.active::after {
+        position: absolute;
+        right: 0; bottom: -1px; left: 0;
+        height: 2px;
+        background: var(--accent);
+        content: "";
+      }
+      .states {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 15px;
+      }
+      .state-sample {
+        min-width: 0;
+        padding: 12px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+      }
+      .state-sample h3 {
+        margin: 0 0 8px;
+        font: 800 13px/1.25 var(--display);
+      }
+      .state-sample p { margin: 0; color: var(--muted); font-size: 12px; }
+      .ok-line, .error-line {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin-top: 9px;
+        padding: 8px 9px;
+        border-radius: var(--radius-xs);
+        font-size: 12px;
+      }
+      .ok-line { background: #f0f8f4; color: var(--accent-hover); }
+      .error-line { border-left: 3px solid var(--danger); background: var(--alt); color: var(--danger); }
+      .permission { color: var(--body) !important; }
+      .permission strong { color: var(--ink); }
+      .settings-layout {
+        display: grid;
+        grid-template-columns: minmax(245px, .75fr) minmax(0, 1.5fr);
+        gap: 14px;
+        margin-top: 18px;
+      }
+      .panel {
+        min-width: 0;
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+      }
+      .panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--border);
+      }
+      .panel-head h3 { margin: 0; font: 800 16px/1.25 var(--display); }
+      .count {
+        padding: 2px 7px;
+        border-radius: 5px;
+        background: var(--mint);
+        color: var(--accent-hover);
+        font-size: 12px;
+        font-weight: 800;
+      }
+      .status-list { margin: 0; padding: 0 16px; list-style: none; }
+      .status-list li {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-height: 42px;
+        border-bottom: 1px solid var(--border);
+        font-weight: 700;
+      }
+      .status-list li:last-child { border-bottom: 0; }
+      .dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: #6a9c7d; }
+      .funnel-card { margin: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--page); }
+      .funnel-card strong { display: block; margin-bottom: 10px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      .chip { padding: 4px 7px; border: 1px solid var(--mint-line); border-radius: 5px; background: var(--mint); color: var(--accent-hover); font-size: 11px; }
+      .role-content { padding: 16px; }
+      .role-content > p { max-width: 560px; margin: 0 0 14px; color: var(--muted); }
+      .field-label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; }
+      .select, .search {
+        width: 100%;
+        min-height: 40px;
+        padding: 8px 10px;
+        border: 1px solid var(--border-strong);
+        border-radius: 6px;
+        background: var(--surface);
+        color: var(--ink);
+      }
+      .role-actions { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+      .saved { color: var(--accent-hover); font-size: 12px; font-weight: 700; }
+      .state-sample .select { min-height: 35px; margin: 7px 0; font-size: 12px; }
+      .state-sample .btn { min-height: 31px; padding: 5px 10px; font-size: 12px; }
+      .divider-title {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 22px 0 10px;
+        font: 800 16px/1.25 var(--display);
+      }
+      .divider-title small { color: var(--muted); font: 400 12px/1.3 var(--text); }
+      .picker-screen {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(280px, .76fr);
+        gap: 20px;
+        margin-top: 17px;
+      }
+      .lead-form {
+        padding: 18px;
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+      }
+      .lead-form h3 { margin: 0 0 15px; font: 800 17px/1.25 var(--display); }
+      .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+      .form-grid .wide { grid-column: 1 / -1; }
+      .form-label { display: grid; min-width: 0; gap: 5px; font-size: 12px; font-weight: 700; }
+      .form-label input, .form-label select {
+        width: 100%; min-width: 0; min-height: 39px; padding: 8px 10px;
+        border: 1px solid var(--border-strong); border-radius: 6px; background: #fff; color: var(--ink);
+      }
+      .search-wrap { position: relative; }
+      .search-wrap::before {
+        position: absolute; top: 9px; left: 11px; color: var(--muted); content: "⌕"; font-size: 19px; line-height: 1;
+      }
+      .search { padding-left: 34px; }
+      .dropdown {
+        margin-top: 4px;
+        overflow: hidden;
+        border: 1px solid var(--border-strong);
+        border-radius: 6px;
+        background: #fff;
+        box-shadow: 0 5px 12px rgb(39 49 61 / 9%);
+      }
+      .option {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 9px 10px;
+        border-bottom: 1px solid var(--border);
+      }
+      .option:last-child { border-bottom: 0; }
+      .option.chosen { background: #f0f8f4; }
+      .option strong { display: block; font-size: 12px; }
+      .option small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+      .tick { color: var(--accent-hover); font-weight: 800; }
+      .chosen-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-height: 39px;
+        padding: 6px 9px;
+        border: 1px solid var(--mint-line);
+        border-radius: 6px;
+        background: #f0f8f4;
+      }
+      .chosen-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 700; }
+      .avatar {
+        display: grid; width: 25px; height: 25px; flex: none; place-items: center;
+        border-radius: 50%; background: var(--sky-100, #dce9f7); color: var(--ink); font-size: 10px; font-weight: 800;
+      }
+      .clear {
+        padding: 4px 5px;
+        border: 0;
+        background: transparent;
+        color: var(--accent-hover);
+        font-size: 12px;
+        font-weight: 700;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+      .field-help { margin: 6px 0 0; color: var(--muted); font-size: 11px; }
+      .field-disabled { background: var(--alt) !important; color: var(--muted) !important; }
+      .state-stack { display: grid; gap: 9px; align-content: start; }
+      .state-stack .state-sample { padding: 10px 12px; }
+      .state-stack .state-sample h3 { margin-bottom: 5px; }
+      .mini-control { display: flex; align-items: center; gap: 8px; min-height: 34px; margin-top: 6px; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 5px; font-size: 11px; }
+      .spinner {
+        width: 13px; height: 13px; flex: none; border: 2px solid var(--border-strong);
+        border-top-color: var(--accent); border-radius: 50%;
+      }
+      .mini-error { color: var(--danger) !important; }
+      .list-toolbar {
+        display: flex; align-items: center; justify-content: space-between; gap: 14px;
+        margin: 18px 0 12px;
+      }
+      .list-toolbar h3 { margin: 0; font: 800 19px/1.25 var(--display); }
+      .list-toolbar h3 span { margin-left: 5px; color: var(--accent-hover); font-size: 13px; }
+      .list-search { width: min(280px, 100%); }
+      .scope-note {
+        margin: 0 0 12px;
+        padding: 9px 11px;
+        border-left: 3px solid var(--accent);
+        background: var(--alt);
+        color: var(--body);
+        font-size: 12px;
+      }
+      .lead-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+      .lead {
+        display: grid;
+        grid-template-columns: 35px minmax(0, 1fr);
+        gap: 5px 10px;
+        padding: 12px;
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        background: var(--surface);
+      }
+      .lead .avatar { width: 35px; height: 35px; grid-row: span 2; font-size: 12px; }
+      .lead-name { align-self: center; font-weight: 800; }
+      .lead-info { grid-column: 2; color: var(--muted); font-size: 11px; }
+      .lead-meta { display: flex; justify-content: space-between; gap: 6px; grid-column: 1 / -1; margin-top: 7px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 11px; }
+      .lead-meta span:last-child { color: var(--accent-hover); font-weight: 700; }
+      .empty-small { padding: 8px 10px; background: var(--alt); color: var(--muted); font-size: 11px; }
+      .scene-footer { padding: 0 28px 20px; color: var(--muted); font-size: 11px; }
+      @media (max-width: 760px) {
+        .board { width: min(100% - 20px, 620px); margin: 10px auto 24px; }
+        .board-title { font-size: 21px; }
+        .board-intro { margin-bottom: 13px; }
+        .scene { margin-bottom: 10px; }
+        .scene-label { align-items: flex-start; flex-direction: column; gap: 2px; padding: 9px 11px; }
+        .scene-label span { font-size: 11px; }
+        .screen { padding: 13px 10px 15px; }
+        .screen-head { flex-direction: column; gap: 13px; }
+        .screen-head h2 { font-size: 23px; }
+        .actions { width: 100%; }
+        .actions .btn { flex: 1 1 100%; }
+        .tabs { gap: 17px; margin-top: 12px; overflow-x: auto; }
+        .tab { flex: none; font-size: 12px; }
+        .states, .settings-layout, .picker-screen { grid-template-columns: 1fr; }
+        .states { gap: 7px; margin-top: 10px; }
+        .state-sample { padding: 8px; }
+        .state-sample h3 { margin-bottom: 5px; }
+        .ok-line, .error-line { margin-top: 6px; padding: 6px 8px; }
+        .settings-layout { gap: 8px; margin-top: 12px; }
+        .panel-head { padding: 11px 12px; }
+        .status-list { padding-inline: 12px; }
+        .status-list li { min-height: 34px; }
+        .funnel-card { margin: 8px; padding: 9px; }
+        .role-content { padding: 11px 12px; }
+        .role-content > p { margin-bottom: 9px; }
+        .role-actions { margin-top: 8px; }
+        .settings-layout .states { padding: 0 12px 12px !important; }
+        .picker-screen { gap: 9px; margin-top: 12px; }
+        .lead-form { padding: 12px; }
+        .form-grid { grid-template-columns: 1fr; }
+        .form-grid { gap: 9px; }
+        .form-grid .wide { grid-column: auto; }
+        .option { padding: 7px 9px; }
+        .state-stack { gap: 6px; }
+        .state-stack .state-sample { padding: 8px 9px; }
+        .lead-list { grid-template-columns: 1fr; }
+        .list-toolbar { align-items: stretch; flex-direction: column; gap: 8px; margin: 12px 0 8px; }
+        .list-search { width: 100%; }
+        .role-actions { align-items: stretch; flex-direction: column; }
+        .role-actions .btn { width: 100%; }
+        .lead-list { gap: 8px; }
+        .lead { padding: 9px; }
+        .scene-footer { padding: 0 14px 15px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="board">
+      <h1 class="board-title">CRM: ответственный сотрудник</h1>
+      <p class="board-intro">Макет показывает путь от настройки роли до работы сотрудника со своими лидами. Экраны используют текущую шапку CRM, навигацию и палитру кабинета.</p>
+
+      <section class="scene" aria-labelledby="scene-nav-title">
+        <div class="scene-label"><strong id="scene-nav-title">Навигация CRM</strong><span>«Настройки» в действиях шапки остаётся только на вкладке «Лиды»</span></div>
+        <div class="screen">
+          <div class="screen-head">
+            <div><h2>CRM</h2><p class="subtitle">Карточки контактов и история изменений</p></div>
+            <div class="actions"><button class="btn btn-quiet">⚙ Настройки</button><button class="btn btn-primary">＋ Создать карточку</button></div>
+          </div>
+          <nav class="tabs" aria-label="Разделы CRM">
+            <a class="tab active" href="#leads">Лиды</a><a class="tab" href="#integrations">Интеграция</a><a class="tab" href="#settings">Настройки</a>
+          </nav>
+          <div class="states" aria-label="Сравнение действий на вкладках">
+            <div class="state-sample"><h3>Лиды</h3><p>Кнопка «Настройки» и «Создать карточку» доступны по праву изменения.</p><div class="ok-line">⚙ Настройки&nbsp;&nbsp; ＋ Создать карточку</div></div>
+            <div class="state-sample"><h3>Интеграция</h3><p>Действие «Настройки» шапки не отображается.</p><div class="ok-line">Интеграция&nbsp;&nbsp; · &nbsp;вкладка активна</div></div>
+            <div class="state-sample"><h3>Настройки</h3><p>Переход между вкладками остаётся в общей навигации.</p><div class="ok-line">Настройки&nbsp;&nbsp; · &nbsp;вкладка активна</div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="scene" aria-labelledby="scene-settings-title">
+        <div class="scene-label"><strong id="scene-settings-title">Настройки CRM</strong><span>Новая секция роли рядом с уже существующими статусами и воронками</span></div>
+        <div class="screen">
+          <div class="screen-head">
+            <div><h2>Статусы и воронки</h2><p class="subtitle">Подстройте этапы работы с лидами под свою команду.</p></div>
+          </div>
+          <div class="settings-layout">
+            <section class="panel" aria-label="Статусы">
+              <header class="panel-head"><h3>Статусы</h3><span class="count">4</span></header>
+              <ul class="status-list"><li><span class="dot"></span>Новый</li><li><span class="dot"></span>Связались</li><li><span class="dot"></span>Подбор комнаты</li><li><span class="dot"></span>Договор</li></ul>
+            </section>
+            <section class="panel" aria-label="Воронки">
+              <header class="panel-head"><h3>Воронки</h3><button class="btn btn-primary">＋ Добавить воронку</button></header>
+              <div class="funnel-card"><strong>Заселение</strong><div class="chips"><span class="chip">Новый</span><span class="chip">Связались</span><span class="chip">Подбор комнаты</span><span class="chip">Договор</span></div></div>
+            </section>
+            <section class="panel" aria-labelledby="responsible-title" style="grid-column: 1 / -1" data-testid="crm-responsible-section">
+              <header class="panel-head"><h3 id="responsible-title">Ответственный</h3></header>
+              <div class="role-content">
+                <p>Сотрудники выбранной роли будут доступны в поле ответственного в карточке лида.</p>
+                <label class="field-label" for="role-select">Роль сотрудников</label>
+                <select class="select" id="role-select" data-testid="crm-responsible-role">
+                  <option>Не выбрано</option><option>Администратор</option><option selected>Менеджер по заселению</option><option>Комендант</option>
+                </select>
+                <div class="role-actions"><button class="btn btn-primary" data-testid="crm-responsible-role-save">Сохранить</button><span class="saved" role="status" data-testid="crm-responsible-role-saved">✓ Роль сохранена</span></div>
+              </div>
+              <div class="states" style="padding: 0 16px 16px">
+                <div class="state-sample"><h3>Только чтение</h3><p class="permission">Роль видна; права изменения нет. Кнопка сохранения не показывается.</p><select class="select" disabled><option>Менеджер по заселению</option></select></div>
+                <div class="state-sample"><h3>Ошибка сохранения</h3><p>Выбранное значение остаётся в поле до следующей попытки.</p><div class="error-line" role="alert" data-testid="crm-responsible-role-error">Недостаточно прав для изменения CRM</div></div>
+                <div class="state-sample"><h3>Загрузка</h3><p>Общая загрузка справочника ролей, статусов и воронок.</p><div class="mini-control"><span class="spinner" aria-hidden="true"></span>Загружаем настройки…</div></div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <section class="scene" aria-labelledby="scene-card-title">
+        <div class="scene-label"><strong id="scene-card-title">Карточка лида</strong><span>Поиск по ФИО и email; выбор хранит сотрудника и отображаемое имя</span></div>
+        <div class="screen">
+          <div class="picker-screen">
+            <section class="lead-form" aria-label="Создание карточки">
+              <h3>Создать карточку</h3>
+              <div class="form-grid">
+                <label class="form-label wide">Имя контакта *<input value="ООО «Северный дом»" readonly /></label>
+                <label class="form-label">Телефон *<input value="+7 812 555-18-24" readonly /></label>
+                <label class="form-label">Статус<select><option>Новый</option></select></label>
+                <label class="form-label wide">Ответственный
+                  <div class="search-wrap"><input class="search" value="анна" readonly data-testid="crm-responsible-search" /></div>
+                  <div class="dropdown" role="listbox" aria-label="Сотрудники">
+                    <div class="option chosen" role="option" aria-selected="true"><span><strong>Анна Смирнова</strong><small>anna.smirnova@domovoy.ru</small></span><span class="tick">✓</span></div>
+                    <div class="option" role="option"><span><strong>Анна Кузнецова</strong><small>a.kuznetsova@domovoy.ru</small></span></div>
+                    <div class="option" role="option"><span><strong>Анна Белова</strong><small>belova@domovoy.ru</small></span></div>
+                  </div>
+                  <p class="field-help">Введите имя или email и выберите сотрудника.</p>
+                </label>
+              </div>
+              <div class="role-actions"><button class="btn btn-quiet">Отмена</button><button class="btn btn-primary">Создать карточку</button></div>
+            </section>
+            <aside class="state-stack" aria-label="Состояния поля ответственного">
+              <div class="state-sample"><h3>Выбран сотрудник · правка</h3><div class="chosen-row"><span class="chosen-name"><span class="avatar">АС</span>Анна Смирнова</span><button class="clear" data-testid="crm-edit-responsible-clear">Очистить</button></div><p class="field-help">Можно заменить или убрать сохранённого ответственного.</p></div>
+              <div class="state-sample"><h3>Роль не выбрана</h3><div class="mini-control field-disabled" data-testid="crm-responsible-hint">Выберите роль ответственных в настройках</div></div>
+              <div class="state-sample"><h3>Загружаем сотрудников</h3><div class="mini-control" role="status" data-testid="crm-responsible-loading"><span class="spinner" aria-hidden="true"></span>Загружаем сотрудников…</div></div>
+              <div class="state-sample"><h3>Поиск без совпадений</h3><div class="empty-small" data-testid="crm-responsible-empty">Сотрудники не найдены</div></div>
+              <div class="state-sample"><h3>Не удалось загрузить список</h3><p class="mini-error" role="alert" data-testid="crm-responsible-error">Не удалось загрузить сотрудников. Попробуйте ещё раз.</p><button class="btn btn-quiet" data-testid="crm-responsible-retry">Повторить</button></div>
+            </aside>
+          </div>
+        </div>
+        <div class="scene-footer">При очистке в карточке редактирования сохраняется пара пустых значений. После сохранения кнопка «Готово» возвращает в список.</div>
+      </section>
+
+      <section class="scene" aria-labelledby="scene-list-title">
+        <div class="scene-label"><strong id="scene-list-title">Список лидов сотрудника выбранной роли</strong><span>Сервер уже отфильтровал чужие карточки; интерфейс не меняет привычную сетку</span></div>
+        <div class="screen">
+          <div class="screen-head">
+            <div><h2>CRM</h2><p class="subtitle">Карточки контактов и история изменений</p></div>
+            <div class="actions"><button class="btn btn-quiet">⚙ Настройки</button><button class="btn btn-primary">＋ Создать карточку</button></div>
+          </div>
+          <nav class="tabs" aria-label="Разделы CRM"><a class="tab active" href="#leads">Лиды</a><a class="tab" href="#integrations">Интеграция</a><a class="tab" href="#settings">Настройки</a></nav>
+          <div class="list-toolbar"><h3>Контакты <span>3</span></h3><input class="search list-search" aria-label="Поиск по карточкам" placeholder="Поиск по карточкам" /></div>
+          <p class="scope-note">В списке — только карточки, где вы указаны ответственным.</p>
+          <div class="lead-list">
+            <article class="lead"><span class="avatar">ОС</span><strong class="lead-name">ООО «Северный дом»</strong><span class="lead-info">+7 812 555-18-24</span><div class="lead-meta"><span>Новый · сегодня</span><span>Анна Смирнова</span></div></article>
+            <article class="lead"><span class="avatar">МК</span><strong class="lead-name">Мария Крылова</strong><span class="lead-info">+7 921 440-07-36</span><div class="lead-meta"><span>Подбор комнаты · вчера</span><span>Анна Смирнова</span></div></article>
+            <article class="lead"><span class="avatar">ИП</span><strong class="lead-name">ИП Петрова</strong><span class="lead-info">+7 911 203-62-10</span><div class="lead-meta"><span>Связались · 12 мая</span><span>Анна Смирнова</span></div></article>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
