@@ -20,6 +20,7 @@ EMAIL_INVALID_MESSAGE = "Укажите корректный email"
 ARCHIVE_STATUS_MESSAGE = "Укажите статус архива"
 RESPONSIBLE_REQUIRED_MESSAGE = "Укажите ответственного сотрудника"
 RESPONSIBLE_NAME_MAX_LENGTH = 255
+ENTITY_ID_MAX = 2147483647
 
 NAME_MAX_LENGTH = 255
 PHONE_MAX_LENGTH = 30
@@ -196,7 +197,7 @@ def _validate_responsible_pair(
         if name is not None:
             raise CrmCardValidationError(RESPONSIBLE_REQUIRED_MESSAGE)
         return None, None
-    if user_id < 1:
+    if user_id < 1 or user_id > ENTITY_ID_MAX:
         raise CrmCardValidationError(RESPONSIBLE_REQUIRED_MESSAGE)
     return user_id, _normalize_responsible_name(name)
 
@@ -207,7 +208,7 @@ def _updated_responsible(
     if "responsible_user_id" in fields:
         if payload.responsible_user_id is None:
             return None, None
-        if payload.responsible_user_id < 1:
+        if payload.responsible_user_id < 1 or payload.responsible_user_id > ENTITY_ID_MAX:
             raise CrmCardValidationError(RESPONSIBLE_REQUIRED_MESSAGE)
         if "responsible_name" not in fields:
             raise CrmCardValidationError(RESPONSIBLE_REQUIRED_MESSAGE)

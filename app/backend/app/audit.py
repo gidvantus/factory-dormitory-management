@@ -119,7 +119,7 @@ SECRET_KEYS = frozenset(
 SECRET_MASK = "***"
 
 # Значения этих ключей — персональные данные: в журнал идёт маска и отпечаток.
-NAME_KEYS = frozenset({"full_name"})
+NAME_KEYS = frozenset({"full_name", "responsible_name"})
 PHONE_KEYS = frozenset({"phone"})
 EMAIL_KEYS = frozenset({"email"})
 # Свободный текст: содержимое не хранится ни в каком виде — ПДн в свободном

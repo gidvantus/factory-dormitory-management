@@ -488,6 +488,31 @@ describe('экран настроек CRM', () => {
     expect(screen.queryByTestId('crm-responsible-role-saved')).toBeNull();
   });
 
+  it('показывает сохранённую удалённую роль в селекте и отправляет её без подмены', async () => {
+    const server = mockServer({
+      statuses: TWO_STATUSES,
+      funnels: [],
+      roles: [{ id: 1, name: 'Менеджер' }],
+      responsibleRole: 42,
+    });
+    const user = userEvent.setup();
+
+    renderSettings();
+
+    const section = await screen.findByTestId('crm-responsible-section');
+    const select = within(section).getByTestId('crm-responsible-role');
+    expect(select).toHaveValue('42');
+    expect(select).toHaveDisplayValue('#42 (роль удалена)');
+
+    await user.click(within(section).getByTestId('crm-responsible-role-save'));
+
+    expect(await screen.findByTestId('crm-responsible-role-saved')).toHaveTextContent(
+      'Роль сохранена',
+    );
+    const put = server.calls.find((call) => call.method === 'PUT');
+    expect(put?.body).toEqual({ role_id: 42 });
+  });
+
   it('показывает ошибку сохранения роли дословно', async () => {
     mockApi((url, init) => {
       if (url.endsWith('/api/crm/statuses')) return { status: 200, body: TWO_STATUSES };

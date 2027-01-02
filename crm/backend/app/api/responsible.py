@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.cards import _require_kind_edit, require_any_crm_access
 from app.db import get_db
 from app.models.crm import CrmSettings
+from app.schemas.crm import ENTITY_ID_MAX
 from app.schemas.responsible import (
     ROLE_REQUIRED_MESSAGE,
     ResponsibleRolePayload,
@@ -36,7 +37,7 @@ def save_responsible_role(
     payload: ResponsibleRolePayload, context: CrmContextDep, db: DbSession
 ) -> ResponsibleRoleResponse:
     _require_kind_edit(context, "individual")
-    if payload.role_id is not None and payload.role_id < 1:
+    if payload.role_id is not None and not 1 <= payload.role_id <= ENTITY_ID_MAX:
         raise HTTPException(422, ROLE_REQUIRED_MESSAGE)
     row = db.get(CrmSettings, context.organization_id)
     if row is None:

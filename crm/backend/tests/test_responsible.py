@@ -93,6 +93,9 @@ def test_role_validation_and_permissions(client: TestClient) -> None:
         "detail": ROLE_REQUIRED
     }
     assert client.put(ROLE_URL, headers=ALICE, json={"role_id": -3}).status_code == 422
+    too_big = client.put(ROLE_URL, headers=ALICE, json={"role_id": 10**12})
+    assert too_big.status_code == 422
+    assert too_big.json() == {"detail": ROLE_REQUIRED}
     assert client.put(ROLE_URL, headers=ALICE, json={}).status_code == 422
     assert client.put(ROLE_URL, headers=ALICE, json={"role_id": "1"}).status_code == 422
     extra = client.put(ROLE_URL, headers=ALICE, json={"role_id": 1, "extra": True})
@@ -179,6 +182,7 @@ def test_card_responsible_create_patch_clear_and_history(client: TestClient) -> 
         {"responsible_user_id": 5, "responsible_name": "я" * 256},
         {"responsible_user_id": 0, "responsible_name": "Иванов Иван"},
         {"responsible_user_id": -1, "responsible_name": "Иванов Иван"},
+        {"responsible_user_id": 10**12, "responsible_name": "Иванов Иван"},
     ],
 )
 def test_card_responsible_pair_validation(client: TestClient, payload: dict[str, object]) -> None:

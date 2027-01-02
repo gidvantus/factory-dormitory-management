@@ -83,6 +83,9 @@ export function CrmSettings(): JSX.Element {
   }
 
   const nameById = new Map((statuses ?? []).map((status) => [status.id, status.name]));
+  const roleMissing =
+    typeof responsibleRole === 'number' &&
+    !(roles ?? []).some((role) => role.id === responsibleRole);
 
   async function refreshStatuses() {
     const rows = await api.crmStatuses();
@@ -647,6 +650,11 @@ export function CrmSettings(): JSX.Element {
                       {role.name}
                     </option>
                   ))}
+                  {roleMissing && (
+                    <option value={String(responsibleRole)}>
+                      #{String(responsibleRole)} (роль удалена)
+                    </option>
+                  )}
                 </select>
                 <div className={styles.roleActions}>
                   {editable && (

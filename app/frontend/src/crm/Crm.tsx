@@ -388,7 +388,7 @@ export function Crm(): JSX.Element {
               error={error}
             />
           )}
-          {cardId && settings && statuses && (
+          {cardId && settings && statuses && responsibleRole && (
             <OpenCard
               key={cardId}
               id={cardId}
