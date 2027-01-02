@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react';
-import { api, ApiError, type CrmFunnel, type CrmStatus } from '../api/client';
+import {
+  api,
+  ApiError,
+  type CrmDirectoryRole,
+  type CrmFunnel,
+  type CrmStatus,
+} from '../api/client';
 import { canEdit, useExchangePermissions } from '../auth/exchangePermissions';
 import { errorMessage } from './cardApi';
 import { Icon } from './cards/Shared';
@@ -12,6 +18,11 @@ export function CrmSettings(): JSX.Element {
   const editable = canEdit(permissions, 'crm_individual');
   const [statuses, setStatuses] = useState<CrmStatus[]>();
   const [funnels, setFunnels] = useState<CrmFunnel[]>();
+  const [roles, setRoles] = useState<CrmDirectoryRole[]>();
+  const [responsibleRole, setResponsibleRole] = useState<number | null>();
+  const [roleSaving, setRoleSaving] = useState(false);
+  const [roleSaved, setRoleSaved] = useState(false);
+  const [roleError, setRoleError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [forbidden, setForbidden] = useState('');
   const [loadError, setLoadError] = useState('');
@@ -30,11 +41,18 @@ export function CrmSettings(): JSX.Element {
     const { signal } = controller;
     setForbidden('');
     setLoadError('');
-    void Promise.all([api.crmStatuses(signal), api.crmFunnels(signal)]).then(
-      ([statusRows, funnelRows]) => {
+    void Promise.all([
+      api.crmStatuses(signal),
+      api.crmFunnels(signal),
+      api.crmDirectoryRoles(signal),
+      api.crmResponsibleRole(signal),
+    ]).then(
+      ([statusRows, funnelRows, roleRows, responsible]) => {
         if (signal.aborted) return;
         setStatuses(statusRows);
         setFunnels(funnelRows);
+        setRoles(roleRows);
+        setResponsibleRole(responsible.role_id);
       },
       (err: unknown) => {
         if (signal.aborted) return;
@@ -48,7 +66,26 @@ export function CrmSettings(): JSX.Element {
     return () => controller.abort();
   }, [attempt]);
 
+  async function saveResponsibleRole() {
+    if (roleSaving || responsibleRole === undefined) return;
+    setRoleError('');
+    setRoleSaved(false);
+    setRoleSaving(true);
+    try {
+      const saved = await api.saveCrmResponsibleRole({ role_id: responsibleRole });
+      setResponsibleRole(saved.role_id);
+      setRoleSaved(true);
+    } catch (err) {
+      setRoleError(errorMessage(err, 'Не удалось сохранить роль. Попробуйте ещё раз.'));
+    } finally {
+      setRoleSaving(false);
+    }
+  }
+
   const nameById = new Map((statuses ?? []).map((status) => [status.id, status.name]));
+  const roleMissing =
+    typeof responsibleRole === 'number' &&
+    !(roles ?? []).some((role) => role.id === responsibleRole);
 
   async function refreshStatuses() {
     const rows = await api.crmStatuses();
@@ -226,7 +263,7 @@ export function CrmSettings(): JSX.Element {
             Повторить
           </button>
         </div>
-      ) : !statuses || !funnels ? (
+      ) : !statuses || !funnels || !roles || responsibleRole === undefined ? (
         <p role="status" className={styles.loading} data-testid="crm-settings-status">
           Загружаем настройки…
         </p>
@@ -577,6 +614,80 @@ export function CrmSettings(): JSX.Element {
                   </div>
                 </form>
               )}
+            </section>
+
+            <section
+              className={`${styles.section} ${styles.responsible}`}
+              aria-labelledby="crm-responsible-title"
+              data-testid="crm-responsible-section"
+            >
+              <header className={styles.sectionHead}>
+                <h3 id="crm-responsible-title">Ответственный</h3>
+              </header>
+              <div className={styles.responsibleBody}>
+                <p className={styles.responsibleNote}>
+                  Сотрудники выбранной роли доступны в поле ответственного в карточке лида.
+                </p>
+                <label className={styles.fieldLabel} htmlFor="crm-responsible-role">
+                  Роль ответственных
+                </label>
+                <select
+                  id="crm-responsible-role"
+                  className={styles.roleSelect}
+                  data-testid="crm-responsible-role"
+                  value={responsibleRole === null ? '' : String(responsibleRole)}
+                  disabled={!editable || roleSaving}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setResponsibleRole(value === '' ? null : Number(value));
+                    setRoleSaved(false);
+                    setRoleError('');
+                  }}
+                >
+                  <option value="">Не выбрано</option>
+                  {roles.map((role) => (
+                    <option key={role.id} value={role.id}>
+                      {role.name}
+                    </option>
+                  ))}
+                  {roleMissing && (
+                    <option value={String(responsibleRole)}>
+                      #{String(responsibleRole)} (роль удалена)
+                    </option>
+                  )}
+                </select>
+                <div className={styles.roleActions}>
+                  {editable && (
+                    <button
+                      type="button"
+                      className="btn btn--primary btn--compact"
+                      data-testid="crm-responsible-role-save"
+                      disabled={roleSaving}
+                      onClick={() => void saveResponsibleRole()}
+                    >
+                      Сохранить
+                    </button>
+                  )}
+                  {roleSaved && (
+                    <span
+                      role="status"
+                      className={styles.saved}
+                      data-testid="crm-responsible-role-saved"
+                    >
+                      Роль сохранена
+                    </span>
+                  )}
+                </div>
+                {roleError && (
+                  <p
+                    role="alert"
+                    className={styles.inlineError}
+                    data-testid="crm-responsible-role-error"
+                  >
+                    {roleError}
+                  </p>
+                )}
+              </div>
             </section>
           </div>
         </>

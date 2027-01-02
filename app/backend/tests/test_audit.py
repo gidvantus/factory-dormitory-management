@@ -575,6 +575,19 @@ def test_masking_rules() -> None:
     assert audit.redact({"password": "секрет"})["password"] == audit.SECRET_MASK
 
 
+def test_crm_body_masks_responsible_name() -> None:
+    """ФИО ответственного в CRM-теле маскируется как ФИО, а не остаётся открытым."""
+    masked = audit.mask(
+        {"responsible_user_id": 5, "responsible_name": "Иванов Иван"},
+        crm_name=True,
+    )
+
+    assert masked["responsible_name"]["_masked"] == "И*** И***"
+    assert len(masked["responsible_name"]["fp"]) == audit.FINGERPRINT_LENGTH
+    assert "Иванов" not in str(masked)
+    assert masked["responsible_user_id"] == 5
+
+
 def test_redact_masks_connector_secrets() -> None:
     """Секреты коннекторов не попадают в журнал открытым текстом."""
     body = {

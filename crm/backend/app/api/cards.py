@@ -101,6 +101,19 @@ def _settings_response(settings: CardSettings, context: CrmContext) -> SettingsR
     return SettingsResponse(**settings.model_dump(), author=context.author)
 
 
+def _responsible_role_id(db: Session, organization_id: int) -> int | None:
+    row = db.get(CrmSettings, organization_id)
+    return row.responsible_role_id if row is not None else None
+
+
+def _is_visibility_restricted(context: CrmContext, db: Session) -> bool:
+    """Ограничение видимости: роль из настроек и совпадение роли из контекста."""
+    if context.role == "owner":
+        return False
+    role_id = _responsible_role_id(db, context.organization_id)
+    return role_id is not None and context.role_id == role_id
+
+
 @router.get("/settings", response_model=SettingsResponse, response_model_exclude_none=True)
 def read_settings(context: CrmContextDep, db: DbSession) -> SettingsResponse:
     return _settings_response(_settings(db, context.organization_id), context)
@@ -122,10 +135,11 @@ def update_settings(
     payload.revision += 1
     row = db.get(CrmSettings, context.organization_id)
     if not previous.revision:
-        if row:
+        if row is not None and row.revision != 0:
             raise HTTPException(409, conflict)
-        row = CrmSettings(organization_id=context.organization_id)
-        db.add(row)
+        if row is None:
+            row = CrmSettings(organization_id=context.organization_id)
+            db.add(row)
     assert row is not None
     row.revision = payload.revision
     row.fields = [field.model_dump(exclude_none=True) for field in payload.fields]
@@ -197,14 +211,15 @@ def _card_response(card: CrmCard, names: dict[int, str]) -> CrmCardResponse:
 @router.get("/cards", response_model=list[CrmCardResponse])
 def list_cards(context: CrmContextDep, db: DbSession) -> list[CrmCardResponse]:
     """Разрешённые виды карточек организации: сначала активные, затем архивные."""
+    query = select(CrmCard).where(
+        CrmCard.organization_id == context.organization_id,
+        CrmCard.kind.in_(_allowed_kinds(context)),
+    )
+    if _is_visibility_restricted(context, db):
+        query = query.where(CrmCard.responsible_user_id == context.user_id)
     cards = list(
         db.scalars(
-            select(CrmCard)
-            .where(
-                CrmCard.organization_id == context.organization_id,
-                CrmCard.kind.in_(_allowed_kinds(context)),
-            )
-            .order_by(
+            query.order_by(
                 CrmCard.is_archived.asc(),
                 CrmCard.created_at.desc(),
                 CrmCard.id.desc(),
@@ -235,6 +250,11 @@ def create_card(payload: CrmCardCreate, context: CrmContextDep, db: DbSession) -
     phone_normalized = normalize_phone_digits(data.phone) if data.kind == "individual" else None
     if _phone_taken(db, context.organization_id, phone_normalized):
         raise HTTPException(409, PHONE_CONFLICT_DETAIL)
+    responsible_user_id = data.responsible_user_id
+    responsible_name = data.responsible_name
+    if responsible_user_id is None and _is_visibility_restricted(context, db):
+        responsible_user_id = context.user_id
+        responsible_name = context.author
     card = CrmCard(
         organization_id=context.organization_id,
         created_by_id=context.user_id,
@@ -246,6 +266,8 @@ def create_card(payload: CrmCardCreate, context: CrmContextDep, db: DbSession) -
         inn=data.inn,
         status_id=payload.status_id,
         is_archived=False,
+        responsible_user_id=responsible_user_id,
+        responsible_name=responsible_name,
         custom_values=custom,
     )
     db.add(card)
@@ -276,6 +298,8 @@ def _find_card(card_id: int, context: CrmContext, db: Session, *, lock: bool = F
         CrmCard.id == card_id,
         CrmCard.organization_id == context.organization_id,
     )
+    if _is_visibility_restricted(context, db):
+        query = query.where(CrmCard.responsible_user_id == context.user_id)
     card = db.scalar(query.with_for_update() if lock else query)
     if card is None:
         raise HTTPException(404, CARD_NOT_FOUND_DETAIL)
@@ -291,6 +315,8 @@ def _card_data(card: CrmCard) -> CrmCardData:
         email=card.email,
         inn=card.inn,
         is_archived=card.is_archived,
+        responsible_user_id=card.responsible_user_id,
+        responsible_name=card.responsible_name,
     )
 
 
@@ -346,7 +372,16 @@ def update_card(
         "inn": data.inn or "",
     }
     status_changed = status_changed and new_status_id != card.status_id
-    if before == after and card.is_archived == data.is_archived and not status_changed:
+    responsible_changed = (card.responsible_user_id, card.responsible_name) != (
+        data.responsible_user_id,
+        data.responsible_name,
+    )
+    if (
+        before == after
+        and card.is_archived == data.is_archived
+        and not status_changed
+        and not responsible_changed
+    ):
         return _card_response(card, names)
     for field in settings.fields:
         if before.get(field.id, "") != after.get(field.id, ""):
@@ -366,6 +401,12 @@ def update_card(
         event.before = names.get(card.status_id, "") if card.status_id is not None else ""
         event.after = names.get(new_status_id, "") if new_status_id is not None else ""
         db.add(event)
+    if responsible_changed:
+        event = _event(card, context, "changed")
+        event.field = {"id": "responsible", "title": "Ответственный", "format": "text"}
+        event.before = card.responsible_name or ""
+        event.after = data.responsible_name or ""
+        db.add(event)
     if card.is_archived != data.is_archived:
         db.add(_event(card, context, "archived" if data.is_archived else "restored"))
     card.revision += 1
@@ -376,6 +417,8 @@ def update_card(
     card.email = data.email
     card.inn = data.inn
     card.status_id = new_status_id
+    card.responsible_user_id = data.responsible_user_id
+    card.responsible_name = data.responsible_name
     card.is_archived = data.is_archived
     try:
         db.commit()

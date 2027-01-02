@@ -72,7 +72,7 @@ def test_wrong_issuer_or_audience_is_rejected(
 
 @pytest.mark.parametrize(
     "claim",
-    ["sub", "org_id", "role", "permissions", "impersonated", "iss", "aud", "exp"],
+    ["sub", "org_id", "role", "role_id", "permissions", "impersonated", "iss", "aud", "exp"],
 )
 def test_missing_required_claim_is_rejected(client: TestClient, claim: str) -> None:
     token = make_context(omit=(claim,))
@@ -87,6 +87,11 @@ def test_missing_required_claim_is_rejected(client: TestClient, claim: str) -> N
         {"org_id": "42"},
         {"org_id": True},
         {"role": 42},
+        {"role_id": "42"},
+        {"role_id": 0},
+        {"role_id": -1},
+        {"role_id": True},
+        {"role_id": 42.5},
         {"permissions": []},
         {"permissions": {"crm_individual": "edit"}},
         {"permissions": {"crm_individual": True, "crm_legal_entity": "edit"}},
@@ -101,6 +106,16 @@ def test_malformed_claims_are_rejected(client: TestClient, overrides: dict[str, 
 
 def test_valid_context_is_accepted_without_cookie(client: TestClient) -> None:
     response = client.get(API, headers=make_headers())
+
+    assert response.status_code == 200, response.text
+    assert response.json() == []
+
+
+@pytest.mark.parametrize("role_id", [None, 42])
+def test_valid_role_id_null_or_positive_is_accepted(
+    client: TestClient, role_id: int | None
+) -> None:
+    response = client.get(API, headers=make_headers(role_id=role_id))
 
     assert response.status_code == 200, response.text
     assert response.json() == []

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ExchangePermissionsContext } from '../auth/exchangePermissions';
 import type { ExchangePermissions } from '../auth/exchangePermissions';
-import type { CrmFunnel, CrmStatus } from '../api/client';
+import type { CrmDirectoryRole, CrmFunnel, CrmStatus } from '../api/client';
 import { ALL_EDIT_PERMISSIONS } from '../test/renderWithExchangePermissions';
 import { mockFetch as mockApi } from '../test/mockFetch';
 import { CrmSettings } from './CrmSettings';
@@ -36,18 +36,33 @@ function key(value: string) {
 interface ServerState {
   statuses: CrmStatus[];
   funnels: CrmFunnel[];
+  roles?: CrmDirectoryRole[];
+  responsibleRole?: number | null;
 }
 
 function mockServer(initial: ServerState) {
-  const state: ServerState = {
+  const state: Required<ServerState> = {
     statuses: initial.statuses.map((item) => ({ ...item })),
     funnels: initial.funnels.map((item) => ({ ...item, status_ids: [...item.status_ids] })),
+    roles: (initial.roles ?? []).map((item) => ({ ...item })),
+    responsibleRole: initial.responsibleRole ?? null,
   };
   const calls: { url: string; method: string; body?: unknown }[] = [];
   const handler = mockApi((url, init) => {
     const method = init?.method ?? 'GET';
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ url, method, body });
+    if (url.endsWith('/api/crm/directory/roles')) return { status: 200, body: state.roles };
+    if (url.endsWith('/api/crm/responsible-role')) {
+      if (method === 'PUT') {
+        const roleId = body?.role_id ?? null;
+        if (roleId !== null && (typeof roleId !== 'number' || roleId < 1))
+          return { status: 422, body: { detail: 'Выберите роль из списка' } };
+        state.responsibleRole = roleId;
+        return { status: 200, body: { role_id: state.responsibleRole } };
+      }
+      return { status: 200, body: { role_id: state.responsibleRole } };
+    }
     const statusMatch = /\/api\/crm\/statuses\/(\d+)$/.exec(url);
     if (url.endsWith('/api/crm/statuses')) {
       if (method === 'GET') return { status: 200, body: state.statuses };
@@ -172,6 +187,8 @@ describe('экран настроек CRM', () => {
         return statusCalls === 1 ? { status: 500, body: {} } : { status: 200, body: TWO_STATUSES };
       }
       if (url.endsWith('/crm/funnels')) return { status: 200, body: [] };
+      if (url.endsWith('/crm/directory/roles')) return { status: 200, body: [] };
+      if (url.endsWith('/crm/responsible-role')) return { status: 200, body: { role_id: null } };
       return { status: 404, body: {} };
     });
     const user = userEvent.setup();
@@ -402,6 +419,11 @@ describe('экран настроек CRM', () => {
     mockServer({
       statuses: TWO_STATUSES,
       funnels: [{ id: 10, name: 'Основная воронка', status_ids: [1, 2] }],
+      roles: [
+        { id: 1, name: 'Менеджер' },
+        { id: 2, name: 'Куратор' },
+      ],
+      responsibleRole: 2,
     });
 
     renderSettings(VIEW_ONLY);
@@ -415,6 +437,138 @@ describe('экран настроек CRM', () => {
     expect(screen.queryByTestId('crm-funnel-add')).toBeNull();
     expect(screen.queryByTestId('crm-funnel-edit-10')).toBeNull();
     expect(screen.queryByTestId('crm-funnel-delete-10')).toBeNull();
+    const roleSelect = within(screen.getByTestId('crm-responsible-section')).getByTestId(
+      'crm-responsible-role',
+    );
+    expect(roleSelect).toBeDisabled();
+    expect(roleSelect).toHaveValue('2');
+    expect(screen.queryByTestId('crm-responsible-role-save')).toBeNull();
     expect(screen.queryByTestId('crm-status-row-1')).toHaveTextContent('Новый');
+  });
+
+  it('показывает секцию ответственного, сохраняет роль и не сбрасывает черновики', async () => {
+    const server = mockServer({
+      statuses: TWO_STATUSES,
+      funnels: [],
+      roles: [
+        { id: 1, name: 'Менеджер' },
+        { id: 2, name: 'Куратор' },
+      ],
+      responsibleRole: 2,
+    });
+    const user = userEvent.setup();
+
+    renderSettings();
+
+    const section = await screen.findByTestId('crm-responsible-section');
+    expect(section).toHaveTextContent('Сотрудники выбранной роли');
+    const select = within(section).getByTestId('crm-responsible-role');
+    expect(select).toHaveValue('2');
+    expect(
+      within(section)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Не выбрано', 'Менеджер', 'Куратор']);
+
+    await user.click(screen.getByTestId('crm-funnel-add'));
+    await user.type(screen.getByTestId('crm-funnel-form-name'), 'Черновик воронки');
+    await user.selectOptions(select, '1');
+    await user.click(within(section).getByTestId('crm-responsible-role-save'));
+
+    expect(await screen.findByTestId('crm-responsible-role-saved')).toHaveTextContent(
+      'Роль сохранена',
+    );
+    expect(screen.getByTestId('crm-funnel-form-name')).toHaveValue('Черновик воронки');
+    expect(server.state.responsibleRole).toBe(1);
+    const put = server.calls.find((call) => call.method === 'PUT');
+    expect(put?.url).toContain('/crm/responsible-role');
+    expect(put?.body).toEqual({ role_id: 1 });
+
+    await user.selectOptions(select, '2');
+    expect(screen.queryByTestId('crm-responsible-role-saved')).toBeNull();
+  });
+
+  it('показывает сохранённую удалённую роль в селекте и отправляет её без подмены', async () => {
+    const server = mockServer({
+      statuses: TWO_STATUSES,
+      funnels: [],
+      roles: [{ id: 1, name: 'Менеджер' }],
+      responsibleRole: 42,
+    });
+    const user = userEvent.setup();
+
+    renderSettings();
+
+    const section = await screen.findByTestId('crm-responsible-section');
+    const select = within(section).getByTestId('crm-responsible-role');
+    expect(select).toHaveValue('42');
+    expect(select).toHaveDisplayValue('#42 (роль удалена)');
+
+    await user.click(within(section).getByTestId('crm-responsible-role-save'));
+
+    expect(await screen.findByTestId('crm-responsible-role-saved')).toHaveTextContent(
+      'Роль сохранена',
+    );
+    const put = server.calls.find((call) => call.method === 'PUT');
+    expect(put?.body).toEqual({ role_id: 42 });
+  });
+
+  it('показывает ошибку сохранения роли дословно', async () => {
+    mockApi((url, init) => {
+      if (url.endsWith('/api/crm/statuses')) return { status: 200, body: TWO_STATUSES };
+      if (url.endsWith('/api/crm/funnels')) return { status: 200, body: [] };
+      if (url.endsWith('/api/crm/directory/roles'))
+        return { status: 200, body: [{ id: 1, name: 'Менеджер' }] };
+      if (url.endsWith('/api/crm/responsible-role')) {
+        if (init?.method === 'PUT')
+          return {
+            status: 403,
+            body: { detail: 'Нет права на изменение раздела «CRM — физические лица»' },
+          };
+        return { status: 200, body: { role_id: 1 } };
+      }
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+
+    renderSettings();
+
+    const section = await screen.findByTestId('crm-responsible-section');
+    await user.click(within(section).getByTestId('crm-responsible-role-save'));
+
+    expect(await screen.findByTestId('crm-responsible-role-error')).toHaveTextContent(
+      'Нет права на изменение раздела «CRM — физические лица»',
+    );
+    expect(screen.queryByTestId('crm-responsible-role-saved')).toBeNull();
+  });
+
+  it('показывает общую ошибку загрузки, если не загрузились роли, и повторяет запрос', async () => {
+    let roleCalls = 0;
+    mockApi((url) => {
+      if (url.endsWith('/api/crm/statuses')) return { status: 200, body: TWO_STATUSES };
+      if (url.endsWith('/api/crm/funnels')) return { status: 200, body: [] };
+      if (url.endsWith('/api/crm/responsible-role'))
+        return { status: 200, body: { role_id: null } };
+      if (url.endsWith('/api/crm/directory/roles')) {
+        roleCalls += 1;
+        return roleCalls === 1
+          ? { status: 500, body: {} }
+          : {
+              status: 200,
+              body: [{ id: 1, name: 'Менеджер' }],
+            };
+      }
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+
+    renderSettings();
+
+    expect(await screen.findByTestId('crm-settings-error')).toHaveTextContent(
+      'Запрос не удался (500)',
+    );
+    await user.click(screen.getByTestId('crm-settings-retry'));
+    expect(await screen.findByTestId('crm-responsible-section')).toBeInTheDocument();
+    expect(roleCalls).toBe(2);
   });
 });

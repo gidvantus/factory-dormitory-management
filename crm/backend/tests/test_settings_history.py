@@ -124,7 +124,7 @@ def test_history_and_chat(client: TestClient) -> None:
     url = f"{CARDS}/{card['id']}"
     changes = {
         "phone": "+79990000002",
-        "custom_values": {"manager": "Петров Иван"},
+        "custom_values": {"beds": "12"},
         "revision": 1,
     }
     assert client.patch(url, headers=BOB, json=changes).status_code == 200

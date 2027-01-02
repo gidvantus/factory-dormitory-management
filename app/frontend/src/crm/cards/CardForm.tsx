@@ -9,6 +9,7 @@ import {
   isCore,
 } from './model';
 import { History } from './History';
+import { ResponsiblePicker } from './ResponsiblePicker';
 import { WindowFrame, Icon } from './Shared';
 import s from './Cards.module.css';
 
@@ -29,6 +30,8 @@ export function CardForm({
   legacyInn,
   testId,
   protectChanges = false,
+  responsibleRoleId = null,
+  showResponsible = true,
 }: {
   protectChanges?: boolean;
   busy?: boolean;
@@ -39,6 +42,8 @@ export function CardForm({
   legacyInn?: string | null;
   testId?: string;
   statuses?: CrmStatus[];
+  responsibleRoleId?: number | null;
+  showResponsible?: boolean;
   onSend?: (text: string) => Promise<boolean> | void;
   historyNotice?: ReactNode;
   fields: Field[];
@@ -49,10 +54,21 @@ export function CardForm({
 }) {
   const [values, setValues] = useState<Record<string, string>>(person?.values ?? {});
   const [statusId, setStatusId] = useState<number | null>(person?.statusId ?? null);
+  const [responsibleUserId, setResponsibleUserId] = useState<number | null>(
+    person?.responsibleUserId ?? null,
+  );
+  const [responsibleName, setResponsibleName] = useState<string | null>(
+    person?.responsibleName ?? null,
+  );
   const saved = Object.fromEntries(fields.map(({ id }) => [id, values[id]?.trim() ?? '']));
+  const responsibleChanged = person
+    ? responsibleUserId !== (person.responsibleUserId ?? null) ||
+      responsibleName !== (person.responsibleName ?? null)
+    : false;
   const changes = person
     ? changedFields(fields, person.values, saved).length +
-      (statusId !== (person.statusId ?? null) ? 1 : 0)
+      (statusId !== (person.statusId ?? null) ? 1 : 0) +
+      (responsibleChanged ? 1 : 0)
     : 0;
   function close() {
     if (busy) return;
@@ -173,10 +189,17 @@ export function CardForm({
         onSubmit={async (event) => {
           event.preventDefault();
           if (busy || archived || (person && !changes)) return;
-          const updated = await onSave({ values: saved, statusId });
+          const updated = await onSave({
+            values: saved,
+            statusId,
+            responsibleUserId,
+            responsibleName,
+          });
           if (updated) {
             setValues(updated.values);
             setStatusId(updated.statusId);
+            setResponsibleUserId(updated.responsibleUserId);
+            setResponsibleName(updated.responsibleName);
           }
         }}
       >
@@ -187,6 +210,18 @@ export function CardForm({
               <div className={s.inlineFields}>
                 {fields.map(input)}
                 {statusInput()}
+                {showResponsible && (
+                  <ResponsiblePicker
+                    roleId={responsibleRoleId}
+                    value={{ userId: responsibleUserId, name: responsibleName }}
+                    onChange={(next) => {
+                      setResponsibleUserId(next.userId);
+                      setResponsibleName(next.name);
+                    }}
+                    disabled={busy || archived || readOnly}
+                    edit
+                  />
+                )}
               </div>
               {legacyInn && (
                 <p className={s.legacyInn}>
@@ -223,6 +258,17 @@ export function CardForm({
             <div className={s.formGrid}>
               {fields.filter(isCore).map(input)}
               {statusInput()}
+              {showResponsible && (
+                <ResponsiblePicker
+                  roleId={responsibleRoleId}
+                  value={{ userId: responsibleUserId, name: responsibleName }}
+                  onChange={(next) => {
+                    setResponsibleUserId(next.userId);
+                    setResponsibleName(next.name);
+                  }}
+                  disabled={busy || archived || readOnly}
+                />
+              )}
             </div>
             <h3>Дополнительные поля</h3>
             <div className={s.formGrid}>{fields.filter((field) => !isCore(field)).map(input)}</div>
@@ -257,6 +303,8 @@ export function CardForm({
               onClick={() => {
                 setValues(person.values);
                 setStatusId(person.statusId ?? null);
+                setResponsibleUserId(person.responsibleUserId ?? null);
+                setResponsibleName(person.responsibleName ?? null);
               }}
             >
               Отменить правки

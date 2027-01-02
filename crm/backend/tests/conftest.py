@@ -52,6 +52,7 @@ def make_context(
     user_id: int = 1,
     organization_id: int = 1,
     role: str = "owner",
+    role_id: int | None = None,
     permissions: dict[str, str] | None = None,
     impersonated: bool = False,
     now: datetime | None = None,
@@ -71,6 +72,7 @@ def make_context(
         "sub": str(user_id),
         "org_id": organization_id,
         "role": role,
+        "role_id": role_id,
         "permissions": (
             permissions
             if permissions is not None

@@ -14,11 +14,13 @@ export function OpenCard({
   id,
   settings,
   statuses,
+  responsibleRoleId,
   onChanged,
 }: {
   id: string;
   settings: CrmSettings;
   statuses: CrmStatus[];
+  responsibleRoleId: number | null;
   onChanged: (next: CrmCard) => void;
 }) {
   const navigate = useNavigate();
@@ -131,13 +133,24 @@ export function OpenCard({
     setError('');
     try {
       const data = draft
-        ? cardPatch(current, draft.values, draft.statusId)
+        ? cardPatch(
+            current,
+            draft.values,
+            draft.statusId,
+            draft.responsibleUserId,
+            draft.responsibleName,
+          )
         : { is_archived: !current.is_archived, revision: current.revision };
       const next = await api.updateCrmCard(current.id, data);
       setCard(next);
       setConfirming(false);
       onChanged(next);
-      return { values: asContact(next).values, statusId: next.status_id ?? null };
+      return {
+        values: asContact(next).values,
+        statusId: next.status_id ?? null,
+        responsibleUserId: next.responsible_user_id ?? null,
+        responsibleName: next.responsible_name ?? null,
+      };
     } catch (err) {
       setError(
         errorMessage(
@@ -177,6 +190,7 @@ export function OpenCard({
       testId={drawerId}
       fields={settings.fields}
       statuses={statuses}
+      responsibleRoleId={responsibleRoleId}
       protectChanges
       author={settings.author}
       person={asContact(card, entries)}

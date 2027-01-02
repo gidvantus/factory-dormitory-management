@@ -60,7 +60,6 @@ def default_settings() -> CardSettings:
             CardField(id="name", title="ФИО", format="text"),
             CardField(id="phone", title="Телефон", format="tel"),
             CardField(id="email", title="Email", format="email"),
-            CardField(id="manager", title="Ответственный", format="text"),
             CardField(id="beds", title="Количество мест", format="number"),
             CardField(id="meeting", title="Дата встречи", format="date"),
         ],

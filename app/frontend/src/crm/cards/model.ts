@@ -40,8 +40,15 @@ export type Contact = {
   history: Entry[];
   statusId?: number | null;
   statusName?: string | null;
+  responsibleUserId?: number | null;
+  responsibleName?: string | null;
 };
-export type CardDraft = { values: Values; statusId: number | null };
+export type CardDraft = {
+  values: Values;
+  statusId: number | null;
+  responsibleUserId: number | null;
+  responsibleName: string | null;
+};
 
 export function changedFields(fields: Field[], previous: Values, next: Values) {
   return fields.filter(({ id }) => (previous[id] ?? '') !== (next[id] ?? ''));

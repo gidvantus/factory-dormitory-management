@@ -19,7 +19,8 @@ from typing import Annotated, Any
 
 import httpx
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -27,7 +28,15 @@ from app.access import SUBSCRIBED_USER_RESPONSES, SubscribedUser
 from app.api.organization import Membership
 from app.config import get_settings
 from app.db import get_db
-from app.role_permissions import membership_role_code, permissions_for
+from app.models.organization import OrganizationMember
+from app.models.role_permission import OrganizationRole
+from app.models.user import User
+from app.role_permissions import (
+    membership_role_code,
+    permissions_for,
+    resolve_membership_role,
+)
+from app.schemas.crm import CrmDirectoryEmployee, CrmDirectoryRole
 from app.schemas.user import ErrorResponse
 
 CRM_SERVICE_TOKEN_HEADER = "X-CRM-Service-Token"
@@ -40,6 +49,9 @@ SERVICE_TOKEN_MISSING_DETAIL = "CRM-сервис не настроен: не з�
 CONTEXT_SECRET_MISSING_DETAIL = "CRM-сервис не настроен: не задан CRM_CONTEXT_SECRET"
 CRM_UNAVAILABLE_DETAIL = "CRM-сервис недоступен"
 CRM_REJECTED_CONTEXT_DETAIL = "CRM-сервис не принял служебный контекст"
+DIRECTORY_FORBIDDEN_DETAIL = "Доступ к разделу «CRM» отключён для вашей должности"
+ROLE_NOT_FOUND_DETAIL = "Роль не найдена"
+CRM_PERMISSION_KEYS = ("crm_individual", "crm_legal_entity")
 
 PROXY_METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE"]
 
@@ -117,6 +129,7 @@ def _context_token(
             detail=CONTEXT_SECRET_MISSING_DETAIL,
         )
     now = datetime.now(UTC)
+    role = resolve_membership_role(db, membership)
     payload: dict[str, Any] = {
         "iss": CRM_CONTEXT_ISSUER,
         "aud": CRM_CONTEXT_AUDIENCE,
@@ -124,6 +137,7 @@ def _context_token(
         "author": user.full_name,
         "org_id": membership.organization_id,
         "role": membership_role_code(db, membership),
+        "role_id": role.id if role is not None else None,
         "permissions": permissions_for(db, membership),
         "impersonated": bool(getattr(request.state, "impersonated_session", False)),
         "iat": now,
@@ -133,6 +147,69 @@ def _context_token(
 
 
 router = APIRouter(prefix="/crm", tags=["crm"], responses=GATEWAY_RESPONSES)
+
+
+def _require_directory_access(db: Session, membership: Membership) -> None:
+    permissions = permissions_for(db, membership)
+    if not any(permissions.get(key) in ("view", "edit") for key in CRM_PERMISSION_KEYS):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=DIRECTORY_FORBIDDEN_DETAIL,
+        )
+
+
+@router.get("/directory/roles", response_model=list[CrmDirectoryRole])
+def directory_roles(
+    _user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> list[CrmDirectoryRole]:
+    """Роли организации для выбора роли ответственных в настройках CRM."""
+    _require_directory_access(db, membership)
+    roles = db.scalars(
+        select(OrganizationRole)
+        .where(OrganizationRole.organization_id == membership.organization_id)
+        .order_by(OrganizationRole.id)
+    )
+    return [CrmDirectoryRole(id=role.id, name=role.name) for role in roles]
+
+
+@router.get("/directory/employees", response_model=list[CrmDirectoryEmployee])
+def directory_employees(
+    role_id: Annotated[int, Query(ge=1)],
+    _user: SubscribedUser,
+    membership: Membership,
+    db: DbSession,
+) -> list[CrmDirectoryEmployee]:
+    """Активные сотрудники выбранной роли своей организации."""
+    _require_directory_access(db, membership)
+    role = db.scalar(
+        select(OrganizationRole).where(
+            OrganizationRole.id == role_id,
+            OrganizationRole.organization_id == membership.organization_id,
+        )
+    )
+    if role is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, ROLE_NOT_FOUND_DETAIL)
+    rows = db.execute(
+        select(OrganizationMember, User)
+        .join(User, User.id == OrganizationMember.user_id)
+        .where(
+            OrganizationMember.organization_id == membership.organization_id,
+            OrganizationMember.deactivated_at.is_(None),
+            User.is_active.is_(True),
+        )
+    ).all()
+    employees: list[CrmDirectoryEmployee] = []
+    for member, user in rows:
+        member_role = resolve_membership_role(db, member)
+        if member_role is None or member_role.id != role_id:
+            continue
+        employees.append(
+            CrmDirectoryEmployee(id=user.id, full_name=user.full_name, email=user.email)
+        )
+    employees.sort(key=lambda item: (item.full_name, item.id))
+    return employees
 
 
 @router.api_route("/{path:path}", methods=PROXY_METHODS)

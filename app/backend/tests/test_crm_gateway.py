@@ -144,6 +144,7 @@ def test_get_proxies_path_query_and_signed_context(
     assert context["author"] == user.full_name
     assert context["org_id"] == member.organization_id
     assert context["role"] == member.role
+    assert context["role_id"] == member.role_id
     assert context["permissions"] == permissions_for(db_session, member)
     assert context["impersonated"] is False
     assert context["exp"] - context["iat"] == get_settings().crm_context_ttl_seconds

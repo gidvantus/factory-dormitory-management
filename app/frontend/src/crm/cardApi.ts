@@ -18,6 +18,8 @@ export function asContact(card: CrmCard, history: Entry[] = []): Contact {
     history,
     statusId: card.status_id ?? null,
     statusName: card.status_name ?? null,
+    responsibleUserId: card.responsible_user_id ?? null,
+    responsibleName: card.responsible_name ?? null,
   };
 }
 
@@ -26,6 +28,8 @@ export function cardPatch(
   card: CrmCard,
   values: Values,
   statusId: number | null = card.status_id ?? null,
+  responsibleUserId: number | null = card.responsible_user_id ?? null,
+  responsibleName: string | null = card.responsible_name ?? null,
 ): CrmCardUpdateInput {
   const { name, phone, email, ...custom } = values;
   const patch: CrmCardUpdateInput = { revision: card.revision };
@@ -34,6 +38,18 @@ export function cardPatch(
   if (phone !== (card.phone ?? '')) patch.phone = phone || null;
   if (email !== (card.email ?? '')) patch.email = email || null;
   if (statusId !== (card.status_id ?? null)) patch.status_id = statusId;
+  if (
+    responsibleUserId !== (card.responsible_user_id ?? null) ||
+    responsibleName !== (card.responsible_name ?? null)
+  ) {
+    if (responsibleUserId === null) {
+      patch.responsible_user_id = null;
+      patch.responsible_name = null;
+    } else {
+      patch.responsible_user_id = responsibleUserId;
+      patch.responsible_name = responsibleName;
+    }
+  }
   const changed = Object.entries(custom).filter(
     ([id, value]) => (card.custom_values?.[id] ?? '') !== value,
   );

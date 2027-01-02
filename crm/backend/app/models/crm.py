@@ -65,6 +65,8 @@ class CrmCard(Base):
     status_id: Mapped[int | None] = mapped_column(
         ForeignKey("crm_statuses.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    responsible_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    responsible_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     is_archived: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
@@ -137,6 +139,7 @@ class CrmSettings(Base):
     revision: Mapped[int] = mapped_column(Integer)
     fields: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     tile_field_ids: Mapped[list[str]] = mapped_column(JSON)
+    responsible_role_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class CrmConnector(Base):

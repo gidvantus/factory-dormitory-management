@@ -18,6 +18,9 @@ INN_FORMAT_MESSAGE = "ИНН должен состоять из 10 или 12 ц�
 INN_INDIVIDUAL_MESSAGE = "ИНН указывается только для юридического лица"
 EMAIL_INVALID_MESSAGE = "Укажите корректный email"
 ARCHIVE_STATUS_MESSAGE = "Укажите статус архива"
+RESPONSIBLE_REQUIRED_MESSAGE = "Укажите ответственного сотрудника"
+RESPONSIBLE_NAME_MAX_LENGTH = 255
+ENTITY_ID_MAX = 2147483647
 
 NAME_MAX_LENGTH = 255
 PHONE_MAX_LENGTH = 30
@@ -68,6 +71,8 @@ class CrmCardCreate(BaseModel):
     email: str | None = None
     inn: str | None = None
     status_id: int | None = None
+    responsible_user_id: int | None = None
+    responsible_name: str | None = None
 
 
 class CrmCardUpdate(BaseModel):
@@ -88,6 +93,8 @@ class CrmCardUpdate(BaseModel):
     custom_values: dict[str, str] = Field(default_factory=dict)
     revision: int | None = Field(default=None, ge=1, strict=True)
     status_id: int | None = None
+    responsible_user_id: int | None = None
+    responsible_name: str | None = None
 
 
 class CrmCardResponse(BaseModel):
@@ -107,6 +114,8 @@ class CrmCardResponse(BaseModel):
     created_at: datetime
     custom_values: dict[str, str]
     revision: int
+    responsible_user_id: int | None = None
+    responsible_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +128,8 @@ class CrmCardData:
     email: str | None
     inn: str | None
     is_archived: bool = False
+    responsible_user_id: int | None = None
+    responsible_name: str | None = None
 
 
 def _normalize_name(value: str | None) -> str:
@@ -170,6 +181,46 @@ def _normalize_email(value: str | None) -> str | None:
     return email
 
 
+def _normalize_responsible_name(value: str | None) -> str:
+    if value is None or "\x00" in value:
+        raise CrmCardValidationError(RESPONSIBLE_REQUIRED_MESSAGE)
+    name = " ".join(value.split())
+    if not name or len(name) > RESPONSIBLE_NAME_MAX_LENGTH:
+        raise CrmCardValidationError(RESPONSIBLE_REQUIRED_MESSAGE)
+    return name
+
+
+def _validate_responsible_pair(
+    user_id: int | None, name: str | None
+) -> tuple[int | None, str | None]:
+    if user_id is None:
+        if name is not None:
+            raise CrmCardValidationError(RESPONSIBLE_REQUIRED_MESSAGE)
+        return None, None
+    if user_id < 1 or user_id > ENTITY_ID_MAX:
+        raise CrmCardValidationError(RESPONSIBLE_REQUIRED_MESSAGE)
+    return user_id, _normalize_responsible_name(name)
+
+
+def _updated_responsible(
+    fields: set[str], payload: CrmCardUpdate, current: CrmCardData
+) -> tuple[int | None, str | None]:
+    if "responsible_user_id" in fields:
+        if payload.responsible_user_id is None:
+            return None, None
+        if payload.responsible_user_id < 1 or payload.responsible_user_id > ENTITY_ID_MAX:
+            raise CrmCardValidationError(RESPONSIBLE_REQUIRED_MESSAGE)
+        if "responsible_name" not in fields:
+            raise CrmCardValidationError(RESPONSIBLE_REQUIRED_MESSAGE)
+        return (
+            payload.responsible_user_id,
+            _normalize_responsible_name(payload.responsible_name),
+        )
+    if "responsible_name" in fields:
+        raise CrmCardValidationError(RESPONSIBLE_REQUIRED_MESSAGE)
+    return current.responsible_user_id, current.responsible_name
+
+
 def validate_card(payload: CrmCardCreate) -> CrmCardData:
     """Проверить карточку по правилам вида и вернуть чистые значения.
 
@@ -180,17 +231,36 @@ def validate_card(payload: CrmCardCreate) -> CrmCardData:
     phone = _normalize_phone(payload.phone)
     email = _normalize_email(payload.email)
     inn = _normalize_inn(payload.inn)
+    responsible_user_id, responsible_name = _validate_responsible_pair(
+        payload.responsible_user_id, payload.responsible_name
+    )
 
     if payload.kind == "individual":
         if inn is not None:
             raise CrmCardValidationError(INN_INDIVIDUAL_MESSAGE)
         if phone is None:
             raise CrmCardValidationError(PHONE_REQUIRED_MESSAGE)
-        return CrmCardData(kind="individual", name=name, phone=phone, email=email, inn=None)
+        return CrmCardData(
+            kind="individual",
+            name=name,
+            phone=phone,
+            email=email,
+            inn=None,
+            responsible_user_id=responsible_user_id,
+            responsible_name=responsible_name,
+        )
 
     if inn is None:
         raise CrmCardValidationError(INN_REQUIRED_MESSAGE)
-    return CrmCardData(kind="legal_entity", name=name, phone=phone, email=email, inn=inn)
+    return CrmCardData(
+        kind="legal_entity",
+        name=name,
+        phone=phone,
+        email=email,
+        inn=inn,
+        responsible_user_id=responsible_user_id,
+        responsible_name=responsible_name,
+    )
 
 
 def validate_card_update(current: CrmCardData, payload: CrmCardUpdate) -> CrmCardData:
@@ -218,6 +288,7 @@ def validate_card_update(current: CrmCardData, payload: CrmCardUpdate) -> CrmCar
         if payload.is_archived is None:
             raise CrmCardValidationError(ARCHIVE_STATUS_MESSAGE)
         is_archived = payload.is_archived
+    responsible_user_id, responsible_name = _updated_responsible(fields, payload, current)
 
     if current.kind == "individual":
         if inn is not None:
@@ -231,6 +302,8 @@ def validate_card_update(current: CrmCardData, payload: CrmCardUpdate) -> CrmCar
             email=email,
             inn=None,
             is_archived=is_archived,
+            responsible_user_id=responsible_user_id,
+            responsible_name=responsible_name,
         )
 
     if inn is None:
@@ -242,4 +315,6 @@ def validate_card_update(current: CrmCardData, payload: CrmCardUpdate) -> CrmCar
         email=email,
         inn=inn,
         is_archived=is_archived,
+        responsible_user_id=responsible_user_id,
+        responsible_name=responsible_name,
     )
