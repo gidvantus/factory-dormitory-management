@@ -159,6 +159,7 @@ export function CardsLab() {
           author={author}
           fields={demo.fields}
           statuses={demoStatuses}
+          showResponsible={false}
           person={screen === 'card' ? person : undefined}
           onClose={close}
           onSave={({ values, statusId }) => {
@@ -170,7 +171,12 @@ export function CardsLab() {
               statusId,
             );
             saveCard(updated);
-            return { values: updated.values, statusId: updated.statusId ?? null };
+            return {
+              values: updated.values,
+              statusId: updated.statusId ?? null,
+              responsibleUserId: updated.responsibleUserId ?? null,
+              responsibleName: updated.responsibleName ?? null,
+            };
           }}
           onSend={(text) =>
             saveCard({

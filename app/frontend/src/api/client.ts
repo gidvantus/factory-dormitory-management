@@ -1603,6 +1603,8 @@ export interface CrmCard {
   status_name: string | null;
   is_archived: boolean;
   created_at: string;
+  responsible_user_id: number | null;
+  responsible_name: string | null;
 }
 
 /** Настраиваемый статус лида организации. */
@@ -1641,6 +1643,8 @@ export interface CrmCardInput {
   email: string | null;
   inn: string | null;
   status_id?: number | null;
+  responsible_user_id?: number | null;
+  responsible_name?: string | null;
 }
 
 /** Тело правки CRM-карточки: отправляются только изменённые поля, без `kind`. */
@@ -1653,6 +1657,8 @@ export interface CrmCardUpdateInput {
   inn?: string | null;
   status_id?: number | null;
   is_archived?: boolean;
+  responsible_user_id?: number | null;
+  responsible_name?: string | null;
 }
 
 export interface CrmSettings {
@@ -1660,6 +1666,24 @@ export interface CrmSettings {
   tile_field_ids: string[];
   revision: number;
   author: string;
+}
+
+/** Выбранная в настройках CRM роль ответственных сотрудников. */
+export interface CrmResponsibleRole {
+  role_id: number | null;
+}
+
+/** Роль организации в справочнике CRM. */
+export interface CrmDirectoryRole {
+  id: number;
+  name: string;
+}
+
+/** Активный сотрудник организации в справочнике CRM. */
+export interface CrmDirectoryEmployee {
+  id: number;
+  full_name: string;
+  email: string;
 }
 
 /** Коннектор Avito Job организации. Секрет с сервера не приходит никогда. */
@@ -1709,6 +1733,25 @@ export const api = {
   },
   saveCrmSettings(payload: Omit<CrmSettings, 'author'>): Promise<CrmSettings> {
     return request<CrmSettings>('/crm/settings', { method: 'PUT', body: JSON.stringify(payload) });
+  },
+  crmResponsibleRole(signal?: AbortSignal): Promise<CrmResponsibleRole> {
+    return request<CrmResponsibleRole>('/crm/responsible-role', { signal });
+  },
+  saveCrmResponsibleRole(payload: CrmResponsibleRole): Promise<CrmResponsibleRole> {
+    return request<CrmResponsibleRole>('/crm/responsible-role', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+  /** Роли организации для выбора роли ответственных: сортировка по id. */
+  crmDirectoryRoles(signal?: AbortSignal): Promise<CrmDirectoryRole[]> {
+    return request<CrmDirectoryRole[]>('/crm/directory/roles', { signal });
+  },
+  /** Активные сотрудники выбранной роли организации. */
+  crmDirectoryEmployees(roleId: number, signal?: AbortSignal): Promise<CrmDirectoryEmployee[]> {
+    return request<CrmDirectoryEmployee[]>(`/crm/directory/employees?role_id=${roleId}`, {
+      signal,
+    });
   },
   /** Статусы лидов своей организации: сортировка по id. */
   crmStatuses(signal?: AbortSignal): Promise<CrmStatus[]> {

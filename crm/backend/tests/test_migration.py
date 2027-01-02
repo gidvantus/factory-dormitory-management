@@ -38,13 +38,14 @@ def test_revision_has_no_parent_and_single_head() -> None:
     assert module.revision == REVISION
     assert module.down_revision is None
     scripts = ScriptDirectory(str(ALEMBIC_DIR))
-    assert scripts.get_heads() == ["0004_crm_statuses_funnels"]
+    assert scripts.get_heads() == ["0005_crm_responsible"]
     assert scripts.get_revision("0002_card_settings_history").down_revision == REVISION
     assert (
         scripts.get_revision("0002_crm_phone_unique").down_revision == "0002_card_settings_history"
     )
     assert scripts.get_revision("0003_crm_connectors").down_revision == "0002_crm_phone_unique"
     assert scripts.get_revision("0004_crm_statuses_funnels").down_revision == "0003_crm_connectors"
+    assert scripts.get_revision("0005_crm_responsible").down_revision == "0004_crm_statuses_funnels"
 
 
 def test_model_declares_archive_column_and_status_foreign_key() -> None:

@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { api, type CrmCard, type CrmSettings, type CrmStatus } from '../api/client';
+import {
+  api,
+  type CrmCard,
+  type CrmResponsibleRole,
+  type CrmSettings,
+  type CrmStatus,
+} from '../api/client';
 import { canEdit as canEditPermission, useExchangePermissions } from '../auth/exchangePermissions';
 import pageStyles from '../workspace/Workspace.module.css';
 import { CardForm } from './cards/CardForm';
@@ -42,6 +48,7 @@ export function Crm(): JSX.Element {
   const [settings, setSettings] = useState<CrmSettings>();
   const [cards, setCards] = useState<CrmCard[]>();
   const [statuses, setStatuses] = useState<CrmStatus[]>();
+  const [responsibleRole, setResponsibleRole] = useState<CrmResponsibleRole>();
   const [attempt, setAttempt] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [settingsError, setSettingsError] = useState('');
@@ -89,6 +96,15 @@ export function Crm(): JSX.Element {
         if (!signal.aborted) setLoadError(errorMessage(err, 'Не удалось загрузить статусы CRM.'));
       },
     );
+    void api.crmResponsibleRole(signal).then(
+      (data) => {
+        if (!signal.aborted) setResponsibleRole(data);
+      },
+      (err: unknown) => {
+        if (!signal.aborted)
+          setLoadError(errorMessage(err, 'Не удалось загрузить настройки ответственного.'));
+      },
+    );
     return () => controller.abort();
   }, [attempt, isIntegrations, isSettings]);
 
@@ -125,7 +141,7 @@ export function Crm(): JSX.Element {
       setBusy(false);
     }
   }
-  async function create({ values, statusId }: CardDraft) {
+  async function create({ values, statusId, responsibleUserId, responsibleName }: CardDraft) {
     if (busy) return;
     setError('');
     setBusy(true);
@@ -140,6 +156,8 @@ export function Crm(): JSX.Element {
         inn: null,
         status_id: statusId,
         custom_values,
+        ...(responsibleUserId !== null ? { responsible_user_id: responsibleUserId } : {}),
+        ...(responsibleName !== null ? { responsible_name: responsibleName } : {}),
       });
       applyCard(card);
       setDialog(undefined);
@@ -159,7 +177,8 @@ export function Crm(): JSX.Element {
   }
 
   const failure = settingsError || loadError;
-  const ready = !!settings && !!cards && !!statuses && !failure;
+  const ready = !!settings && !!cards && !!statuses && !!responsibleRole && !failure;
+  const responsibleRoleId = responsibleRole?.role_id ?? null;
   const fields = settings?.fields ?? [];
   const extras = tileExtras(fields, settings?.tile_field_ids);
   const query = normal(search);
@@ -169,6 +188,7 @@ export function Crm(): JSX.Element {
     return (
       card.inn?.includes(query) ||
       normal(card.status_name ?? '').includes(query) ||
+      normal(card.responsible_name ?? '').includes(query) ||
       fields.some((field) => {
         const raw = values[field.id];
         return (
@@ -209,11 +229,12 @@ export function Crm(): JSX.Element {
           <p className={pageStyles.subtitle}>Карточки контактов и история изменений</p>
         </div>
         <div className={s.actions + ' ' + styles.actions}>
-          {canCreate && (
+          {canCreate && !isIntegrations && !isSettings && (
             <button
               className="btn btn--ghost btn--compact"
               disabled={!ready}
               onClick={() => open('settings')}
+              data-testid="crm-settings-open"
             >
               <Icon name="settings" />
               Настройки
@@ -360,6 +381,7 @@ export function Crm(): JSX.Element {
               fields={fields}
               statuses={statuses ?? []}
               author={settings.author}
+              responsibleRoleId={responsibleRoleId}
               onClose={() => setDialog(undefined)}
               onSave={create}
               busy={busy}
@@ -372,6 +394,7 @@ export function Crm(): JSX.Element {
               id={cardId}
               settings={settings}
               statuses={statuses}
+              responsibleRoleId={responsibleRoleId}
               onChanged={applyCard}
             />
           )}

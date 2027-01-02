@@ -1161,6 +1161,71 @@ body:has(.window[open]) {
 .inputField b {
   color: var(--clay-700);
 }
+.responsibleControl {
+  display: grid;
+  gap: 6px;
+  font-weight: 400;
+}
+.responsibleInputRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.responsibleInputRow input {
+  flex: 1;
+  min-width: 0;
+}
+.responsibleInputRow button {
+  white-space: nowrap;
+}
+.responsibleHint,
+.responsibleState {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.responsibleError {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  color: var(--clay-700);
+  font-size: 12px;
+}
+.responsibleError p {
+  margin: 0;
+}
+.responsibleList {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border-strong, var(--line));
+  border-radius: 10px;
+  background: var(--color-bg-surface);
+  list-style: none;
+}
+.responsibleOption {
+  display: grid;
+  gap: 1px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.responsibleOption small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.responsibleOption:hover,
+.responsibleOption[data-active='true'] {
+  background: var(--mint-100, var(--color-bg-alt));
+}
+.responsibleOption[aria-selected='true'] {
+  background: var(--mint-100, var(--color-bg-alt));
+  color: var(--green, var(--color-text));
+}
 .tick {
   min-height: 40px;
 }

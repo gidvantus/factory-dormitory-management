@@ -33,6 +33,7 @@ REQUIRED_CLAIMS = (
     "sub",
     "org_id",
     "role",
+    "role_id",
     "permissions",
     "impersonated",
 )
@@ -48,6 +49,7 @@ class CrmContext:
     user_id: int
     organization_id: int
     role: str
+    role_id: int | None
     permissions: dict[str, str]
     impersonated: bool
     author: str
@@ -79,9 +81,13 @@ def decode_context(token: str) -> CrmContext | None:
             algorithms=[settings.crm_context_algorithm],
             issuer=settings.crm_context_issuer,
             audience=settings.crm_context_audience,
-            options={"require": list(REQUIRED_CLAIMS)},
+            # PyJWT считает claim со значением `null` отсутствующим, а `role_id`
+            # по контракту бывает `null`; его наличие проверяем ниже сами.
+            options={"require": [claim for claim in REQUIRED_CLAIMS if claim != "role_id"]},
         )
     except jwt.PyJWTError:
+        return None
+    if "role_id" not in payload:
         return None
 
     subject = payload.get("sub")
@@ -92,6 +98,11 @@ def decode_context(token: str) -> CrmContext | None:
         return None
     role = payload.get("role")
     if not isinstance(role, str):
+        return None
+    role_id = payload.get("role_id")
+    if role_id is not None and (
+        not isinstance(role_id, int) or isinstance(role_id, bool) or role_id < 1
+    ):
         return None
     permissions = payload.get("permissions")
     if not isinstance(permissions, dict):
@@ -114,6 +125,7 @@ def decode_context(token: str) -> CrmContext | None:
         user_id=int(subject),
         organization_id=organization_id,
         role=role,
+        role_id=role_id,
         permissions=checked,
         impersonated=impersonated,
         author=author.strip() or f"Сотрудник №{subject}",

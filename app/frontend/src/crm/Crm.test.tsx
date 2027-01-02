@@ -35,6 +35,7 @@ function mockFetch(handler: Parameters<typeof mockApi>[0]) {
   return mockApi((url, init) => {
     if (url.endsWith('/crm/settings')) return { status: 200, body: schema };
     if (url.endsWith('/crm/statuses')) return { status: 200, body: statuses };
+    if (url.endsWith('/crm/responsible-role')) return { status: 200, body: { role_id: null } };
     if (url.endsWith('/history')) return { status: 200, body: [] };
     return handler(url, init);
   });
@@ -116,6 +117,7 @@ function renderCrm(...initial: string[]): ReturnType<typeof render> {
         <Routes>
           <Route path="/cabinet/crm" element={<Crm />} />
           <Route path="/cabinet/crm/settings" element={<Crm />} />
+          <Route path="/cabinet/crm/integrations" element={<Crm />} />
           <Route path="/cabinet/crm/:cardId" element={<Crm />} />
         </Routes>
       </MemoryRouter>
@@ -134,6 +136,7 @@ function renderCrmWithPermissions(
         <Routes>
           <Route path="/cabinet/crm" element={<Crm />} />
           <Route path="/cabinet/crm/settings" element={<Crm />} />
+          <Route path="/cabinet/crm/integrations" element={<Crm />} />
           <Route path="/cabinet/crm/:cardId" element={<Crm />} />
         </Routes>
       </MemoryRouter>
@@ -164,6 +167,7 @@ function renderCrmInShell(...initial: string[]): ReturnType<typeof render> {
         <Routes>
           <Route path="/cabinet/crm" element={<Crm />} />
           <Route path="/cabinet/crm/settings" element={<Crm />} />
+          <Route path="/cabinet/crm/integrations" element={<Crm />} />
           <Route path="/cabinet/crm/:cardId" element={<Crm />} />
         </Routes>
       </FocusStealingShell>
@@ -1228,6 +1232,7 @@ describe('Единая карточка CRM', () => {
     let sent: typeof schema | undefined;
     mockApi((url, init) => {
       if (url.endsWith('/crm/statuses')) return { status: 200, body: statuses };
+      if (url.endsWith('/crm/responsible-role')) return { status: 200, body: { role_id: null } };
       if (url.endsWith('/settings')) {
         if (init?.method === 'PUT') sent = JSON.parse(String(init.body));
         return { status: 200, body: { ...schema, ...sent } };
@@ -1274,6 +1279,7 @@ describe('Единая карточка CRM', () => {
     const patches: unknown[] = [];
     mockApi((url, init) => {
       if (url.endsWith('/crm/statuses')) return { status: 200, body: statuses };
+      if (url.endsWith('/crm/responsible-role')) return { status: 200, body: { role_id: null } };
       if (url.endsWith('/settings')) return { status: 200, body: schema };
       if (url.endsWith('/cards')) return { status: 200, body: [card] };
       if (url.endsWith('/history')) return { status: 200, body: history };
@@ -1340,6 +1346,8 @@ describe('вкладка настроек CRM', () => {
       requests.push(url);
       if (url.endsWith('/crm/statuses')) return { status: 200, body: statuses };
       if (url.endsWith('/crm/funnels')) return { status: 200, body: [] };
+      if (url.endsWith('/crm/directory/roles')) return { status: 200, body: [] };
+      if (url.endsWith('/crm/responsible-role')) return { status: 200, body: { role_id: null } };
       return { status: 404, body: {} };
     });
 
@@ -1348,6 +1356,7 @@ describe('вкладка настроек CRM', () => {
     expect(await screen.findByTestId('crm-settings-page')).toBeInTheDocument();
     expect(await screen.findByTestId('crm-statuses')).toBeInTheDocument();
     expect(screen.getByTestId('crm-tab-settings')).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByTestId('crm-settings-open')).toBeNull();
     expect(
       requests.some((url) => url.endsWith('/crm/cards') || url.endsWith('/crm/settings')),
     ).toBe(false);
@@ -1361,10 +1370,162 @@ describe('вкладка настроек CRM', () => {
 
     renderCrm('/cabinet/crm');
     await screen.findByTestId('crm-empty');
+    expect(screen.getByTestId('crm-settings-open')).toBeInTheDocument();
     await user.click(screen.getByTestId('crm-tab-settings'));
 
     expect(await screen.findByTestId('crm-settings-page')).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/cabinet/crm/settings');
+    expect(screen.queryByTestId('crm-settings-open')).toBeNull();
     expect(screen.queryByTestId('crm-card-drawer')).toBeNull();
+  });
+
+  it('не показывает кнопку «Настройки» в шапке на вкладке «Интеграция»', async () => {
+    mockApi((url) => {
+      if (url.endsWith('/api/crm/connectors')) return { status: 200, body: [] };
+      return { status: 404, body: {} };
+    });
+
+    renderCrm('/cabinet/crm/integrations');
+
+    expect(await screen.findByTestId('crm-integrations-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('crm-settings-open')).toBeNull();
+  });
+});
+
+const DIRECTORY_EMPLOYEES = [
+  { id: 11, full_name: 'Анна Смирнова', email: 'anna@example.com' },
+  { id: 12, full_name: 'Пётр Иванов', email: 'petr@example.com' },
+];
+
+describe('ответственный сотрудник в карточке лида', () => {
+  it('ищет сотрудников выбранной роли при создании и отправляет пару в POST', async () => {
+    const posted: unknown[] = [];
+    const created = {
+      ...INDIVIDUAL,
+      id: 7,
+      responsible_user_id: 11,
+      responsible_name: 'Анна Смирнова',
+    };
+    mockApi((url, init) => {
+      if (url.endsWith('/api/crm/settings')) return { status: 200, body: schema };
+      if (url.endsWith('/api/crm/statuses')) return { status: 200, body: statuses };
+      if (url.endsWith('/api/crm/responsible-role')) return { status: 200, body: { role_id: 7 } };
+      if (url.includes('/api/crm/directory/employees'))
+        return { status: 200, body: DIRECTORY_EMPLOYEES };
+      if (url.endsWith('/api/crm/cards') && init?.method === 'POST') {
+        posted.push(JSON.parse(String(init.body)));
+        return { status: 201, body: created };
+      }
+      if (url.endsWith('/api/crm/cards/7')) return { status: 200, body: created };
+      if (url.endsWith('/api/crm/cards')) return { status: 200, body: [] };
+      if (url.endsWith('/history')) return { status: 200, body: [] };
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm');
+    await screen.findByTestId('crm-empty');
+    await waitFor(() => expect(screen.getByTestId('crm-add')).toBeEnabled());
+    await user.click(screen.getByTestId('crm-add'));
+    await user.type(screen.getByTestId('crm-name'), 'Мария Ковальчук');
+    await user.type(screen.getByTestId('crm-phone'), '+7 (921) 555-18-42');
+
+    const search = screen.getByTestId('crm-responsible-search');
+    await user.click(search);
+    await user.type(search, 'анна');
+    expect(screen.getByTestId('crm-responsible-option-11')).toBeInTheDocument();
+    expect(screen.queryByTestId('crm-responsible-option-12')).toBeNull();
+    await user.click(screen.getByTestId('crm-responsible-option-11'));
+    expect(search).toHaveValue('Анна Смирнова');
+    await user.click(screen.getByTestId('crm-submit'));
+
+    await screen.findByTestId('crm-card-drawer');
+    expect(posted).toEqual([
+      expect.objectContaining({
+        responsible_user_id: 11,
+        responsible_name: 'Анна Смирнова',
+      }),
+    ]);
+  });
+
+  it('правит, отменяет и очищает ответственного, отправляя только изменённую пару', async () => {
+    const patches: Record<string, unknown>[] = [];
+    let card: Record<string, unknown> = {
+      ...INDIVIDUAL,
+      revision: 4,
+      responsible_user_id: 11,
+      responsible_name: 'Анна Смирнова',
+    };
+    mockApi((url, init) => {
+      if (url.endsWith('/api/crm/settings')) return { status: 200, body: schema };
+      if (url.endsWith('/api/crm/statuses')) return { status: 200, body: statuses };
+      if (url.endsWith('/api/crm/responsible-role')) return { status: 200, body: { role_id: 7 } };
+      if (url.includes('/api/crm/directory/employees'))
+        return { status: 200, body: DIRECTORY_EMPLOYEES };
+      if (url.endsWith('/api/crm/cards/1') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        patches.push(body);
+        card = { ...card, ...body, revision: Number(card.revision) + 1 };
+        return { status: 200, body: card };
+      }
+      if (url.endsWith('/api/crm/cards/1')) return { status: 200, body: card };
+      if (url.endsWith('/api/crm/cards')) return { status: 200, body: [card] };
+      if (url.endsWith('/history')) return { status: 200, body: [] };
+      return { status: 404, body: {} };
+    });
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm/1');
+    await screen.findByTestId('crm-card');
+    const search = await screen.findByTestId('crm-edit-responsible-search');
+    expect(search).toHaveValue('Анна Смирнова');
+    expect(screen.getByTestId('crm-edit-submit')).toBeDisabled();
+
+    await user.click(search);
+    await user.type(search, 'Пётр');
+    await user.click(screen.getByTestId('crm-responsible-option-12'));
+    expect(screen.getByTestId('crm-edit-submit')).toBeEnabled();
+    await user.click(screen.getByTestId('crm-edit-cancel'));
+    expect(search).toHaveValue('Анна Смирнова');
+    expect(screen.getByTestId('crm-edit-submit')).toBeDisabled();
+
+    await user.click(search);
+    await user.type(search, 'Пётр');
+    await user.click(screen.getByTestId('crm-responsible-option-12'));
+    await user.click(screen.getByTestId('crm-edit-submit'));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toMatchObject({
+      responsible_user_id: 12,
+      responsible_name: 'Пётр Иванов',
+    });
+    expect(search).toHaveValue('Пётр Иванов');
+
+    await user.click(screen.getByTestId('crm-edit-responsible-clear'));
+    await user.click(screen.getByTestId('crm-edit-submit'));
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[1]).toMatchObject({
+      responsible_user_id: null,
+      responsible_name: null,
+    });
+    expect(search).toHaveValue('');
+  });
+
+  it('ищет карточки в списке по имени ответственного', async () => {
+    const card = {
+      ...INDIVIDUAL,
+      responsible_user_id: 12,
+      responsible_name: 'Пётр Иванов',
+    };
+    mockFetch(() => ({ status: 200, body: [card] }));
+    const user = userEvent.setup();
+
+    renderCrm('/cabinet/crm');
+    await screen.findByTestId('crm-list');
+    const input = screen.getByRole('searchbox');
+    await user.type(input, 'пётр');
+    expect(screen.getByTestId('crm-card-1')).toBeInTheDocument();
+    await user.clear(input);
+    await user.type(input, 'Сидоров');
+    expect(screen.queryByTestId('crm-card-1')).toBeNull();
   });
 });
